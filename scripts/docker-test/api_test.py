@@ -823,8 +823,8 @@ def noise_png(w, h):
     return b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + png_chunk(b'IDAT', zlib.compress(rows, 1)) + png_chunk(b'IEND', b'')
 
 
-def send_image(tok, receiver, data, filename, ctype, ok=200, why=None, caption='Bild'):
-    mp = multipart([('image', data, filename, ctype), json_part('request', {'messageId': None, 'receiverId': receiver, 'groupMessage': False, 'msgType': 'IMAGE',
+def send_image(tok, receiver, data, filename, ctype, ok=200, why=None, caption='Bild', group_msg=False):
+    mp = multipart([('image', data, filename, ctype), json_part('request', {'messageId': None, 'receiverId': receiver, 'groupMessage': group_msg, 'msgType': 'IMAGE',
                                                                          'content': caption, 'answerId': None, 'clientMessageId': str(uuid.uuid4())})])
     code, body = call('POST', '/messages/send/image', tok, data=mp[0], ctype=mp[1], ok=ok)
     if why:
@@ -869,8 +869,15 @@ def mongo_ids(ids):
     return '[' + ', '.join(f"ObjectId('{i}')" for i in ids) + ']'
 
 
-def backdate(ids, days):
-    mongo(f"db.messages.updateMany({{_id: {{$in: {mongo_ids(ids)}}}}}, {{$set: {{'sendDate.epochSeconds': {int(time.time()) - days * 86400}}}}})")
+def backdate(ids, days, hours=0):
+    seconds = days * 86400 + hours * 3600
+    mongo(f"db.messages.updateMany({{_id: {{$in: {mongo_ids(ids)}}}}}, {{$set: {{'sendDate.epochSeconds': {int(time.time()) - seconds}}}}})")
+
+
+def media_ids(query):
+    """Ids of the IMAGE/AUDIO messages matching an extra Mongo filter (as JS object text)."""
+    out = mongo("print(db.messages.find({msgType: {$in: ['IMAGE', 'AUDIO']}, ...%s}, {_id: 1}).toArray().map(d => d._id.toString()).join(','))" % query)
+    return set(filter(None, out.split(',')))
 
 
 def stored_field(mid, field):
@@ -892,28 +899,36 @@ mp = multipart([('audio', M4A, 'old.m4a', 'audio/mp4'), json_part('request', {'m
                                                                              'answerId': None, 'clientMessageId': str(uuid.uuid4())})])
 code, old_au = call('POST', '/messages/send/audio', ta, data=mp[0], ctype=mp[1], ok=200)
 old_au = old_au.get('messageId') if isinstance(old_au, dict) else None
+old_group_img = send_image(ta, group, PNG, 'old-group.png', 'image/png', caption='Altes Gruppenbild', group_msg=True)
 young_img = send_image(ta, b, PNG, 'young.png', 'image/png', caption='59 Tage')
+edge_img = send_image(ta, b, PNG, 'edge.png', 'image/png', caption='60 Tage minus 1 Stunde')
 deleted_img = send_image(ta, b, PNG, 'deleted.png', 'image/png', caption='gelöscht')
 old_txt = text_message(ta, b, 'Alter Text')
 call('DELETE', '/messages/delete', ta, params={'messageid': deleted_img}, ok=200)
 version_before = synced_message(tb, old_img).get('version', 0)
-backdate([old_img, old_au, deleted_img, old_txt], 61)
+backdate([old_img, old_au, old_group_img, deleted_img, old_txt], 61)
 backdate([young_img], 59)
+backdate([edge_img], 60, hours=-1)
+EXPECTED_EXPIRED = {old_img, old_au, old_group_img}
 for _ in range(30):
-    if stored_field(old_img, 'mediaExpired') == 'true' and stored_field(old_au, 'mediaExpired') == 'true':
+    if all(stored_field(m, 'mediaExpired') == 'true' for m in EXPECTED_EXPIRED):
         break
     time.sleep(.5)
 check(stored_field(old_img, 'mediaExpired') == 'true', 'retention: 61 day old image marked mediaExpired')
-check(stored_field(old_au, 'mediaExpired') == 'true', 'retention: 61 day old voice message marked mediaExpired')
+check(stored_field(old_au, 'mediaExpired') == 'true', 'retention: 61 day old voice message (group) marked mediaExpired')
+check(stored_field(old_group_img, 'mediaExpired') == 'true', 'retention: 61 day old group image marked mediaExpired')
 code, body = call('GET', '/messages/images/{id}', tb, vars={'id': old_img}, ok=410)
 rejected_for(body, 'Media expired', 'expired image download')
 code, body = call('GET', '/messages/audios/{id}', tb, vars={'id': old_au}, ok=410)
 rejected_for(body, 'Media expired', 'expired voice download')
 images_left, audios_left = server_files('/app/images_messages'), server_files('/app/audio_messages')
-check(old_img not in images_left and young_img in images_left, 'retention: old image file deleted, 59 day old one kept')
+check(old_img not in images_left and old_group_img not in images_left, 'retention: old direct and group image files deleted')
+check(young_img in images_left and edge_img in images_left, 'retention: 59 day and 60 days minus 1 hour old image files kept')
 check(old_au not in audios_left, 'retention: old voice file deleted')
 image_back(young_img, PNG, 'image/png', '59 day old image')
+image_back(edge_img, PNG, 'image/png', '60 days minus 1 hour old image')
 check(stored_field(young_img, 'mediaExpired') in ('false', 'undefined'), 'retention: 59 day old image not marked')
+check(stored_field(edge_img, 'mediaExpired') in ('false', 'undefined'), 'retention: 60 days minus 1 hour old image not marked')
 check(stored_field(deleted_img, 'mediaExpired') in ('false', 'undefined'), 'retention: deleted message not touched')
 check(stored_field(old_txt, 'mediaExpired') in ('false', 'undefined'), 'retention: text message not touched')
 expired = synced_message(tb, old_img)
@@ -925,6 +940,14 @@ call('POST', '/messages/edit', ta, body={'messageId': old_img, 'newContent': 'Al
 version_after = stored_field(old_img, 'version')
 time.sleep(2.5)
 check(stored_field(old_img, 'version') == version_after, 'retention: a marked message is not written again by the next run')
+# Database-wide, after many more runs: only the backdated messages lost their file, every other image
+# and voice message still has its file. Guards against a query that matches too much.
+marked = media_ids("{mediaExpired: true}")
+check(marked == EXPECTED_EXPIRED, f'retention: exactly the {len(EXPECTED_EXPIRED)} backdated messages are marked, nothing else: {len(marked)} marked')
+kept = media_ids("{deleted: false, mediaExpired: {$ne: true}}")
+images_left, audios_left = server_files('/app/images_messages'), server_files('/app/audio_messages')
+missing = [m for m in kept if m not in images_left and m not in audios_left]
+check(len(kept) >= 7 and {young_img, edge_img} <= kept and not missing, f'retention: all {len(kept)} other image and voice messages still have their file (missing: {missing})')
 
 
 def poll(title, visibility, sub=True):

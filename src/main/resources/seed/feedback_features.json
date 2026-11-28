@@ -228,9 +228,9 @@
   {
     "seedKey": "image-messages",
     "title": "Bilder senden und in Schneaggchat teilen",
-    "description": "Sende Bilder in Chats und teile Bilder aus anderen Apps direkt in einen Schneaggchat-Chat.",
+    "description": "Sende Bilder in Chats und teile Bilder aus anderen Apps direkt in einen Schneaggchat-Chat. Mit „Volle Qualität“ unter der Bildvorschau geht das Original mit allen Metadaten inklusive Standort raus, sonst eine kleinere Kopie; das Häkchen ist bei jedem neuen Bild wieder aus. Fotos von der Chat-Kamera landen sofort in der Galerie deines Handys, empfangene Bilder von anderen auch (Einstellung, standardmäßig an, nur auf Handys).",
     "tags": ["CHAT"],
-    "location": "Chat → + neben dem Textfeld"
+    "location": "Chat → + neben dem Textfeld → Bild; Einstellungen → Miscellaneous → Bilder & Medien"
   },
   {
     "seedKey": "shared-content",
