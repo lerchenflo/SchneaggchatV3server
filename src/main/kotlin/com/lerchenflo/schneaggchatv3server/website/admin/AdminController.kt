@@ -3,6 +3,7 @@
 package com.lerchenflo.schneaggchatv3server.website.admin
 
 import com.lerchenflo.schneaggchatv3server.website.admin.model.ConnectedUsersSnapshot
+import com.lerchenflo.schneaggchatv3server.hobbies.model.AdminHobbyResponse
 import com.lerchenflo.schneaggchatv3server.core.security.AdminGuard
 import com.lerchenflo.schneaggchatv3server.core.security.JwtService
 import com.lerchenflo.schneaggchatv3server.website.donations.DonationService
@@ -62,7 +63,72 @@ class AdminController(
     private val redisTemplate: StringRedisTemplate,
     private val monitoringService: MonitoringService,
     private val requestCountService: RequestCountService,
+    private val adminHobbyService: AdminHobbyService,
 ) {
+
+    // ─── Hobby catalog ───────────────────────────────────────────────────────
+
+    data class AdminHobbyCreateRequest(
+        /** Slug, e.g. "supermoto". Never changes. */
+        val id: String,
+        /** Null = new category. */
+        val parentId: String?,
+        val nameEn: String,
+        val nameDe: String? = null,
+        val nameIt: String? = null,
+        val nameDeAt: String? = null,
+        /** Categories only. */
+        val forHobbies: Boolean? = null,
+        val forEvents: Boolean? = null,
+    )
+
+    data class AdminHobbyUpdateRequest(
+        val nameEn: String,
+        val nameDe: String? = null,
+        val nameIt: String? = null,
+        val nameDeAt: String? = null,
+        /** Categories only, ignored on hobbies. */
+        val forHobbies: Boolean? = null,
+        val forEvents: Boolean? = null,
+    )
+
+    data class AdminHobbyMoveRequest(val parentId: String)
+
+    @GetMapping("/hobbies")
+    fun getHobbies(): List<AdminHobbyResponse> {
+        adminGuard.requireAdmin()
+        return adminHobbyService.listAll()
+    }
+
+    @PostMapping("/hobbies")
+    fun createHobby(@RequestBody request: AdminHobbyCreateRequest): AdminHobbyResponse {
+        val adminId = adminGuard.requireAdmin()
+        return adminHobbyService.create(
+            adminId = adminId,
+            id = request.id.trim(),
+            parentId = request.parentId,
+            names = AdminHobbyService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            forHobbies = request.forHobbies,
+            forEvents = request.forEvents,
+        )
+    }
+
+    @PutMapping("/hobbies/{id}")
+    fun updateHobby(@PathVariable id: String, @RequestBody request: AdminHobbyUpdateRequest): AdminHobbyResponse {
+        adminGuard.requireAdmin()
+        return adminHobbyService.update(
+            id = id,
+            names = AdminHobbyService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            forHobbies = request.forHobbies,
+            forEvents = request.forEvents,
+        )
+    }
+
+    @PostMapping("/hobbies/{id}/move")
+    fun moveHobby(@PathVariable id: String, @RequestBody request: AdminHobbyMoveRequest): AdminHobbyResponse {
+        adminGuard.requireAdmin()
+        return adminHobbyService.move(id = id, newParentId = request.parentId)
+    }
 
     // ─── Map change log ─────────────────────────────────────────────────────
 

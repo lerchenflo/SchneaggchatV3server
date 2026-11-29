@@ -205,8 +205,8 @@ class HobbyService(
         return false
     }
 
-    /** Trimmed name, null when blank. Throws on a name that is too long or spans lines. */
-    private fun cleanName(name: String?): String? {
+    /** Trimmed name, null when blank. Throws on a name that is too long or spans lines. Also used by the admin page. */
+    fun cleanName(name: String?): String? {
         val trimmed = name?.trim()?.ifEmpty { null } ?: return null
         require(trimmed.length <= MAX_NAME_LENGTH) { "Name too long" }
         require('\n' !in trimmed && '\r' !in trimmed) { "Name must be one line" }

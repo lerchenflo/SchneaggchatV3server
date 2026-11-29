@@ -29,6 +29,13 @@ class HobbyLookupService(
 
     fun insert(hobby: Hobby): Hobby = hobbyRepository.insert(hobby)
 
+    fun save(hobby: Hobby): Hobby = hobbyRepository.save(hobby)
+
+    fun saveAll(hobbies: List<Hobby>): List<Hobby> = hobbyRepository.saveAll(hobbies)
+
+    /** Every entry, tombstones included (admin page). */
+    fun findAll(): List<Hobby> = hobbyRepository.findAll()
+
     /** Null for an unknown id. Tombstones are returned too, callers check [Hobby.deleted]. */
     fun findById(id: String): Hobby? = hobbyRepository.findById(id).orElse(null)
 

@@ -36,3 +36,22 @@ data class DeletedHobbyResponse(
     val id: String,
     val mergedIntoId: String?,
 )
+
+/** One catalog entry on the admin page, tombstones included. */
+data class AdminHobbyResponse(
+    val id: String,
+    val parentId: String?,
+    val nameEn: String,
+    val nameDe: String?,
+    val nameIt: String?,
+    val nameDeAt: String?,
+    val forHobbies: Boolean?,
+    val forEvents: Boolean?,
+    val deleted: Boolean,
+    val mergedIntoId: String?,
+    val createdBy: String,
+    /** Null when the creator's account is gone. */
+    val createdByUsername: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
