@@ -35,6 +35,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
     JsonSubTypes.Type(value = SocketConnectionMessage.SnailTrailPointAdded::class, name = "snailtrailpointadded"),
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusChange::class, name = "friendonlinestatuschange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusSnapshot::class, name = "friendonlinestatussnapshot"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.HobbyCatalogChange::class, name = "hobbycatalogchange"),
 )
 sealed interface SocketConnectionMessage {
 
@@ -79,6 +80,12 @@ sealed interface SocketConnectionMessage {
     data class FriendRequest(val requestingUser: String, val accepted: Boolean, ) : SocketConnectionMessage
 
     data class MapChange(val mapEntry: MapEntryResponse, val newEntry: Boolean, val deleted: Boolean) : SocketConnectionMessage
+
+    /**
+     * OUTBOUND, to every connected session: the hobby catalog changed. The client pulls
+     * `/hobbies/sync` when [newVersion] is above the version it has.
+     */
+    data class HobbyCatalogChange(val newVersion: Long) : SocketConnectionMessage
 
     /**
      * INBOUND (client -> server): the client received the new message [messageId] from a

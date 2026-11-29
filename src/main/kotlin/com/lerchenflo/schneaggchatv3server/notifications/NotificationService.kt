@@ -465,6 +465,11 @@ class NotificationService(
         )
     }
 
+    /** The hobby catalog changed: every connected session pulls `/hobbies/sync`. Offline devices pull at app start. */
+    fun notifyHobbyCatalogChange(newVersion: Long) {
+        deliveryService.broadcast(SocketConnectionMessage.HobbyCatalogChange(newVersion), excludeUserId = null)
+    }
+
     /**
      * Police or a mobile radar was seen. Goes to every device with a push token, also with the app
      * open, and devices without one (desktop) only get the map update from [notifyMapUpdate].
