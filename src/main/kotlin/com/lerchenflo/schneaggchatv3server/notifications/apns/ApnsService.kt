@@ -171,6 +171,7 @@ class ApnsService(
             is NotificationResponse.EventReminderNotificationResponse -> "Reminder: ${notification.eventTitle}"
             is NotificationResponse.EventUpdateNotificationResponse -> notification.eventTitle
             is NotificationResponse.MapSightingNotificationResponse -> notification.entryName
+            is NotificationResponse.HobbyEventNotificationResponse -> notification.eventTitle
         }
         val fallbackBody = when (notification) {
             is NotificationResponse.MessageNotificationResponse ->
@@ -201,6 +202,7 @@ class ApnsService(
                 MapSightingType.POLICE -> "Police seen"
                 MapSightingType.RADAR -> "Mobile radar seen"
             }
+            is NotificationResponse.HobbyEventNotificationResponse -> "New event for one of your hobbies"
         }
 
         // No interruption-level, so iOS uses active: shown at once with sound, and Focus and the

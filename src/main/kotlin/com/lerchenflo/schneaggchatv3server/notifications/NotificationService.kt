@@ -347,6 +347,33 @@ class NotificationService(
     }
 
     /**
+     * Hobby push for a new public event: one per receiver in [hobbyIdByReceiver] (receiver -> their
+     * matching hobby). Connected devices get the [SocketConnectionMessage.HobbyEvent] with the event,
+     * the others the `hobby_event` push. The caller picks the receivers (hobby, level, setting).
+     */
+    fun notifyHobbyEvent(eventResponse: EventResponse, hobbyIdByReceiver: Map<ObjectId, String>) {
+        if (hobbyIdByReceiver.isEmpty()) return
+
+        // The push keeps a name: it is shown before the app can look anything up
+        val creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId))
+
+        deliveryService.sendAll(hobbyIdByReceiver.keys) { receiver ->
+            val hobbyId = hobbyIdByReceiver.getValue(receiver)
+            Delivery.Alert(
+                socket = SocketConnectionMessage.HobbyEvent(event = eventResponse, hobbyId = hobbyId),
+                push = NotificationResponse.HobbyEventNotificationResponse(
+                    eventId = eventResponse.id,
+                    eventTitle = eventResponse.title,
+                    creatorId = eventResponse.creatorId,
+                    creatorName = creatorName,
+                    hobbyId = hobbyId,
+                    startDate = eventResponse.startDate,
+                ),
+            )
+        }
+    }
+
+    /**
      * A group member invited [inviteeId] to an event through its group. Everyone who can see the
      * event gets the silent update; the invitee gets it as a new entry naming [inviterId], plus -
      * when [alert] - the visible invite push for devices the socket can not reach.

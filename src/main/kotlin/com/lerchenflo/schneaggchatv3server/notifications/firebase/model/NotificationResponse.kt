@@ -20,7 +20,8 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
     JsonSubTypes.Type(value = NotificationResponse.EventNotificationResponse::class, name = "event"),
     JsonSubTypes.Type(value = NotificationResponse.EventReminderNotificationResponse::class, name = "event_reminder"),
     JsonSubTypes.Type(value = NotificationResponse.EventUpdateNotificationResponse::class, name = "event_update"),
-    JsonSubTypes.Type(value = NotificationResponse.MapSightingNotificationResponse::class, name = "map_sighting")
+    JsonSubTypes.Type(value = NotificationResponse.MapSightingNotificationResponse::class, name = "map_sighting"),
+    JsonSubTypes.Type(value = NotificationResponse.HobbyEventNotificationResponse::class, name = "hobby_event")
 )
 
 sealed interface NotificationResponse {
@@ -108,6 +109,19 @@ sealed interface NotificationResponse {
         val changes: List<EventChangeKind>,
         val startDate: Long,
         val actorName: String,
+    ) : NotificationResponse
+
+    //A public event tagged with one of this user's hobbies was created (hobby push). [hobbyId] is the
+    //receiver's matching hobby, a favourite first; the client shows its own localized name for it.
+    //startDate is epoch millis.
+    data class HobbyEventNotificationResponse(
+        val eventId: String,
+        val eventTitle: String,
+        val creatorId: String,
+        // The push keeps a name: it is shown before the app can look anything up
+        val creatorName: String,
+        val hobbyId: String,
+        val startDate: Long,
     ) : NotificationResponse
 
     //Police or a mobile radar was seen. Never carries who reported it.

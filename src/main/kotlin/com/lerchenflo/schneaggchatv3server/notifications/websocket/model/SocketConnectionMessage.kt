@@ -36,6 +36,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusChange::class, name = "friendonlinestatuschange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusSnapshot::class, name = "friendonlinestatussnapshot"),
     JsonSubTypes.Type(value = SocketConnectionMessage.HobbyCatalogChange::class, name = "hobbycatalogchange"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.HobbyEvent::class, name = "hobbyevent"),
 )
 sealed interface SocketConnectionMessage {
 
@@ -75,6 +76,12 @@ sealed interface SocketConnectionMessage {
         /** Who made the change. The client resolves the name (its user rows, else `/users/lookup`). */
         val actorId: String,
     ) : SocketConnectionMessage
+
+    /**
+     * OUTBOUND: socket twin of the `hobby_event` push. Carries the whole event, since the receiver
+     * is usually no friend of the creator and gets no [EventChange] for it otherwise.
+     */
+    data class HobbyEvent(val event: EventResponse, val hobbyId: String) : SocketConnectionMessage
 
     /** [requestingUser] is a user id; the client resolves the name like every other user id. */
     data class FriendRequest(val requestingUser: String, val accepted: Boolean, ) : SocketConnectionMessage
