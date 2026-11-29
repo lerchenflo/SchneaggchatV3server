@@ -163,6 +163,9 @@ class UserService(
                 profilePicVisible = profilePicAccessService.canSee(requesterId, user, interactionMap[user.id]) {
                     user.id in coMembers
                 },
+                hobbiesVisible = profilePicAccessService.canSeeHobbies(requesterId, user, interactionMap[user.id]) {
+                    user.id in coMembers
+                },
                 nickName = interactionMap[user.id]?.nickName,
                 shareLocation = interactionMap[user.id]?.shareLocation ?: false,
                 shareSpeedHeading = interactionMap[user.id]?.shareSpeedHeading ?: false,
@@ -614,7 +617,7 @@ class UserService(
      * @param User the user to be serialized
      * @param requestingUserId the user which requested the serialisation
      */
-    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
+    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, hobbiesVisible: Boolean, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
             return user.toSelfUserResponse(
@@ -642,6 +645,7 @@ class UserService(
                 friendShipStatus = friendshipStatus,
                 requesterId = requesterId,
                 profilePicVisible = profilePicVisible,
+                hobbiesVisible = hobbiesVisible,
                 updatedAt = lastChangedAt,
             )
         }

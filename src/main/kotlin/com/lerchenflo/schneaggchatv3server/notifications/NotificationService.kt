@@ -167,11 +167,14 @@ class NotificationService(
             val profilePicVisible = profilePicAccessService.canSee(counterpartId, user, interaction) {
                 counterpartId in coMembers
             }
+            val hobbiesVisible = profilePicAccessService.canSeeHobbies(counterpartId, user, interaction) {
+                counterpartId in coMembers
+            }
             deliveryService.send(
                 counterpartId,
                 Delivery.Live(
                     SocketConnectionMessage.UserChange(
-                        user = user.toUserResponseFor(interaction, profilePicVisible),
+                        user = user.toUserResponseFor(interaction, profilePicVisible, hobbiesVisible),
                         deleted = deleted
                     )
                 ),
@@ -220,6 +223,7 @@ class NotificationService(
                     username = "",
                     updatedAt = 0,
                     profilePicUpdatedAt = null,
+                    hobbies = emptyList(),
                     friendShipStatus = null,
                     requesterId = recipientId.toHexString(),
                 ),
@@ -227,11 +231,16 @@ class NotificationService(
             )
         } else {
             val otherUser = userLookupService.findById(otherUserId) ?: return
+            // Loaded once for both checks, and only if one of them depends on a shared group
+            val coMembers by lazy { profilePicAccessService.coMemberIds(recipientId) }
             SocketConnectionMessage.UserChange(
                 user = otherUser.toUserResponseFor(
                     interaction = interaction,
                     profilePicVisible = profilePicAccessService.canSee(recipientId, otherUser, interaction) {
-                        otherUserId in profilePicAccessService.coMemberIds(recipientId)
+                        otherUserId in coMembers
+                    },
+                    hobbiesVisible = profilePicAccessService.canSeeHobbies(recipientId, otherUser, interaction) {
+                        otherUserId in coMembers
                     },
                 ),
                 deleted = false

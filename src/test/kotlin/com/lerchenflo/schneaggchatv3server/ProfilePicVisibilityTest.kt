@@ -154,8 +154,8 @@ class ProfilePicVisibilityTest {
             profilePicUpdatedAt = picAt,
         )
 
-        val hidden = user.toSimpleUserResponse(FriendshipStatus.BLOCKED, viewer, profilePicVisible = false)
-        val visible = user.toSimpleUserResponse(FriendshipStatus.BLOCKED, viewer, profilePicVisible = true)
+        val hidden = user.toSimpleUserResponse(FriendshipStatus.BLOCKED, viewer, profilePicVisible = false, hobbiesVisible = false)
+        val visible = user.toSimpleUserResponse(FriendshipStatus.BLOCKED, viewer, profilePicVisible = true, hobbiesVisible = false)
         val friend = user.toFriendUserResponse(viewer, null, false, false, false, false)
 
         assertNull(hidden.profilePicUpdatedAt)

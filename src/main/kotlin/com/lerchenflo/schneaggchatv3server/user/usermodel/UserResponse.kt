@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.user.usermodel
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 
 
@@ -29,12 +30,18 @@ sealed interface UserResponse {
     // Never null on the own user.
     val profilePicUpdatedAt: Long?
 
+    // Hobbies with level, note and star, in the owner's order. Empty when the owner has none OR
+    // the owner's hobbyVisibility hides them from the requester (the client can not tell, on purpose).
+    // Accepted friends and the own user always get them.
+    val hobbies: List<UserHobby>
+
     //Response for a user (Not yourself and not your friend)
     data class SimpleUserResponse(
         override val id: String,
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long?,
+        override val hobbies: List<UserHobby>,
 
         //Custom to simpleuserresponse:
         val friendShipStatus: FriendshipStatus?,
@@ -48,6 +55,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long?,
+        override val hobbies: List<UserHobby>,
 
         val requesterId: String?, //Who requested the friendship
 
@@ -81,6 +89,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long,
+        override val hobbies: List<UserHobby>,
 
         //Custom to friend response
         val birthDate: String,

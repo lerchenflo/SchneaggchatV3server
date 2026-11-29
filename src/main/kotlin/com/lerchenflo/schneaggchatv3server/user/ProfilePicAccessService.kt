@@ -12,6 +12,9 @@ import org.springframework.stereotype.Service
  * [com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility] (rule in
  * [com.lerchenflo.schneaggchatv3server.user.usermodel.allows]). Used by `/users/profilepic/{id}`,
  * the user rows of `/users/sync` and the socket `userchange`, the search results and `/users/lookup`.
+ *
+ * The hobbies (with levels and notes) follow the same rule by the owner's own `hobbyVisibility`,
+ * see [canSeeHobbies].
  */
 @Service
 class ProfilePicAccessService(
@@ -67,6 +70,26 @@ class ProfilePicAccessService(
                 sharesGroup = { owner.id in coMembers },
             )
         }.map { it.id }.toSet()
+    }
+
+    /**
+     * Hobby twin of [canSee]: whether [viewerId] may see [owner]'s hobbies, levels and notes, by the
+     * owner's `hobbyVisibility`. Same arguments, same pending-request rule.
+     */
+    fun canSeeHobbies(
+        viewerId: ObjectId,
+        owner: User,
+        interaction: FriendsLookupService.UserInteraction?,
+        sharesGroup: () -> Boolean,
+    ): Boolean {
+        if (viewerId == owner.id) return true
+
+        return owner.settings.hobbyVisibility.allows(
+            ownerId = owner.id,
+            friendshipStatus = interaction?.status,
+            requesterId = interaction?.requesterId,
+            sharesGroup = sharesGroup,
+        )
     }
 
     /** Everyone who shares a group with [userId], for [canSee] batches. */
