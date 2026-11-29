@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.events
 
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.hobbies.HobbyService
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
@@ -315,7 +316,46 @@ class EventService(
             newEntry = true,
             deleted = false
         )
+        // The event is saved: a failing hobby push must not fail the request (a client retry would
+        // create the event twice)
+        runCatching { sendHobbyPush(saved, response) }
+            .onFailure { AppLogger.error("Hobby push failed: ${it.message}", tag = "event_hobby_push_failed", error = it) }
         return response
+    }
+
+    /**
+     * Hobby push for a newly created PUBLIC event with hobby tags (never on an edit): every user with
+     * a tagged hobby, or one below a tagged category, at one of the event's target levels, with the
+     * hobby push on. Not the creator, nobody with a blocked row with the creator, and not the event's
+     * normal audience (invited users and the creator's friends), who already got the `event` push.
+     * No rate or distance limit.
+     */
+    private fun sendHobbyPush(event: Event, response: EventResponse) {
+        if (event.visibility != EventVisibility.PUBLIC || event.hobbyIds.isEmpty()) return
+
+        val matchIds = hobbyService.expandToSubtrees(event.hobbyIds.toSet())
+        if (matchIds.isEmpty()) return
+
+        val audience = event.invitedUsers.toSet() + friendsLookupService.getFriends(event.creatorId)
+        val candidates = userLookupService.findHobbyPushReceivers(matchIds, event.targetLevels)
+            .filter { it.id != event.creatorId && it.id !in audience }
+        if (candidates.isEmpty()) return
+
+        val blocked = friendsLookupService.getRowsBetween(event.creatorId, candidates.map { it.id }.toSet())
+            .filter { it.status == FriendshipStatus.BLOCKED }
+            .map { if (it.userId1 == event.creatorId) it.userId2 else it.userId1 }
+            .toSet()
+
+        val hobbyIdByReceiver = candidates
+            .filter { it.id !in blocked }
+            .mapNotNull { user ->
+                val matching = user.hobbies.filter { it.hobbyId in matchIds && it.level in event.targetLevels }
+                val hobby = matching.firstOrNull { it.favourite } ?: matching.firstOrNull()
+                hobby?.let { user.id to it.hobbyId }
+            }
+            .toMap()
+
+        notificationService.notifyHobbyEvent(response, hobbyIdByReceiver)
     }
 
     private fun createEventGroup(creatorId: ObjectId, eventRequest: EventRequest, profilePic: MultipartFile?, groupExpiresAt: Instant?): ObjectId =

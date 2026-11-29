@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRole
@@ -106,6 +107,18 @@ class UserLookupService(
     fun findWithAnyHobby(hobbyIds: Collection<String>, usernameContains: String?): List<User> {
         val criteria = Criteria.where("hobbies.hobbyId").`in`(hobbyIds)
         if (usernameContains != null) criteria.and("username").regex(Pattern.quote(usernameContains))
+        return mongoTemplate.find(Query(criteria), User::class.java)
+    }
+
+    /**
+     * Receivers of a hobby push: users with one hobby that is in [hobbyIds] AND at one of [levels]
+     * (both on the same hobby), who did not turn hobbyEventPush off (documents written before that
+     * setting count as on). The caller drops the creator and the event's normal audience.
+     */
+    fun findHobbyPushReceivers(hobbyIds: Collection<String>, levels: Collection<HobbyLevel>): List<User> {
+        val criteria = Criteria.where("hobbies").elemMatch(
+            Criteria.where("hobbyId").`in`(hobbyIds).and("level").`in`(levels.map { it.name })
+        ).and("settings.hobbyEventPush").ne(false)
         return mongoTemplate.find(Query(criteria), User::class.java)
     }
 

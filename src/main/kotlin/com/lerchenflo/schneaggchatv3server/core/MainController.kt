@@ -1,5 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.core
 
+import kotlin.time.Clock
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
 import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
 import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
@@ -78,6 +81,63 @@ class MainController(
         }
     }
 
+    /**
+     * One-time migration of the removed EventType enum to hobby catalog categories (hobbies feature,
+     * 2026-11-29): every event that still has `type` gets its `categoryId`, BEER / HORSE_RIDING / MOVIE
+     * also a hobby tag, all target levels, and a new `updatedAt` so clients pick it up with their
+     * next sync. `type` is removed. Idempotent. Can be removed once it ran on production.
+     */
+    fun migrateEventTypes() {
+        val mapping = mapOf(
+            "SPORT" to ("sport" to null),
+            "FOOD" to ("food" to null),
+            "BEER" to ("food" to "beer"),
+            "DRIVING" to ("motor" to null),
+            "HORSE_RIDING" to ("animals" to "horse-riding"),
+            "PARTY" to ("party" to null),
+            "GAMING" to ("games-tech" to null),
+            "MOVIE" to ("culture" to "movies"),
+            "TRIP" to ("trip" to null),
+            "MEETUP" to ("meetup" to null),
+            "OUTDOOR" to ("outdoor" to null),
+            "WORK" to ("work" to null),
+            "OTHER" to ("other" to null),
+        )
+        val now = Clock.System.now()
+        var migrated = 0L
+
+        mapping.forEach { (oldType, target) ->
+            val (categoryId, hobbyTag) = target
+            val result = mongoTemplate.updateMulti(
+                Query(Criteria.where("type").`is`(oldType)),
+                Update()
+                    .set("categoryId", categoryId)
+                    .set("hobbyIds", listOfNotNull(hobbyTag))
+                    .set("targetLevels", HobbyLevel.entries.map { it.name })
+                    .set("updatedAt", now)
+                    .unset("type"),
+                Event::class.java,
+            )
+            migrated += result.modifiedCount
+        }
+
+        // An unknown leftover would fall back to "other" when read; make it explicit and drop the field
+        val leftovers = mongoTemplate.updateMulti(
+            Query(Criteria.where("type").exists(true)),
+            Update()
+                .set("categoryId", "other")
+                .set("hobbyIds", emptyList<String>())
+                .set("targetLevels", HobbyLevel.entries.map { it.name })
+                .set("updatedAt", now)
+                .unset("type"),
+            Event::class.java,
+        ).modifiedCount
+
+        if (migrated + leftovers > 0) {
+            AppLogger.info("Migrated $migrated events from EventType to hobby categories ($leftovers unknown types set to other)")
+        }
+    }
+
     @EventListener(ApplicationReadyEvent::class)
     fun onStartup() {
         ensureRefreshTokenIndexes()
@@ -87,6 +147,7 @@ class MainController(
         mapSeedService.seedMissingEntries()
         // Before anything that reads the catalog (event categories, the EventType migration)
         hobbySeedService.seedMissingEntries()
+        migrateEventTypes()
 
         reclassifyPushFailureLogs()
 
