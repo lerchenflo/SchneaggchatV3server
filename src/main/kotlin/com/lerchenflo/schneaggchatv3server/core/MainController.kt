@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
 import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
 import com.lerchenflo.schneaggchatv3server.repository.GroupRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
+import com.lerchenflo.schneaggchatv3server.hobbies.HobbySeedService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.*
@@ -42,6 +43,8 @@ class MainController(
     private val feedbackSeedService: FeedbackSeedService,
 
     private val mapSeedService: MapSeedService,
+
+    private val hobbySeedService: HobbySeedService,
 
     @Value("\${apns.debug}") private val debug: Boolean,
 
@@ -82,6 +85,8 @@ class MainController(
         faqSeedService.seedMissingEntries()
         feedbackSeedService.seedMissingEntries()
         mapSeedService.seedMissingEntries()
+        // Before anything that reads the catalog (event categories, the EventType migration)
+        hobbySeedService.seedMissingEntries()
 
         reclassifyPushFailureLogs()
 
