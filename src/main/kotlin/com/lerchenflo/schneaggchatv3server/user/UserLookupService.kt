@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRole
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.bson.types.ObjectId
+import java.util.regex.Pattern
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
@@ -98,6 +99,16 @@ class UserLookupService(
     )
 
     /** The admin who registered first, or null when no user has the admin role. */
+    /**
+     * Users with at least one of [hobbyIds] (index on `hobbies.hobbyId`), optionally only those whose
+     * username contains [usernameContains] (already lowercased, usernames are stored lowercase).
+     */
+    fun findWithAnyHobby(hobbyIds: Collection<String>, usernameContains: String?): List<User> {
+        val criteria = Criteria.where("hobbies.hobbyId").`in`(hobbyIds)
+        if (usernameContains != null) criteria.and("username").regex(Pattern.quote(usernameContains))
+        return mongoTemplate.find(Query(criteria), User::class.java)
+    }
+
     fun findFirstAdmin(): User? = userRepository.findFirstByRoleOrderByCreatedAtAsc(UserRole.ADMIN)
 
     fun deleteUser(userId: ObjectId) {

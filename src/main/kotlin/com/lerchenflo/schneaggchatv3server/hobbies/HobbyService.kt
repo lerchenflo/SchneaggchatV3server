@@ -157,6 +157,23 @@ class HobbyService(
         )
     }
 
+    /**
+     * [ids] that are live catalog entries, plus every entry below them (any depth): a category or
+     * a hobby with sub-hobbies matches everything below it. Unknown and deleted ids drop out.
+     */
+    fun expandToSubtrees(ids: Set<String>): Set<String> = hobbyLookupService.findAllLive().subtreeIds(ids)
+
+    private fun List<Hobby>.subtreeIds(rootIds: Set<String>): Set<String> {
+        val children = groupBy { it.parentId }
+        val result = mutableSetOf<String>()
+        val queue = ArrayDeque(filter { it.id in rootIds }.map { it.id })
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (result.add(id)) children[id]?.forEach { queue.add(it.id) }
+        }
+        return result
+    }
+
     /** A live hobby (not a category) whose root category is offered for hobbies. */
     private fun Map<String, Hobby>.isUserHobby(id: String): Boolean {
         var entry = this[id] ?: return false
@@ -186,5 +203,7 @@ class HobbyService(
         const val MAX_FAVOURITES = 10
         const val MAX_NOTE_LENGTH = 200
         private const val MAX_DEPTH = 20
+        /** Most hobby filters one `/users/availableusers` call may send. */
+        const val MAX_SEARCH_FILTERS = 20
     }
 }

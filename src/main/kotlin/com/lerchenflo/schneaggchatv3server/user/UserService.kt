@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.hobbies.HobbyService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
 import com.lerchenflo.schneaggchatv3server.group.GroupService
@@ -57,6 +58,7 @@ class UserService(
     private val imageManager: ImageManager,
     private val notificationService: NotificationService,
     private val profileAccessService: ProfileAccessService,
+    private val hobbyService: HobbyService,
 
     @Value("\${defaultaccount.password}") private val defaultPassword: String,
 
@@ -180,64 +182,63 @@ class UserService(
         )
     }
 
+    /**
+     * New friend search (`/users/availableusers`): everyone without a friendship row with the
+     * requester (any status), optionally filtered by username ([searchTerm], already normalized) and
+     * by hobbies ([hobbyIds]: hobbies and/or categories, each also matching every hobby below it).
+     * Every result carries its hobbies when the owner's hobbyVisibility allows it. With a hobby filter
+     * only those users show up at all (a hidden user is never found by hobby), a matching starred
+     * hobby first; otherwise the order is the common friend count, as before.
+     */
     fun getAvailableUsers(
         searchTerm: String?,
+        hobbyIds: List<String>,
         requestingUserId: ObjectId
     ): List<NewFriendsUserResponse> {
-        if (searchTerm.isNullOrBlank()) {
-            val allUserIds = userRepository.findAll().map { it.id }
+        require(hobbyIds.size <= HobbyService.MAX_SEARCH_FILTERS) { "Too many hobby filters" }
 
-            // Get users with no interaction (excludes self and any existing interactions)
-            val usersWithNoInteraction = friendsLookupService.getUsersWithNoInteraction(
-                userId = requestingUserId,
-                allUserIds = allUserIds
-            )
+        val matchIds = if (hobbyIds.isEmpty()) null else hobbyService.expandToSubtrees(hobbyIds.toSet())
+        if (matchIds != null && matchIds.isEmpty()) return emptyList()
 
-            // Pre-fetch requesting user's friends once to avoid N+1 queries
-            val requestingUserFriends = friendsLookupService.getFriends(requestingUserId).toSet()
-            val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
+        val term = searchTerm?.takeIf { it.isNotBlank() }
+        val candidates = when {
+            matchIds != null -> userLookupService.findWithAnyHobby(matchIds, term)
+            term != null -> userRepository.findByUsernameContainingIgnoreCase(term)
+            else -> userRepository.findAll()
+        }
 
-            return userRepository.findAllById(usersWithNoInteraction)
-                .map { user ->
-                    val otherUserFriends = friendsLookupService.getFriends(user.id).toSet()
-                    val commonCount = requestingUserFriends.intersect(otherUserFriends).size
+        val interactedUserIds = friendsLookupService.getAllInteractions(requestingUserId).map { it.userId }.toSet()
+        // Loaded once, and only if a result's setting depends on a shared group. No friendship row
+        // in this pool, so only a public setting or a shared group shows the picture / the hobbies.
+        val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
 
-                    NewFriendsUserResponse(
-                        id = user.id.toHexString(),
-                        username = user.username,
-                        commonFriendCount = commonCount,
-                        profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
-                    )
-                }
-                .sortedByDescending { it.commonFriendCount }
+        val results = candidates
+            .filter { it.id != requestingUserId && it.id !in interactedUserIds }
+            .map { user -> user to profileAccessService.canSeeHobbies(requestingUserId, user, null) { user.id in coMembers } }
+            .filter { (_, hobbiesVisible) -> matchIds == null || hobbiesVisible }
+        if (results.isEmpty()) return emptyList()
+
+        // One query per friend of the requester, instead of one per result
+        val commonFriends = friendsLookupService.getUsersWithCommonFriends(requestingUserId)
+
+        val sorted = if (matchIds == null) {
+            results.sortedByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
         } else {
-            val searchResults = userRepository.findByUsernameContainingIgnoreCase(
-                searchTerm.trim().lowercase(getDefault())
+            results.sortedWith(
+                compareByDescending<Pair<User, Boolean>> { (user, _) -> user.hobbies.any { it.favourite && it.hobbyId in matchIds } }
+                    .thenByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
+                    .thenBy { (user, _) -> user.username }
             )
+        }
 
-            val interactedUserIds = friendsLookupService.getAllInteractions(requestingUserId)
-                .map { it.userId }
-                .toSet()
-
-            val requestingUserFriends = friendsLookupService.getFriends(requestingUserId).toSet()
-            val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
-
-            return searchResults
-                .filter { user ->
-                    user.id != requestingUserId && user.id !in interactedUserIds
-                }
-                .map { user ->
-                    val otherUserFriends = friendsLookupService.getFriends(user.id).toSet()
-                    val commonCount = requestingUserFriends.intersect(otherUserFriends).size
-
-                    NewFriendsUserResponse(
-                        id = user.id.toHexString(),
-                        username = user.username,
-                        commonFriendCount = commonCount,
-                        profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
-                    )
-                }
-                .sortedByDescending { it.commonFriendCount }
+        return sorted.map { (user, hobbiesVisible) ->
+            NewFriendsUserResponse(
+                id = user.id.toHexString(),
+                username = user.username,
+                commonFriendCount = commonFriends[user.id] ?: 0,
+                profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
+                hobbies = if (hobbiesVisible) user.hobbies else emptyList(),
+            )
         }
     }
 

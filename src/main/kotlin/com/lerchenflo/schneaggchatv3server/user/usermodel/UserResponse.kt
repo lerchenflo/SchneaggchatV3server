@@ -125,6 +125,8 @@ data class NewFriendsUserResponse(
     val commonFriendCount: Int,
     // Null when the requester may not see this user's picture, as on UserResponse.
     val profilePicUpdatedAt: Long? = null,
+    // All of this user's hobbies; empty when none or hidden by their hobbyVisibility, as on UserResponse
+    val hobbies: List<UserHobby>,
 )
 
 /**

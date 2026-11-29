@@ -308,6 +308,8 @@ class UserController(
     @GetMapping("/availableusers")
     fun getAvailableUsers(
         @RequestParam("searchterm", required = false) searchTerm: String?,
+        // Repeated param (hobbyids=a&hobbyids=b): hobbies and/or categories, at most 20
+        @RequestParam("hobbyids", required = false) hobbyIds: List<String>?,
     ) : List<NewFriendsUserResponse> {
         if (searchTerm != null) {
             require(ValidationUtils.validateSearchTerm(searchTerm)) { "Search term too long" }
@@ -318,6 +320,7 @@ class UserController(
 
         return userService.getAvailableUsers(
             searchTerm = searchTerm?.trim()?.lowercase(getDefault()),
+            hobbyIds = hobbyIds.orEmpty(),
             requestingUserId = requestingUserId
         )
 

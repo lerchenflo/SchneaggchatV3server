@@ -171,33 +171,22 @@ data class UserHobbiesResponse(
 // 404 "User not found"
 ```
 
-### Friend search filter – `POST /hobbies/search`
+### Friend search filter – merged into `GET /users/availableusers` (user + client, 2026-11-29)
+
+`GET /users/availableusers?searchterm=<optional>&hobbyids=<id>&hobbyids=<id>` (repeated param, 0..20; hobbies
+and/or categories, each also matching every entry below it; unknown or deleted ids are ignored). Unpaged list as
+before; `NewFriendsUserResponse` gets one new field:
 
 ```kotlin
-data class HobbySearchRequest(
-    val hobbyIds: List<String>,      // hobbies and/or categories, 1..20; a category matches every hobby below it
-    val searchTerm: String? = null,  // optional username filter, same rules as /users/availableusers
-    val page: Int = 0,               // page size 30
-)
-
-data class HobbySearchResponse(
-    val users: List<HobbySearchUserResponse>,
-    val moreEntries: Boolean,
-)
-
-data class HobbySearchUserResponse(
-    val id: String,
-    val username: String,
-    val commonFriendCount: Int,
-    val profilePicUpdatedAt: Long?,  // null when hidden, as on /users/availableusers
-    val hobbies: List<UserHobby>, // all of their hobbies, not only the matching ones
-)
+val hobbies: List<UserHobby>   // all of the user's hobbies; empty when none or hidden by their hobbyVisibility
 ```
 
-- Same pool as `/users/availableusers`: never self, never anyone with a friendship row (any status, so blocked never show).
-- Only users whose `hobbyVisibility` lets the viewer see them (no friendship row → PUBLIC or shared group).
-- Sort: a matching hobby starred first, then `commonFriendCount` desc, then username. Level not filtered.
-- Errors: `Hobby filter required`, `Too many hobby filters`, `Invalid page`; unknown ids are ignored.
+- Pool as before: never self, never anyone with a friendship row (any status, so blocked never show).
+- Without `hobbyids`: same results and order as before (common friends desc), now with hobbies.
+- With `hobbyids`: only users with a matching hobby whose hobbyVisibility lets the viewer see them (no friendship
+  row → PUBLIC or a shared group). Order: a matching starred hobby first, then common friends desc, then username.
+  Level not filtered.
+- Errors: `Search term too long` (as before), `Too many hobby filters`.
 
 ### Events (`POST /events/upsert`, `/events/sync`, `eventchange`)
 
@@ -273,7 +262,7 @@ Merge source S into target T:
 3. Catalog sync + `hobbycatalogchange` socket.
 4. Create hobby.
 5. Own hobbies (`/hobbies/mine`) + `hobbies` on the three user responses + settings fields.
-6. Popup route + friend search.
+6. Popup route + hobby filter in `/users/availableusers`.
 7. Events: `categoryId` / `hobbyIds` / `targetLevels`, `EventType` removed, migration.
 8. Hobby push.
 9. Admin API + page.
@@ -283,8 +272,8 @@ Merge source S into target T:
     - catalog: seed complete (16 + 107, flags, `createdBy` set), sync paging, `since` watermark, tombstones and
       `mergedIntoId`, `hobbycatalogchange` on every change, duplicate name returns the existing entry;
     - privacy: all 3 visibility values × friend / pending / group co-member / stranger on `/users/sync`,
-      `userchange`, `/hobbies/user/{id}` and `/hobbies/search` (hidden users never appear);
-    - search: category expands to hobbies below, starred first, pool excludes friendship rows, paging;
+      `userchange`, `/hobbies/user/{id}` and `/users/availableusers` (hidden users never found by hobby);
+    - search (`/users/availableusers`): category expands to hobbies below, starred first, pool excludes friendship rows, no filter = old order;
     - events: `categoryId` / `hobbyIds` / `targetLevels` validation, migration of every old `EventType` value;
     - push: right receivers (level filter, setting off, creator, blocked, friends get only the `event` push),
       only on create of a PUBLIC event, `hobby_event` attempted + `hobbyevent` socket (e2e);
