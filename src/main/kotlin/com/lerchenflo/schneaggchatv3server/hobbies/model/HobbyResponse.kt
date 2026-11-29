@@ -25,6 +25,12 @@ data class HobbyResponse(
     val forEvents: Boolean?,
 )
 
+/** Reply of `GET /hobbies/user/{id}` (user popup). [hobbies] is empty when the user has none or hides them from the requester. */
+data class UserHobbiesResponse(
+    val userId: String,
+    val hobbies: List<UserHobby>,
+)
+
 /** A deleted entry. [mergedIntoId] set = an admin merged it there: re-point local references to it. */
 data class DeletedHobbyResponse(
     val id: String,

@@ -4,11 +4,13 @@ import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyCreateRequest
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbySyncResponse
+import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobbiesResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
 import com.lerchenflo.schneaggchatv3server.hobbies.model.isCategory
 import com.lerchenflo.schneaggchatv3server.hobbies.model.toDeletedHobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.toHobbyResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
+import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.util.SyncCollection
 import com.lerchenflo.schneaggchatv3server.util.VersionCounterService
@@ -25,6 +27,7 @@ class HobbyService(
     private val versionCounterService: VersionCounterService,
     private val notificationService: NotificationService,
     private val userLookupService: UserLookupService,
+    private val profileAccessService: ProfileAccessService,
 ) {
 
     /**
@@ -141,6 +144,17 @@ class HobbyService(
         // Own devices and everyone with a friendship row; the rest sees it on the next popup / search
         notificationService.notifyUserUpdate(updated, deleted = false)
         return cleaned
+    }
+
+    /** One user's hobbies for the user popup, empty when the owner's hobbyVisibility hides them from [viewerId]. */
+    fun getUserHobbies(viewerId: ObjectId, userId: ObjectId): UserHobbiesResponse {
+        val owner = userLookupService.findById(userId)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
+
+        return UserHobbiesResponse(
+            userId = owner.id.toHexString(),
+            hobbies = if (profileAccessService.canSeeHobbies(viewerId, owner)) owner.hobbies else emptyList(),
+        )
     }
 
     /** A live hobby (not a category) whose root category is offered for hobbies. */

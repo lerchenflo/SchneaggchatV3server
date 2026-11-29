@@ -4,9 +4,12 @@ import com.lerchenflo.schneaggchatv3server.core.security.requireAuth
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyCreateRequest
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbySyncResponse
+import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobbiesResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
+import org.bson.types.ObjectId
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -34,6 +37,17 @@ class HobbyController(
         requireAuth()
 
         return hobbyService.catalogSync(since = since, pageSize = pageSize)
+    }
+
+    /**
+     * One user's hobbies for the user popup (also strangers). Kept out of `/users/lookup`, which
+     * resolves up to 100 ids for names and is cached about a day on the client.
+     */
+    @GetMapping("/user/{id}")
+    fun getUserHobbies(@PathVariable("id") userId: String): UserHobbiesResponse {
+        require(ValidationUtils.validateObjectId(userId)) { "Invalid user ID" }
+        val requestingUserId = requireAuth()
+        return hobbyService.getUserHobbies(viewerId = requestingUserId, userId = ObjectId(userId))
     }
 
     /** Body of `POST /hobbies/mine`: the caller's full hobby list, in the order the client shows them. */

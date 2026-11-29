@@ -72,6 +72,16 @@ class ProfileAccessService(
         }.map { it.id }.toSet()
     }
 
+    /** Single hobby check without a friendship row in hand: reads it and, only when needed, the shared groups. */
+    fun canSeeHobbies(viewerId: ObjectId, owner: User): Boolean {
+        if (viewerId == owner.id) return true
+
+        val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
+        return canSeeHobbies(viewerId, owner, interaction) {
+            owner.id in groupLookupService.getCoMemberIds(viewerId)
+        }
+    }
+
     /**
      * Hobby twin of [canSee]: whether [viewerId] may see [owner]'s hobbies, levels and notes, by the
      * owner's `hobbyVisibility`. Same arguments, same pending-request rule.
