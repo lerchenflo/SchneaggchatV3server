@@ -1,11 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.hobbies.model
 
 import org.bson.types.ObjectId
-import org.springframework.data.annotation.Id
 import org.springframework.data.annotation.TypeAlias
 import org.springframework.data.mongodb.core.index.CompoundIndex
 import org.springframework.data.mongodb.core.index.CompoundIndexes
 import org.springframework.data.mongodb.core.mapping.Document
+import org.springframework.data.mongodb.core.mapping.FieldType
+import org.springframework.data.mongodb.core.mapping.MongoId
 import kotlin.time.Instant
 
 /**
@@ -26,8 +27,9 @@ data class Hobby(
      * Never changes. Seed and admin entries use an English slug ("motorcycling"): the app maps
      * category ids to icons, and the seed and the EventType migration point at known ids.
      * Hobbies created by users get an ObjectId hex string. Opaque to clients either way.
+     * Stored as a string in both cases: with a plain `@Id`, Spring would store a hex id as an ObjectId.
      */
-    @Id val id: String,
+    @MongoId(FieldType.STRING) val id: String,
 
     /** Null = category. */
     val parentId: String?,
@@ -43,9 +45,6 @@ data class Hobby(
     val forHobbies: Boolean? = null,
     /** Categories only (null on hobbies): offered as an event type. Never both false. */
     val forEvents: Boolean? = null,
-
-    /** Users with this hobby; for a category, distinct users with any hobby below it. Recounted nightly. */
-    val usageCount: Int = 0,
 
     /** From SyncCollection.HOBBIES, a new one on every change, so the catalog sync picks it up. */
     val version: Long,

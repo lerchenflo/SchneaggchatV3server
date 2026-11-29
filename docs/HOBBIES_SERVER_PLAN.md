@@ -9,8 +9,7 @@ Breaking release: no compatibility for old apps (`EventType` goes away, `type` o
 ## Package layout
 
 - `hobbies/` new feature package: `HobbyController` (`/hobbies/**`), `HobbyService`, `HobbyLookupService`
-  (owns the repository), `HobbySeedService`, `HobbyUsageScheduler` (nightly usage counts),
-  `model/` (`Hobby`, `UserHobby`, requests, responses, `HobbyMapper.kt`).
+  (owns the repository), `HobbySeedService`, `model/` (`Hobby`, `UserHobby`, requests, responses, `HobbyMapper.kt`).
 - `repository/HobbyRepository.kt`.
 - Seed data: `src/main/resources/seed/hobbies.json` (16 categories, 107 hobbies, de-AT empty).
 - Admin: `website/admin/AdminHobbyService.kt`, routes in `AdminController`, new tab in `chefdev.html/js`.
@@ -26,7 +25,7 @@ Breaking release: no compatibility for old apps (`EventType` goes away, `type` o
     CompoundIndex(name = "parent_idx", def = "{'parentId': 1}"),
 )
 data class Hobby(
-    @Id val id: String,                 // never changes. Seed + admin: English slug ("motorcycling"); user-created: ObjectId hex
+    @MongoId(FieldType.STRING) val id: String, // never changes, always stored as a string. Seed + admin: English slug ("motorcycling"); user-created: ObjectId hex
     val parentId: String?,              // null = category
     val nameEn: String,                 // always set
     val nameDe: String? = null,
@@ -34,7 +33,6 @@ data class Hobby(
     val nameDeAt: String? = null,       // only set when nameDe is set
     val forHobbies: Boolean? = null,    // categories only (null on hobbies)
     val forEvents: Boolean? = null,     // categories only (null on hobbies)
-    val usageCount: Int = 0,            // users with this hobby; category: distinct users with any hobby below. Nightly job.
     val version: Long,                  // SyncCollection.HOBBIES, new one on every change
     val deleted: Boolean = false,       // tombstone for the sync
     val mergedIntoId: String? = null,   // set with deleted = true by an admin merge
@@ -94,7 +92,6 @@ data class HobbyResponse(
     val nameDeAt: String?,
     val forHobbies: Boolean?,   // categories only
     val forEvents: Boolean?,    // categories only
-    val usageCount: Int,
 )
 
 data class DeletedHobbyResponse(
@@ -103,7 +100,7 @@ data class DeletedHobbyResponse(
 )
 ```
 
-Socket (broadcast to every connected session on any catalog change; nightly usage refresh: one message at the end):
+Socket (broadcast to every connected session on any catalog change):
 
 ```kotlin
 /** `_class: "hobbycatalogchange"`. Client pulls /hobbies/sync when newVersion > its stored version. */
@@ -252,7 +249,7 @@ Returned in `SelfUserResponse.settings`.
 
 | Route | Does |
 |---|---|
-| `GET /hobbies` | Whole catalog as a tree, with usage counts, creator username, missing-name filter |
+| `GET /hobbies` | Whole catalog as a tree, with how many users / events use each entry, creator username, missing-name filter |
 | `POST /hobbies` | Create a category (with both flags) or a hobby under any entry (= split: add sub-hobbies, users keep the old one) |
 | `PUT /hobbies/{id}` | Edit the 4 names, flags (categories); `forHobbies` can't be switched off while it has hobbies |
 | `POST /hobbies/{id}/move` `{parentId}` | Move a hobby under another category/hobby (no cycles, categories can't move) |
@@ -267,14 +264,14 @@ Merge source S into target T:
   Level: the higher one wins; starred if either was.
 - Events: S in `hobbyIds` → T (deduped).
 - S's children move to T. S becomes a tombstone (`deleted`, `mergedIntoId = T`).
-- Affected users and events get `updatedAt` bumped (normal syncs pick it up); usage counts recomputed.
+- Affected users and events get `updatedAt` bumped (normal syncs pick it up).
 
 ## 4. Build steps (each: ≤ 5 files, compile, stop for review)
 
 1. Data model: `Hobby.kt`, `UserHobby.kt`, `User.kt`, `PersonalUserSettings.kt`, `HobbyRepository.kt`.
 2. Seed: `hobbies.json`, `HobbySeedService`, `HobbyLookupService`, `SyncCollection.HOBBIES`, startup hook.
 3. Catalog sync + `hobbycatalogchange` socket.
-4. Create hobby + nightly usage counts.
+4. Create hobby.
 5. Own hobbies (`/hobbies/mine`) + `hobbies` on the three user responses + settings fields.
 6. Popup route + friend search.
 7. Events: `categoryId` / `hobbyIds` / `targetLevels`, `EventType` removed, migration.
@@ -311,3 +308,5 @@ Merge source S into target T:
 7. `createdBy` is always set. Seed entries get the first admin user in the database (`findFirstAdmin`);
    fallback (no admin, e.g. the docker test before it sets one) is the `testaccount` (`ensureTestaccount`).
    The seed is never skipped.
+8. No `usageCount` in the catalog (user, 2026-11-29): the picker sorts on the client (by name, or by how many
+   friends have it). No nightly usage job.
