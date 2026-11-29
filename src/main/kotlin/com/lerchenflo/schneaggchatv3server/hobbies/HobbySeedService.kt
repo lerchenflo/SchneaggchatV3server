@@ -97,8 +97,8 @@ class HobbySeedService(
      * carries both flags (not both false), a hobby carries none.
      */
     private fun HobbySeed.isValidShape(): Boolean {
-        val namesOk = nameEn.isNotBlank() && nameEn.trim().length <= MAX_NAME_LENGTH &&
-            listOfNotNull(nameDe, nameIt, nameDeAt).all { it.trim().length <= MAX_NAME_LENGTH } &&
+        val namesOk = nameEn.isNotBlank() && nameEn.trim().length <= HobbyService.MAX_NAME_LENGTH &&
+            listOfNotNull(nameDe, nameIt, nameDeAt).all { it.trim().length <= HobbyService.MAX_NAME_LENGTH } &&
             (nameDeAt.isNullOrBlank() || !nameDe.isNullOrBlank())
         val flagsOk = if (parentId == null) {
             forHobbies != null && forEvents != null && (forHobbies || forEvents)
@@ -110,7 +110,6 @@ class HobbySeedService(
 
     private companion object {
         const val SEED_FILE = "seed/hobbies.json"
-        const val MAX_NAME_LENGTH = 40
         val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
     }
 }

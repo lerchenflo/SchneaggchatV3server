@@ -1,9 +1,13 @@
 package com.lerchenflo.schneaggchatv3server.hobbies
 
 import com.lerchenflo.schneaggchatv3server.core.security.requireAuth
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyCreateRequest
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbySyncResponse
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
@@ -29,5 +33,12 @@ class HobbyController(
         requireAuth()
 
         return hobbyService.catalogSync(since = since, pageSize = pageSize)
+    }
+
+    /** Adds a hobby below a hobby category, usable by everyone at once. Returns the existing one for a name already in the catalog. */
+    @PostMapping("/create")
+    fun createHobby(@RequestBody request: HobbyCreateRequest): HobbyResponse {
+        val requestingUserId = requireAuth()
+        return hobbyService.createHobby(creatorId = requestingUserId, request = request)
     }
 }

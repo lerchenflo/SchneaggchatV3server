@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server.hobbies
 import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
 import com.lerchenflo.schneaggchatv3server.repository.HobbyRepository
 import org.bson.Document
+import org.bson.types.ObjectId
 import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Criteria
@@ -25,6 +26,20 @@ class HobbyLookupService(
     }
 
     fun insertAll(hobbies: List<Hobby>): List<Hobby> = hobbyRepository.insert(hobbies)
+
+    fun insert(hobby: Hobby): Hobby = hobbyRepository.insert(hobby)
+
+    /** Null for an unknown id. Tombstones are returned too, callers check [Hobby.deleted]. */
+    fun findById(id: String): Hobby? = hobbyRepository.findById(id).orElse(null)
+
+    /** Every live entry, categories included. The catalog is small (a few hundred entries). */
+    fun findAllLive(): List<Hobby> = mongoTemplate.find(Query(Criteria.where("deleted").`is`(false)), Hobby::class.java)
+
+    /** Entries [userId] created since [sinceEpochSeconds], deleted ones included (for the daily create limit). */
+    fun countCreatedBy(userId: ObjectId, sinceEpochSeconds: Long): Long = mongoTemplate.count(
+        Query(Criteria.where("createdBy").`is`(userId).and("createdAt.epochSeconds").gte(sinceEpochSeconds)),
+        Hobby::class.java,
+    )
 
     /**
      * Entries with a version in (since, watermark], oldest first, at most [limit] of them.
