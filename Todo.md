@@ -52,10 +52,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
-- [ ] Seed new "feature-quiz": a quiz game about Schneaggchat's features. Each round asks questions about the app's features (with a "this doesn't exist" option and a short explanation after each answer), with open feature wishes from the feedback board in between. After every card the player rates the feature with the board's vote buttons. Leaderboard with time as tiebreaker, counts in the global ranking. Find it in the games tile (Untere Navigation → Spiele → Feature-Quiz) and through a button on the feedback board. *(client changelog 3.0.19, 2026-11-16)*
-- [ ] Seed update "games": the text "Bestenlisten pro Spiel und ein Ranking über alle Spiele" does not mention the random game button. Next to the global ranking, a button starts a random solo game. Location: Untere Navigation → Spiele. *(client changelog 3.0.19, 2026-11-16)*
-- [ ] Seed update "groups": the text does not mention that admins can let every member add their own friends ("Mitglieder dürfen Leute hinzufügen", also when creating a group); in a group of an event, members then invite their friends to the event and the friends join when they accept. Location: Gruppenchat → oben auf den Namen tippen → Mitglieder. *(client changelog 3.0.20, 2026-11-27)*
-- [ ] Seed update "feature-tour": the text only describes a short introduction to where the main features are. Since 3.0.20 the tour also shows new steps by themselves the first time their screen opens, e.g. in the first chat (long press a message, swipe to reply, polls, chat details) and in the chat or group details (nickname, wake, group members, delete timer). Users who already took the tour only get the new steps. Location: Einstellungen → Miscellaneous → Tour zurücksetzen (shows everything again). *(client changelog 3.0.20, 2026-11-19)*
 
 ---
 

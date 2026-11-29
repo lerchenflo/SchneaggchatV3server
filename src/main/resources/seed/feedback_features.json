@@ -88,7 +88,7 @@
   {
     "seedKey": "games",
     "title": "Bestenlisten und Gesamtranking",
-    "description": "Bestenlisten pro Spiel und ein Ranking über alle Spiele. Der Spielstand wird gespeichert.",
+    "description": "Bestenlisten pro Spiel und ein Ranking über alle Spiele. Der Spielstand wird gespeichert. Neben dem Gesamtranking startet „Zufälliges Spiel starten“ ein zufälliges Einzelspiel.",
     "tags": ["GAMES"],
     "location": "Untere Navigation → Spiele"
   },
@@ -198,6 +198,13 @@
     "location": "Untere Navigation → Spiele → Dartcounter"
   },
   {
+    "seedKey": "feature-quiz",
+    "title": "Feature-Quiz",
+    "description": "Ein Quiz über die Features von Schneaggchat: Jede Runde stellt Fragen zu Funktionen der App, auch mit der Antwort, dass es ein Feature gar nicht gibt, und nach jeder Antwort folgt eine kurze Erklärung. Dazwischen kommen offene Feature-Wünsche vom Feedback-Board. Nach jeder Karte bewertest du das Feature mit den Abstimmknöpfen des Boards. Bestenliste mit der Zeit als Entscheidung bei Gleichstand, zählt im Gesamtranking.",
+    "tags": ["GAMES"],
+    "location": "Untere Navigation → Spiele → Feature-Quiz oder über den Knopf im Feedback-Board"
+  },
+  {
     "seedKey": "tool-coinflip",
     "title": "Münzwurf",
     "description": "Kopf oder Zahl für eine schnelle Entscheidung.",
@@ -263,9 +270,9 @@
   {
     "seedKey": "groups",
     "title": "Gruppen mit Admins, Bildern und Lösch-Countdown",
-    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen.",
+    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen.",
     "tags": ["GROUPS"],
-    "location": "Chatauswahl → neuer Chat → Gruppe erstellen"
+    "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder"
   },
   {
     "seedKey": "group-extensions",
@@ -341,7 +348,7 @@
   {
     "seedKey": "feature-tour",
     "title": "Geführte Feature-Tour",
-    "description": "Eine kurze Einführung, die zeigt, wo die wichtigsten Features zu finden sind.",
+    "description": "Eine kurze Einführung, die zeigt, wo die wichtigsten Features zu finden sind. Neue Schritte erscheinen von selbst, wenn du ihren Bildschirm zum ersten Mal öffnest, zum Beispiel im ersten Chat (Nachricht lange drücken, zum Antworten wischen, Umfragen, Chatdetails) oder in den Chat- und Gruppendetails (Spitzname, Aufwecken, Gruppenmitglieder, Lösch-Timer). Wer die Tour schon gemacht hat, bekommt nur die neuen Schritte; „Tour zurücksetzen“ zeigt wieder alles.",
     "tags": ["UI"],
     "location": "Einstellungen → Miscellaneous → Tour zurücksetzen"
   },
