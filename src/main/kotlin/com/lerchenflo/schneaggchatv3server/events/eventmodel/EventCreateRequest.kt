@@ -1,10 +1,16 @@
 package com.lerchenflo.schneaggchatv3server.events.eventmodel
 
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 
 data class EventRequest(
     val eventId: String?,
-    val type: EventType,
+    /** A catalog category with forEvents. */
+    val categoryId: String,
+    /** Optional, 0..10 hobby tags: hobbies, or categories with forHobbies. Not sent = no tags. */
+    val hobbyIds: List<String> = emptyList(),
+    /** Optional: levels the hobby push is for. Not sent or empty = all levels. */
+    val targetLevels: List<HobbyLevel> = emptyList(),
     val title: String,
     val description: String,
     val location: LatLong?,

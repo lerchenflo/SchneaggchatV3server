@@ -1,11 +1,14 @@
 package com.lerchenflo.schneaggchatv3server.events.eventmodel
 
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 
 data class EventResponse(
     val id: String,
     val creatorId: String,
-    val type: EventType,
+    val categoryId: String,
+    val hobbyIds: List<String>,
+    val targetLevels: List<HobbyLevel>,
     val title: String,
     val description: String,
     val groupId: String?,

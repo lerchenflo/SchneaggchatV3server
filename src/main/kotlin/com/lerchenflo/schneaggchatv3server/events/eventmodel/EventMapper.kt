@@ -5,7 +5,9 @@ fun Event.toResponse(): EventResponse {
     return EventResponse(
         id = id.toHexString(),
         creatorId = creatorId.toHexString(),
-        type = type,
+        categoryId = categoryId,
+        hobbyIds = hobbyIds,
+        targetLevels = targetLevels,
         title = title,
         description = description,
         groupId = groupId?.toHexString(),

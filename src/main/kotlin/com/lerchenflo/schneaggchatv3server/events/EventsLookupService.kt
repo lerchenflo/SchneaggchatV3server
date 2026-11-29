@@ -115,7 +115,9 @@ class EventsLookupService(
         return mongoTemplate.findAndModify(
             Query(Criteria.where("_id").`is`(edited.id)),
             Update()
-                .set("type", edited.type)
+                .set("categoryId", edited.categoryId)
+                .set("hobbyIds", edited.hobbyIds)
+                .set("targetLevels", edited.targetLevels)
                 .set("title", edited.title)
                 .set("description", edited.description)
                 .set("location", edited.location)

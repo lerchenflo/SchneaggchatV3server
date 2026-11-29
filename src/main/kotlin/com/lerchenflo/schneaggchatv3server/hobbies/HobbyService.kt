@@ -174,6 +174,25 @@ class HobbyService(
         return result
     }
 
+    /**
+     * Checks an event's type and hobby tags against the live catalog: [categoryId] a category with
+     * forEvents, every tag a hobby of a hobby category or a category with forHobbies. Tags are
+     * optional. Called before anything of the event is written.
+     */
+    fun requireValidEventTags(categoryId: String, hobbyIds: List<String>) {
+        require(hobbyIds.size <= MAX_EVENT_TAGS) { "Too many hobby tags" }
+
+        val catalog = hobbyLookupService.findAllLive().associateBy { it.id }
+        val category = catalog[categoryId]
+        require(category != null && category.isCategory && category.forEvents == true) { "Invalid event category" }
+
+        val tagsOk = hobbyIds.all { id ->
+            val entry = catalog[id]
+            if (entry != null && entry.isCategory) entry.forHobbies == true else catalog.isUserHobby(id)
+        }
+        if (!tagsOk) throw ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
+    }
+
     /** A live hobby (not a category) whose root category is offered for hobbies. */
     private fun Map<String, Hobby>.isUserHobby(id: String): Boolean {
         var entry = this[id] ?: return false
@@ -203,6 +222,7 @@ class HobbyService(
         const val MAX_FAVOURITES = 10
         const val MAX_NOTE_LENGTH = 200
         private const val MAX_DEPTH = 20
+        const val MAX_EVENT_TAGS = 10
         /** Most hobby filters one `/users/availableusers` call may send. */
         const val MAX_SEARCH_FILTERS = 20
     }

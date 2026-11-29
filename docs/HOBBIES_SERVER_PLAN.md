@@ -193,11 +193,12 @@ val hobbies: List<UserHobby>   // all of the user's hobbies; empty when none or 
 ```kotlin
 // EventRequest and EventResponse: `type: EventType` removed, new:
 val categoryId: String,              // category with forEvents = true
-val hobbyIds: List<String>,          // 0..10 tags, hobbies or categories with forHobbies = true
-val targetLevels: List<HobbyLevel>,  // 1..5 distinct; client default = all five
+val hobbyIds: List<String> = emptyList(),         // optional, 0..10 tags, hobbies or categories with forHobbies = true
+val targetLevels: List<HobbyLevel> = emptyList(),  // optional; not sent or empty = all levels (response: always the stored list)
 ```
 
-- Errors: `Invalid event category`, `Too many hobby tags`, `Target levels required`, 409 `Catalog outdated` (unknown/deleted tag).
+- Errors: `Invalid event category`, `Too many hobby tags`, 409 `Catalog outdated` (unknown/deleted tag).
+- Tags and levels are optional (user, 2026-11-29).
 - Only the creator sets them (whole upsert is creator-only already). A change of any of the three counts as a content change.
 - Migration (one-time, on startup, only docs that still have `type`): table from the client plan
   (BEER → `food` + tag `beer`, HORSE_RIDING → `animals` + `horse-riding`, MOVIE → `culture` + `movies`, rest 1:1),

@@ -2,6 +2,8 @@
 
 package com.lerchenflo.schneaggchatv3server.events
 
+import com.lerchenflo.schneaggchatv3server.hobbies.HobbyService
+import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventJoinRequest
@@ -48,6 +50,7 @@ class EventService(
     private val groupLookupService: GroupLookupService,
     private val notificationService: NotificationService,
     private val systemMessageService: SystemMessageService,
+    private val hobbyService: HobbyService,
 ) {
 
     fun eventIdSync(
@@ -127,6 +130,9 @@ class EventService(
 
         // Parsed before any group is created, so a bad id fails the request without leaving a chat behind
         val invitedUsers = eventRequest.invitedUsers.map { ObjectId(it) }
+        val hobbyIds = eventRequest.hobbyIds.distinct()
+        val targetLevels = eventRequest.targetLevels.distinct().ifEmpty { HobbyLevel.entries }
+        hobbyService.requireValidEventTags(eventRequest.categoryId, hobbyIds)
 
         val reminderMinutes = eventRequest.reminderMinutes?.distinct()?.sortedDescending()
             ?: existing?.reminderMinutes
@@ -135,7 +141,9 @@ class EventService(
         val event = Event(
             id = existing?.id ?: ObjectId.get(),
             creatorId = existing?.creatorId ?: upsertingUser,
-            type = eventRequest.type,
+            categoryId = eventRequest.categoryId,
+            hobbyIds = hobbyIds,
+            targetLevels = targetLevels,
             title = eventRequest.title,
             description = eventRequest.description,
             groupId = existing?.groupId,
@@ -192,7 +200,9 @@ class EventService(
 
         // Content-diff so a no-op resubmission triggers neither the client notification nor the
         // group system message - only a real change (or a newly linked chat) should notify anyone.
-        val contentChanged = existing.type != event.type
+        val contentChanged = existing.categoryId != event.categoryId
+                || existing.hobbyIds != event.hobbyIds
+                || existing.targetLevels != event.targetLevels
                 || existing.title != event.title
                 || existing.description != event.description
                 || existing.location != event.location
@@ -225,7 +235,9 @@ class EventService(
         // Start and location get their own message each, every other field the generic one. The
         // reminders are left out: they are the creator's settings, no news for the chat.
         if (existing.groupId != null && contentChanged) {
-            val otherFieldsChanged = existing.type != event.type
+            // targetLevels left out: who gets the hobby push is no news for the chat
+            val otherFieldsChanged = existing.categoryId != event.categoryId
+                    || existing.hobbyIds != event.hobbyIds
                     || existing.title != event.title
                     || existing.description != event.description
                     || existing.closeDate != event.closeDate
