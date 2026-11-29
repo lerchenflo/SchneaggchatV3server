@@ -81,7 +81,7 @@
   {
     "seedKey": "events",
     "title": "Events mit Kalender, Erinnerungen und Teilnehmern",
-    "description": "Erstelle Events, lade Freunde ein und behalte alles in der Wochen- oder Monatsansicht im Blick. Jedes Event hat eine Detailseite mit allen Zu- und Absagen und einer Karte. Du bekommst Erinnerungen vor dem Start und eine Meldung, wenn sich Zeit oder Ort ändern oder das Event abgesagt wird. Events können in den Handykalender übernommen werden.",
+    "description": "Erstelle Events, lade Freunde ein und behalte alles in der Wochen- oder Monatsansicht im Blick. Beim Erstellen oder Bearbeiten kannst du einen Eintrittspreis in Euro angeben, der auf der Event-Karte und der Detailseite steht, und „Alle dürfen einladen“ einschalten (bei öffentlichen Events schon an), dann können alle Teilnehmer ihre Freunde einladen. Jedes Event hat eine Detailseite mit allen Zu- und Absagen und einer Karte; „In Maps öffnen“ neben „Zum Kalender hinzufügen“ öffnet den Ort in deiner Karten-App (nur wenn das Event einen Ort hat). Du bekommst Erinnerungen vor dem Start, auch als Nachricht im Gruppenchat des Events, und eine Meldung, wenn sich Zeit oder Ort ändern oder das Event abgesagt wird. Events können in den Handykalender übernommen werden.",
     "tags": ["EVENTS"],
     "location": "Untere Navigation → Events"
   },
@@ -271,7 +271,7 @@
     "seedKey": "group-extensions",
     "premium": true,
     "title": "Chat-Erweiterungen für Gruppen",
-    "description": "Erweitere Gruppenchats um gemeinsame Werkzeuge: einen gemeinsamen Texteditor, Geld aufteilen, eine Zitatesammlung und einen Tourenplaner.",
+    "description": "Erweitere Gruppenchats um gemeinsame Werkzeuge: Hinzufügen kannst du einen gemeinsamen Texteditor, Geld aufteilen und den Tourenplaner für die Routenplanung, eine Zitatesammlung kommt bald. Im Tourenplaner plant eure Gruppe eine Tour auf der Karte, mit Motorrad, Auto, Fahrrad oder zu Fuß, mit Stopps, Durchfahrtspunkten, Unterkünften und Sehenswürdigkeiten und einer Liste pro Tag. Eine Route kann auch Alternativrouten und Abstecher haben, die an einem Punkt abzweigen und zurückführen oder später wieder einmünden; sie sind auf der Karte gestrichelt.",
     "tags": ["GROUPS"],
     "location": "Gruppenchat → oben auf den Namen tippen → Chat-Erweiterungen"
   },
@@ -309,6 +309,13 @@
     "description": "Teile deine Telefonnummer mit Freunden, wenn du willst, und ruf sie direkt aus ihrem Profil an.",
     "tags": ["SETTINGS"],
     "location": "Einstellungen → Account"
+  },
+  {
+    "seedKey": "user-popup",
+    "title": "Profil-Popup beim Tippen auf einen Namen",
+    "description": "Tipp auf den Namen von jemandem, zum Beispiel bei einer @Erwähnung, beim Absender in einer Gruppe, bei „Profil anzeigen“ in der Mitgliederliste oder in der Benutzersuche, und es öffnet sich ein Popup wie bei WhatsApp: Profilbild (antippen für groß) und Name. Bei Freunden gibt es Nachricht (öffnet den Chat), Anrufen (nur mit geteilter Telefonnummer) und Info (Chatdetails), bei allen anderen den Knopf für eine Freundschaftsanfrage.",
+    "tags": ["CHAT", "UI"],
+    "location": "Auf einen Benutzernamen tippen"
   },
   {
     "seedKey": "settings-sync",
