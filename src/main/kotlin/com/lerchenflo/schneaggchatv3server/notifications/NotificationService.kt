@@ -19,7 +19,7 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.Frien
 import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.FriendLocationSnapshot
 import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.SnailTrailPointPayload
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
-import com.lerchenflo.schneaggchatv3server.user.ProfilePicAccessService
+import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
@@ -51,7 +51,7 @@ class NotificationService(
     private val userLookupService: UserLookupService,
     private val groupLookupService: GroupLookupService,
     private val friendsLookupService: FriendsLookupService,
-    private val profilePicAccessService: ProfilePicAccessService,
+    private val profileAccessService: ProfileAccessService,
 ) {
 
     
@@ -161,13 +161,13 @@ class NotificationService(
         notifyOwnUserUpdate(user, deleted)
 
         // Loaded once for all counterparts, and only if one of them needs the group check
-        val coMembers by lazy { profilePicAccessService.coMemberIds(user.id) }
+        val coMembers by lazy { profileAccessService.coMemberIds(user.id) }
 
         friendsLookupService.getCounterpartInteractions(user.id).forEach { (counterpartId, interaction) ->
-            val profilePicVisible = profilePicAccessService.canSee(counterpartId, user, interaction) {
+            val profilePicVisible = profileAccessService.canSee(counterpartId, user, interaction) {
                 counterpartId in coMembers
             }
-            val hobbiesVisible = profilePicAccessService.canSeeHobbies(counterpartId, user, interaction) {
+            val hobbiesVisible = profileAccessService.canSeeHobbies(counterpartId, user, interaction) {
                 counterpartId in coMembers
             }
             deliveryService.send(
@@ -232,14 +232,14 @@ class NotificationService(
         } else {
             val otherUser = userLookupService.findById(otherUserId) ?: return
             // Loaded once for both checks, and only if one of them depends on a shared group
-            val coMembers by lazy { profilePicAccessService.coMemberIds(recipientId) }
+            val coMembers by lazy { profileAccessService.coMemberIds(recipientId) }
             SocketConnectionMessage.UserChange(
                 user = otherUser.toUserResponseFor(
                     interaction = interaction,
-                    profilePicVisible = profilePicAccessService.canSee(recipientId, otherUser, interaction) {
+                    profilePicVisible = profileAccessService.canSee(recipientId, otherUser, interaction) {
                         otherUserId in coMembers
                     },
-                    hobbiesVisible = profilePicAccessService.canSeeHobbies(recipientId, otherUser, interaction) {
+                    hobbiesVisible = profileAccessService.canSeeHobbies(recipientId, otherUser, interaction) {
                         otherUserId in coMembers
                     },
                 ),

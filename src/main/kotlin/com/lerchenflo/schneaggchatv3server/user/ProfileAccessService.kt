@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service
 
 /**
  * The single place that decides whether a viewer may see a user's profile picture, by the owner's
- * [com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility] (rule in
+ * [com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility] (rule in
  * [com.lerchenflo.schneaggchatv3server.user.usermodel.allows]). Used by `/users/profilepic/{id}`,
  * the user rows of `/users/sync` and the socket `userchange`, the search results and `/users/lookup`.
  *
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service
  * see [canSeeHobbies].
  */
 @Service
-class ProfilePicAccessService(
+class ProfileAccessService(
     private val friendsLookupService: FriendsLookupService,
     private val groupLookupService: GroupLookupService,
 ) {

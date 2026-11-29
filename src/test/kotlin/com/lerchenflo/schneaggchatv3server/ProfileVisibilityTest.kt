@@ -6,10 +6,10 @@ import com.lerchenflo.schneaggchatv3server.core.MongoConfig
 import com.lerchenflo.schneaggchatv3server.user.UserController
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PersonalUserSettings
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility.FRIENDS
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility.FRIENDS_AND_GROUPS
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility.PUBLIC
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility.FRIENDS
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility.FRIENDS_AND_GROUPS
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility.PUBLIC
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toFriendUserResponse
@@ -31,7 +31,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 @DisplayName("Profile picture visibility Tests")
-class ProfilePicVisibilityTest {
+class ProfileVisibilityTest {
 
     private val owner = ObjectId()
     private val viewer = ObjectId()
@@ -51,7 +51,7 @@ class ProfilePicVisibilityTest {
         }
     }
 
-    private fun ProfilePicVisibility.allowsFor(
+    private fun ProfileVisibility.allowsFor(
         status: FriendshipStatus?,
         requester: ObjectId? = null,
         sharesGroup: Boolean = false,
@@ -59,7 +59,7 @@ class ProfilePicVisibilityTest {
 
     @Test
     fun `accepted friends always see the picture`() {
-        ProfilePicVisibility.entries.forEach {
+        ProfileVisibility.entries.forEach {
             assertTrue(it.allowsFor(FriendshipStatus.ACCEPTED, requester = viewer), "$it")
         }
     }
@@ -75,7 +75,7 @@ class ProfilePicVisibilityTest {
     @Test
     fun `a pending request unlocks the sender's picture for its receiver only`() {
         // Owner sent the request: the viewer (receiver) sees it whatever the owner chose
-        ProfilePicVisibility.entries.forEach {
+        ProfileVisibility.entries.forEach {
             assertTrue(it.allowsFor(FriendshipStatus.PENDING, requester = owner), "$it")
         }
 

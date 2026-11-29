@@ -31,13 +31,13 @@ data class PersonalUserSettings(
     val developerSettings: Boolean = false,
 
     // Who may see this user's profile picture. Interpreted by the server on every way to the picture
-    // (ProfilePicAccessService). Documents written before this field get the default.
-    val profilePicVisibility: ProfilePicVisibility = ProfilePicVisibility.FRIENDS_AND_GROUPS,
+    // (ProfileAccessService). Documents written before this field get the default.
+    val profilePicVisibility: ProfileVisibility = ProfileVisibility.FRIENDS_AND_GROUPS,
 
     // Who may see this user's hobbies, levels and notes (user sync, popup, hobby search). Same values
     // and rule as the picture. Public by default, also for documents written before this field:
     // hobbies are for finding people.
-    val hobbyVisibility: ProfilePicVisibility = ProfilePicVisibility.PUBLIC,
+    val hobbyVisibility: ProfileVisibility = ProfileVisibility.PUBLIC,
 
     // Push when a public event tagged with one of this user's hobbies is created. On by default.
     val hobbyEventPush: Boolean = true,

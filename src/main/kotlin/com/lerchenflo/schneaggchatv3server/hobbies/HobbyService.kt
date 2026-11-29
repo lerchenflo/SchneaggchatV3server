@@ -4,10 +4,12 @@ import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyCreateRequest
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbySyncResponse
+import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
 import com.lerchenflo.schneaggchatv3server.hobbies.model.isCategory
 import com.lerchenflo.schneaggchatv3server.hobbies.model.toDeletedHobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.toHobbyResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
+import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.util.SyncCollection
 import com.lerchenflo.schneaggchatv3server.util.VersionCounterService
 import org.bson.types.ObjectId
@@ -22,6 +24,7 @@ class HobbyService(
     private val hobbyLookupService: HobbyLookupService,
     private val versionCounterService: VersionCounterService,
     private val notificationService: NotificationService,
+    private val userLookupService: UserLookupService,
 ) {
 
     /**
@@ -105,6 +108,53 @@ class HobbyService(
         return created.toHobbyResponse()
     }
 
+    /**
+     * Replaces [userId]'s hobbies with [hobbies] (the client sends its full list, in its order).
+     * Only hobbies of hobby categories, never categories. A note over [MAX_NOTE_LENGTH] passes only
+     * when it is unchanged from the stored one (a note an admin merge joined): the user only has to
+     * shorten it when they edit that note. A real change bumps `updatedAt` and goes out as `userchange`.
+     */
+    fun setUserHobbies(userId: ObjectId, hobbies: List<UserHobby>): List<UserHobby> {
+        require(hobbies.size <= MAX_HOBBIES_PER_USER) { "Too many hobbies" }
+        require(hobbies.map { it.hobbyId }.distinct().size == hobbies.size) { "Duplicate hobby" }
+        require(hobbies.count { it.favourite } <= MAX_FAVOURITES) { "Too many favourites" }
+
+        val catalog = hobbyLookupService.findAllLive().associateBy { it.id }
+        if (!hobbies.all { catalog.isUserHobby(it.hobbyId) }) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
+        }
+
+        val user = userLookupService.findById(userId)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
+        val storedNotes = user.hobbies.associate { it.hobbyId to it.note }
+
+        val cleaned = hobbies.map { hobby ->
+            val note = hobby.note?.trim()?.ifEmpty { null }
+            require(note == null || note.length <= MAX_NOTE_LENGTH || note == storedNotes[hobby.hobbyId]) { "Note too long" }
+            hobby.copy(note = note)
+        }
+
+        if (cleaned == user.hobbies) return cleaned
+
+        val updated = user.copy(hobbies = cleaned, updatedAt = Clock.System.now())
+        userLookupService.save(updated)
+        // Own devices and everyone with a friendship row; the rest sees it on the next popup / search
+        notificationService.notifyUserUpdate(updated, deleted = false)
+        return cleaned
+    }
+
+    /** A live hobby (not a category) whose root category is offered for hobbies. */
+    private fun Map<String, Hobby>.isUserHobby(id: String): Boolean {
+        var entry = this[id] ?: return false
+        if (entry.isCategory) return false
+        // Walk up to the category; the depth bound only guards against a broken parent chain
+        repeat(MAX_DEPTH) {
+            entry = this[entry.parentId ?: return entry.forHobbies == true] ?: return false
+            if (entry.isCategory) return entry.forHobbies == true
+        }
+        return false
+    }
+
     /** Trimmed name, null when blank. Throws on a name that is too long or spans lines. */
     private fun cleanName(name: String?): String? {
         val trimmed = name?.trim()?.ifEmpty { null } ?: return null
@@ -118,5 +168,9 @@ class HobbyService(
     companion object {
         const val MAX_NAME_LENGTH = 40
         const val MAX_CREATED_PER_DAY = 20
+        const val MAX_HOBBIES_PER_USER = 120
+        const val MAX_FAVOURITES = 10
+        const val MAX_NOTE_LENGTH = 200
+        private const val MAX_DEPTH = 20
     }
 }

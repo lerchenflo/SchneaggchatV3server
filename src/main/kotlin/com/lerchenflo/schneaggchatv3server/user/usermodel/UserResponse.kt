@@ -26,7 +26,7 @@ sealed interface UserResponse {
     val username: String
     val updatedAt: Long
 
-    // Null when the requester may not see this user's picture (owner's ProfilePicVisibility).
+    // Null when the requester may not see this user's picture (owner's ProfileVisibility).
     // Never null on the own user.
     val profilePicUpdatedAt: Long?
 

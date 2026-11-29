@@ -10,7 +10,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.push.PushProvider
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
 import com.lerchenflo.schneaggchatv3server.util.RequestLogContext
@@ -267,7 +267,10 @@ class UserController(
         val resetQuickReactions: Boolean? = null,
         val developerSettings: Boolean? = null,
         // Unknown value: the body can't be read, so 400
-        val profilePicVisibility: ProfilePicVisibility? = null,
+        val profilePicVisibility: ProfileVisibility? = null,
+        // Who sees the hobbies, levels and notes. Same values as profilePicVisibility, unknown value = 400
+        val hobbyVisibility: ProfileVisibility? = null,
+        val hobbyEventPush: Boolean? = null,
         val lastContributePopupShown: Long? = null,
         val lastDismissedAnnouncementId: Long? = null,
     )
@@ -294,6 +297,8 @@ class UserController(
             resetQuickReactions = request.resetQuickReactions,
             developerSettings = request.developerSettings,
             profilePicVisibility = request.profilePicVisibility,
+            hobbyVisibility = request.hobbyVisibility,
+            hobbyEventPush = request.hobbyEventPush,
             lastContributePopupShown = request.lastContributePopupShown,
             lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
         )

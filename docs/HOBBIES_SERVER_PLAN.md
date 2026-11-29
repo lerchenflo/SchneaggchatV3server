@@ -59,7 +59,7 @@ Changes to existing documents:
 val hobbies: List<UserHobby> = emptyList(),
 
 // PersonalUserSettings
-val hobbyVisibility: ProfilePicVisibility = ProfilePicVisibility.PUBLIC, // same enum: PUBLIC / FRIENDS_AND_GROUPS / FRIENDS
+val hobbyVisibility: ProfileVisibility = ProfileVisibility.PUBLIC, // same enum: PUBLIC / FRIENDS_AND_GROUPS / FRIENDS
 val hobbyEventPush: Boolean = true,
 
 // Event
@@ -129,16 +129,16 @@ data class HobbyCreateRequest(
 ### Own hobbies – `POST /hobbies/mine` (online only, full list replaces the stored one)
 
 ```kotlin
-data class SetUserHobbiesRequest(val hobbies: List<UserHobbyDto>)
+data class SetUserHobbiesRequest(val hobbies: List<UserHobby>)
 
-/** Request and response shape of one user hobby. */
-data class UserHobbyDto(
+/** Request and response shape of one user hobby: the stored UserHobby itself (like PersonalUserSettings). */
+data class UserHobby(
     val hobbyId: String,
     val level: HobbyLevel,
     val note: String?,       // trimmed, blank = null
     val favourite: Boolean,
 )
-// 200 -> List<UserHobbyDto> as stored; bumps User.updatedAt + notifyUserUpdate (own devices + counterparts)
+// 200 -> List<UserHobby> as stored; bumps User.updatedAt + notifyUserUpdate (own devices + counterparts)
 ```
 
 - Errors (400 unless noted): `Too many hobbies` (> 120), `Too many favourites` (> 10), `Duplicate hobby`,
@@ -151,10 +151,10 @@ data class UserHobbyDto(
 New field on `SimpleUserResponse`, `FriendUserResponse` and `SelfUserResponse` (`/users/sync`, `userchange` socket):
 
 ```kotlin
-val hobbies: List<UserHobbyDto>   // empty when none OR hidden by the owner's hobbyVisibility (client can't tell, on purpose)
+val hobbies: List<UserHobby>   // empty when none OR hidden by the owner's hobbyVisibility (client can't tell, on purpose)
 ```
 
-Visibility rule = the profile picture rule (`ProfilePicVisibility.allows`): PUBLIC everyone; FRIENDS_AND_GROUPS
+Visibility rule = the profile picture rule (`ProfileVisibility.allows`): PUBLIC everyone; FRIENDS_AND_GROUPS
 accepted friends + shared group; FRIENDS accepted friends; receiver of a pending request sees the sender's.
 A changed `hobbyVisibility` bumps `updatedAt` (already done by `/users/settings`), so counterparts re-sync.
 
@@ -166,7 +166,7 @@ hobbies there would bloat it and go stale).
 ```kotlin
 data class UserHobbiesResponse(
     val userId: String,
-    val hobbies: List<UserHobbyDto>,  // empty when none or hidden
+    val hobbies: List<UserHobby>,  // empty when none or hidden
 )
 // 404 "User not found"
 ```
@@ -190,7 +190,7 @@ data class HobbySearchUserResponse(
     val username: String,
     val commonFriendCount: Int,
     val profilePicUpdatedAt: Long?,  // null when hidden, as on /users/availableusers
-    val hobbies: List<UserHobbyDto>, // all of their hobbies, not only the matching ones
+    val hobbies: List<UserHobby>, // all of their hobbies, not only the matching ones
 )
 ```
 
@@ -239,7 +239,7 @@ data class HobbyEvent(val event: EventResponse, val hobbyId: String) : SocketCon
 ### Settings – `POST /users/settings` (partial, null = unchanged)
 
 ```kotlin
-val hobbyVisibility: ProfilePicVisibility? = null,  // PUBLIC / FRIENDS_AND_GROUPS / FRIENDS
+val hobbyVisibility: ProfileVisibility? = null,  // PUBLIC / FRIENDS_AND_GROUPS / FRIENDS
 val hobbyEventPush: Boolean? = null,
 ```
 

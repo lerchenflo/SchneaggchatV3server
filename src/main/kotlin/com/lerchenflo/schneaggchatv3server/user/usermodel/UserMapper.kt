@@ -70,7 +70,7 @@ fun User.toFriendUserResponse(
 
 /**
  * Builds this user's [UserResponse.SimpleUserResponse] (pending, declined or blocked row).
- * [profilePicVisible] and [hobbiesVisible] come from ProfilePicAccessService; a hidden picture sends
+ * [profilePicVisible] and [hobbiesVisible] come from ProfileAccessService; a hidden picture sends
  * a null timestamp, hidden hobbies an empty list.
  */
 fun User.toSimpleUserResponse(
@@ -96,7 +96,7 @@ fun User.toSimpleUserResponse(
  * the friend row for an accepted friendship, the simple row for anything else. `updatedAt` is the
  * newer of the user's and the friendship's last change, so a client that stores it does not get
  * the same row again on its next sync. [profilePicVisible] and [hobbiesVisible] are the viewer's
- * access to this user's picture and hobbies (ProfilePicAccessService); they only matter for the simple row.
+ * access to this user's picture and hobbies (ProfileAccessService); they only matter for the simple row.
  */
 fun User.toUserResponseFor(
     interaction: FriendsLookupService.UserInteraction,
@@ -129,7 +129,7 @@ fun User.toUserResponseFor(
     }
 }
 
-/** This user as a `/users/lookup` entry. [profilePicVisible] comes from ProfilePicAccessService. */
+/** This user as a `/users/lookup` entry. [profilePicVisible] comes from ProfileAccessService. */
 fun User.toLookedUpUserResponse(profilePicVisible: Boolean): LookedUpUserResponse {
     return LookedUpUserResponse(
         id = id.toHexString(),

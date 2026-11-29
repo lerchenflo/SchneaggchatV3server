@@ -13,7 +13,7 @@ import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendsh
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
@@ -56,7 +56,7 @@ class UserService(
     private val deviceSessions: DeviceSessions,
     private val imageManager: ImageManager,
     private val notificationService: NotificationService,
-    private val profilePicAccessService: ProfilePicAccessService,
+    private val profileAccessService: ProfileAccessService,
 
     @Value("\${defaultaccount.password}") private val defaultPassword: String,
 
@@ -145,7 +145,7 @@ class UserService(
         val finalExistingToUpdate = usersToUpdate + usersToAdd
 
         // Loaded once, and only if a row's picture access depends on a shared group
-        val coMembers by lazy { profilePicAccessService.coMemberIds(requesterId) }
+        val coMembers by lazy { profileAccessService.coMemberIds(requesterId) }
 
         val addusers = finalExistingToUpdate.map { user ->
 
@@ -160,10 +160,10 @@ class UserService(
                 friendshipStatus = interactionMap[user.id]?.status,
                 requesterId = interactionMap[user.id]?.requesterId,
                 lastChangedAt = newestTimestamp,
-                profilePicVisible = profilePicAccessService.canSee(requesterId, user, interactionMap[user.id]) {
+                profilePicVisible = profileAccessService.canSee(requesterId, user, interactionMap[user.id]) {
                     user.id in coMembers
                 },
-                hobbiesVisible = profilePicAccessService.canSeeHobbies(requesterId, user, interactionMap[user.id]) {
+                hobbiesVisible = profileAccessService.canSeeHobbies(requesterId, user, interactionMap[user.id]) {
                     user.id in coMembers
                 },
                 nickName = interactionMap[user.id]?.nickName,
@@ -195,7 +195,7 @@ class UserService(
 
             // Pre-fetch requesting user's friends once to avoid N+1 queries
             val requestingUserFriends = friendsLookupService.getFriends(requestingUserId).toSet()
-            val coMembers by lazy { profilePicAccessService.coMemberIds(requestingUserId) }
+            val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
 
             return userRepository.findAllById(usersWithNoInteraction)
                 .map { user ->
@@ -220,7 +220,7 @@ class UserService(
                 .toSet()
 
             val requestingUserFriends = friendsLookupService.getFriends(requestingUserId).toSet()
-            val coMembers by lazy { profilePicAccessService.coMemberIds(requestingUserId) }
+            val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
 
             return searchResults
                 .filter { user ->
@@ -284,12 +284,12 @@ class UserService(
      * Name and picture timestamp for each of [userIds] (`/users/lookup`). In-app data carries user ids
      * instead of names; this resolves the ids a client has no user row for. Any logged-in user may
      * look up any id - names are searchable anyway - but the picture timestamp follows the owner's
-     * ProfilePicVisibility, as on `/users/profilepic/{id}`.
+     * ProfileVisibility, as on `/users/profilepic/{id}`.
      */
     fun lookupUsers(requesterId: ObjectId, userIds: Collection<ObjectId>): UserLookupResponse {
         val ids = userIds.distinct()
         val users = userRepository.findAllById(ids).toList()
-        val visible = profilePicAccessService.visibleOwnerIds(requesterId, users)
+        val visible = profileAccessService.visibleOwnerIds(requesterId, users)
         val foundIds = users.map { it.id }.toSet()
 
         return UserLookupResponse(
@@ -311,8 +311,8 @@ class UserService(
     fun getProfilePic(requestingUserId: ObjectId, userId: ObjectId): ProfilePicResult {
         val owner = userLookupService.findById(userId) ?: return ProfilePicResult.NotFound
 
-        // The owner's ProfilePicVisibility decides; a refusal is normal behaviour, not an attack
-        if (!profilePicAccessService.canSee(requestingUserId, owner)) return ProfilePicResult.Hidden
+        // The owner's ProfileVisibility decides; a refusal is normal behaviour, not an attack
+        if (!profileAccessService.canSee(requestingUserId, owner)) return ProfilePicResult.Hidden
 
         return try {
             val imageName = imageManager.getProfilePicFileName(userId.toHexString(), false)
@@ -529,7 +529,9 @@ class UserService(
         quickReactions: List<String>?,
         resetQuickReactions: Boolean?,
         developerSettings: Boolean?,
-        profilePicVisibility: ProfilePicVisibility?,
+        profilePicVisibility: ProfileVisibility?,
+        hobbyVisibility: ProfileVisibility?,
+        hobbyEventPush: Boolean?,
         lastContributePopupShown: Long?,
         lastDismissedAnnouncementId: Long?,
     ) {
@@ -573,6 +575,8 @@ class UserService(
             quickReactions = newQuickReactions,
             developerSettings = developerSettings ?: current.developerSettings,
             profilePicVisibility = profilePicVisibility ?: current.profilePicVisibility,
+            hobbyVisibility = hobbyVisibility ?: current.hobbyVisibility,
+            hobbyEventPush = hobbyEventPush ?: current.hobbyEventPush,
             lastContributePopupShown = lastContributePopupShown ?: current.lastContributePopupShown,
             // Only ever moves up: a device with an outdated number must not bring back an
             // announcement that was already dismissed elsewhere.
@@ -588,8 +592,8 @@ class UserService(
         userLookupService.save(updatedUser)
 
         //Bumping updatedAt is what gets this into the next /users/sync for the user's other devices,
-        //and for everyone with a friendship row: a changed profilePicVisibility shows or hides the
-        //picture timestamp on their row of this user.
+        //and for everyone with a friendship row: a changed profilePicVisibility / hobbyVisibility shows
+        //or hides the picture timestamp / the hobbies on their row of this user.
         notificationService.notifyUserUpdate(updatedUser, deleted = false)
     }
 
