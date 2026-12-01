@@ -46,6 +46,7 @@ function resetTabState() {
     changelogState.page = 0;
     donationsState.loadedOnce = false;
     faqState.loadedOnce = false;
+    hobbiesState.loadedOnce = false;
     logsState.loadedOnce = false;
     logsState.page = 0;
 }
@@ -115,7 +116,7 @@ function showPanelView() {
 }
 
 // Order matches the top bar: read-only views first, data-changing views after the separator.
-const TABS = ['monitoring', 'connected', 'changelog', 'tree', 'logs', 'donations', 'faq', 'scores', 'users', 'server'];
+const TABS = ['monitoring', 'connected', 'changelog', 'tree', 'logs', 'donations', 'faq', 'hobbies', 'scores', 'users', 'server'];
 
 function switchTab(tab) {
     TABS.forEach((t) => {
@@ -131,6 +132,7 @@ function switchTab(tab) {
     if (tab === 'changelog' && !changelogState.loadedOnce) loadChangeLog(true);
     if (tab === 'donations' && !donationsState.loadedOnce) loadDonations();
     if (tab === 'faq' && !faqState.loadedOnce) loadFaqEntries();
+    if (tab === 'hobbies' && !hobbiesState.loadedOnce) loadHobbies();
     if (tab === 'connected' && !connectedUsersState.streamStarted) startConnectedUsersStream();
     if (tab === 'scores' && !scoresState.loadedOnce) loadScores(true);
     if (tab === 'users' && !usersState.loadedOnce) loadUsers();
@@ -646,6 +648,293 @@ document.getElementById('faq-form')?.addEventListener('submit', async (e) => {
         });
         closeFaqForm();
         loadFaqEntries();
+    } catch (err) {
+        errorEl.textContent = err.message || 'Speichern fehlgeschlagen.';
+    }
+});
+
+/* ---------------------------------------------------------------------- */
+/* Hobby catalog                                                          */
+/* ---------------------------------------------------------------------- */
+
+// mode: 'create-hobby' | 'create-category' | 'edit' | 'move' | 'merge'
+const hobbiesState = { loadedOnce: false, entries: [], usage: {}, mode: null, entry: null };
+
+async function loadHobbies() {
+    const [entries, usage] = await Promise.all([
+        adminFetchJson('/chefdev/api/hobbies'),
+        adminFetchJson('/chefdev/api/hobbies/usage'),
+    ]);
+    hobbiesState.entries = entries;
+    hobbiesState.usage = usage;
+    hobbiesState.loadedOnce = true;
+    renderHobbies();
+}
+
+function liveHobbyMap() {
+    return new Map(hobbiesState.entries.filter((e) => !e.deleted).map((e) => [e.id, e]));
+}
+
+// Live entries as a tree in reading order: each category, then everything below it (any depth),
+// sorted by English name. Returns [{ entry, depth }].
+function hobbyTree() {
+    const live = hobbiesState.entries.filter((e) => !e.deleted);
+    const children = new Map();
+    live.forEach((e) => {
+        const key = e.parentId ?? '';
+        if (!children.has(key)) children.set(key, []);
+        children.get(key).push(e);
+    });
+    children.forEach((list) => list.sort((a, b) => a.nameEn.localeCompare(b.nameEn)));
+
+    const result = [];
+    const visit = (parentKey, depth) => {
+        (children.get(parentKey) || []).forEach((e) => {
+            result.push({ entry: e, depth });
+            visit(e.id, depth + 1);
+        });
+    };
+    visit('', 0);
+    return result;
+}
+
+// The category an entry hangs below (itself for a category).
+function hobbyRoot(entry, live) {
+    let current = entry;
+    for (let i = 0; i < 20 && current; i++) {
+        if (!current.parentId) return current;
+        current = live.get(current.parentId);
+    }
+    return null;
+}
+
+function hobbySubtreeIds(id) {
+    const ids = new Set([id]);
+    let added = true;
+    while (added) {
+        added = false;
+        hobbiesState.entries.forEach((e) => {
+            if (!e.deleted && e.parentId && ids.has(e.parentId) && !ids.has(e.id)) {
+                ids.add(e.id);
+                added = true;
+            }
+        });
+    }
+    return ids;
+}
+
+function hobbyKindLabel(entry) {
+    if (entry.parentId) return 'Hobby';
+    const parts = [];
+    if (entry.forHobbies) parts.push('Hobbys');
+    if (entry.forEvents) parts.push('Events');
+    return `Kategorie (${parts.join(' + ')})`;
+}
+
+function hobbyMatchesFilter(entry, search, filter) {
+    if (filter === 'deleted' ? !entry.deleted : entry.deleted) return false;
+    if (filter === 'missing' && entry.nameDe && entry.nameIt && entry.nameDeAt) return false;
+    // Seed and admin entries have slug ids, hobbies users created an ObjectId (24 hex chars)
+    if (filter === 'user-created' && !/^[0-9a-f]{24}$/.test(entry.id)) return false;
+    if (!search) return true;
+    return [entry.id, entry.nameEn, entry.nameDe, entry.nameIt, entry.nameDeAt]
+        .some((name) => name && name.toLowerCase().includes(search));
+}
+
+function renderHobbies() {
+    const tbody = document.getElementById('hobbies-rows');
+    tbody.innerHTML = '';
+    const search = document.getElementById('hobbies-search').value.trim().toLowerCase();
+    const filter = document.getElementById('hobbies-filter').value;
+
+    const rows = filter === 'deleted'
+        ? hobbiesState.entries.filter((e) => e.deleted).map((entry) => ({ entry, depth: 0 }))
+        : hobbyTree();
+
+    rows.filter(({ entry }) => hobbyMatchesFilter(entry, search, filter)).forEach(({ entry, depth }) => {
+        const row = el('tr');
+        if (entry.deleted) row.classList.add('admin-row-deleted');
+        if (!entry.parentId) row.style.fontWeight = '600';
+
+        const nameCell = el('td', null, entry.nameEn);
+        nameCell.style.paddingLeft = `${0.75 + depth * 1.5}rem`;
+        row.appendChild(nameCell);
+        row.appendChild(el('td', null, entry.nameDe || '–'));
+        row.appendChild(el('td', null, entry.nameIt || '–'));
+        row.appendChild(el('td', null, entry.nameDeAt || '–'));
+        row.appendChild(el('td', 'admin-muted', entry.id));
+
+        let kind = hobbyKindLabel(entry);
+        if (entry.deleted) kind = entry.mergedIntoId ? `Zusammengeführt in ${entry.mergedIntoId}` : 'Gelöscht';
+        row.appendChild(el('td', null, kind));
+
+        const usage = hobbiesState.usage[entry.id] || { users: 0, events: 0 };
+        row.appendChild(el('td', null, String(usage.users)));
+        row.appendChild(el('td', null, String(usage.events)));
+        row.appendChild(el('td', null, entry.createdByUsername || '–'));
+
+        const actions = el('td', 'admin-actions-cell');
+        if (!entry.deleted) {
+            const addButton = (label, cls, onClick) => {
+                const button = el('button', `${cls} admin-inline-button`, label);
+                button.type = 'button';
+                button.addEventListener('click', onClick);
+                actions.appendChild(button);
+            };
+            addButton('Bearbeiten', 'secondary-button', () => openHobbyForm('edit', entry));
+            if (entry.parentId) {
+                addButton('Verschieben', 'secondary-button', () => openHobbyForm('move', entry));
+                addButton('Zusammenführen', 'secondary-button', () => openHobbyForm('merge', entry));
+            }
+            addButton('Löschen', 'delete-button', () => deleteHobby(entry));
+        }
+        row.appendChild(actions);
+        tbody.appendChild(row);
+    });
+}
+
+// Fills a select with live entries in tree order, indented. `accept` decides which entries show.
+function fillHobbySelect(selectId, accept, selectedId) {
+    const select = document.getElementById(selectId);
+    select.innerHTML = '';
+    hobbyTree().filter(({ entry }) => accept(entry)).forEach(({ entry, depth }) => {
+        const option = el('option', null, `${'— '.repeat(depth)}${entry.nameEn}${entry.nameDe ? ` / ${entry.nameDe}` : ''}`);
+        option.value = entry.id;
+        if (entry.id === selectedId) option.selected = true;
+        select.appendChild(option);
+    });
+}
+
+function setHobbyFormVisible(groupId, visible) {
+    document.getElementById(groupId).classList.toggle('hidden', !visible);
+}
+
+function openHobbyForm(mode, entry) {
+    hobbiesState.mode = mode;
+    hobbiesState.entry = entry;
+    const live = liveHobbyMap();
+    const inHobbyCategory = (e) => hobbyRoot(e, live)?.forHobbies === true;
+
+    const titles = {
+        'create-hobby': 'Neues Hobby',
+        'create-category': 'Neue Kategorie',
+        edit: entry && !entry.parentId ? 'Kategorie bearbeiten' : 'Hobby bearbeiten',
+        move: 'Hobby verschieben',
+        merge: 'Hobby zusammenführen',
+    };
+    document.getElementById('hobby-form-title').textContent = titles[mode];
+    document.getElementById('hobby-form-context').textContent = entry ? `${entry.nameEn} (${entry.id})` : '';
+    document.getElementById('hobby-form-submit').textContent = mode === 'merge' ? 'Zusammenführen' : 'Speichern';
+
+    const creating = mode === 'create-hobby' || mode === 'create-category';
+    const isCategory = mode === 'create-category' || (mode === 'edit' && !entry.parentId);
+    setHobbyFormVisible('hobby-form-id-group', creating);
+    setHobbyFormVisible('hobby-form-parent-group', mode === 'create-hobby' || mode === 'move');
+    setHobbyFormVisible('hobby-form-target-group', mode === 'merge');
+    setHobbyFormVisible('hobby-form-names-group', creating || mode === 'edit');
+    setHobbyFormVisible('hobby-form-flags-group', isCategory);
+
+    document.getElementById('hobby-form-id').value = '';
+    document.getElementById('hobby-form-name-en').value = mode === 'edit' ? entry.nameEn : '';
+    document.getElementById('hobby-form-name-de').value = mode === 'edit' ? entry.nameDe || '' : '';
+    document.getElementById('hobby-form-name-it').value = mode === 'edit' ? entry.nameIt || '' : '';
+    document.getElementById('hobby-form-name-at').value = mode === 'edit' ? entry.nameDeAt || '' : '';
+    document.getElementById('hobby-form-for-hobbies').checked = mode === 'edit' ? Boolean(entry.forHobbies) : true;
+    document.getElementById('hobby-form-for-events').checked = mode === 'edit' ? Boolean(entry.forEvents) : true;
+
+    if (mode === 'create-hobby') {
+        fillHobbySelect('hobby-form-parent', inHobbyCategory, null);
+    }
+    if (mode === 'move') {
+        const own = hobbySubtreeIds(entry.id);
+        fillHobbySelect('hobby-form-parent', (e) => !own.has(e.id) && inHobbyCategory(e), entry.parentId);
+    }
+    if (mode === 'merge') {
+        const own = hobbySubtreeIds(entry.id);
+        fillHobbySelect('hobby-form-target', (e) => e.parentId && !own.has(e.id), null);
+    }
+
+    document.getElementById('hobby-form-error').textContent = '';
+    document.getElementById('hobby-form-modal').classList.remove('hidden');
+}
+
+function closeHobbyForm() {
+    document.getElementById('hobby-form-modal').classList.add('hidden');
+}
+
+function readHobbyNames() {
+    const value = (id) => document.getElementById(id).value.trim() || null;
+    return {
+        nameEn: value('hobby-form-name-en') || '',
+        nameDe: value('hobby-form-name-de'),
+        nameIt: value('hobby-form-name-it'),
+        nameDeAt: value('hobby-form-name-at'),
+    };
+}
+
+async function deleteHobby(entry) {
+    const usage = hobbiesState.usage[entry.id] || { users: 0, events: 0 };
+    const question = entry.parentId
+        ? `"${entry.nameEn}" löschen? ${usage.users} Nutzer verlieren es (samt Notiz), ${usage.events} aktive Events den Tag. Unter-Hobbys rutschen eine Ebene hoch.`
+        : `Kategorie "${entry.nameEn}" löschen? Geht nur, wenn keine Hobbys darunter hängen und kein aktives Event sie als Typ hat.`;
+    if (!confirm(question)) return;
+    try {
+        await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
+    } catch (err) {
+        alert(err.message || 'Löschen fehlgeschlagen.');
+    }
+    loadHobbies();
+}
+
+document.getElementById('hobbies-search')?.addEventListener('input', renderHobbies);
+document.getElementById('hobbies-filter')?.addEventListener('change', renderHobbies);
+document.getElementById('hobbies-add-hobby')?.addEventListener('click', () => openHobbyForm('create-hobby', null));
+document.getElementById('hobbies-add-category')?.addEventListener('click', () => openHobbyForm('create-category', null));
+document.getElementById('hobby-form-cancel')?.addEventListener('click', closeHobbyForm);
+
+document.getElementById('hobby-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById('hobby-form-error');
+    errorEl.textContent = '';
+    const { mode, entry } = hobbiesState;
+    const json = (body) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const flags = () => ({
+        forHobbies: document.getElementById('hobby-form-for-hobbies').checked,
+        forEvents: document.getElementById('hobby-form-for-events').checked,
+    });
+
+    try {
+        if (mode === 'create-hobby' || mode === 'create-category') {
+            await adminFetchJson('/chefdev/api/hobbies', {
+                method: 'POST',
+                ...json({
+                    id: document.getElementById('hobby-form-id').value.trim(),
+                    parentId: mode === 'create-hobby' ? document.getElementById('hobby-form-parent').value : null,
+                    ...readHobbyNames(),
+                    ...(mode === 'create-category' ? flags() : {}),
+                }),
+            });
+        } else if (mode === 'edit') {
+            await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}`, {
+                method: 'PUT',
+                ...json({ ...readHobbyNames(), ...(entry.parentId ? {} : flags()) }),
+            });
+        } else if (mode === 'move') {
+            await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}/move`, {
+                method: 'POST',
+                ...json({ parentId: document.getElementById('hobby-form-parent').value }),
+            });
+        } else if (mode === 'merge') {
+            const targetId = document.getElementById('hobby-form-target').value;
+            const target = liveHobbyMap().get(targetId);
+            if (!confirm(`"${entry.nameEn}" in "${target?.nameEn ?? targetId}" zusammenführen? Das lässt sich nicht rückgängig machen.`)) return;
+            await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}/merge`, {
+                method: 'POST',
+                ...json({ targetId }),
+            });
+        }
+        closeHobbyForm();
+        loadHobbies();
     } catch (err) {
         errorEl.textContent = err.message || 'Speichern fehlgeschlagen.';
     }
