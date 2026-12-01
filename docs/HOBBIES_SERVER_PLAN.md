@@ -1,6 +1,6 @@
 # Hobbies – server plan
 
-Status: draft for user review (2026-11-29). Nothing built. Source: client handover from `schneaggchatv3-70`
+Status: built on beta (2026-11-29 to 2026-12-01), docker test green (unit, e2e, API 0 problems). Contract sent to the client as built. Source: client handover from `schneaggchatv3-70`
 (client plan `~/Desktop/SchneaggchatV3/plans/HOBBIES_PLAN.md`, starter list + EventType table approved there).
 Flow: user reviews this plan + DTOs → contract proposal to the client → client "agreed" → build in steps.
 

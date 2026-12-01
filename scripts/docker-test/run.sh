@@ -142,6 +142,10 @@ start_server() {
     docker rm -f "$SERVER_CONTAINER" >/dev/null 2>&1 || true
     mongo_eval 'db.dropDatabase()' >/dev/null
     docker exec "$REDIS_CONTAINER" redis-cli FLUSHALL >/dev/null
+    # Data the server must find at startup (e.g. documents a startup migration rewrites)
+    if [[ -n "${BEFORE_START_JS:-}" ]]; then
+        mongo_eval "$BEFORE_START_JS" >/dev/null
+    fi
     : >"$SERVER_LOG"
     docker run -d --name "$SERVER_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$SERVER_PORT:8080" \
         -e SERVER_PORT=8080 \
@@ -168,9 +172,23 @@ run_e2e_test() {
 
 # Rate limiting is off here: the test sends hundreds of requests in seconds from one address.
 # The media retention job runs every 2 seconds instead of daily, the test moves sendDate back.
+# One ended event per removed EventType value (and an unknown one), stored the way the server wrote
+# them before the hobby catalog: the startup migration must rewrite every one (checked in api_test.py)
+OLD_EVENTS_JS='
+const types = ["SPORT", "FOOD", "BEER", "DRIVING", "HORSE_RIDING", "PARTY", "GAMING", "MOVIE", "TRIP", "MEETUP", "OUTDOOR", "WORK", "OTHER", "ZEPPELIN"];
+const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
+const creator = new ObjectId();
+db.events.insertMany(types.map((type) => ({
+    _class: "event", creatorId: creator, type: type, title: "old-" + type, description: "", groupId: null, previousGroupId: null,
+    location: null, startDate: at(1000), closeDate: null, invitedUsers: [], participations: [], visibility: "INVITED_FRIENDS_ONLY",
+    maxUsers: null, entryFeeCents: NumberLong(0), groupDeleteDelay: "ONE_DAY", reminderMinutes: [], sentReminders: [],
+    createdAt: at(1000), updatedAt: at(1000), updatedBy: creator,
+})));
+'
+
 run_api_test() {
     echo "== API test"
-    start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    BEFORE_START_JS="$OLD_EVENTS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || server_failed
 }
 
