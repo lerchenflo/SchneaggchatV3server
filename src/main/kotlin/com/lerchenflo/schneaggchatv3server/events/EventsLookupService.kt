@@ -103,6 +103,19 @@ class EventsLookupService(
         return eventRepository.save(event)
     }
 
+    /** Every event tagged with [hobbyId], ended ones included (admin merge / delete rewrite them all). */
+    fun findWithHobbyTag(hobbyId: String): List<Event> =
+        mongoTemplate.find(Query(Criteria.where("hobbyIds").`is`(hobbyId)), Event::class.java)
+
+    /** Writes only the hobby tags and [updatedAt] (admin merge / delete), so the event sync hands the event out again. */
+    fun setHobbyIds(eventId: ObjectId, hobbyIds: List<String>, updatedAt: Instant) {
+        mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(eventId)),
+            Update().set("hobbyIds", hobbyIds).set("updatedAt", updatedAt),
+            Event::class.java,
+        )
+    }
+
     /**
      * Writes the creator-editable fields of [edited] onto the stored event. Never a whole-document
      * save: the group link (`groupId`, `previousGroupId`) and the `participations` are left as they

@@ -94,6 +94,8 @@ class AdminController(
 
     data class AdminHobbyMoveRequest(val parentId: String)
 
+    data class AdminHobbyMergeRequest(val targetId: String)
+
     @GetMapping("/hobbies")
     fun getHobbies(): List<AdminHobbyResponse> {
         adminGuard.requireAdmin()
@@ -128,6 +130,25 @@ class AdminController(
     fun moveHobby(@PathVariable id: String, @RequestBody request: AdminHobbyMoveRequest): AdminHobbyResponse {
         adminGuard.requireAdmin()
         return adminHobbyService.move(id = id, newParentId = request.parentId)
+    }
+
+    /** Entry id -> users and active events using it, for every used entry. */
+    @GetMapping("/hobbies/usage")
+    fun getHobbyUsage(): Map<String, AdminHobbyService.Usage> {
+        adminGuard.requireAdmin()
+        return adminHobbyService.usage()
+    }
+
+    @PostMapping("/hobbies/{id}/merge")
+    fun mergeHobby(@PathVariable id: String, @RequestBody request: AdminHobbyMergeRequest): AdminHobbyResponse {
+        adminGuard.requireAdmin()
+        return adminHobbyService.merge(sourceId = id, targetId = request.targetId)
+    }
+
+    @DeleteMapping("/hobbies/{id}")
+    fun deleteHobby(@PathVariable id: String) {
+        adminGuard.requireAdmin()
+        adminHobbyService.delete(id)
     }
 
     // ─── Map change log ─────────────────────────────────────────────────────

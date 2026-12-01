@@ -1,6 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.user
 
 import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
+import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
+import org.bson.Document
+import org.springframework.data.mongodb.core.aggregation.Aggregation
+import org.springframework.data.mongodb.core.query.Update
+import kotlin.time.Instant
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRole
@@ -120,6 +125,33 @@ class UserLookupService(
             Criteria.where("hobbyId").`in`(hobbyIds).and("level").`in`(levels.map { it.name })
         ).and("settings.hobbyEventPush").ne(false)
         return mongoTemplate.find(Query(criteria), User::class.java)
+    }
+
+    /** Every user with [hobbyId] on their profile (admin merge / delete). */
+    fun findWithHobby(hobbyId: String): List<User> =
+        mongoTemplate.find(Query(Criteria.where("hobbies.hobbyId").`is`(hobbyId)), User::class.java)
+
+    /**
+     * Writes only the hobbies and [updatedAt] (admin merge / delete), never the whole document, so a
+     * change of the user that runs at the same moment is not overwritten. The bumped `updatedAt`
+     * hands the user out again with the next `/users/sync`.
+     */
+    fun setHobbies(userId: ObjectId, hobbies: List<UserHobby>, updatedAt: Instant) {
+        mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(userId)),
+            Update().set("hobbies", hobbies).set("updatedAt", updatedAt),
+            User::class.java,
+        )
+    }
+
+    /** Hobby id -> number of users with it (admin page). */
+    fun countUsersPerHobby(): Map<String, Int> {
+        val aggregation = Aggregation.newAggregation(
+            Aggregation.unwind("hobbies"),
+            Aggregation.group("hobbies.hobbyId").count().`as`("count"),
+        )
+        return mongoTemplate.aggregate(aggregation, User::class.java, Document::class.java).mappedResults
+            .associate { it.getString("_id") to (it.get("count") as Number).toInt() }
     }
 
     fun findFirstAdmin(): User? = userRepository.findFirstByRoleOrderByCreatedAtAsc(UserRole.ADMIN)

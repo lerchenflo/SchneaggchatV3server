@@ -1,9 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.website.admin
 
+import com.lerchenflo.schneaggchatv3server.events.EventsLookupService
 import com.lerchenflo.schneaggchatv3server.hobbies.HobbyLookupService
 import com.lerchenflo.schneaggchatv3server.hobbies.HobbyService
 import com.lerchenflo.schneaggchatv3server.hobbies.model.AdminHobbyResponse
 import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
+import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
 import com.lerchenflo.schneaggchatv3server.hobbies.model.isCategory
 import com.lerchenflo.schneaggchatv3server.hobbies.model.toAdminHobbyResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
@@ -18,8 +20,9 @@ import kotlin.time.Clock
 
 /**
  * Hobby catalog cleanup on the admin page: translate, add categories and hobbies (a sub-hobby below
- * a hobby is how a hobby gets split), move. Every change gets a new catalog version and goes out as
- * `hobbycatalogchange`, so the apps pull it with their catalog sync.
+ * a hobby is how a hobby gets split), move, merge, delete. Every change gets a new catalog version
+ * and goes out as `hobbycatalogchange`, so the apps pull it with their catalog sync. Users and events
+ * a merge or delete rewrites get a new `updatedAt`, so the user and event syncs pick them up.
  */
 @Service
 class AdminHobbyService(
@@ -28,7 +31,11 @@ class AdminHobbyService(
     private val userLookupService: UserLookupService,
     private val versionCounterService: VersionCounterService,
     private val notificationService: NotificationService,
+    private val eventsLookupService: EventsLookupService,
 ) {
+
+    /** How many users have an entry, and how many active events use it as type or tag. */
+    data class Usage(val users: Int, val events: Int)
 
     /** Names of one entry, as the admin page sends them. */
     data class Names(
@@ -134,6 +141,122 @@ class AdminHobbyService(
         require(catalog.rootOf(newParent)?.forHobbies == true) { "Parent must be in a hobby category" }
 
         return saveChanged(existing.copy(parentId = newParentId))
+    }
+
+    /** Entry id -> usage, for every entry anyone uses. */
+    fun usage(): Map<String, Usage> {
+        val users = userLookupService.countUsersPerHobby()
+        val events = eventsLookupService.getActiveEvents()
+            .flatMap { (listOf(it.categoryId) + it.hobbyIds).distinct() }
+            .groupingBy { it }.eachCount()
+
+        return (users.keys + events.keys).associateWith { Usage(users = users[it] ?: 0, events = events[it] ?: 0) }
+    }
+
+    /**
+     * Merges hobby [sourceId] into hobby [targetId]. Every user keeps their tag: S becomes T in place;
+     * a user who had both keeps one entry at the earlier position with the higher level, starred if
+     * either was, and both notes joined with a line break (in full, also over 200 characters).
+     * Event tags S become T. S's sub-hobbies move to T, S becomes a tombstone with mergedIntoId T.
+     */
+    fun merge(sourceId: String, targetId: String): AdminHobbyResponse {
+        val source = requireLive(sourceId)
+        val target = requireLive(targetId)
+        require(!source.isCategory && !target.isCategory) { "Only hobbies can be merged" }
+        require(sourceId != targetId) { "Can not merge a hobby into itself" }
+        require(targetId !in hobbyService.expandToSubtrees(setOf(sourceId))) { "Can not merge into a hobby below it" }
+
+        val now = Clock.System.now()
+
+        userLookupService.findWithHobby(sourceId).forEach { user ->
+            userLookupService.setHobbies(user.id, user.hobbies.mergedInto(sourceId, targetId), now)
+        }
+        eventsLookupService.findWithHobbyTag(sourceId).forEach { event ->
+            eventsLookupService.setHobbyIds(event.id, event.hobbyIds.map { if (it == sourceId) targetId else it }.distinct(), now)
+        }
+
+        return retire(source, newParentOfChildren = targetId, mergedIntoId = targetId)
+    }
+
+    /**
+     * Deletes [id]. A hobby is removed from every user (their note goes with it) and every event,
+     * its sub-hobbies move to its parent. A category is only deleted when nothing hangs below it and
+     * no active event uses it as its type.
+     */
+    fun delete(id: String) {
+        val entry = requireLive(id)
+
+        if (entry.isCategory) {
+            val hasChildren = liveCatalog().values.any { it.parentId == id }
+            val usedByEvents = eventsLookupService.getActiveEvents().any { it.categoryId == id }
+            if (hasChildren || usedByEvents) throw ResponseStatusException(HttpStatus.CONFLICT, "Category not empty")
+            retire(entry, newParentOfChildren = null, mergedIntoId = null)
+            return
+        }
+
+        val now = Clock.System.now()
+        userLookupService.findWithHobby(id).forEach { user ->
+            userLookupService.setHobbies(user.id, user.hobbies.filter { it.hobbyId != id }, now)
+        }
+        eventsLookupService.findWithHobbyTag(id).forEach { event ->
+            eventsLookupService.setHobbyIds(event.id, event.hobbyIds.filter { it != id }, now)
+        }
+        retire(entry, newParentOfChildren = entry.parentId, mergedIntoId = null)
+    }
+
+    /**
+     * Turns [entry] into a tombstone and moves its live children to [newParentOfChildren], all with
+     * new versions, then broadcasts once. Older tombstones merged into [entry] now point at
+     * [mergedIntoId] directly (their version stays: clients that already applied them are fine).
+     */
+    private fun retire(entry: Hobby, newParentOfChildren: String?, mergedIntoId: String?): AdminHobbyResponse {
+        val now = Clock.System.now()
+        val children = liveCatalog().values.filter { it.parentId == entry.id }
+
+        if (mergedIntoId != null) {
+            hobbyLookupService.saveAll(
+                hobbyLookupService.findAll()
+                    .filter { it.deleted && it.mergedIntoId == entry.id }
+                    .map { it.copy(mergedIntoId = mergedIntoId) }
+            )
+        }
+
+        val retired = versionCounterService.withVersions(SyncCollection.HOBBIES, children.size + 1) { versions ->
+            hobbyLookupService.saveAll(children.mapIndexed { index, child ->
+                child.copy(parentId = newParentOfChildren, version = versions.first + index, updatedAt = now)
+            })
+            hobbyLookupService.save(entry.copy(deleted = true, mergedIntoId = mergedIntoId, version = versions.last, updatedAt = now))
+        }
+        notificationService.notifyHobbyCatalogChange(retired.version)
+        return retired.toAdminHobbyResponse(userLookupService.findById(retired.createdBy)?.username)
+    }
+
+    /** This hobby list after merging [sourceId] into [targetId] (see [merge]). */
+    private fun List<UserHobby>.mergedInto(sourceId: String, targetId: String): List<UserHobby> {
+        val sourceIndex = indexOfFirst { it.hobbyId == sourceId }
+        val targetIndex = indexOfFirst { it.hobbyId == targetId }
+        if (sourceIndex < 0) return this
+        val source = this[sourceIndex]
+
+        if (targetIndex < 0) {
+            return mapIndexed { index, hobby -> if (index == sourceIndex) hobby.copy(hobbyId = targetId) else hobby }
+        }
+
+        val target = this[targetIndex]
+        val merged = target.copy(
+            // Lower ordinal = higher level (PRO first)
+            level = minOf(source.level, target.level),
+            favourite = source.favourite || target.favourite,
+            note = listOfNotNull(target.note, source.note).distinct().joinToString("\n").ifEmpty { null },
+        )
+        val keepIndex = minOf(sourceIndex, targetIndex)
+        return mapIndexedNotNull { index, hobby ->
+            when (index) {
+                keepIndex -> merged
+                sourceIndex, targetIndex -> null
+                else -> hobby
+            }
+        }
     }
 
     /** Saves [changed] with a new version and broadcasts it; a no-op edit writes nothing. */
