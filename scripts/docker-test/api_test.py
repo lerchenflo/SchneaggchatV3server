@@ -342,6 +342,13 @@ call('GET', '/stats.html', ok=200)
 call('GET', '/faq.html', ok=200)
 call('GET', '/donations.html', ok=200)
 call('GET', '/chefdev.html', ok=200)
+# The admin page only runs its own inlined script: the CSP names exactly that script's hash
+with urllib.request.urlopen(BASE + '/chefdev.html') as resp:
+    csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()
+inline = re.findall(r'<script>(.*?)</script>', page_html, re.S)
+digest = base64.b64encode(__import__('hashlib').sha256(inline[0].encode()).digest()).decode() if len(inline) == 1 else ''
+check(len(inline) == 1 and f"script-src 'sha256-{digest}'" in csp and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
+      and 'unsafe-eval' not in csp and "'unsafe-inline'" not in csp.split('script-src')[1].split(';')[0], f'admin page CSP: only its own script runs: {csp[:200]}')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
@@ -2383,7 +2390,10 @@ check(c not in members_s and f not in members_s, f'nobody uninvited got into the
 check(not any(x.get('userId') in (c, f) for x in (event_for(ta, ev_s) or {}).get('participations', [])), 'no participation of theirs on the event')
 # The invited friend joins (twice is a no-op); a member still can not change, detach or delete the event
 call('POST', '/events/join', tb, body={'eventId': ev_s}, ok=200)
-rejected_for(call('POST', '/events/join', tb, body={'eventId': ev_s}, ok=400)[1], 'already in this group', 'join a second time')
+joined_msgs = system_messages(group_s, 'GROUP_MEMBER_JOINED_EVENT')
+again = call('POST', '/events/join', tb, body={'eventId': ev_s}, ok=200)[1] or {}
+check((again.get('event') or {}).get('id') == ev_s and (again.get('groupResponse') or {}).get('id') == group_s
+      and system_messages(group_s, 'GROUP_MEMBER_JOINED_EVENT') == joined_msgs, 'join a second time: same answer, no second system message')
 check(len(group_of(ta, group_s).get('members', [])) == 2, 'joining twice: one membership')
 rejected_for(call('POST', '/events/participation', tb, body={'eventId': ev_s, 'status': 'DISMISSED'}, ok=400)[1],
              'leave the group chat first', 'member dismisses the event he is in')

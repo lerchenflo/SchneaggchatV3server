@@ -616,6 +616,14 @@ class EventService(
         val groupId = event.groupId
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "This event has no group to join")
 
+        // A retried join that already went through is a no-op: same answer, no second system message or push
+        if (groupLookupService.isUserInGroup(joiningUser, groupId)) {
+            return EventJoinResponse(
+                groupResponse = groupLookupService.getGroupAsGroupResponse(groupId),
+                event = event.toResponse()
+            )
+        }
+
         //Enforce the optional participant cap - re-joining an existing member must stay a no-op
         event.maxUsers?.let { max ->
             val members = groupLookupService.getGroupMembers(groupId)
