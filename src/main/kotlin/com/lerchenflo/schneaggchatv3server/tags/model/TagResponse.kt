@@ -11,7 +11,7 @@ data class TagSyncResponse(
     val moreEntries: Boolean,
 )
 
-/** One live catalog entry. Category = [parentId] null. */
+/** One live catalog entry. Group = [parentId] null. */
 data class TagResponse(
     val id: String,
     val parentId: String?,
@@ -19,16 +19,27 @@ data class TagResponse(
     val nameDe: String?,
     val nameIt: String?,
     val nameDeAt: String?,
-    /** Categories only, null on tags. */
-    val forProfile: Boolean?,
-    /** Categories only, null on tags. */
-    val forEvents: Boolean?,
+    /** Groups only, null on tags. */
+    val group: TagGroupRules?,
 )
 
-/** Reply of `GET /tags/user/{id}` (user popup). [tags] is empty when the user has none or hides them from the requester. */
+/** Reply of `GET /tags/user/{id}` (user popup). [tags] holds only what the owner shows to the requester. */
 data class UserTagsResponse(
     val userId: String,
-    val tags: List<UserTag>,
+    val tags: List<UserTagResponse>,
+)
+
+/** A user's tag as a viewer gets it (own view: everything). */
+data class UserTagResponse(
+    val tagId: String,
+    val level: TagLevel?,
+    val note: String?,
+    val favourite: Boolean,
+    /** Others: only when the link is mutual. */
+    val partnerId: String?,
+    val linkedTagIds: List<String>,
+    /** Epoch millis, LOOKING_FOR only. */
+    val expiresAt: Long?,
 )
 
 /** A deleted entry. [mergedIntoId] set = an admin merged it there: re-point local references to it. */
@@ -45,8 +56,10 @@ data class AdminTagResponse(
     val nameDe: String?,
     val nameIt: String?,
     val nameDeAt: String?,
+    // Flat flags stay for the admin page until it reads [group]
     val forProfile: Boolean?,
     val forEvents: Boolean?,
+    val group: TagGroupRules?,
     val deleted: Boolean,
     val mergedIntoId: String?,
     val createdBy: String,

@@ -7,8 +7,7 @@ fun Tag.toTagResponse(): TagResponse = TagResponse(
     nameDe = nameDe,
     nameIt = nameIt,
     nameDeAt = nameDeAt,
-    forProfile = forProfile,
-    forEvents = forEvents,
+    group = group,
 )
 
 fun Tag.toDeletedTagResponse(): DeletedTagResponse = DeletedTagResponse(
@@ -25,10 +24,22 @@ fun Tag.toAdminTagResponse(createdByUsername: String?): AdminTagResponse = Admin
     nameDeAt = nameDeAt,
     forProfile = forProfile,
     forEvents = forEvents,
+    group = group,
     deleted = deleted,
     mergedIntoId = mergedIntoId,
     createdBy = createdBy.toHexString(),
     createdByUsername = createdByUsername,
     createdAt = createdAt.toEpochMilliseconds(),
     updatedAt = updatedAt.toEpochMilliseconds(),
+)
+
+/** [showPartner] false: the partner stays hidden (one-sided link, or a viewer who may not see it). */
+fun UserTag.toUserTagResponse(showPartner: Boolean): UserTagResponse = UserTagResponse(
+    tagId = tagId,
+    level = level,
+    note = note,
+    favourite = favourite,
+    partnerId = partnerId?.takeIf { showPartner }?.toHexString(),
+    linkedTagIds = linkedTagIds,
+    expiresAt = expiresAt?.toEpochMilliseconds(),
 )

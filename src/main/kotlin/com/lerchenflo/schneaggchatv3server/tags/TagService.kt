@@ -6,6 +6,11 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.TagSyncResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagsResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupKind
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
+import com.lerchenflo.schneaggchatv3server.tags.model.TagSelection
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.isCategory
 import com.lerchenflo.schneaggchatv3server.tags.model.forEvents
 import com.lerchenflo.schneaggchatv3server.tags.model.forProfile
@@ -14,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.tags.model.toTagResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
+import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.util.SyncCollection
 import com.lerchenflo.schneaggchatv3server.util.VersionCounterService
 import org.bson.types.ObjectId
@@ -30,6 +36,7 @@ class TagService(
     private val notificationService: NotificationService,
     private val userLookupService: UserLookupService,
     private val profileAccessService: ProfileAccessService,
+    private val friendsLookupService: FriendsLookupService,
 ) {
 
     /**
@@ -114,38 +121,84 @@ class TagService(
     }
 
     /**
-     * Replaces [userId]'s tags with [tags] (the client sends its full list, in its order).
-     * Only tags of tag categories, never categories. A note over [MAX_NOTE_LENGTH] passes only
-     * when it is unchanged from the stored one (a note an admin merge joined): the user only has to
-     * shorten it when they edit that note. A real change bumps `updatedAt` and goes out as `userchange`.
+     * Replaces [userId]'s tags with [requested] (the client sends its full list, in its order), checked
+     * against the rules of each tag's group (see `docs/TAGS_SERVER_PLAN.md` section 2). A note over
+     * [MAX_NOTE_LENGTH] passes only when it is unchanged from the stored one (a note an admin merge joined).
+     * LOOKING_FOR entries get [UserTag.expiresAt] from the server clock: new (tagId not stored, an expired
+     * stored entry counts as stored) or renewed = now + [LOOKING_FOR_DAYS] days, otherwise the stored one,
+     * so an offline client sending an old list never revives an expired entry.
+     * A real change bumps `updatedAt` and goes out as `userchange`.
      */
-    fun setUserTags(userId: ObjectId, tags: List<UserTag>): List<UserTag> {
-        require(tags.size <= MAX_TAGS_PER_USER) { "Too many tags" }
-        require(tags.map { it.tagId }.distinct().size == tags.size) { "Duplicate tag" }
-        require(tags.count { it.favourite } <= MAX_FAVOURITES) { "Too many favourites" }
+    fun setUserTags(userId: ObjectId, requested: List<TagController.UserTagRequest>): List<UserTagResponse> {
+        require(requested.size <= MAX_TAGS_PER_USER) { "Too many tags" }
+        require(requested.map { it.tagId }.distinct().size == requested.size) { "Duplicate tag" }
+        require(requested.count { it.favourite } <= MAX_FAVOURITES) { "Too many favourites" }
 
         val catalog = tagLookupService.findAllLive().associateBy { it.id }
-        if (!tags.all { catalog.isUserTag(it.tagId) }) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
+        val groups = requested.map { catalog.profileGroupOf(it.tagId) ?: throw catalogOutdated() }
+        groups.groupBy { it.id }.forEach { (_, inGroup) ->
+            require(inGroup.size <= 1 || inGroup.first().rules.selection == TagSelection.MANY) { "Only one tag allowed in group" }
         }
 
         val user = userLookupService.findById(userId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
-        val storedNotes = user.tags.associate { it.tagId to it.note }
+        val stored = user.tags.associateBy { it.tagId }
+        val storedPartnerId = user.tags.firstNotNullOfOrNull { it.partnerId }
+        val now = Clock.System.now()
 
-        val cleaned = tags.map { tag ->
-            val note = tag.note?.trim()?.ifEmpty { null }
-            require(note == null || note.length <= MAX_NOTE_LENGTH || note == storedNotes[tag.tagId]) { "Note too long" }
-            tag.copy(note = note)
+        val cleaned = requested.mapIndexed { index, request ->
+            val rules = groups[index].rules
+            val kind = rules.kind
+            require(if (rules.levels) request.level != null else request.level == null) { "Invalid level" }
+            require(!request.favourite || kind == TagGroupKind.NORMAL) { "Invalid favourite" }
+
+            val note = request.note?.trim()?.ifEmpty { null }
+            require(
+                note == null || (kind != TagGroupKind.GENDER && (note.length <= MAX_NOTE_LENGTH || note == stored[request.tagId]?.note))
+            ) { "Invalid note" }
+
+            val partnerId = request.partnerId?.let { raw ->
+                require(kind == TagGroupKind.RELATIONSHIP && ObjectId.isValid(raw) && raw != userId.toHexString()) { "Invalid partner" }
+                ObjectId(raw)
+            }
+            if (partnerId != null && partnerId != storedPartnerId && !friendsLookupService.areFriends(userId, partnerId)) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "Partner must be a friend")
+            }
+
+            val links = request.linkedTagIds
+            require(links.isEmpty() || kind == TagGroupKind.LOOKING_FOR) { "Invalid linked tag" }
+            require(links.size <= MAX_LINKED_TAGS && links.distinct().size == links.size) { "Invalid linked tag" }
+            links.forEach { id ->
+                if (catalog[id] == null) throw catalogOutdated()
+                val linkKind = catalog.profileGroupOf(id)?.rules?.kind
+                require(linkKind == TagGroupKind.NORMAL || linkKind == TagGroupKind.GENDER) { "Invalid linked tag" }
+            }
+
+            val expiresAt = if (kind == TagGroupKind.LOOKING_FOR) {
+                val storedExpiry = stored[request.tagId]?.expiresAt
+                if (request.renew || storedExpiry == null) now + LOOKING_FOR_DAYS.days else storedExpiry
+            } else {
+                null
+            }
+
+            UserTag(
+                tagId = request.tagId,
+                level = request.level,
+                note = note,
+                favourite = request.favourite,
+                partnerId = partnerId,
+                linkedTagIds = links,
+                expiresAt = expiresAt,
+            )
         }
 
-        if (cleaned == user.tags) return cleaned
-
-        val updated = user.copy(tags = cleaned, updatedAt = Clock.System.now())
-        userLookupService.save(updated)
-        // Own devices and everyone with a friendship row; the rest sees it on the next popup / search
-        notificationService.notifyUserUpdate(updated, deleted = false)
-        return cleaned
+        if (cleaned != user.tags) {
+            val updated = user.copy(tags = cleaned, updatedAt = now)
+            userLookupService.save(updated)
+            // Own devices and everyone with a friendship row; the rest sees it on the next popup / search
+            notificationService.notifyUserUpdate(updated, deleted = false)
+        }
+        return cleaned.map { it.toUserTagResponse(showPartner = true) }
     }
 
     /** One user's tags for the user popup, empty when the owner's tagVisibility hides them from [viewerId]. */
@@ -155,7 +208,11 @@ class TagService(
 
         return UserTagsResponse(
             userId = owner.id.toHexString(),
-            tags = if (profileAccessService.canSeeTags(viewerId, owner)) owner.tags else emptyList(),
+            tags = if (profileAccessService.canSeeTags(viewerId, owner)) {
+                owner.tags.map { it.toUserTagResponse(showPartner = false) }
+            } else {
+                emptyList()
+            },
         )
     }
 
@@ -190,22 +247,30 @@ class TagService(
 
         val tagsOk = tagIds.all { id ->
             val entry = catalog[id]
-            if (entry != null && entry.isCategory) entry.forProfile == true else catalog.isUserTag(id)
+            if (entry != null && entry.isCategory) entry.forProfile == true else catalog.profileGroupOf(id) != null
         }
         if (!tagsOk) throw ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
     }
 
-    /** A live tag (not a category) whose root category is offered for tags. */
-    private fun Map<String, Tag>.isUserTag(id: String): Boolean {
-        var entry = this[id] ?: return false
-        if (entry.isCategory) return false
-        // Walk up to the category; the depth bound only guards against a broken parent chain
+    /**
+     * The group of a live tag (never a group itself) when that group is offered on the profile,
+     * null otherwise (unknown, deleted, a group id, an event-only group, a broken parent chain).
+     */
+    private fun Map<String, Tag>.profileGroupOf(id: String): Tag? {
+        var entry = this[id] ?: return null
+        if (entry.isCategory) return null
+        // Walk up to the group; the depth bound only guards against a broken parent chain
         repeat(MAX_DEPTH) {
-            entry = this[entry.parentId ?: return entry.forProfile == true] ?: return false
-            if (entry.isCategory) return entry.forProfile == true
+            entry = this[entry.parentId] ?: return null
+            if (entry.isCategory) return entry.takeIf { it.group?.forProfile == true }
         }
-        return false
+        return null
     }
+
+    /** Rules of a group entry (seed and admin always set them). */
+    private val Tag.rules: TagGroupRules get() = group ?: TagGroupRules()
+
+    private fun catalogOutdated() = ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
 
     /** Trimmed name, null when blank. Throws on a name that is too long or spans lines. Also used by the admin page. */
     fun cleanName(name: String?): String? {
@@ -223,6 +288,8 @@ class TagService(
         const val MAX_TAGS_PER_USER = 120
         const val MAX_FAVOURITES = 10
         const val MAX_NOTE_LENGTH = 200
+        const val MAX_LINKED_TAGS = 5
+        const val LOOKING_FOR_DAYS = 30
         private const val MAX_DEPTH = 20
         const val MAX_EVENT_TAGS = 10
         /** Most tag filters one `/users/availableusers` call may send. */

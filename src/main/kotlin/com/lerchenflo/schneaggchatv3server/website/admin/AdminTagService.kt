@@ -249,7 +249,7 @@ class AdminTagService(
 
         val target = this[targetIndex]
         val merged = target.copy(
-            level = maxOf(source.level, target.level, compareBy { it.rank }),
+            level = maxOf(source.level, target.level, nullsFirst(compareBy { it.rank })),
             favourite = source.favourite || target.favourite,
             note = listOfNotNull(target.note, source.note).distinct().joinToString("\n").ifEmpty { null },
         )
