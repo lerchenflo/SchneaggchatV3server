@@ -240,6 +240,7 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 - Extensions in direct chats: not now (2026-12-03).
 - `membersCanAdd`: members may add their own friends; in an event's chat that only invites them to the event (2026-11-27).
 - The creator may pick `historyVisibility` at `/chats/create`, default `SINCE_JOIN` (2026-12-03).
+- Left chats keep a gap (2026-12-03): messages sent between a member's last sync and the leave / removal are not delivered; no backfill for former members (`CHAT_NOT_MEMBER`), no `leftAtVersion`.
 - Who sees a picture or tags (`PUBLIC` / `FRIENDS_AND_GROUPS` / `FRIENDS`) is the owner's choice per setting (2026-11-15, tags per tag group 2026-12-03).
 - E2E keys per account, not per device, although a device registry exists now (2026-11-12).
 
