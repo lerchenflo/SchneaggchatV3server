@@ -152,6 +152,8 @@
     <string name="feature_security_text">Messages will soon be end-to-end encrypted.</string>
     <string name="feature_security_badge">Coming soon</string>
     <string name="feature_security_title">Security</string>
+    <string name="feature_tags_text">Show your hobbies, languages and what you're looking for – and find people and events that fit you.</string>
+    <string name="feature_tags_title">About me</string>
     <string name="features_title">What makes Schneaggchat special</string>
     <string name="footer_delete_account">Delete account</string>
     <string name="footer_legal_heading">Legal</string>
