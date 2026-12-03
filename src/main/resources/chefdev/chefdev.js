@@ -46,7 +46,7 @@ function resetTabState() {
     changelogState.page = 0;
     donationsState.loadedOnce = false;
     faqState.loadedOnce = false;
-    hobbiesState.loadedOnce = false;
+    tagsState.loadedOnce = false;
     logsState.loadedOnce = false;
     logsState.page = 0;
 }
@@ -116,7 +116,7 @@ function showPanelView() {
 }
 
 // Order matches the top bar: read-only views first, data-changing views after the separator.
-const TABS = ['monitoring', 'connected', 'changelog', 'tree', 'logs', 'donations', 'faq', 'hobbies', 'scores', 'users', 'server'];
+const TABS = ['monitoring', 'connected', 'changelog', 'tree', 'logs', 'donations', 'faq', 'tags', 'scores', 'users', 'server'];
 
 function switchTab(tab) {
     TABS.forEach((t) => {
@@ -132,7 +132,7 @@ function switchTab(tab) {
     if (tab === 'changelog' && !changelogState.loadedOnce) loadChangeLog(true);
     if (tab === 'donations' && !donationsState.loadedOnce) loadDonations();
     if (tab === 'faq' && !faqState.loadedOnce) loadFaqEntries();
-    if (tab === 'hobbies' && !hobbiesState.loadedOnce) loadHobbies();
+    if (tab === 'tags' && !tagsState.loadedOnce) loadTags();
     if (tab === 'connected' && !connectedUsersState.streamStarted) startConnectedUsersStream();
     if (tab === 'scores' && !scoresState.loadedOnce) loadScores(true);
     if (tab === 'users' && !usersState.loadedOnce) loadUsers();
@@ -654,31 +654,31 @@ document.getElementById('faq-form')?.addEventListener('submit', async (e) => {
 });
 
 /* ---------------------------------------------------------------------- */
-/* Hobby catalog                                                          */
+/* Tag catalog                                                          */
 /* ---------------------------------------------------------------------- */
 
-// mode: 'create-hobby' | 'create-category' | 'edit' | 'move' | 'merge'
-const hobbiesState = { loadedOnce: false, entries: [], usage: {}, mode: null, entry: null };
+// mode: 'create-tag' | 'create-category' | 'edit' | 'move' | 'merge'
+const tagsState = { loadedOnce: false, entries: [], usage: {}, mode: null, entry: null };
 
-async function loadHobbies() {
+async function loadTags() {
     const [entries, usage] = await Promise.all([
-        adminFetchJson('/chefdev/api/hobbies'),
-        adminFetchJson('/chefdev/api/hobbies/usage'),
+        adminFetchJson('/chefdev/api/tags'),
+        adminFetchJson('/chefdev/api/tags/usage'),
     ]);
-    hobbiesState.entries = entries;
-    hobbiesState.usage = usage;
-    hobbiesState.loadedOnce = true;
-    renderHobbies();
+    tagsState.entries = entries;
+    tagsState.usage = usage;
+    tagsState.loadedOnce = true;
+    renderTags();
 }
 
-function liveHobbyMap() {
-    return new Map(hobbiesState.entries.filter((e) => !e.deleted).map((e) => [e.id, e]));
+function liveTagMap() {
+    return new Map(tagsState.entries.filter((e) => !e.deleted).map((e) => [e.id, e]));
 }
 
 // Live entries as a tree in reading order: each category, then everything below it (any depth),
 // sorted by English name. Returns [{ entry, depth }].
-function hobbyTree() {
-    const live = hobbiesState.entries.filter((e) => !e.deleted);
+function tagTree() {
+    const live = tagsState.entries.filter((e) => !e.deleted);
     const children = new Map();
     live.forEach((e) => {
         const key = e.parentId ?? '';
@@ -699,7 +699,7 @@ function hobbyTree() {
 }
 
 // The category an entry hangs below (itself for a category).
-function hobbyRoot(entry, live) {
+function tagRoot(entry, live) {
     let current = entry;
     for (let i = 0; i < 20 && current; i++) {
         if (!current.parentId) return current;
@@ -708,12 +708,12 @@ function hobbyRoot(entry, live) {
     return null;
 }
 
-function hobbySubtreeIds(id) {
+function tagSubtreeIds(id) {
     const ids = new Set([id]);
     let added = true;
     while (added) {
         added = false;
-        hobbiesState.entries.forEach((e) => {
+        tagsState.entries.forEach((e) => {
             if (!e.deleted && e.parentId && ids.has(e.parentId) && !ids.has(e.id)) {
                 ids.add(e.id);
                 added = true;
@@ -723,35 +723,35 @@ function hobbySubtreeIds(id) {
     return ids;
 }
 
-function hobbyKindLabel(entry) {
-    if (entry.parentId) return 'Hobby';
+function tagKindLabel(entry) {
+    if (entry.parentId) return 'Tag';
     const parts = [];
-    if (entry.forHobbies) parts.push('Hobbys');
+    if (entry.forProfile) parts.push('Tags');
     if (entry.forEvents) parts.push('Events');
     return `Kategorie (${parts.join(' + ')})`;
 }
 
-function hobbyMatchesFilter(entry, search, filter) {
+function tagMatchesFilter(entry, search, filter) {
     if (filter === 'deleted' ? !entry.deleted : entry.deleted) return false;
     if (filter === 'missing' && entry.nameDe && entry.nameIt && entry.nameDeAt) return false;
-    // Seed and admin entries have slug ids, hobbies users created an ObjectId (24 hex chars)
+    // Seed and admin entries have slug ids, tags users created an ObjectId (24 hex chars)
     if (filter === 'user-created' && !/^[0-9a-f]{24}$/.test(entry.id)) return false;
     if (!search) return true;
     return [entry.id, entry.nameEn, entry.nameDe, entry.nameIt, entry.nameDeAt]
         .some((name) => name && name.toLowerCase().includes(search));
 }
 
-function renderHobbies() {
-    const tbody = document.getElementById('hobbies-rows');
+function renderTags() {
+    const tbody = document.getElementById('tags-rows');
     tbody.innerHTML = '';
-    const search = document.getElementById('hobbies-search').value.trim().toLowerCase();
-    const filter = document.getElementById('hobbies-filter').value;
+    const search = document.getElementById('tags-search').value.trim().toLowerCase();
+    const filter = document.getElementById('tags-filter').value;
 
     const rows = filter === 'deleted'
-        ? hobbiesState.entries.filter((e) => e.deleted).map((entry) => ({ entry, depth: 0 }))
-        : hobbyTree();
+        ? tagsState.entries.filter((e) => e.deleted).map((entry) => ({ entry, depth: 0 }))
+        : tagTree();
 
-    rows.filter(({ entry }) => hobbyMatchesFilter(entry, search, filter)).forEach(({ entry, depth }) => {
+    rows.filter(({ entry }) => tagMatchesFilter(entry, search, filter)).forEach(({ entry, depth }) => {
         const row = el('tr');
         if (entry.deleted) row.classList.add('admin-row-deleted');
         if (!entry.parentId) row.style.fontWeight = '600';
@@ -764,11 +764,11 @@ function renderHobbies() {
         row.appendChild(el('td', null, entry.nameDeAt || '–'));
         row.appendChild(el('td', 'admin-muted', entry.id));
 
-        let kind = hobbyKindLabel(entry);
+        let kind = tagKindLabel(entry);
         if (entry.deleted) kind = entry.mergedIntoId ? `Zusammengeführt in ${entry.mergedIntoId}` : 'Gelöscht';
         row.appendChild(el('td', null, kind));
 
-        const usage = hobbiesState.usage[entry.id] || { users: 0, events: 0 };
+        const usage = tagsState.usage[entry.id] || { users: 0, events: 0 };
         row.appendChild(el('td', null, String(usage.users)));
         row.appendChild(el('td', null, String(usage.events)));
         row.appendChild(el('td', null, entry.createdByUsername || '–'));
@@ -781,12 +781,12 @@ function renderHobbies() {
                 button.addEventListener('click', onClick);
                 actions.appendChild(button);
             };
-            addButton('Bearbeiten', 'secondary-button', () => openHobbyForm('edit', entry));
+            addButton('Bearbeiten', 'secondary-button', () => openTagForm('edit', entry));
             if (entry.parentId) {
-                addButton('Verschieben', 'secondary-button', () => openHobbyForm('move', entry));
-                addButton('Zusammenführen', 'secondary-button', () => openHobbyForm('merge', entry));
+                addButton('Verschieben', 'secondary-button', () => openTagForm('move', entry));
+                addButton('Zusammenführen', 'secondary-button', () => openTagForm('merge', entry));
             }
-            addButton('Löschen', 'delete-button', () => deleteHobby(entry));
+            addButton('Löschen', 'delete-button', () => deleteTag(entry));
         }
         row.appendChild(actions);
         tbody.appendChild(row);
@@ -794,10 +794,10 @@ function renderHobbies() {
 }
 
 // Fills a select with live entries in tree order, indented. `accept` decides which entries show.
-function fillHobbySelect(selectId, accept, selectedId) {
+function fillTagSelect(selectId, accept, selectedId) {
     const select = document.getElementById(selectId);
     select.innerHTML = '';
-    hobbyTree().filter(({ entry }) => accept(entry)).forEach(({ entry, depth }) => {
+    tagTree().filter(({ entry }) => accept(entry)).forEach(({ entry, depth }) => {
         const option = el('option', null, `${'— '.repeat(depth)}${entry.nameEn}${entry.nameDe ? ` / ${entry.nameDe}` : ''}`);
         option.value = entry.id;
         if (entry.id === selectedId) option.selected = true;
@@ -805,136 +805,136 @@ function fillHobbySelect(selectId, accept, selectedId) {
     });
 }
 
-function setHobbyFormVisible(groupId, visible) {
+function setTagFormVisible(groupId, visible) {
     document.getElementById(groupId).classList.toggle('hidden', !visible);
 }
 
-function openHobbyForm(mode, entry) {
-    hobbiesState.mode = mode;
-    hobbiesState.entry = entry;
-    const live = liveHobbyMap();
-    const inHobbyCategory = (e) => hobbyRoot(e, live)?.forHobbies === true;
+function openTagForm(mode, entry) {
+    tagsState.mode = mode;
+    tagsState.entry = entry;
+    const live = liveTagMap();
+    const inTagCategory = (e) => tagRoot(e, live)?.forProfile === true;
 
     const titles = {
-        'create-hobby': 'Neues Hobby',
+        'create-tag': 'Neues Tag',
         'create-category': 'Neue Kategorie',
-        edit: entry && !entry.parentId ? 'Kategorie bearbeiten' : 'Hobby bearbeiten',
-        move: 'Hobby verschieben',
-        merge: 'Hobby zusammenführen',
+        edit: entry && !entry.parentId ? 'Kategorie bearbeiten' : 'Tag bearbeiten',
+        move: 'Tag verschieben',
+        merge: 'Tag zusammenführen',
     };
-    document.getElementById('hobby-form-title').textContent = titles[mode];
-    document.getElementById('hobby-form-context').textContent = entry ? `${entry.nameEn} (${entry.id})` : '';
-    document.getElementById('hobby-form-submit').textContent = mode === 'merge' ? 'Zusammenführen' : 'Speichern';
+    document.getElementById('tag-form-title').textContent = titles[mode];
+    document.getElementById('tag-form-context').textContent = entry ? `${entry.nameEn} (${entry.id})` : '';
+    document.getElementById('tag-form-submit').textContent = mode === 'merge' ? 'Zusammenführen' : 'Speichern';
 
-    const creating = mode === 'create-hobby' || mode === 'create-category';
+    const creating = mode === 'create-tag' || mode === 'create-category';
     const isCategory = mode === 'create-category' || (mode === 'edit' && !entry.parentId);
-    setHobbyFormVisible('hobby-form-id-group', creating);
-    setHobbyFormVisible('hobby-form-parent-group', mode === 'create-hobby' || mode === 'move');
-    setHobbyFormVisible('hobby-form-target-group', mode === 'merge');
-    setHobbyFormVisible('hobby-form-names-group', creating || mode === 'edit');
-    setHobbyFormVisible('hobby-form-flags-group', isCategory);
+    setTagFormVisible('tag-form-id-group', creating);
+    setTagFormVisible('tag-form-parent-group', mode === 'create-tag' || mode === 'move');
+    setTagFormVisible('tag-form-target-group', mode === 'merge');
+    setTagFormVisible('tag-form-names-group', creating || mode === 'edit');
+    setTagFormVisible('tag-form-flags-group', isCategory);
 
-    document.getElementById('hobby-form-id').value = '';
-    document.getElementById('hobby-form-name-en').value = mode === 'edit' ? entry.nameEn : '';
-    document.getElementById('hobby-form-name-de').value = mode === 'edit' ? entry.nameDe || '' : '';
-    document.getElementById('hobby-form-name-it').value = mode === 'edit' ? entry.nameIt || '' : '';
-    document.getElementById('hobby-form-name-at').value = mode === 'edit' ? entry.nameDeAt || '' : '';
-    document.getElementById('hobby-form-for-hobbies').checked = mode === 'edit' ? Boolean(entry.forHobbies) : true;
-    document.getElementById('hobby-form-for-events').checked = mode === 'edit' ? Boolean(entry.forEvents) : true;
+    document.getElementById('tag-form-id').value = '';
+    document.getElementById('tag-form-name-en').value = mode === 'edit' ? entry.nameEn : '';
+    document.getElementById('tag-form-name-de').value = mode === 'edit' ? entry.nameDe || '' : '';
+    document.getElementById('tag-form-name-it').value = mode === 'edit' ? entry.nameIt || '' : '';
+    document.getElementById('tag-form-name-at').value = mode === 'edit' ? entry.nameDeAt || '' : '';
+    document.getElementById('tag-form-for-tags').checked = mode === 'edit' ? Boolean(entry.forProfile) : true;
+    document.getElementById('tag-form-for-events').checked = mode === 'edit' ? Boolean(entry.forEvents) : true;
 
-    if (mode === 'create-hobby') {
-        fillHobbySelect('hobby-form-parent', inHobbyCategory, null);
+    if (mode === 'create-tag') {
+        fillTagSelect('tag-form-parent', inTagCategory, null);
     }
     if (mode === 'move') {
-        const own = hobbySubtreeIds(entry.id);
-        fillHobbySelect('hobby-form-parent', (e) => !own.has(e.id) && inHobbyCategory(e), entry.parentId);
+        const own = tagSubtreeIds(entry.id);
+        fillTagSelect('tag-form-parent', (e) => !own.has(e.id) && inTagCategory(e), entry.parentId);
     }
     if (mode === 'merge') {
-        const own = hobbySubtreeIds(entry.id);
-        fillHobbySelect('hobby-form-target', (e) => e.parentId && !own.has(e.id), null);
+        const own = tagSubtreeIds(entry.id);
+        fillTagSelect('tag-form-target', (e) => e.parentId && !own.has(e.id), null);
     }
 
-    document.getElementById('hobby-form-error').textContent = '';
-    document.getElementById('hobby-form-modal').classList.remove('hidden');
+    document.getElementById('tag-form-error').textContent = '';
+    document.getElementById('tag-form-modal').classList.remove('hidden');
 }
 
-function closeHobbyForm() {
-    document.getElementById('hobby-form-modal').classList.add('hidden');
+function closeTagForm() {
+    document.getElementById('tag-form-modal').classList.add('hidden');
 }
 
-function readHobbyNames() {
+function readTagNames() {
     const value = (id) => document.getElementById(id).value.trim() || null;
     return {
-        nameEn: value('hobby-form-name-en') || '',
-        nameDe: value('hobby-form-name-de'),
-        nameIt: value('hobby-form-name-it'),
-        nameDeAt: value('hobby-form-name-at'),
+        nameEn: value('tag-form-name-en') || '',
+        nameDe: value('tag-form-name-de'),
+        nameIt: value('tag-form-name-it'),
+        nameDeAt: value('tag-form-name-at'),
     };
 }
 
-async function deleteHobby(entry) {
-    const usage = hobbiesState.usage[entry.id] || { users: 0, events: 0 };
+async function deleteTag(entry) {
+    const usage = tagsState.usage[entry.id] || { users: 0, events: 0 };
     const question = entry.parentId
-        ? `"${entry.nameEn}" löschen? ${usage.users} Nutzer verlieren es (samt Notiz), ${usage.events} aktive Events den Tag. Unter-Hobbys rutschen eine Ebene hoch.`
-        : `Kategorie "${entry.nameEn}" löschen? Geht nur, wenn keine Hobbys darunter hängen und kein aktives Event sie als Typ hat.`;
+        ? `"${entry.nameEn}" löschen? ${usage.users} Nutzer verlieren es (samt Notiz), ${usage.events} aktive Events den Tag. Unter-Tags rutschen eine Ebene hoch.`
+        : `Kategorie "${entry.nameEn}" löschen? Geht nur, wenn keine Tags darunter hängen und kein aktives Event sie als Typ hat.`;
     if (!confirm(question)) return;
     try {
-        await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
+        await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
     } catch (err) {
         alert(err.message || 'Löschen fehlgeschlagen.');
     }
-    loadHobbies();
+    loadTags();
 }
 
-document.getElementById('hobbies-search')?.addEventListener('input', renderHobbies);
-document.getElementById('hobbies-filter')?.addEventListener('change', renderHobbies);
-document.getElementById('hobbies-add-hobby')?.addEventListener('click', () => openHobbyForm('create-hobby', null));
-document.getElementById('hobbies-add-category')?.addEventListener('click', () => openHobbyForm('create-category', null));
-document.getElementById('hobby-form-cancel')?.addEventListener('click', closeHobbyForm);
+document.getElementById('tags-search')?.addEventListener('input', renderTags);
+document.getElementById('tags-filter')?.addEventListener('change', renderTags);
+document.getElementById('tags-add-tag')?.addEventListener('click', () => openTagForm('create-tag', null));
+document.getElementById('tags-add-category')?.addEventListener('click', () => openTagForm('create-category', null));
+document.getElementById('tag-form-cancel')?.addEventListener('click', closeTagForm);
 
-document.getElementById('hobby-form')?.addEventListener('submit', async (e) => {
+document.getElementById('tag-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const errorEl = document.getElementById('hobby-form-error');
+    const errorEl = document.getElementById('tag-form-error');
     errorEl.textContent = '';
-    const { mode, entry } = hobbiesState;
+    const { mode, entry } = tagsState;
     const json = (body) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const flags = () => ({
-        forHobbies: document.getElementById('hobby-form-for-hobbies').checked,
-        forEvents: document.getElementById('hobby-form-for-events').checked,
+        forProfile: document.getElementById('tag-form-for-tags').checked,
+        forEvents: document.getElementById('tag-form-for-events').checked,
     });
 
     try {
-        if (mode === 'create-hobby' || mode === 'create-category') {
-            await adminFetchJson('/chefdev/api/hobbies', {
+        if (mode === 'create-tag' || mode === 'create-category') {
+            await adminFetchJson('/chefdev/api/tags', {
                 method: 'POST',
                 ...json({
-                    id: document.getElementById('hobby-form-id').value.trim(),
-                    parentId: mode === 'create-hobby' ? document.getElementById('hobby-form-parent').value : null,
-                    ...readHobbyNames(),
+                    id: document.getElementById('tag-form-id').value.trim(),
+                    parentId: mode === 'create-tag' ? document.getElementById('tag-form-parent').value : null,
+                    ...readTagNames(),
                     ...(mode === 'create-category' ? flags() : {}),
                 }),
             });
         } else if (mode === 'edit') {
-            await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}`, {
+            await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}`, {
                 method: 'PUT',
-                ...json({ ...readHobbyNames(), ...(entry.parentId ? {} : flags()) }),
+                ...json({ ...readTagNames(), ...(entry.parentId ? {} : flags()) }),
             });
         } else if (mode === 'move') {
-            await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}/move`, {
+            await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}/move`, {
                 method: 'POST',
-                ...json({ parentId: document.getElementById('hobby-form-parent').value }),
+                ...json({ parentId: document.getElementById('tag-form-parent').value }),
             });
         } else if (mode === 'merge') {
-            const targetId = document.getElementById('hobby-form-target').value;
-            const target = liveHobbyMap().get(targetId);
+            const targetId = document.getElementById('tag-form-target').value;
+            const target = liveTagMap().get(targetId);
             if (!confirm(`"${entry.nameEn}" in "${target?.nameEn ?? targetId}" zusammenführen? Das lässt sich nicht rückgängig machen.`)) return;
-            await adminFetchJson(`/chefdev/api/hobbies/${encodeURIComponent(entry.id)}/merge`, {
+            await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}/merge`, {
                 method: 'POST',
                 ...json({ targetId }),
             });
         }
-        closeHobbyForm();
-        loadHobbies();
+        closeTagForm();
+        loadTags();
     } catch (err) {
         errorEl.textContent = err.message || 'Speichern fehlgeschlagen.';
     }

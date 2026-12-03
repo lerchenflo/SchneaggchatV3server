@@ -1,6 +1,6 @@
-package com.lerchenflo.schneaggchatv3server.hobbies
+package com.lerchenflo.schneaggchatv3server.tags
 
-import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
+import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
@@ -13,47 +13,47 @@ import tools.jackson.core.type.TypeReference
 import kotlin.time.Clock
 
 /**
- * Inserts the starter catalog from `seed/hobbies.json` (categories = event types, and their hobbies).
+ * Inserts the starter catalog from `seed/tags.json` (categories = event types, and their tags).
  *
  * Runs on every startup and inserts only the ids missing from the collection, tombstones included:
  * an entry an admin renamed, moved, merged or deleted stays that way. The entries are attributed to
- * the first admin, or the testaccount when there is none yet, so [Hobby.createdBy] is always set.
+ * the first admin, or the testaccount when there is none yet, so [Tag.createdBy] is always set.
  * No socket message: clients pull the catalog at app start.
  */
 @Service
-class HobbySeedService(
-    private val hobbyLookupService: HobbyLookupService,
+class TagSeedService(
+    private val tagLookupService: TagLookupService,
     private val userLookupService: UserLookupService,
     private val userService: UserService,
     private val versionCounterService: VersionCounterService,
 ) {
 
-    internal data class HobbySeed(
+    internal data class TagSeed(
         val id: String = "",
         val parentId: String? = null,
         val nameEn: String = "",
         val nameDe: String? = null,
         val nameIt: String? = null,
         val nameDeAt: String? = null,
-        val forHobbies: Boolean? = null,
+        val forProfile: Boolean? = null,
         val forEvents: Boolean? = null,
     )
 
     fun seedMissingEntries() {
         val resource = ClassPathResource(SEED_FILE)
         if (!resource.exists()) {
-            AppLogger.warn("Hobby seed file not found, skipping hobby seeding", tag = "seed_hobby_file_missing")
+            AppLogger.warn("Tag seed file not found, skipping tag seeding", tag = "seed_tag_file_missing")
             return
         }
 
         val seeds = try {
-            Json.mapper.readValue(resource.inputStream, object : TypeReference<List<HobbySeed>>() {})
+            Json.mapper.readValue(resource.inputStream, object : TypeReference<List<TagSeed>>() {})
         } catch (e: Exception) {
-            AppLogger.error("Could not parse hobby seed file: ${e.message}", tag = "seed_hobby_parse_failed")
+            AppLogger.error("Could not parse tag seed file: ${e.message}", tag = "seed_tag_parse_failed")
             return
         }
 
-        val existing = hobbyLookupService.findAllIdsWithDeleted()
+        val existing = tagLookupService.findAllIdsWithDeleted()
         val missing = seeds.filter { it.id !in existing }.distinctBy { it.id }
         if (missing.isEmpty()) return
 
@@ -62,7 +62,7 @@ class HobbySeedService(
         val valid = missing.filter { seed ->
             val parentOk = seed.parentId == null || existing[seed.parentId] == false || seed.parentId in validSeedIds
             (seed.isValidShape() && parentOk).also { ok ->
-                if (!ok) AppLogger.warn("Skipping invalid hobby seed '${seed.id}'", tag = "seed_hobby_invalid_entry")
+                if (!ok) AppLogger.warn("Skipping invalid tag seed '${seed.id}'", tag = "seed_tag_invalid_entry")
             }
         }
         if (valid.isEmpty()) return
@@ -70,16 +70,16 @@ class HobbySeedService(
         val creator = userLookupService.findFirstAdmin() ?: userService.ensureTestaccount()
         val now = Clock.System.now()
 
-        versionCounterService.withVersions(SyncCollection.HOBBIES, valid.size) { versions ->
-            hobbyLookupService.insertAll(valid.mapIndexed { index, seed ->
-                Hobby(
+        versionCounterService.withVersions(SyncCollection.TAGS, valid.size) { versions ->
+            tagLookupService.insertAll(valid.mapIndexed { index, seed ->
+                Tag(
                     id = seed.id,
                     parentId = seed.parentId,
                     nameEn = seed.nameEn.trim(),
                     nameDe = seed.nameDe?.trim()?.ifEmpty { null },
                     nameIt = seed.nameIt?.trim()?.ifEmpty { null },
                     nameDeAt = seed.nameDeAt?.trim()?.ifEmpty { null },
-                    forHobbies = seed.forHobbies,
+                    forProfile = seed.forProfile,
                     forEvents = seed.forEvents,
                     version = versions.first + index,
                     createdBy = creator.id,
@@ -89,27 +89,27 @@ class HobbySeedService(
             })
         }
 
-        AppLogger.info("Seeded ${valid.size} hobby catalog entries")
+        AppLogger.info("Seeded ${valid.size} tag catalog entries")
     }
 
     /**
      * Slug id, English name within the limit, Austrian name only next to a German one. A category
-     * carries both flags (not both false), a hobby carries none.
+     * carries both flags (not both false), a tag carries none.
      */
-    private fun HobbySeed.isValidShape(): Boolean {
-        val namesOk = nameEn.isNotBlank() && nameEn.trim().length <= HobbyService.MAX_NAME_LENGTH &&
-            listOfNotNull(nameDe, nameIt, nameDeAt).all { it.trim().length <= HobbyService.MAX_NAME_LENGTH } &&
+    private fun TagSeed.isValidShape(): Boolean {
+        val namesOk = nameEn.isNotBlank() && nameEn.trim().length <= TagService.MAX_NAME_LENGTH &&
+            listOfNotNull(nameDe, nameIt, nameDeAt).all { it.trim().length <= TagService.MAX_NAME_LENGTH } &&
             (nameDeAt.isNullOrBlank() || !nameDe.isNullOrBlank())
         val flagsOk = if (parentId == null) {
-            forHobbies != null && forEvents != null && (forHobbies || forEvents)
+            forProfile != null && forEvents != null && (forProfile || forEvents)
         } else {
-            forHobbies == null && forEvents == null
+            forProfile == null && forEvents == null
         }
         return SLUG.matches(id) && parentId != id && namesOk && flagsOk
     }
 
     private companion object {
-        const val SEED_FILE = "seed/hobbies.json"
+        const val SEED_FILE = "seed/tags.json"
         val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
     }
 }

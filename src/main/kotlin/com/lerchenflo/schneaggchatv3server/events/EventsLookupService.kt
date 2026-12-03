@@ -103,15 +103,15 @@ class EventsLookupService(
         return eventRepository.save(event)
     }
 
-    /** Every event tagged with [hobbyId], ended ones included (admin merge / delete rewrite them all). */
-    fun findWithHobbyTag(hobbyId: String): List<Event> =
-        mongoTemplate.find(Query(Criteria.where("hobbyIds").`is`(hobbyId)), Event::class.java)
+    /** Every event tagged with [tagId], ended ones included (admin merge / delete rewrite them all). */
+    fun findWithTag(tagId: String): List<Event> =
+        mongoTemplate.find(Query(Criteria.where("tagIds").`is`(tagId)), Event::class.java)
 
-    /** Writes only the hobby tags and [updatedAt] (admin merge / delete), so the event sync hands the event out again. */
-    fun setHobbyIds(eventId: ObjectId, hobbyIds: List<String>, updatedAt: Instant) {
+    /** Writes only the event tags and [updatedAt] (admin merge / delete), so the event sync hands the event out again. */
+    fun setTagIds(eventId: ObjectId, tagIds: List<String>, updatedAt: Instant) {
         mongoTemplate.updateFirst(
             Query(Criteria.where("_id").`is`(eventId)),
-            Update().set("hobbyIds", hobbyIds).set("updatedAt", updatedAt),
+            Update().set("tagIds", tagIds).set("updatedAt", updatedAt),
             Event::class.java,
         )
     }
@@ -129,7 +129,7 @@ class EventsLookupService(
             Query(Criteria.where("_id").`is`(edited.id)),
             Update()
                 .set("categoryId", edited.categoryId)
-                .set("hobbyIds", edited.hobbyIds)
+                .set("tagIds", edited.tagIds)
                 .set("targetLevels", edited.targetLevels)
                 .set("title", edited.title)
                 .set("description", edited.description)

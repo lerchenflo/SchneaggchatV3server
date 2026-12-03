@@ -11,7 +11,7 @@ package com.lerchenflo.schneaggchatv3server.util
  */
 enum class SyncCollection(val key: String) {
     MESSAGES("messages"),
-    HOBBIES("hobbies"),
+    TAGS("tags"),
     // Added when users/groups/events/map migrate to version-based sync:
     // USERS("users"), GROUPS("groups"), EVENTS("events"), MAP("mapentries")
 }

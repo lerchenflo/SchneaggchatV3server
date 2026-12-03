@@ -2,7 +2,7 @@ package com.lerchenflo.schneaggchatv3server.user.usermodel
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
-import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 
 
@@ -30,10 +30,10 @@ sealed interface UserResponse {
     // Never null on the own user.
     val profilePicUpdatedAt: Long?
 
-    // Hobbies with level, note and star, in the owner's order. Empty when the owner has none OR
-    // the owner's hobbyVisibility hides them from the requester (the client can not tell, on purpose).
+    // Tags with level, note and star, in the owner's order. Empty when the owner has none OR
+    // the owner's tagVisibility hides them from the requester (the client can not tell, on purpose).
     // Accepted friends and the own user always get them.
-    val hobbies: List<UserHobby>
+    val tags: List<UserTag>
 
     //Response for a user (Not yourself and not your friend)
     data class SimpleUserResponse(
@@ -41,7 +41,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long?,
-        override val hobbies: List<UserHobby>,
+        override val tags: List<UserTag>,
 
         //Custom to simpleuserresponse:
         val friendShipStatus: FriendshipStatus?,
@@ -55,7 +55,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long?,
-        override val hobbies: List<UserHobby>,
+        override val tags: List<UserTag>,
 
         val requesterId: String?, //Who requested the friendship
 
@@ -89,7 +89,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long,
-        override val hobbies: List<UserHobby>,
+        override val tags: List<UserTag>,
 
         //Custom to friend response
         val birthDate: String,
@@ -125,8 +125,8 @@ data class NewFriendsUserResponse(
     val commonFriendCount: Int,
     // Null when the requester may not see this user's picture, as on UserResponse.
     val profilePicUpdatedAt: Long? = null,
-    // All of this user's hobbies; empty when none or hidden by their hobbyVisibility, as on UserResponse
-    val hobbies: List<UserHobby>,
+    // All of this user's tags; empty when none or hidden by their tagVisibility, as on UserResponse
+    val tags: List<UserTag>,
 )
 
 /**

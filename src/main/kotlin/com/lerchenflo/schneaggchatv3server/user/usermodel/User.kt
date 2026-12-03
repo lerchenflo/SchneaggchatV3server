@@ -2,7 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.user.usermodel
 
-import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
 import org.bson.types.ObjectId
 import org.springframework.data.annotation.Id
 import org.springframework.data.annotation.TypeAlias
@@ -14,8 +14,8 @@ import kotlin.time.Instant
 
 @TypeAlias("user")
 @Document("users")
-// Hobby friend search and the hobby event push look users up by hobby
-@CompoundIndex(name = "hobbies_hobbyid_idx", def = "{'hobbies.hobbyId': 1}")
+// Tag friend search and the tag event push look users up by tag
+@CompoundIndex(name = "tags_tagid_idx", def = "{'tags.tagId': 1}")
 data class User(
     @Id val id: ObjectId = ObjectId.get(),
 
@@ -49,9 +49,9 @@ data class User(
     // user's devices. See PersonalUserSettings.
     val settings: PersonalUserSettings = PersonalUserSettings(),
 
-    // Own hobbies with level, note and star. Who else sees them: settings.hobbyVisibility.
+    // Own tags with level, note and star. Who else sees them: settings.tagVisibility.
     // Documents written before this field get an empty list.
-    val hobbies: List<UserHobby> = emptyList(),
+    val tags: List<UserTag> = emptyList(),
 
     // Admin-panel access. Never auto-granted (usernames are mutable via /users/changeusername, so
     // any username-keyed allowlist would silently break) - set by hand directly in MongoDB. Never

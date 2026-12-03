@@ -1,29 +1,29 @@
-package com.lerchenflo.schneaggchatv3server.hobbies.model
+package com.lerchenflo.schneaggchatv3server.tags.model
 
-fun Hobby.toHobbyResponse(): HobbyResponse = HobbyResponse(
+fun Tag.toTagResponse(): TagResponse = TagResponse(
     id = id,
     parentId = parentId,
     nameEn = nameEn,
     nameDe = nameDe,
     nameIt = nameIt,
     nameDeAt = nameDeAt,
-    forHobbies = forHobbies,
+    forProfile = forProfile,
     forEvents = forEvents,
 )
 
-fun Hobby.toDeletedHobbyResponse(): DeletedHobbyResponse = DeletedHobbyResponse(
+fun Tag.toDeletedTagResponse(): DeletedTagResponse = DeletedTagResponse(
     id = id,
     mergedIntoId = mergedIntoId,
 )
 
-fun Hobby.toAdminHobbyResponse(createdByUsername: String?): AdminHobbyResponse = AdminHobbyResponse(
+fun Tag.toAdminTagResponse(createdByUsername: String?): AdminTagResponse = AdminTagResponse(
     id = id,
     parentId = parentId,
     nameEn = nameEn,
     nameDe = nameDe,
     nameIt = nameIt,
     nameDeAt = nameDeAt,
-    forHobbies = forHobbies,
+    forProfile = forProfile,
     forEvents = forEvents,
     deleted = deleted,
     mergedIntoId = mergedIntoId,

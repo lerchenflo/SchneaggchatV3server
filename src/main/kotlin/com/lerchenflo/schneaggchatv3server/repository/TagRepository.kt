@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.repository
 
-import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
+import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import org.springframework.data.mongodb.repository.MongoRepository
 
-interface HobbyRepository : MongoRepository<Hobby, String>
+interface TagRepository : MongoRepository<Tag, String>

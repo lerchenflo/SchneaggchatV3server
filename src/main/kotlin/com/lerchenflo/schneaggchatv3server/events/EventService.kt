@@ -3,8 +3,8 @@
 package com.lerchenflo.schneaggchatv3server.events
 
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
-import com.lerchenflo.schneaggchatv3server.hobbies.HobbyService
-import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
+import com.lerchenflo.schneaggchatv3server.tags.TagService
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventJoinRequest
@@ -51,7 +51,7 @@ class EventService(
     private val groupLookupService: GroupLookupService,
     private val notificationService: NotificationService,
     private val systemMessageService: SystemMessageService,
-    private val hobbyService: HobbyService,
+    private val tagService: TagService,
 ) {
 
     fun eventIdSync(
@@ -131,9 +131,9 @@ class EventService(
 
         // Parsed before any group is created, so a bad id fails the request without leaving a chat behind
         val invitedUsers = eventRequest.invitedUsers.map { ObjectId(it) }
-        val hobbyIds = eventRequest.hobbyIds.distinct()
-        val targetLevels = eventRequest.targetLevels.distinct().ifEmpty { HobbyLevel.entries }
-        hobbyService.requireValidEventTags(eventRequest.categoryId, hobbyIds)
+        val tagIds = eventRequest.tagIds.distinct()
+        val targetLevels = eventRequest.targetLevels.distinct().ifEmpty { TagLevel.entries }
+        tagService.requireValidEventTags(eventRequest.categoryId, tagIds)
 
         val reminderMinutes = eventRequest.reminderMinutes?.distinct()?.sortedDescending()
             ?: existing?.reminderMinutes
@@ -143,7 +143,7 @@ class EventService(
             id = existing?.id ?: ObjectId.get(),
             creatorId = existing?.creatorId ?: upsertingUser,
             categoryId = eventRequest.categoryId,
-            hobbyIds = hobbyIds,
+            tagIds = tagIds,
             targetLevels = targetLevels,
             title = eventRequest.title,
             description = eventRequest.description,
@@ -202,7 +202,7 @@ class EventService(
         // Content-diff so a no-op resubmission triggers neither the client notification nor the
         // group system message - only a real change (or a newly linked chat) should notify anyone.
         val contentChanged = existing.categoryId != event.categoryId
-                || existing.hobbyIds != event.hobbyIds
+                || existing.tagIds != event.tagIds
                 || existing.targetLevels != event.targetLevels
                 || existing.title != event.title
                 || existing.description != event.description
@@ -236,9 +236,9 @@ class EventService(
         // Start and location get their own message each, every other field the generic one. The
         // reminders are left out: they are the creator's settings, no news for the chat.
         if (existing.groupId != null && contentChanged) {
-            // targetLevels left out: who gets the hobby push is no news for the chat
+            // targetLevels left out: who gets the tag push is no news for the chat
             val otherFieldsChanged = existing.categoryId != event.categoryId
-                    || existing.hobbyIds != event.hobbyIds
+                    || existing.tagIds != event.tagIds
                     || existing.title != event.title
                     || existing.description != event.description
                     || existing.closeDate != event.closeDate
@@ -316,28 +316,28 @@ class EventService(
             newEntry = true,
             deleted = false
         )
-        // The event is saved: a failing hobby push must not fail the request (a client retry would
+        // The event is saved: a failing tag push must not fail the request (a client retry would
         // create the event twice)
-        runCatching { sendHobbyPush(saved, response) }
-            .onFailure { AppLogger.error("Hobby push failed: ${it.message}", tag = "event_hobby_push_failed", error = it) }
+        runCatching { sendTagPush(saved, response) }
+            .onFailure { AppLogger.error("Tag push failed: ${it.message}", tag = "event_tag_push_failed", error = it) }
         return response
     }
 
     /**
-     * Hobby push for a newly created PUBLIC event with hobby tags (never on an edit): every user with
-     * a tagged hobby, or one below a tagged category, at one of the event's target levels, with the
-     * hobby push on. Not the creator, nobody with a blocked row with the creator, and not the event's
+     * Tag push for a newly created PUBLIC event with event tags (never on an edit): every user with
+     * a tagged tag, or one below a tagged category, at one of the event's target levels, with the
+     * tag push on. Not the creator, nobody with a blocked row with the creator, and not the event's
      * normal audience (invited users and the creator's friends), who already got the `event` push.
      * No rate or distance limit.
      */
-    private fun sendHobbyPush(event: Event, response: EventResponse) {
-        if (event.visibility != EventVisibility.PUBLIC || event.hobbyIds.isEmpty()) return
+    private fun sendTagPush(event: Event, response: EventResponse) {
+        if (event.visibility != EventVisibility.PUBLIC || event.tagIds.isEmpty()) return
 
-        val matchIds = hobbyService.expandToSubtrees(event.hobbyIds.toSet())
+        val matchIds = tagService.expandToSubtrees(event.tagIds.toSet())
         if (matchIds.isEmpty()) return
 
         val audience = event.invitedUsers.toSet() + friendsLookupService.getFriends(event.creatorId)
-        val candidates = userLookupService.findHobbyPushReceivers(matchIds, event.targetLevels)
+        val candidates = userLookupService.findTagPushReceivers(matchIds, event.targetLevels)
             .filter { it.id != event.creatorId && it.id !in audience }
         if (candidates.isEmpty()) return
 
@@ -346,16 +346,16 @@ class EventService(
             .map { if (it.userId1 == event.creatorId) it.userId2 else it.userId1 }
             .toSet()
 
-        val hobbyIdByReceiver = candidates
+        val tagIdByReceiver = candidates
             .filter { it.id !in blocked }
             .mapNotNull { user ->
-                val matching = user.hobbies.filter { it.hobbyId in matchIds && it.level in event.targetLevels }
-                val hobby = matching.firstOrNull { it.favourite } ?: matching.firstOrNull()
-                hobby?.let { user.id to it.hobbyId }
+                val matching = user.tags.filter { it.tagId in matchIds && it.level in event.targetLevels }
+                val tag = matching.firstOrNull { it.favourite } ?: matching.firstOrNull()
+                tag?.let { user.id to it.tagId }
             }
             .toMap()
 
-        notificationService.notifyHobbyEvent(response, hobbyIdByReceiver)
+        notificationService.notifyTagEvent(response, tagIdByReceiver)
     }
 
     private fun createEventGroup(creatorId: ObjectId, eventRequest: EventRequest, profilePic: MultipartFile?, groupExpiresAt: Instant?): ObjectId =

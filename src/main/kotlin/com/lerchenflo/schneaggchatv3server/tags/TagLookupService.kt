@@ -1,7 +1,7 @@
-package com.lerchenflo.schneaggchatv3server.hobbies
+package com.lerchenflo.schneaggchatv3server.tags
 
-import com.lerchenflo.schneaggchatv3server.hobbies.model.Hobby
-import com.lerchenflo.schneaggchatv3server.repository.HobbyRepository
+import com.lerchenflo.schneaggchatv3server.tags.model.Tag
+import com.lerchenflo.schneaggchatv3server.repository.TagRepository
 import org.bson.Document
 import org.bson.types.ObjectId
 import org.springframework.data.domain.Sort
@@ -10,59 +10,59 @@ import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
 
-/** Owns the hobby catalog repository; every read and write of the `hobbies` collection goes through here. */
+/** Owns the tag catalog repository; every read and write of the `tags` collection goes through here. */
 @Service
-class HobbyLookupService(
-    private val hobbyRepository: HobbyRepository,
+class TagLookupService(
+    private val tagRepository: TagRepository,
     private val mongoTemplate: MongoTemplate,
 ) {
 
     /** Id -> deleted flag of every entry, tombstones included (a deleted seed must not come back). */
     fun findAllIdsWithDeleted(): Map<String, Boolean> {
-        // Raw documents: a projection can not be read into Hobby, its required fields would be missing
+        // Raw documents: a projection can not be read into Tag, its required fields would be missing
         val query = Query().apply { fields().include("_id", "deleted") }
         return mongoTemplate.find(query, Document::class.java, COLLECTION)
             .associate { it.getString("_id") to (it.getBoolean("deleted") ?: false) }
     }
 
-    fun insertAll(hobbies: List<Hobby>): List<Hobby> = hobbyRepository.insert(hobbies)
+    fun insertAll(tags: List<Tag>): List<Tag> = tagRepository.insert(tags)
 
-    fun insert(hobby: Hobby): Hobby = hobbyRepository.insert(hobby)
+    fun insert(tag: Tag): Tag = tagRepository.insert(tag)
 
-    fun save(hobby: Hobby): Hobby = hobbyRepository.save(hobby)
+    fun save(tag: Tag): Tag = tagRepository.save(tag)
 
-    fun saveAll(hobbies: List<Hobby>): List<Hobby> = hobbyRepository.saveAll(hobbies)
+    fun saveAll(tags: List<Tag>): List<Tag> = tagRepository.saveAll(tags)
 
     /** Every entry, tombstones included (admin page). */
-    fun findAll(): List<Hobby> = hobbyRepository.findAll()
+    fun findAll(): List<Tag> = tagRepository.findAll()
 
-    /** Null for an unknown id. Tombstones are returned too, callers check [Hobby.deleted]. */
-    fun findById(id: String): Hobby? = hobbyRepository.findById(id).orElse(null)
+    /** Null for an unknown id. Tombstones are returned too, callers check [Tag.deleted]. */
+    fun findById(id: String): Tag? = tagRepository.findById(id).orElse(null)
 
     /** Every live entry, categories included. The catalog is small (a few hundred entries). */
-    fun findAllLive(): List<Hobby> = mongoTemplate.find(Query(Criteria.where("deleted").`is`(false)), Hobby::class.java)
+    fun findAllLive(): List<Tag> = mongoTemplate.find(Query(Criteria.where("deleted").`is`(false)), Tag::class.java)
 
     /** Entries [userId] created since [sinceEpochSeconds], deleted ones included (for the daily create limit). */
     fun countCreatedBy(userId: ObjectId, sinceEpochSeconds: Long): Long = mongoTemplate.count(
         Query(Criteria.where("createdBy").`is`(userId).and("createdAt.epochSeconds").gte(sinceEpochSeconds)),
-        Hobby::class.java,
+        Tag::class.java,
     )
 
     /**
      * Entries with a version in (since, watermark], oldest first, at most [limit] of them.
      * With [includeDeleted] false (a first sync) tombstones are left out: there is nothing to delete yet.
      */
-    fun findChangedSince(since: Long, watermark: Long, limit: Int, includeDeleted: Boolean): List<Hobby> {
+    fun findChangedSince(since: Long, watermark: Long, limit: Int, includeDeleted: Boolean): List<Tag> {
         val criteria = Criteria.where("version").gt(since).lte(watermark)
         if (!includeDeleted) criteria.and("deleted").`is`(false)
 
         val query = Query(criteria)
             .with(Sort.by(Sort.Direction.ASC, "version"))
             .limit(limit)
-        return mongoTemplate.find(query, Hobby::class.java)
+        return mongoTemplate.find(query, Tag::class.java)
     }
 
     private companion object {
-        const val COLLECTION = "hobbies"
+        const val COLLECTION = "tags"
     }
 }

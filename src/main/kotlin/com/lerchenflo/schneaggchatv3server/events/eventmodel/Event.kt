@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.events.eventmodel
 
-import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import org.bson.types.ObjectId
 import org.springframework.data.annotation.Id
@@ -17,19 +17,19 @@ data class Event(
     val creatorId: ObjectId,
 
     /**
-     * Event type: a hobby catalog category with forEvents (replaced the EventType enum). The default
+     * Event type: a tag catalog category with forEvents (replaced the EventType enum). The default
      * only keeps documents from before the startup migration loadable.
      */
     val categoryId: String = "other",
 
     /**
-     * Hobby tags, set by the creator: hobbies, or categories that match every hobby below them.
-     * Only these drive the hobby push and the "matches your hobby" badge, never [categoryId].
+     * Event tags, set by the creator: tags, or categories that match every tag below them.
+     * Only these drive the tag push and the "matches your tag" badge, never [categoryId].
      */
-    val hobbyIds: List<String> = emptyList(),
+    val tagIds: List<String> = emptyList(),
 
-    /** Levels the hobby push is for (the badge ignores them). */
-    val targetLevels: List<HobbyLevel> = HobbyLevel.entries,
+    /** Levels the tag push is for (the badge ignores them). */
+    val targetLevels: List<TagLevel> = TagLevel.entries,
 
     val title: String,
     val description: String,

@@ -93,8 +93,8 @@
                 <button id="admin-tab-faq" class="admin-tab">
                     <i class="fa-solid fa-circle-question"></i> FAQ
                 </button>
-                <button id="admin-tab-hobbies" class="admin-tab">
-                    <i class="fa-solid fa-tags"></i> Hobbys
+                <button id="admin-tab-tags" class="admin-tab">
+                    <i class="fa-solid fa-tags"></i> Tags
                 </button>
                 <button id="admin-tab-scores" class="admin-tab">
                     <i class="fa-solid fa-trophy"></i> Highscores
@@ -413,29 +413,29 @@
                 </div>
             </section>
 
-            <section id="admin-section-hobbies" class="admin-section hidden">
+            <section id="admin-section-tags" class="admin-section hidden">
                 <div class="admin-section-header">
-                    <h2>Hobbys</h2>
+                    <h2>Tags</h2>
                     <div class="admin-filter-row">
-                        <input type="search" id="hobbies-search" class="admin-select" placeholder="Name oder Id suchen...">
-                        <select id="hobbies-filter" class="admin-select">
+                        <input type="search" id="tags-search" class="admin-select" placeholder="Name oder Id suchen...">
+                        <select id="tags-filter" class="admin-select">
                             <option value="all">Alle</option>
                             <option value="missing">Fehlende Übersetzungen</option>
                             <option value="user-created">Von Nutzern erstellt</option>
                             <option value="deleted">Gelöschte</option>
                         </select>
-                        <button id="hobbies-add-category" type="button" class="secondary-button admin-inline-button">
+                        <button id="tags-add-category" type="button" class="secondary-button admin-inline-button">
                             <i class="fa-solid fa-folder-plus"></i> Neue Kategorie
                         </button>
-                        <button id="hobbies-add-hobby" type="button" class="primary-button admin-inline-button">
-                            <i class="fa-solid fa-plus"></i> Neues Hobby
+                        <button id="tags-add-tag" type="button" class="primary-button admin-inline-button">
+                            <i class="fa-solid fa-plus"></i> Neues Tag
                         </button>
                     </div>
                 </div>
                 <p class="admin-hint">
-                    Kategorien sind zugleich die Event-Typen. Aufteilen: ein Unter-Hobby unter dem Hobby anlegen,
+                    Kategorien sind zugleich die Event-Typen. Aufteilen: ein Unter-Tag unter dem Tag anlegen,
                     die Nutzer behalten das alte. Zusammenführen behält bei jedem Nutzer den Eintrag (höhere Stufe,
-                    Notizen zusammengehängt). Löschen entfernt das Hobby bei allen Nutzern und Events.
+                    Notizen zusammengehängt). Löschen entfernt das Tag bei allen Nutzern und Events.
                     Jede Änderung holen sich die Apps sofort.
                 </p>
                 <div class="admin-table-scroll">
@@ -454,7 +454,7 @@
                                 <th></th>
                             </tr>
                         </thead>
-                        <tbody id="hobbies-rows"></tbody>
+                        <tbody id="tags-rows"></tbody>
                     </table>
                 </div>
             </section>
@@ -697,53 +697,53 @@
         </form>
     </div>
 
-    <!-- Hobby modal: create, edit, move and merge share it, the mode decides which fields show -->
-    <div id="hobby-form-modal" class="admin-modal-overlay hidden">
-        <form id="hobby-form" class="admin-modal-card admin-modal-card-wide">
-            <h3 id="hobby-form-title">Neues Hobby</h3>
-            <p id="hobby-form-context" class="admin-muted"></p>
+    <!-- Tag modal: create, edit, move and merge share it, the mode decides which fields show -->
+    <div id="tag-form-modal" class="admin-modal-overlay hidden">
+        <form id="tag-form" class="admin-modal-card admin-modal-card-wide">
+            <h3 id="tag-form-title">Neues Tag</h3>
+            <p id="tag-form-context" class="admin-muted"></p>
 
-            <div class="form-group" id="hobby-form-id-group">
-                <label for="hobby-form-id"><i class="fa-solid fa-key"></i> Id <span class="admin-muted">(englisch, klein, mit Bindestrichen, z.B. supermoto; nie mehr änderbar)</span></label>
-                <input type="text" id="hobby-form-id" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*">
+            <div class="form-group" id="tag-form-id-group">
+                <label for="tag-form-id"><i class="fa-solid fa-key"></i> Id <span class="admin-muted">(englisch, klein, mit Bindestrichen, z.B. supermoto; nie mehr änderbar)</span></label>
+                <input type="text" id="tag-form-id" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*">
             </div>
-            <div class="form-group" id="hobby-form-parent-group">
-                <label for="hobby-form-parent"><i class="fa-solid fa-folder-tree"></i> Darunter von</label>
-                <select id="hobby-form-parent" class="admin-select admin-form-select"></select>
+            <div class="form-group" id="tag-form-parent-group">
+                <label for="tag-form-parent"><i class="fa-solid fa-folder-tree"></i> Darunter von</label>
+                <select id="tag-form-parent" class="admin-select admin-form-select"></select>
             </div>
-            <div class="form-group" id="hobby-form-target-group">
-                <label for="hobby-form-target"><i class="fa-solid fa-code-merge"></i> Zusammenführen in</label>
-                <select id="hobby-form-target" class="admin-select admin-form-select"></select>
-            </div>
-
-            <div id="hobby-form-names-group">
-                <div class="form-group">
-                    <label for="hobby-form-name-en"><i class="fa-solid fa-language"></i> Englisch <span class="admin-muted">(Pflicht)</span></label>
-                    <input type="text" id="hobby-form-name-en" maxlength="40">
-                </div>
-                <div class="form-group">
-                    <label for="hobby-form-name-de"><i class="fa-solid fa-language"></i> Deutsch</label>
-                    <input type="text" id="hobby-form-name-de" maxlength="40">
-                </div>
-                <div class="form-group">
-                    <label for="hobby-form-name-it"><i class="fa-solid fa-language"></i> Italienisch</label>
-                    <input type="text" id="hobby-form-name-it" maxlength="40">
-                </div>
-                <div class="form-group">
-                    <label for="hobby-form-name-at"><i class="fa-solid fa-language"></i> Vorarlbergerisch <span class="admin-muted">(nur mit Deutsch)</span></label>
-                    <input type="text" id="hobby-form-name-at" maxlength="40">
-                </div>
+            <div class="form-group" id="tag-form-target-group">
+                <label for="tag-form-target"><i class="fa-solid fa-code-merge"></i> Zusammenführen in</label>
+                <select id="tag-form-target" class="admin-select admin-form-select"></select>
             </div>
 
-            <div class="form-group" id="hobby-form-flags-group">
-                <label><input type="checkbox" id="hobby-form-for-hobbies"> Für Hobbys (Hobby-Auswahl, Filter)</label>
-                <label><input type="checkbox" id="hobby-form-for-events"> Als Event-Typ</label>
+            <div id="tag-form-names-group">
+                <div class="form-group">
+                    <label for="tag-form-name-en"><i class="fa-solid fa-language"></i> Englisch <span class="admin-muted">(Pflicht)</span></label>
+                    <input type="text" id="tag-form-name-en" maxlength="40">
+                </div>
+                <div class="form-group">
+                    <label for="tag-form-name-de"><i class="fa-solid fa-language"></i> Deutsch</label>
+                    <input type="text" id="tag-form-name-de" maxlength="40">
+                </div>
+                <div class="form-group">
+                    <label for="tag-form-name-it"><i class="fa-solid fa-language"></i> Italienisch</label>
+                    <input type="text" id="tag-form-name-it" maxlength="40">
+                </div>
+                <div class="form-group">
+                    <label for="tag-form-name-at"><i class="fa-solid fa-language"></i> Vorarlbergerisch <span class="admin-muted">(nur mit Deutsch)</span></label>
+                    <input type="text" id="tag-form-name-at" maxlength="40">
+                </div>
             </div>
 
-            <p id="hobby-form-error" class="admin-form-error"></p>
+            <div class="form-group" id="tag-form-flags-group">
+                <label><input type="checkbox" id="tag-form-for-tags"> Für Tags (Tag-Auswahl, Filter)</label>
+                <label><input type="checkbox" id="tag-form-for-events"> Als Event-Typ</label>
+            </div>
+
+            <p id="tag-form-error" class="admin-form-error"></p>
             <div class="admin-modal-actions">
-                <button type="button" id="hobby-form-cancel" class="secondary-button">Abbrechen</button>
-                <button type="submit" id="hobby-form-submit" class="primary-button">Speichern</button>
+                <button type="button" id="tag-form-cancel" class="secondary-button">Abbrechen</button>
+                <button type="submit" id="tag-form-submit" class="primary-button">Speichern</button>
             </div>
         </form>
     </div>

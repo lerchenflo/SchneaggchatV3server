@@ -268,9 +268,9 @@ class UserController(
         val developerSettings: Boolean? = null,
         // Unknown value: the body can't be read, so 400
         val profilePicVisibility: ProfileVisibility? = null,
-        // Who sees the hobbies, levels and notes. Same values as profilePicVisibility, unknown value = 400
-        val hobbyVisibility: ProfileVisibility? = null,
-        val hobbyEventPush: Boolean? = null,
+        // Who sees the tags, levels and notes. Same values as profilePicVisibility, unknown value = 400
+        val tagVisibility: ProfileVisibility? = null,
+        val tagEventPush: Boolean? = null,
         val lastContributePopupShown: Long? = null,
         val lastDismissedAnnouncementId: Long? = null,
     )
@@ -297,8 +297,8 @@ class UserController(
             resetQuickReactions = request.resetQuickReactions,
             developerSettings = request.developerSettings,
             profilePicVisibility = request.profilePicVisibility,
-            hobbyVisibility = request.hobbyVisibility,
-            hobbyEventPush = request.hobbyEventPush,
+            tagVisibility = request.tagVisibility,
+            tagEventPush = request.tagEventPush,
             lastContributePopupShown = request.lastContributePopupShown,
             lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
         )
@@ -308,8 +308,8 @@ class UserController(
     @GetMapping("/availableusers")
     fun getAvailableUsers(
         @RequestParam("searchterm", required = false) searchTerm: String?,
-        // Repeated param (hobbyids=a&hobbyids=b): hobbies and/or categories, at most 20
-        @RequestParam("hobbyids", required = false) hobbyIds: List<String>?,
+        // Repeated param (tagids=a&tagids=b): tags and/or categories, at most 20
+        @RequestParam("tagids", required = false) tagIds: List<String>?,
     ) : List<NewFriendsUserResponse> {
         if (searchTerm != null) {
             require(ValidationUtils.validateSearchTerm(searchTerm)) { "Search term too long" }
@@ -320,7 +320,7 @@ class UserController(
 
         return userService.getAvailableUsers(
             searchTerm = searchTerm?.trim()?.lowercase(getDefault()),
-            hobbyIds = hobbyIds.orEmpty(),
+            tagIds = tagIds.orEmpty(),
             requestingUserId = requestingUserId
         )
 

@@ -17,7 +17,7 @@ fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): U
         username = username,
         updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds(),
-        hobbies = hobbies,
+        tags = tags,
         birthDate = birthDate,
         userDescription = userDescription,
         userStatus = userStatus,
@@ -36,7 +36,7 @@ fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): U
  * for the friend DTO, for the same reason as [toSelfUserResponse]: the client replaces the whole
  * user row with it, so a field forgotten in one hand-built copy silently resets that value.
  * The sharing / wake flags are the RECIPIENT's own settings towards this user. Accepted friends
- * always see each other's picture and hobbies (every visibility value includes friends), so both
+ * always see each other's picture and tags (every visibility value includes friends), so both
  * are always set here.
  */
 fun User.toFriendUserResponse(
@@ -53,7 +53,7 @@ fun User.toFriendUserResponse(
         username = username,
         updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds(),
-        hobbies = hobbies,
+        tags = tags,
         requesterId = requesterId?.toHexString(),
         birthDate = birthDate,
         userDescription = userDescription,
@@ -70,14 +70,14 @@ fun User.toFriendUserResponse(
 
 /**
  * Builds this user's [UserResponse.SimpleUserResponse] (pending, declined or blocked row).
- * [profilePicVisible] and [hobbiesVisible] come from ProfileAccessService; a hidden picture sends
- * a null timestamp, hidden hobbies an empty list.
+ * [profilePicVisible] and [tagsVisible] come from ProfileAccessService; a hidden picture sends
+ * a null timestamp, hidden tags an empty list.
  */
 fun User.toSimpleUserResponse(
     friendShipStatus: FriendshipStatus?,
     requesterId: ObjectId?,
     profilePicVisible: Boolean,
-    hobbiesVisible: Boolean,
+    tagsVisible: Boolean,
     updatedAt: Long? = null,
 ): UserResponse.SimpleUserResponse {
     return UserResponse.SimpleUserResponse(
@@ -85,7 +85,7 @@ fun User.toSimpleUserResponse(
         username = username,
         updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds().takeIf { profilePicVisible },
-        hobbies = if (hobbiesVisible) hobbies else emptyList(),
+        tags = if (tagsVisible) tags else emptyList(),
         friendShipStatus = friendShipStatus,
         requesterId = requesterId?.toHexString(),
     )
@@ -95,13 +95,13 @@ fun User.toSimpleUserResponse(
  * This user as seen by the viewer whose [interaction] it is - the shape `/users/sync` hands out:
  * the friend row for an accepted friendship, the simple row for anything else. `updatedAt` is the
  * newer of the user's and the friendship's last change, so a client that stores it does not get
- * the same row again on its next sync. [profilePicVisible] and [hobbiesVisible] are the viewer's
- * access to this user's picture and hobbies (ProfileAccessService); they only matter for the simple row.
+ * the same row again on its next sync. [profilePicVisible] and [tagsVisible] are the viewer's
+ * access to this user's picture and tags (ProfileAccessService); they only matter for the simple row.
  */
 fun User.toUserResponseFor(
     interaction: FriendsLookupService.UserInteraction,
     profilePicVisible: Boolean,
-    hobbiesVisible: Boolean,
+    tagsVisible: Boolean,
 ): UserResponse {
     val lastChangedAt = maxOf(
         updatedAt.toEpochMilliseconds(),
@@ -123,7 +123,7 @@ fun User.toUserResponseFor(
             friendShipStatus = interaction.status,
             requesterId = interaction.requesterId,
             profilePicVisible = profilePicVisible,
-            hobbiesVisible = hobbiesVisible,
+            tagsVisible = tagsVisible,
             updatedAt = lastChangedAt,
         )
     }

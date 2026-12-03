@@ -167,14 +167,14 @@ class NotificationService(
             val profilePicVisible = profileAccessService.canSee(counterpartId, user, interaction) {
                 counterpartId in coMembers
             }
-            val hobbiesVisible = profileAccessService.canSeeHobbies(counterpartId, user, interaction) {
+            val tagsVisible = profileAccessService.canSeeTags(counterpartId, user, interaction) {
                 counterpartId in coMembers
             }
             deliveryService.send(
                 counterpartId,
                 Delivery.Live(
                     SocketConnectionMessage.UserChange(
-                        user = user.toUserResponseFor(interaction, profilePicVisible, hobbiesVisible),
+                        user = user.toUserResponseFor(interaction, profilePicVisible, tagsVisible),
                         deleted = deleted
                     )
                 ),
@@ -223,7 +223,7 @@ class NotificationService(
                     username = "",
                     updatedAt = 0,
                     profilePicUpdatedAt = null,
-                    hobbies = emptyList(),
+                    tags = emptyList(),
                     friendShipStatus = null,
                     requesterId = recipientId.toHexString(),
                 ),
@@ -239,7 +239,7 @@ class NotificationService(
                     profilePicVisible = profileAccessService.canSee(recipientId, otherUser, interaction) {
                         otherUserId in coMembers
                     },
-                    hobbiesVisible = profileAccessService.canSeeHobbies(recipientId, otherUser, interaction) {
+                    tagsVisible = profileAccessService.canSeeTags(recipientId, otherUser, interaction) {
                         otherUserId in coMembers
                     },
                 ),
@@ -347,26 +347,26 @@ class NotificationService(
     }
 
     /**
-     * Hobby push for a new public event: one per receiver in [hobbyIdByReceiver] (receiver -> their
-     * matching hobby). Connected devices get the [SocketConnectionMessage.HobbyEvent] with the event,
-     * the others the `hobby_event` push. The caller picks the receivers (hobby, level, setting).
+     * Tag push for a new public event: one per receiver in [tagIdByReceiver] (receiver -> their
+     * matching tag). Connected devices get the [SocketConnectionMessage.TagEvent] with the event,
+     * the others the `tag_event` push. The caller picks the receivers (tag, level, setting).
      */
-    fun notifyHobbyEvent(eventResponse: EventResponse, hobbyIdByReceiver: Map<ObjectId, String>) {
-        if (hobbyIdByReceiver.isEmpty()) return
+    fun notifyTagEvent(eventResponse: EventResponse, tagIdByReceiver: Map<ObjectId, String>) {
+        if (tagIdByReceiver.isEmpty()) return
 
         // The push keeps a name: it is shown before the app can look anything up
         val creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId))
 
-        deliveryService.sendAll(hobbyIdByReceiver.keys) { receiver ->
-            val hobbyId = hobbyIdByReceiver.getValue(receiver)
+        deliveryService.sendAll(tagIdByReceiver.keys) { receiver ->
+            val tagId = tagIdByReceiver.getValue(receiver)
             Delivery.Alert(
-                socket = SocketConnectionMessage.HobbyEvent(event = eventResponse, hobbyId = hobbyId),
-                push = NotificationResponse.HobbyEventNotificationResponse(
+                socket = SocketConnectionMessage.TagEvent(event = eventResponse, tagId = tagId),
+                push = NotificationResponse.TagEventNotificationResponse(
                     eventId = eventResponse.id,
                     eventTitle = eventResponse.title,
                     creatorId = eventResponse.creatorId,
                     creatorName = creatorName,
-                    hobbyId = hobbyId,
+                    tagId = tagId,
                     startDate = eventResponse.startDate,
                 ),
             )
@@ -501,9 +501,9 @@ class NotificationService(
         )
     }
 
-    /** The hobby catalog changed: every connected session pulls `/hobbies/sync`. Offline devices pull at app start. */
-    fun notifyHobbyCatalogChange(newVersion: Long) {
-        deliveryService.broadcast(SocketConnectionMessage.HobbyCatalogChange(newVersion), excludeUserId = null)
+    /** The tag catalog changed: every connected session pulls `/tags/sync`. Offline devices pull at app start. */
+    fun notifyTagCatalogChange(newVersion: Long) {
+        deliveryService.broadcast(SocketConnectionMessage.TagCatalogChange(newVersion), excludeUserId = null)
     }
 
     /**

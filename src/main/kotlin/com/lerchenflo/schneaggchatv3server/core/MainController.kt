@@ -1,14 +1,14 @@
 package com.lerchenflo.schneaggchatv3server.core
 
 import kotlin.time.Clock
-import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
 import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
 import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
 import com.lerchenflo.schneaggchatv3server.repository.GroupRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
-import com.lerchenflo.schneaggchatv3server.hobbies.HobbySeedService
+import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.*
@@ -47,7 +47,7 @@ class MainController(
 
     private val mapSeedService: MapSeedService,
 
-    private val hobbySeedService: HobbySeedService,
+    private val tagSeedService: TagSeedService,
 
     @Value("\${apns.debug}") private val debug: Boolean,
 
@@ -82,9 +82,9 @@ class MainController(
     }
 
     /**
-     * One-time migration of the removed EventType enum to hobby catalog categories (hobbies feature,
+     * One-time migration of the removed EventType enum to tag catalog categories (tags feature,
      * 2026-11-29): every event that still has `type` gets its `categoryId`, BEER / HORSE_RIDING / MOVIE
-     * also a hobby tag, all target levels, and a new `updatedAt` so clients pick it up with their
+     * also a event tag, all target levels, and a new `updatedAt` so clients pick it up with their
      * next sync. `type` is removed. Idempotent. Can be removed once it ran on production.
      */
     fun migrateEventTypes() {
@@ -107,13 +107,13 @@ class MainController(
         var migrated = 0L
 
         mapping.forEach { (oldType, target) ->
-            val (categoryId, hobbyTag) = target
+            val (categoryId, extraTag) = target
             val result = mongoTemplate.updateMulti(
                 Query(Criteria.where("type").`is`(oldType)),
                 Update()
                     .set("categoryId", categoryId)
-                    .set("hobbyIds", listOfNotNull(hobbyTag))
-                    .set("targetLevels", HobbyLevel.entries.map { it.name })
+                    .set("tagIds", listOfNotNull(extraTag))
+                    .set("targetLevels", TagLevel.entries.map { it.name })
                     .set("updatedAt", now)
                     .unset("type"),
                 Event::class.java,
@@ -126,15 +126,15 @@ class MainController(
             Query(Criteria.where("type").exists(true)),
             Update()
                 .set("categoryId", "other")
-                .set("hobbyIds", emptyList<String>())
-                .set("targetLevels", HobbyLevel.entries.map { it.name })
+                .set("tagIds", emptyList<String>())
+                .set("targetLevels", TagLevel.entries.map { it.name })
                 .set("updatedAt", now)
                 .unset("type"),
             Event::class.java,
         ).modifiedCount
 
         if (migrated + leftovers > 0) {
-            AppLogger.info("Migrated $migrated events from EventType to hobby categories ($leftovers unknown types set to other)")
+            AppLogger.info("Migrated $migrated events from EventType to tag categories ($leftovers unknown types set to other)")
         }
     }
 
@@ -146,7 +146,7 @@ class MainController(
         feedbackSeedService.seedMissingEntries()
         mapSeedService.seedMissingEntries()
         // Before anything that reads the catalog (event categories, the EventType migration)
-        hobbySeedService.seedMissingEntries()
+        tagSeedService.seedMissingEntries()
         migrateEventTypes()
 
         reclassifyPushFailureLogs()

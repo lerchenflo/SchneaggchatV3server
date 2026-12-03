@@ -35,8 +35,8 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
     JsonSubTypes.Type(value = SocketConnectionMessage.SnailTrailPointAdded::class, name = "snailtrailpointadded"),
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusChange::class, name = "friendonlinestatuschange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusSnapshot::class, name = "friendonlinestatussnapshot"),
-    JsonSubTypes.Type(value = SocketConnectionMessage.HobbyCatalogChange::class, name = "hobbycatalogchange"),
-    JsonSubTypes.Type(value = SocketConnectionMessage.HobbyEvent::class, name = "hobbyevent"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.TagCatalogChange::class, name = "tagcatalogchange"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.TagEvent::class, name = "tagevent"),
 )
 sealed interface SocketConnectionMessage {
 
@@ -78,10 +78,10 @@ sealed interface SocketConnectionMessage {
     ) : SocketConnectionMessage
 
     /**
-     * OUTBOUND: socket twin of the `hobby_event` push. Carries the whole event, since the receiver
+     * OUTBOUND: socket twin of the `tag_event` push. Carries the whole event, since the receiver
      * is usually no friend of the creator and gets no [EventChange] for it otherwise.
      */
-    data class HobbyEvent(val event: EventResponse, val hobbyId: String) : SocketConnectionMessage
+    data class TagEvent(val event: EventResponse, val tagId: String) : SocketConnectionMessage
 
     /** [requestingUser] is a user id; the client resolves the name like every other user id. */
     data class FriendRequest(val requestingUser: String, val accepted: Boolean, ) : SocketConnectionMessage
@@ -89,10 +89,10 @@ sealed interface SocketConnectionMessage {
     data class MapChange(val mapEntry: MapEntryResponse, val newEntry: Boolean, val deleted: Boolean) : SocketConnectionMessage
 
     /**
-     * OUTBOUND, to every connected session: the hobby catalog changed. The client pulls
-     * `/hobbies/sync` when [newVersion] is above the version it has.
+     * OUTBOUND, to every connected session: the tag catalog changed. The client pulls
+     * `/tags/sync` when [newVersion] is above the version it has.
      */
-    data class HobbyCatalogChange(val newVersion: Long) : SocketConnectionMessage
+    data class TagCatalogChange(val newVersion: Long) : SocketConnectionMessage
 
     /**
      * INBOUND (client -> server): the client received the new message [messageId] from a

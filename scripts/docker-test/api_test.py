@@ -374,7 +374,7 @@ settings = {
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': b, 'group': False, 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
-    'hobbyVisibility': 'PUBLIC', 'hobbyEventPush': True,
+    'tagVisibility': 'PUBLIC', 'tagEventPush': True,
 }
 for t in (ta, tb, tc, td):
     call('POST', '/users/settings', t, body=settings, ok=200)
@@ -487,7 +487,7 @@ code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype
 ev_b = ev.get('id')
 check(ev.get('entryFeeCents') == 0, f'free event: {ev.get("entryFeeCents")}')
 # Its 5 minute reminder is due in about 20 s; the scheduler (every 60 s) sends it, checked at the end
-event_c = {'eventId': None, 'categoryId': 'food', 'hobbyIds': ['beer'], 'targetLevels': ['PRO', 'ADVANCED'], 'title': 'Feierabendbier', 'description': 'Gleich', 'location': {'lat': 47.45, 'long': 9.75},
+event_c = {'eventId': None, 'categoryId': 'food', 'tagIds': ['beer'], 'targetLevels': ['PRO', 'ADVANCED'], 'title': 'Feierabendbier', 'description': 'Gleich', 'location': {'lat': 47.45, 'long': 9.75},
            'startDate': int(time.time() * 1000) + 5 * MIN + 20_000, 'closeDate': None, 'invitedUsers': [b], 'visibility': 'FRIENDS_ONLY',
            'maxUsers': None, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_HOUR', 'createGroup': False, 'reminderMinutes': [5], 'membersCanAdd': False}
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', event_c)]))))
@@ -1160,17 +1160,17 @@ for period in periods:
 call('GET', '/recap', ta)
 call('GET', '/recap', ta, params={'year': 2026})
 
-# ─── Hobbies ──────────────────────────────────────────────────────────────────
-# Catalog sync and create, own hobbies, privacy on every way to them, the hobby filter of the
-# friend search, event tags, the hobby push, the EventType migration and the admin cleanup.
-print('\n== Hobbies')
+# ─── Tags ──────────────────────────────────────────────────────────────────
+# Catalog sync and create, own tags, privacy on every way to them, the tag filter of the
+# friend search, event tags, the tag push, the EventType migration and the admin cleanup.
+print('\n== Tags')
 
 
 def catalog(tok, since=0, page_size=500):
-    """Every entry of /hobbies/sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
+    """Every entry of /tags/sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
     updated, deleted, version, pages = [], [], since, 0
     while pages < 50:
-        code, body = call('GET', '/hobbies/sync', tok, params={'since': version, 'page_size': page_size}, ok=200)
+        code, body = call('GET', '/tags/sync', tok, params={'since': version, 'page_size': page_size}, ok=200)
         if not isinstance(body, dict):
             break
         updated += body.get('updatedEntries', [])
@@ -1186,24 +1186,24 @@ def fcm_attempts():
     return len(re.findall(r'send_fcm_unexpected', open(LOG, errors='ignore').read()))
 
 
-def hob(hobby_id, level, note=None, fav=False):
-    return {'hobbyId': hobby_id, 'level': level, 'note': note, 'favourite': fav}
+def hob(tag_id, level, note=None, fav=False):
+    return {'tagId': tag_id, 'level': level, 'note': note, 'favourite': fav}
 
 
-def set_hobbies(tok, hobbies, ok=200, why=None):
-    code, body = call('POST', '/hobbies/mine', tok, body={'hobbies': hobbies}, ok=ok)
+def set_tags(tok, tags, ok=200, why=None):
+    code, body = call('POST', '/tags/mine', tok, body={'tags': tags}, ok=ok)
     if why:
-        rejected_for(body, why, 'own hobbies')
+        rejected_for(body, why, 'own tags')
     return body
 
 
-def ids_of(hobbies):
-    return [h.get('hobbyId') for h in hobbies] if isinstance(hobbies, list) else hobbies
+def ids_of(tags):
+    return [h.get('tagId') for h in tags] if isinstance(tags, list) else tags
 
 
 def popup(tok, user_id):
-    code, body = call('GET', '/hobbies/user/{id}', tok, vars={'id': user_id}, ok=200)
-    return ids_of(body.get('hobbies')) if isinstance(body, dict) else 'error'
+    code, body = call('GET', '/tags/user/{id}', tok, vars={'id': user_id}, ok=200)
+    return ids_of(body.get('tags')) if isinstance(body, dict) else 'error'
 
 
 def sync_row(tok, user_id):
@@ -1212,13 +1212,13 @@ def sync_row(tok, user_id):
     return next((r for r in rows if r.get('id') == user_id), None)
 
 
-def sync_hobbies(tok, user_id):
+def sync_tags(tok, user_id):
     row = sync_row(tok, user_id)
-    return ids_of(row.get('hobbies', 'missing')) if row else 'no row'
+    return ids_of(row.get('tags', 'missing')) if row else 'no row'
 
 
-def found_by_hobby(tok, hobby_ids, term=None, ok=200):
-    params = [('hobbyids', x) for x in hobby_ids] + ([('searchterm', term)] if term else [])
+def found_by_tag(tok, tag_ids, term=None, ok=200):
+    params = [('tagids', x) for x in tag_ids] + ([('searchterm', term)] if term else [])
     code, body = call('GET', '/users/availableusers', tok, params=params, ok=ok)
     return body if isinstance(body, list) else []
 
@@ -1231,158 +1231,158 @@ def user_updated_at(user_id):
 entries, tombstones, v0, pages = catalog(ta, page_size=50)
 by_id = {x['id']: x for x in entries}
 cats = [x for x in entries if x.get('parentId') is None]
-seed_hobbies = [x['id'] for x in entries if x.get('parentId') is not None]
-check(len(cats) == 16 and len(seed_hobbies) == 108 and pages == 3 and not tombstones,
-      f'catalog first sync: 16 categories and 108 hobbies in 3 pages, no tombstones: {len(cats)}, {len(seed_hobbies)}, {pages}, {len(tombstones)}')
-check({x['id'] for x in cats if x.get('forHobbies') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
-check(all(x.get('forEvents') is True for x in cats) and all(by_id[h].get('forHobbies') is None and by_id[h].get('forEvents') is None for h in seed_hobbies),
+seed_tags = [x['id'] for x in entries if x.get('parentId') is not None]
+check(len(cats) == 16 and len(seed_tags) == 108 and pages == 3 and not tombstones,
+      f'catalog first sync: 16 categories and 108 tags in 3 pages, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
+check({x['id'] for x in cats if x.get('forProfile') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
+check(all(x.get('forEvents') is True for x in cats) and all(by_id[h].get('forProfile') is None and by_id[h].get('forEvents') is None for h in seed_tags),
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') is None,
       f'catalog: seed names, Austrian empty: {by_id.get("football")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
-check(mongo(f"print(db.hobbies.countDocuments({{createdBy: ObjectId('{a}')}}))") == '124', 'catalog seed: createdBy is the testaccount (no admin at startup)')
-check(mongo("print(typeof db.hobbies.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
-code, body = call('GET', '/hobbies/sync', tb, params={'since': v0}, ok=200)
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '124', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
+code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
       f'catalog sync at the newest version: nothing new: {str(body)[:120]}')
-code, body = call('GET', '/hobbies/sync', tb, params={'since': v0 + 1000}, ok=200)
+code, body = call('GET', '/tags/sync', tb, params={'since': v0 + 1000}, ok=200)
 check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 124 and body.get('newVersion') == v0,
       'catalog sync ahead of the server (database reset): full resync')
-call('GET', '/hobbies/sync', tb, params={'since': -1}, ok=400)
-call('GET', '/hobbies/sync', tb, params={'page_size': 0}, ok=400)
-call('GET', '/hobbies/sync', ok=(401, 403))
+call('GET', '/tags/sync', tb, params={'since': -1}, ok=400)
+call('GET', '/tags/sync', tb, params={'page_size': 0}, ok=400)
+call('GET', '/tags/sync', ok=(401, 403))
 
 # Create: an ObjectId-hex id, the broadcast, the delta, an existing name, every rejection, the daily limit
 ws_b = WS(tb)
 time.sleep(.4)
 ws_b.messages.clear()
-code, created = call('POST', '/hobbies/create', tc, body={'parentId': 'motor', 'nameEn': '  Supermoto ', 'nameDe': 'Supermoto',
+code, created = call('POST', '/tags/create', tc, body={'parentId': 'motor', 'nameEn': '  Supermoto ', 'nameDe': 'Supermoto',
                                                           'nameIt': 'Supermotard', 'nameDeAt': 'Supermoto'}, ok=200)
 sm = created.get('id', 'none') if isinstance(created, dict) else 'none'
 check(re.fullmatch(r'[0-9a-f]{24}', sm) is not None and created.get('nameEn') == 'Supermoto' and created.get('parentId') == 'motor'
-      and created.get('forHobbies') is None and created.get('nameDeAt') == 'Supermoto', f'create hobby: ObjectId-hex id, trimmed names: {created}')
-check(mongo(f"print(typeof db.hobbies.findOne({{_id: '{sm}'}})._id)") == 'string', 'created hobby: hex id stored as a string, not an ObjectId')
+      and created.get('forProfile') is None and created.get('nameDeAt') == 'Supermoto', f'create tag: ObjectId-hex id, trimmed names: {created}')
+check(mongo(f"print(typeof db.tags.findOne({{_id: '{sm}'}})._id)") == 'string', 'created tag: hex id stored as a string, not an ObjectId')
 time.sleep(.6)
-changes = [m for m in ws_b.messages if m.get('_class') == 'hobbycatalogchange']
-check(bool(changes) and changes[-1].get('newVersion', 0) > v0, f'create hobby: hobbycatalogchange to every session: {changes}')
+changes = [m for m in ws_b.messages if m.get('_class') == 'tagcatalogchange']
+check(bool(changes) and changes[-1].get('newVersion', 0) > v0, f'create tag: tagcatalogchange to every session: {changes}')
 new, _, v1, _ = catalog(tb, since=v0)
-check([x['id'] for x in new] == [sm] and v1 > v0, f'catalog delta: only the new hobby: {[x["id"] for x in new]}')
-code, again = call('POST', '/hobbies/create', td, body={'parentId': 'other', 'nameEn': 'SUPERMOTO'}, ok=200)
-check(isinstance(again, dict) and again.get('id') == sm, 'create with an existing name (other case): the existing hobby comes back')
-code, again = call('POST', '/hobbies/create', td, body={'parentId': 'sport', 'nameEn': 'Soccer', 'nameDe': 'fußball'}, ok=200)
-check(isinstance(again, dict) and again.get('id') == 'football', 'create with the German name of a hobby: that hobby comes back')
+check([x['id'] for x in new] == [sm] and v1 > v0, f'catalog delta: only the new tag: {[x["id"] for x in new]}')
+code, again = call('POST', '/tags/create', td, body={'parentId': 'other', 'nameEn': 'SUPERMOTO'}, ok=200)
+check(isinstance(again, dict) and again.get('id') == sm, 'create with an existing name (other case): the existing tag comes back')
+code, again = call('POST', '/tags/create', td, body={'parentId': 'sport', 'nameEn': 'Soccer', 'nameDe': 'fußball'}, ok=200)
+check(isinstance(again, dict) and again.get('id') == 'football', 'create with the German name of a tag: that tag comes back')
 for body, why in [({'parentId': 'party', 'nameEn': 'Rave'}, 'Invalid category'), ({'parentId': 'football', 'nameEn': 'Futsal'}, 'Invalid category'),
                   ({'parentId': 'nope', 'nameEn': 'Nix'}, 'Invalid category'), ({'parentId': 'other', 'nameEn': '   '}, 'Name required'),
                   ({'parentId': 'other', 'nameEn': 'x' * 41}, 'Name too long'), ({'parentId': 'other', 'nameEn': 'Zwei\nZeilen'}, 'Name must be one line'),
                   ({'parentId': 'other', 'nameEn': 'Yodeling', 'nameDeAt': 'Jodla'}, 'Austrian name needs a German name')]:
-    code, rejected = call('POST', '/hobbies/create', td, body=body, ok=400)
-    rejected_for(rejected, why, 'create hobby')
+    code, rejected = call('POST', '/tags/create', td, body=body, ok=400)
+    rejected_for(rejected, why, 'create tag')
 by_frank = []
 for i in range(20):
-    code, x = call('POST', '/hobbies/create', tf, body={'parentId': 'other', 'nameEn': f'Testhobby {i}'}, ok=200)
+    code, x = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': f'Testtag {i}'}, ok=200)
     by_frank.append(x.get('id') if isinstance(x, dict) else None)
-code, rejected = call('POST', '/hobbies/create', tf, body={'parentId': 'other', 'nameEn': 'Testhobby 20'}, ok=429)
-rejected_for(rejected, 'Too many new hobbies today', 'create hobby: the 21st of the day')
-code, x = call('POST', '/hobbies/create', tf, body={'parentId': 'other', 'nameEn': 'testhobby 3'}, ok=200)
+code, rejected = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'Testtag 20'}, ok=429)
+rejected_for(rejected, 'Too many new tags today', 'create tag: the 21st of the day')
+code, x = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'testtag 3'}, ok=200)
 check(isinstance(x, dict) and x.get('id') == by_frank[3], 'over the daily limit an existing name still comes back')
 
-# Own hobbies: stored trimmed, out over the socket, every limit, the catalog check, no-op
+# Own tags: stored trimmed, out over the socket, every limit, the catalog check, no-op
 ws_a = WS(ta)
 time.sleep(.4)
 ws_a.messages.clear()
-stored = set_hobbies(tc, [hob('motorcycling', 'PRO', '  nur Supermoto, keine Harleys  ', True), hob('beer', 'BEGINNER', '   ')])
-check(stored == [hob('motorcycling', 'PRO', 'nur Supermoto, keine Harleys', True), hob('beer', 'BEGINNER')], f'own hobbies: trimmed note, blank note null: {stored}')
+stored = set_tags(tc, [hob('motorcycling', 'PRO', '  nur Supermoto, keine Harleys  ', True), hob('beer', 'BEGINNER', '   ')])
+check(stored == [hob('motorcycling', 'PRO', 'nur Supermoto, keine Harleys', True), hob('beer', 'BEGINNER')], f'own tags: trimmed note, blank note null: {stored}')
 time.sleep(.6)
 rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == c]
-check(bool(rows) and ids_of(rows[-1].get('hobbies')) == ['motorcycling', 'beer'], 'own hobbies: the friend gets them with userchange')
+check(bool(rows) and ids_of(rows[-1].get('tags')) == ['motorcycling', 'beer'], 'own tags: the friend gets them with userchange')
 own = sync_row(tc, c) or {}
-check(own.get('hobbies') == stored and own.get('settings', {}).get('hobbyVisibility') == 'PUBLIC' and own.get('settings', {}).get('hobbyEventPush') is True,
-      f'own row: hobbies and both hobby settings: {str(own)[:200]}')
-choice = seed_hobbies + by_frank
-set_hobbies(td, [hob(h, 'INTERESTED') for h in choice[:121]], 400, 'Too many hobbies')
-set_hobbies(td, [hob(h, 'INTERESTED', fav=True) for h in choice[:11]], 400, 'Too many favourites')
-set_hobbies(td, [hob('cars', 'PRO'), hob('cars', 'BEGINNER')], 400, 'Duplicate hobby')
-set_hobbies(td, [hob('cars', 'PRO', 'x' * 201)], 400, 'Note too long')
-set_hobbies(td, [hob('sport', 'PRO')], 409, 'Catalog outdated')
-set_hobbies(td, [hob('nope', 'PRO')], 409, 'Catalog outdated')
-call('POST', '/hobbies/mine', td, body={'hobbies': [{'hobbyId': 'cars', 'level': 'GURU', 'note': None, 'favourite': False}]}, ok=400)
-full = set_hobbies(td, [hob(h, 'INTERESTED', fav=i < 10) for i, h in enumerate(choice[:120])])
-check(isinstance(full, list) and len(full) == 120, '120 hobbies with 10 favourites pass')
-dave_hobbies = [hob('cars', 'BEGINNER'), hob('hiking', 'ADVANCED', 'Gerne Gipfel')]
-set_hobbies(td, dave_hobbies)
+check(own.get('tags') == stored and own.get('settings', {}).get('tagVisibility') == 'PUBLIC' and own.get('settings', {}).get('tagEventPush') is True,
+      f'own row: tags and both tag settings: {str(own)[:200]}')
+choice = seed_tags + by_frank
+set_tags(td, [hob(h, 'INTERESTED') for h in choice[:121]], 400, 'Too many tags')
+set_tags(td, [hob(h, 'INTERESTED', fav=True) for h in choice[:11]], 400, 'Too many favourites')
+set_tags(td, [hob('cars', 'PRO'), hob('cars', 'BEGINNER')], 400, 'Duplicate tag')
+set_tags(td, [hob('cars', 'PRO', 'x' * 201)], 400, 'Note too long')
+set_tags(td, [hob('sport', 'PRO')], 409, 'Catalog outdated')
+set_tags(td, [hob('nope', 'PRO')], 409, 'Catalog outdated')
+call('POST', '/tags/mine', td, body={'tags': [{'tagId': 'cars', 'level': 'GURU', 'note': None, 'favourite': False}]}, ok=400)
+full = set_tags(td, [hob(h, 'INTERESTED', fav=i < 10) for i, h in enumerate(choice[:120])])
+check(isinstance(full, list) and len(full) == 120, '120 tags with 10 favourites pass')
+dave_tags = [hob('cars', 'BEGINNER'), hob('hiking', 'ADVANCED', 'Gerne Gipfel')]
+set_tags(td, dave_tags)
 before = user_updated_at(d)
 time.sleep(1.1)
-set_hobbies(td, dave_hobbies)
-check(user_updated_at(d) == before, 'own hobbies sent unchanged: no new updatedAt')
-set_hobbies(ta, [hob('motorcycling', 'ADVANCED')])
-set_hobbies(tb, [hob('motorcycling', 'PRO')])
-set_hobbies(te, [hob(sm, 'INTERESTED')])
-call('POST', '/users/settings', tc, body={'hobbyVisibility': 'EVERYONE'}, ok=400)
+set_tags(td, dave_tags)
+check(user_updated_at(d) == before, 'own tags sent unchanged: no new updatedAt')
+set_tags(ta, [hob('motorcycling', 'ADVANCED')])
+set_tags(tb, [hob('motorcycling', 'PRO')])
+set_tags(te, [hob(sm, 'INTERESTED')])
+call('POST', '/users/settings', tc, body={'tagVisibility': 'EVERYONE'}, ok=400)
 
-# Privacy of carol's hobbies: alice is a friend, frank shares a group with her (made here), erin shares nothing
-mp = multipart([('name', 'Hobby-Gruppe', None, None), ('memberlist', f'{c},{f}', None, None), ('description', '', None, None),
+# Privacy of carol's tags: alice is a friend, frank shares a group with her (made here), erin shares nothing
+mp = multipart([('name', 'Tag-Gruppe', None, None), ('memberlist', f'{c},{f}', None, None), ('description', '', None, None),
                 ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
-code, hobby_group = call('POST', '/groups/create', tb, data=mp[0], ctype=mp[1], ok=200)
+code, tag_group = call('POST', '/groups/create', tb, data=mp[0], ctype=mp[1], ok=200)
 carol = ['motorcycling', 'beer']
 for vis, group_sees, stranger_sees in [('PUBLIC', True, True), ('FRIENDS_AND_GROUPS', True, False), ('FRIENDS', False, False)]:
-    call('POST', '/users/settings', tc, body={'hobbyVisibility': vis}, ok=200)
+    call('POST', '/users/settings', tc, body={'tagVisibility': vis}, ok=200)
     check(popup(tf, c) == (carol if group_sees else []), f'{vis}: popup of a group co-member')
     check(popup(te, c) == (carol if stranger_sees else []), f'{vis}: popup of a stranger')
-    check(popup(ta, c) == carol and sync_hobbies(ta, c) == carol, f'{vis}: a friend always sees them (popup, sync row)')
-    check((c in [u.get('id') for u in found_by_hobby(tf, ['motor'])]) == group_sees, f'{vis}: hobby search of a group co-member')
-    check((c in [u.get('id') for u in found_by_hobby(te, ['motor'])]) == stranger_sees, f'{vis}: hobby search of a stranger')
-    plain = next((u for u in found_by_hobby(te, []) if u.get('id') == c), {})
-    check(ids_of(plain.get('hobbies')) == (carol if stranger_sees else []), f'{vis}: unfiltered search of a stranger: {plain}')
-call('POST', '/users/settings', tc, body={'hobbyVisibility': 'PUBLIC'}, ok=200)
+    check(popup(ta, c) == carol and sync_tags(ta, c) == carol, f'{vis}: a friend always sees them (popup, sync row)')
+    check((c in [u.get('id') for u in found_by_tag(tf, ['motor'])]) == group_sees, f'{vis}: tag search of a group co-member')
+    check((c in [u.get('id') for u in found_by_tag(te, ['motor'])]) == stranger_sees, f'{vis}: tag search of a stranger')
+    plain = next((u for u in found_by_tag(te, []) if u.get('id') == c), {})
+    check(ids_of(plain.get('tags')) == (carol if stranger_sees else []), f'{vis}: unfiltered search of a stranger: {plain}')
+call('POST', '/users/settings', tc, body={'tagVisibility': 'PUBLIC'}, ok=200)
 # Pending erin -> alice: the receiver always sees the sender's, the sender only what the receiver allows
-call('POST', '/users/settings', ta, body={'hobbyVisibility': 'FRIENDS'}, ok=200)
-check(sync_hobbies(te, a) == [], 'pending sender: receiver hides them with FRIENDS')
+call('POST', '/users/settings', ta, body={'tagVisibility': 'FRIENDS'}, ok=200)
+check(sync_tags(te, a) == [], 'pending sender: receiver hides them with FRIENDS')
 ws_a.messages.clear()
-call('POST', '/users/settings', te, body={'hobbyVisibility': 'FRIENDS'}, ok=200)
+call('POST', '/users/settings', te, body={'tagVisibility': 'FRIENDS'}, ok=200)
 time.sleep(.6)
 rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == e]
-check(sync_hobbies(ta, e) == [sm] and bool(rows) and ids_of(rows[-1].get('hobbies')) == [sm],
-      'pending receiver sees the sender\'s hobbies with FRIENDS (sync row and userchange)')
-call('POST', '/users/settings', ta, body={'hobbyVisibility': 'PUBLIC'}, ok=200)
-check(sync_hobbies(te, a) == ['motorcycling'], 'pending sender: receiver shows them with PUBLIC')
-call('POST', '/users/settings', te, body={'hobbyVisibility': 'PUBLIC'}, ok=200)
-call('GET', '/hobbies/user/{id}', ta, vars={'id': 'nope'}, ok=400)
-call('GET', '/hobbies/user/{id}', ta, vars={'id': '0' * 24}, ok=404)
+check(sync_tags(ta, e) == [sm] and bool(rows) and ids_of(rows[-1].get('tags')) == [sm],
+      'pending receiver sees the sender\'s tags with FRIENDS (sync row and userchange)')
+call('POST', '/users/settings', ta, body={'tagVisibility': 'PUBLIC'}, ok=200)
+check(sync_tags(te, a) == ['motorcycling'], 'pending sender: receiver shows them with PUBLIC')
+call('POST', '/users/settings', te, body={'tagVisibility': 'PUBLIC'}, ok=200)
+call('GET', '/tags/user/{id}', ta, vars={'id': 'nope'}, ok=400)
+call('GET', '/tags/user/{id}', ta, vars={'id': '0' * 24}, ok=404)
 
-# Hobby filter of the friend search (frank's pool: everyone but bob)
-res = found_by_hobby(tf, ['motor'])
+# Tag filter of the friend search (frank's pool: everyone but bob)
+res = found_by_tag(tf, ['motor'])
 ids = [u.get('id') for u in res]
 check(c in ids and d in ids and e in ids and a in ids and ids[0] == c,
-      f'hobby search: a category finds every hobby below it, the starred match first: {ids}')
+      f'tag search: a category finds every tag below it, the starred match first: {ids}')
 row = next((u for u in res if u.get('id') == c), {})
-check(ids_of(row.get('hobbies')) == carol and 'commonFriendCount' in row and 'profilePicUpdatedAt' in row, f'hobby search result fields: {row}')
-check(b not in ids and f not in ids, 'hobby search: never yourself or someone with a friendship row')
-check([u.get('id') for u in found_by_hobby(tf, ['motor'], term='car')] == [c], 'hobby filter and username term together')
-check([u.get('id') for u in found_by_hobby(tf, ['beer'])] == [c], 'hobby search by one hobby')
-check(found_by_hobby(tf, ['nope']) == [], 'hobby search with unknown ids only: empty')
-found_by_hobby(tf, [f'x{i}' for i in range(21)], ok=400)
-check(all('hobbies' in u for u in found_by_hobby(tf, [])), 'search without a hobby filter: every result carries hobbies')
+check(ids_of(row.get('tags')) == carol and 'commonFriendCount' in row and 'profilePicUpdatedAt' in row, f'tag search result fields: {row}')
+check(b not in ids and f not in ids, 'tag search: never yourself or someone with a friendship row')
+check([u.get('id') for u in found_by_tag(tf, ['motor'], term='car')] == [c], 'tag filter and username term together')
+check([u.get('id') for u in found_by_tag(tf, ['beer'])] == [c], 'tag search by one tag')
+check(found_by_tag(tf, ['nope']) == [], 'tag search with unknown ids only: empty')
+found_by_tag(tf, [f'x{i}' for i in range(21)], ok=400)
+check(all('tags' in u for u in found_by_tag(tf, [])), 'search without a tag filter: every result carries tags')
 
-# Event type and hobby tags
+# Event type and event tags
 ev_h = {'eventId': None, 'categoryId': 'motor', 'title': 'Ausfahrt', 'description': 'Kurven', 'location': None, 'startDate': NOW + 5 * DAY,
         'closeDate': None, 'invitedUsers': [], 'visibility': 'PUBLIC', 'maxUsers': None, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY',
-        'createGroup': False, 'reminderMinutes': [], 'membersCanAdd': False, 'hobbyIds': ['motor'], 'targetLevels': ['PRO', 'ADVANCED', 'INTERESTED']}
+        'createGroup': False, 'reminderMinutes': [], 'membersCanAdd': False, 'tagIds': ['motor'], 'targetLevels': ['PRO', 'ADVANCED', 'INTERESTED']}
 for patch, status, why in [({'categoryId': 'beer'}, 400, 'Invalid event category'), ({'categoryId': 'nope'}, 400, 'Invalid event category'),
-                           ({'hobbyIds': seed_hobbies[:11]}, 400, 'Too many hobby tags'), ({'hobbyIds': ['nope']}, 409, 'Catalog outdated'),
-                           ({'hobbyIds': ['party']}, 409, 'Catalog outdated')]:
+                           ({'tagIds': seed_tags[:11]}, 400, 'Too many event tags'), ({'tagIds': ['nope']}, 409, 'Catalog outdated'),
+                           ({'tagIds': ['party']}, 409, 'Catalog outdated')]:
     code, rejected = upsert_event(tf, {**ev_h, **patch, 'visibility': 'FRIENDS_ONLY'}, status)
     rejected_for(rejected, why, 'event tags')
-bare = {k: v for k, v in ev_h.items() if k not in ('hobbyIds', 'targetLevels')}
+bare = {k: v for k, v in ev_h.items() if k not in ('tagIds', 'targetLevels')}
 code, ev_bare = upsert_event(tf, {**bare, 'visibility': 'FRIENDS_ONLY', 'title': 'Ohne Tags'}, 200)
-check(isinstance(ev_bare, dict) and ev_bare.get('categoryId') == 'motor' and ev_bare.get('hobbyIds') == [] and len(ev_bare.get('targetLevels', [])) == 5
+check(isinstance(ev_bare, dict) and ev_bare.get('categoryId') == 'motor' and ev_bare.get('tagIds') == [] and len(ev_bare.get('targetLevels', [])) == 5
       and 'type' not in ev_bare, f'event without tags and levels: no tags, all five levels: {str(ev_bare)[:200]}')
-code, ev_dup = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Doppelt', 'hobbyIds': ['beer', 'beer'], 'targetLevels': ['PRO', 'PRO']}, 200)
-check(isinstance(ev_dup, dict) and ev_dup.get('hobbyIds') == ['beer'] and ev_dup.get('targetLevels') == ['PRO'], 'event: duplicate tags and levels dropped')
+code, ev_dup = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Doppelt', 'tagIds': ['beer', 'beer'], 'targetLevels': ['PRO', 'PRO']}, 200)
+check(isinstance(ev_dup, dict) and ev_dup.get('tagIds') == ['beer'] and ev_dup.get('targetLevels') == ['PRO'], 'event: duplicate tags and levels dropped')
 
-# Hobby push. Tags: motor, levels PRO / ADVANCED / INTERESTED, created by frank (friend: bob only).
+# Tag push. Tags: motor, levels PRO / ADVANCED / INTERESTED, created by frank (friend: bob only).
 # alice (ADVANCED, offline, FCM token): push. erin (supermoto INTERESTED, below motor, connected): socket.
 # bob (PRO, frank's friend): only the normal event. carol (PRO): push off. dave (cars BEGINNER): level.
-call('POST', '/users/settings', tc, body={'hobbyEventPush': False}, ok=200)
+call('POST', '/users/settings', tc, body={'tagEventPush': False}, ok=200)
 ws_a.close()
 ws_e, ws_c, ws_d = WS(te), WS(tc), WS(td)
 time.sleep(.5)
@@ -1394,31 +1394,31 @@ evp = ev_push.get('id') if isinstance(ev_push, dict) else None
 time.sleep(1.5)
 
 
-def hobby_frames(ws, event_id):
-    return [m for m in ws.messages if m.get('_class') == 'hobbyevent' and (m.get('event') or {}).get('id') == event_id]
+def tag_frames(ws, event_id):
+    return [m for m in ws.messages if m.get('_class') == 'tagevent' and (m.get('event') or {}).get('id') == event_id]
 
 
-frames = hobby_frames(ws_e, evp)
-check(len(frames) == 1 and frames[0].get('hobbyId') == sm and frames[0]['event'].get('hobbyIds') == ['motor'],
-      f'hobby push: connected receiver gets one hobbyevent with the event, naming her hobby below the tag: {str(frames)[:200]}')
-check(not hobby_frames(ws_b, evp) and any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == evp for m in ws_b.messages),
-      'hobby push: the creator\'s friend only gets the normal event')
-check(not hobby_frames(ws_c, evp), 'hobby push: setting off, nothing')
-check(not hobby_frames(ws_d, evp), 'hobby push: level not targeted, nothing')
-check(fcm_attempts() > fcm0, 'hobby push: offline receiver with an FCM token, push attempted')
+frames = tag_frames(ws_e, evp)
+check(len(frames) == 1 and frames[0].get('tagId') == sm and frames[0]['event'].get('tagIds') == ['motor'],
+      f'tag push: connected receiver gets one tagevent with the event, naming her tag below the tag: {str(frames)[:200]}')
+check(not tag_frames(ws_b, evp) and any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == evp for m in ws_b.messages),
+      'tag push: the creator\'s friend only gets the normal event')
+check(not tag_frames(ws_c, evp), 'tag push: setting off, nothing')
+check(not tag_frames(ws_d, evp), 'tag push: level not targeted, nothing')
+check(fcm_attempts() > fcm0, 'tag push: offline receiver with an FCM token, push attempted')
 ws_e.messages.clear()
-upsert_event(tf, {**ev_h, 'eventId': evp, 'title': 'Ausfahrt neu', 'hobbyIds': ['motor', 'motorcycling']}, 200)
+upsert_event(tf, {**ev_h, 'eventId': evp, 'title': 'Ausfahrt neu', 'tagIds': ['motor', 'motorcycling']}, 200)
 code, ev_fo = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Nur Freunde'}, 200)
 time.sleep(1)
-check(not [m for m in ws_e.messages if m.get('_class') == 'hobbyevent'], 'hobby push: never on an edit, never for a FRIENDS_ONLY event')
+check(not [m for m in ws_e.messages if m.get('_class') == 'tagevent'], 'tag push: never on an edit, never for a FRIENDS_ONLY event')
 lo, hi = sorted([e, f])
 instant = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
 mongo(f"db.friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
 code, ev_blocked = upsert_event(tf, {**ev_h, 'title': 'Geblockt'}, 200)
 time.sleep(1)
-check(not [m for m in ws_e.messages if m.get('_class') == 'hobbyevent'], 'hobby push: nothing over a blocked row')
+check(not [m for m in ws_e.messages if m.get('_class') == 'tagevent'], 'tag push: nothing over a blocked row')
 mongo(f"db.friendships.deleteOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), status: 'BLOCKED'}})")
-call('POST', '/users/settings', tc, body={'hobbyEventPush': True}, ok=200)
+call('POST', '/users/settings', tc, body={'tagEventPush': True}, ok=200)
 for ws in (ws_c, ws_d, ws_e):
     ws.close()
 
@@ -1428,7 +1428,7 @@ OLD_TYPES = {'SPORT': ('sport', []), 'FOOD': ('food', []), 'BEER': ('food', ['be
              'HORSE_RIDING': ('animals', ['horse-riding']), 'PARTY': ('party', []), 'GAMING': ('games-tech', []), 'MOVIE': ('culture', ['movies']),
              'TRIP': ('trip', []), 'MEETUP': ('meetup', []), 'OUTDOOR': ('outdoor', []), 'WORK': ('work', []), 'OTHER': ('other', []),
              'ZEPPELIN': ('other', [])}
-out = mongo("print(JSON.stringify(db.events.find({title: /^old-/}).toArray().map(x => ({t: x.title, c: x.categoryId, h: x.hobbyIds, l: x.targetLevels, "
+out = mongo("print(JSON.stringify(db.events.find({title: /^old-/}).toArray().map(x => ({t: x.title, c: x.categoryId, h: x.tagIds, l: x.targetLevels, "
             "type: x.type === undefined ? null : x.type, u: Number(x.updatedAt.epochSeconds)}))))")
 try:
     migrated = {x['t'][4:]: x for x in json.loads(out.splitlines()[-1])}
@@ -1440,55 +1440,55 @@ for old, (category, tags) in OLD_TYPES.items():
     check(x.get('c') == category and x.get('h') == tags and len(x.get('l') or []) == 5 and x.get('type') is None and x.get('u', 0) > 1000,
           f'migration {old}: category {category}, tags {tags}, all levels, type removed, updatedAt bumped: {x}')
 
-# Admin cleanup: list, usage, create (category, sub-hobby), translate, move, merge, delete
-print('\n== Hobby admin')
-call('GET', '/chefdev/api/hobbies', tb, ok=404)
-code, admin_list = call('GET', '/chefdev/api/hobbies', ta, ok=200)
+# Admin cleanup: list, usage, create (category, sub-tag), translate, move, merge, delete
+print('\n== Tag admin')
+call('GET', '/chefdev/api/tags', tb, ok=404)
+code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
 check(isinstance(admin_list, list) and len(admin_list) == 124 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
       f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
 check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
-code, usage = call('GET', '/chefdev/api/hobbies/usage', ta, ok=200)
+code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)
 check(isinstance(usage, dict) and usage.get('motorcycling', {}).get('users') == 3 and usage.get('motor', {}).get('events', 0) >= 4,
-      f'admin usage: users per hobby, active events per type and tag: {usage.get("motorcycling") if isinstance(usage, dict) else usage}, {usage.get("motor") if isinstance(usage, dict) else ""}')
-admin_create = lambda body, ok: call('POST', '/chefdev/api/hobbies', ta, body=body, ok=ok)
+      f'admin usage: users per tag, active events per type and tag: {usage.get("motorcycling") if isinstance(usage, dict) else usage}, {usage.get("motor") if isinstance(usage, dict) else ""}')
+admin_create = lambda body, ok: call('POST', '/chefdev/api/tags', ta, body=body, ok=ok)
 code, wellness = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Wellness', 'nameDe': 'Wellness', 'nameIt': 'Benessere',
-                               'nameDeAt': 'Wellness', 'forHobbies': True, 'forEvents': False}, 200)
-check(isinstance(wellness, dict) and wellness.get('forHobbies') is True and wellness.get('forEvents') is False, 'admin: new hobby-only category')
-code, x = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Again', 'forHobbies': True, 'forEvents': True}, 409)
+                               'nameDeAt': 'Wellness', 'forProfile': True, 'forEvents': False}, 200)
+check(isinstance(wellness, dict) and wellness.get('forProfile') is True and wellness.get('forEvents') is False, 'admin: new tag-only category')
+code, x = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Again', 'forProfile': True, 'forEvents': True}, 409)
 rejected_for(x, 'Id already used', 'admin create')
-code, x = admin_create({'id': 'Bad Id', 'parentId': None, 'nameEn': 'X', 'forHobbies': True, 'forEvents': True}, 400)
+code, x = admin_create({'id': 'Bad Id', 'parentId': None, 'nameEn': 'X', 'forProfile': True, 'forEvents': True}, 400)
 rejected_for(x, 'Invalid id', 'admin create')
-code, x = admin_create({'id': 'nothing', 'parentId': None, 'nameEn': 'Nothing', 'forHobbies': False, 'forEvents': False}, 400)
-rejected_for(x, 'for hobbies, events or both', 'admin create')
+code, x = admin_create({'id': 'nothing', 'parentId': None, 'nameEn': 'Nothing', 'forProfile': False, 'forEvents': False}, 400)
+rejected_for(x, 'for tags, events or both', 'admin create')
 code, x = admin_create({'id': 'rave', 'parentId': 'party', 'nameEn': 'Rave'}, 400)
-rejected_for(x, 'Parent must be in a hobby category', 'admin create')
+rejected_for(x, 'Parent must be in a tag category', 'admin create')
 code, x = upsert_event(tf, {**ev_h, 'categoryId': 'wellness', 'visibility': 'FRIENDS_ONLY'}, 400)
-rejected_for(x, 'Invalid event category', 'event type of a hobby-only category')
+rejected_for(x, 'Invalid event category', 'event type of a tag-only category')
 code, x = admin_create({'id': 'chopper', 'parentId': 'motorcycling', 'nameEn': 'Chopper', 'nameDe': 'Chopper'}, 200)
-check(isinstance(x, dict) and x.get('parentId') == 'motorcycling' and x.get('forHobbies') is None, 'admin: sub-hobby below a hobby (split)')
+check(isinstance(x, dict) and x.get('parentId') == 'motorcycling' and x.get('forProfile') is None, 'admin: sub-tag below a tag (split)')
 admin_create({'id': 'chopper-custom', 'parentId': 'chopper', 'nameEn': 'Custom chopper'}, 200)
 admin_create({'id': 'supermoto-racing', 'parentId': sm, 'nameEn': 'Supermoto racing'}, 200)
-set_hobbies(td, dave_hobbies + [hob('chopper', 'PRO')])
-check(d in [u.get('id') for u in found_by_hobby(te, ['motorcycling'])], 'hobby search by a hobby finds the sub-hobbies below it')
+set_tags(td, dave_tags + [hob('chopper', 'PRO')])
+check(d in [u.get('id') for u in found_by_tag(te, ['motorcycling'])], 'tag search by a tag finds the sub-tags below it')
 
-admin_put = lambda hobby_id, body, ok: call('PUT', '/chefdev/api/hobbies/{id}', ta, vars={'id': hobby_id}, body=body, ok=ok)
+admin_put = lambda tag_id, body, ok: call('PUT', '/chefdev/api/tags/{id}', ta, vars={'id': tag_id}, body=body, ok=ok)
 _, _, v2, _ = catalog(ta, since=v1)
 admin_put('football', {'nameEn': 'Football', 'nameDe': 'Fußball', 'nameIt': 'Calcio', 'nameDeAt': 'Tschutta'}, 200)
 delta, _, v3, _ = catalog(ta, since=v2)
 check([(x['id'], x.get('nameDeAt')) for x in delta] == [('football', 'Tschutta')], f'admin translate: the entry comes in the delta: {delta}')
 code, x = admin_put('football', {'nameEn': 'Football', 'nameDeAt': 'Tschutta'}, 400)
 rejected_for(x, 'Austrian name needs a German name', 'admin translate')
-code, x = admin_put('sport', {'nameEn': 'Sport', 'nameDe': 'Sport', 'forHobbies': False, 'forEvents': True}, 400)
-rejected_for(x, 'Category still has hobbies', 'admin flags')
+code, x = admin_put('sport', {'nameEn': 'Sport', 'nameDe': 'Sport', 'forProfile': False, 'forEvents': True}, 400)
+rejected_for(x, 'Category still has tags', 'admin flags')
 admin_put('0' * 24, {'nameEn': 'X'}, 404)
 
-admin_move = lambda hobby_id, parent, ok: call('POST', '/chefdev/api/hobbies/{id}/move', ta, vars={'id': hobby_id}, body={'parentId': parent}, ok=ok)
+admin_move = lambda tag_id, parent, ok: call('POST', '/chefdev/api/tags/{id}/move', ta, vars={'id': tag_id}, body={'parentId': parent}, ok=ok)
 code, x = admin_move('motorcycling', 'chopper-custom', 400)
 rejected_for(x, 'below itself', 'admin move')
 code, x = admin_move('sport', 'motor', 400)
 rejected_for(x, 'Categories can not be moved', 'admin move')
 code, x = admin_move('beer', 'party', 400)
-rejected_for(x, 'Parent must be in a hobby category', 'admin move')
+rejected_for(x, 'Parent must be in a tag category', 'admin move')
 code, x = admin_move('chopper-custom', 'motorcycling', 200)
 check(isinstance(x, dict) and x.get('parentId') == 'motorcycling', 'admin move: new parent')
 admin_move('chopper-custom', 'chopper', 200)
@@ -1496,12 +1496,12 @@ admin_move('chopper-custom', 'chopper', 200)
 # Merge supermoto into motorcycling. bob had both: one entry at the earlier place, the higher level,
 # starred because one was, both notes in full (over 200). erin had supermoto only: replaced in place.
 long_sm, long_moto = 'S' * 150, 'M' * 100
-set_hobbies(tb, [hob('beer', 'INTERESTED'), hob(sm, 'BEGINNER', long_sm, True), hob('motorcycling', 'ADVANCED', long_moto)])
-code, ev_merge = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Merge', 'hobbyIds': [sm, 'motorcycling', 'chopper']}, 200)
+set_tags(tb, [hob('beer', 'INTERESTED'), hob(sm, 'BEGINNER', long_sm, True), hob('motorcycling', 'ADVANCED', long_moto)])
+code, ev_merge = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Merge', 'tagIds': [sm, 'motorcycling', 'chopper']}, 200)
 evm = ev_merge.get('id') if isinstance(ev_merge, dict) else None
-admin_merge = lambda source, target, ok: call('POST', '/chefdev/api/hobbies/{id}/merge', ta, vars={'id': source}, body={'targetId': target}, ok=ok)
+admin_merge = lambda source, target, ok: call('POST', '/chefdev/api/tags/{id}/merge', ta, vars={'id': source}, body={'targetId': target}, ok=ok)
 code, x = admin_merge('motor', 'sport', 400)
-rejected_for(x, 'Only hobbies can be merged', 'admin merge')
+rejected_for(x, 'Only tags can be merged', 'admin merge')
 code, x = admin_merge('beer', 'beer', 400)
 rejected_for(x, 'into itself', 'admin merge')
 code, x = admin_merge('motorcycling', 'chopper', 400)
@@ -1511,33 +1511,33 @@ before_b, before_e = user_updated_at(b), user_updated_at(e)
 time.sleep(1.1)
 code, merged = admin_merge(sm, 'motorcycling', 200)
 check(isinstance(merged, dict) and merged.get('deleted') is True and merged.get('mergedIntoId') == 'motorcycling', f'admin merge: tombstone: {merged}')
-bob_now = (sync_row(tb, b) or {}).get('hobbies')
+bob_now = (sync_row(tb, b) or {}).get('tags')
 check(bob_now == [hob('beer', 'INTERESTED'), hob('motorcycling', 'ADVANCED', long_moto + '\n' + long_sm, True)],
       f'merge, user had both: earlier place, higher level, star, notes joined in full: {str(bob_now)[:160]}')
-check(ids_of((sync_row(te, e) or {}).get('hobbies')) == ['motorcycling'], 'merge, user had the source only: replaced in place')
+check(ids_of((sync_row(te, e) or {}).get('tags')) == ['motorcycling'], 'merge, user had the source only: replaced in place')
 check(user_updated_at(b) > before_b and user_updated_at(e) > before_e, 'merge: updatedAt of the affected users moved')
-tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).hobbyIds))") if evm else ''
+tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).tagIds))") if evm else ''
 check(tags == '["motorcycling","chopper"]', f'merge: event tags rewritten, no duplicate: {tags}')
 delta, gone_entries, v4, _ = catalog(ta, since=v3)
 check({'id': sm, 'mergedIntoId': 'motorcycling'} in gone_entries and any(x['id'] == 'supermoto-racing' and x.get('parentId') == 'motorcycling' for x in delta),
-      f'merge in the catalog delta: tombstone with mergedIntoId, sub-hobby moved: {gone_entries}')
-check(isinstance(set_hobbies(tb, bob_now), list), 'a merged note over 200 passes while unchanged')
+      f'merge in the catalog delta: tombstone with mergedIntoId, sub-tag moved: {gone_entries}')
+check(isinstance(set_tags(tb, bob_now), list), 'a merged note over 200 passes while unchanged')
 if isinstance(bob_now, list) and len(bob_now) == 2:
-    code, x = call('POST', '/hobbies/mine', tb, body={'hobbies': [bob_now[0], {**bob_now[1], 'note': bob_now[1]['note'] + '!'}]}, ok=400)
+    code, x = call('POST', '/tags/mine', tb, body={'tags': [bob_now[0], {**bob_now[1], 'note': bob_now[1]['note'] + '!'}]}, ok=400)
     rejected_for(x, 'Note too long', 'edited merged note')
-set_hobbies(tb, [hob(sm, 'PRO')], 409, 'Catalog outdated')
+set_tags(tb, [hob(sm, 'PRO')], 409, 'Catalog outdated')
 
-# Delete: a hobby goes from users and events, its sub-hobbies move up; a category only when empty
-admin_delete = lambda hobby_id, ok: call('DELETE', '/chefdev/api/hobbies/{id}', ta, vars={'id': hobby_id}, ok=ok)
+# Delete: a tag goes from users and events, its sub-tags move up; a category only when empty
+admin_delete = lambda tag_id, ok: call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': tag_id}, ok=ok)
 admin_delete('chopper', 200)
-check(ids_of((sync_row(td, d) or {}).get('hobbies')) == ['cars', 'hiking'], 'delete: hobby removed from the user')
-tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).hobbyIds))") if evm else ''
+check(ids_of((sync_row(td, d) or {}).get('tags')) == ['cars', 'hiking'], 'delete: tag removed from the user')
+tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).tagIds))") if evm else ''
 check(tags == '["motorcycling"]', f'delete: event tag removed: {tags}')
 delta, gone_entries, v5, _ = catalog(ta, since=v4)
 check({'id': 'chopper', 'mergedIntoId': None} in gone_entries and any(x['id'] == 'chopper-custom' and x.get('parentId') == 'motorcycling' for x in delta),
-      f'delete in the catalog delta: tombstone, sub-hobby moved up: {gone_entries}')
+      f'delete in the catalog delta: tombstone, sub-tag moved up: {gone_entries}')
 code, x = admin_delete('motor', 409)
-rejected_for(x, 'Category not empty', 'delete a category with hobbies')
+rejected_for(x, 'Category not empty', 'delete a category with tags')
 code, ev_meet = upsert_event(tf, {**ev_h, 'categoryId': 'meetup', 'visibility': 'FRIENDS_ONLY', 'title': 'Treffen'}, 200)
 code, x = admin_delete('meetup', 409)
 rejected_for(x, 'Category not empty', 'delete a category an active event uses')
@@ -1551,7 +1551,7 @@ ws_b.close()
 for event in (ev_bare, ev_dup, ev_push, ev_fo, ev_blocked, ev_merge, ev_meet):
     if isinstance(event, dict) and event.get('id'):
         call('DELETE', '/events/delete', tf, params={'eventid': event['id'], 'deletegroup': 'false', 'deleteevent': 'true'}, ok=200)
-call('DELETE', '/groups/delete', tb, params={'groupid': hobby_group.get('id') if isinstance(hobby_group, dict) else 'x'}, ok=200)
+call('DELETE', '/groups/delete', tb, params={'groupid': tag_group.get('id') if isinstance(tag_group, dict) else 'x'}, ok=200)
 
 # ─── Admin panel API ──────────────────────────────────────────────────────────
 call('GET', '/chefdev/api/users', ta, ok=200)

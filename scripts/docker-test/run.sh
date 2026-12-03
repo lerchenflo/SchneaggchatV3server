@@ -173,7 +173,7 @@ run_e2e_test() {
 # Rate limiting is off here: the test sends hundreds of requests in seconds from one address.
 # The media retention job runs every 2 seconds instead of daily, the test moves sendDate back.
 # One ended event per removed EventType value (and an unknown one), stored the way the server wrote
-# them before the hobby catalog: the startup migration must rewrite every one (checked in api_test.py)
+# them before the tag catalog: the startup migration must rewrite every one (checked in api_test.py)
 OLD_EVENTS_JS='
 const types = ["SPORT", "FOOD", "BEER", "DRIVING", "HORSE_RIDING", "PARTY", "GAMING", "MOVIE", "TRIP", "MEETUP", "OUTDOOR", "WORK", "OTHER", "ZEPPELIN"];
 const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});

@@ -3,7 +3,7 @@
 package com.lerchenflo.schneaggchatv3server.website.admin
 
 import com.lerchenflo.schneaggchatv3server.website.admin.model.ConnectedUsersSnapshot
-import com.lerchenflo.schneaggchatv3server.hobbies.model.AdminHobbyResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
 import com.lerchenflo.schneaggchatv3server.core.security.AdminGuard
 import com.lerchenflo.schneaggchatv3server.core.security.JwtService
 import com.lerchenflo.schneaggchatv3server.website.donations.DonationService
@@ -63,12 +63,12 @@ class AdminController(
     private val redisTemplate: StringRedisTemplate,
     private val monitoringService: MonitoringService,
     private val requestCountService: RequestCountService,
-    private val adminHobbyService: AdminHobbyService,
+    private val adminTagService: AdminTagService,
 ) {
 
-    // ─── Hobby catalog ───────────────────────────────────────────────────────
+    // ─── Tag catalog ───────────────────────────────────────────────────────
 
-    data class AdminHobbyCreateRequest(
+    data class AdminTagCreateRequest(
         /** Slug, e.g. "supermoto". Never changes. */
         val id: String,
         /** Null = new category. */
@@ -78,77 +78,77 @@ class AdminController(
         val nameIt: String? = null,
         val nameDeAt: String? = null,
         /** Categories only. */
-        val forHobbies: Boolean? = null,
+        val forProfile: Boolean? = null,
         val forEvents: Boolean? = null,
     )
 
-    data class AdminHobbyUpdateRequest(
+    data class AdminTagUpdateRequest(
         val nameEn: String,
         val nameDe: String? = null,
         val nameIt: String? = null,
         val nameDeAt: String? = null,
-        /** Categories only, ignored on hobbies. */
-        val forHobbies: Boolean? = null,
+        /** Categories only, ignored on tags. */
+        val forProfile: Boolean? = null,
         val forEvents: Boolean? = null,
     )
 
-    data class AdminHobbyMoveRequest(val parentId: String)
+    data class AdminTagMoveRequest(val parentId: String)
 
-    data class AdminHobbyMergeRequest(val targetId: String)
+    data class AdminTagMergeRequest(val targetId: String)
 
-    @GetMapping("/hobbies")
-    fun getHobbies(): List<AdminHobbyResponse> {
+    @GetMapping("/tags")
+    fun getTags(): List<AdminTagResponse> {
         adminGuard.requireAdmin()
-        return adminHobbyService.listAll()
+        return adminTagService.listAll()
     }
 
-    @PostMapping("/hobbies")
-    fun createHobby(@RequestBody request: AdminHobbyCreateRequest): AdminHobbyResponse {
+    @PostMapping("/tags")
+    fun createTag(@RequestBody request: AdminTagCreateRequest): AdminTagResponse {
         val adminId = adminGuard.requireAdmin()
-        return adminHobbyService.create(
+        return adminTagService.create(
             adminId = adminId,
             id = request.id.trim(),
             parentId = request.parentId,
-            names = AdminHobbyService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
-            forHobbies = request.forHobbies,
+            names = AdminTagService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            forProfile = request.forProfile,
             forEvents = request.forEvents,
         )
     }
 
-    @PutMapping("/hobbies/{id}")
-    fun updateHobby(@PathVariable id: String, @RequestBody request: AdminHobbyUpdateRequest): AdminHobbyResponse {
+    @PutMapping("/tags/{id}")
+    fun updateTag(@PathVariable id: String, @RequestBody request: AdminTagUpdateRequest): AdminTagResponse {
         adminGuard.requireAdmin()
-        return adminHobbyService.update(
+        return adminTagService.update(
             id = id,
-            names = AdminHobbyService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
-            forHobbies = request.forHobbies,
+            names = AdminTagService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            forProfile = request.forProfile,
             forEvents = request.forEvents,
         )
     }
 
-    @PostMapping("/hobbies/{id}/move")
-    fun moveHobby(@PathVariable id: String, @RequestBody request: AdminHobbyMoveRequest): AdminHobbyResponse {
+    @PostMapping("/tags/{id}/move")
+    fun moveTag(@PathVariable id: String, @RequestBody request: AdminTagMoveRequest): AdminTagResponse {
         adminGuard.requireAdmin()
-        return adminHobbyService.move(id = id, newParentId = request.parentId)
+        return adminTagService.move(id = id, newParentId = request.parentId)
     }
 
     /** Entry id -> users and active events using it, for every used entry. */
-    @GetMapping("/hobbies/usage")
-    fun getHobbyUsage(): Map<String, AdminHobbyService.Usage> {
+    @GetMapping("/tags/usage")
+    fun getTagUsage(): Map<String, AdminTagService.Usage> {
         adminGuard.requireAdmin()
-        return adminHobbyService.usage()
+        return adminTagService.usage()
     }
 
-    @PostMapping("/hobbies/{id}/merge")
-    fun mergeHobby(@PathVariable id: String, @RequestBody request: AdminHobbyMergeRequest): AdminHobbyResponse {
+    @PostMapping("/tags/{id}/merge")
+    fun mergeTag(@PathVariable id: String, @RequestBody request: AdminTagMergeRequest): AdminTagResponse {
         adminGuard.requireAdmin()
-        return adminHobbyService.merge(sourceId = id, targetId = request.targetId)
+        return adminTagService.merge(sourceId = id, targetId = request.targetId)
     }
 
-    @DeleteMapping("/hobbies/{id}")
-    fun deleteHobby(@PathVariable id: String) {
+    @DeleteMapping("/tags/{id}")
+    fun deleteTag(@PathVariable id: String) {
         adminGuard.requireAdmin()
-        adminHobbyService.delete(id)
+        adminTagService.delete(id)
     }
 
     // ─── Map change log ─────────────────────────────────────────────────────

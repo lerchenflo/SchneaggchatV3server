@@ -13,8 +13,8 @@ import org.springframework.stereotype.Service
  * [com.lerchenflo.schneaggchatv3server.user.usermodel.allows]). Used by `/users/profilepic/{id}`,
  * the user rows of `/users/sync` and the socket `userchange`, the search results and `/users/lookup`.
  *
- * The hobbies (with levels and notes) follow the same rule by the owner's own `hobbyVisibility`,
- * see [canSeeHobbies].
+ * The tags (with levels and notes) follow the same rule by the owner's own `tagVisibility`,
+ * see [canSeeTags].
  */
 @Service
 class ProfileAccessService(
@@ -72,21 +72,21 @@ class ProfileAccessService(
         }.map { it.id }.toSet()
     }
 
-    /** Single hobby check without a friendship row in hand: reads it and, only when needed, the shared groups. */
-    fun canSeeHobbies(viewerId: ObjectId, owner: User): Boolean {
+    /** Single tag check without a friendship row in hand: reads it and, only when needed, the shared groups. */
+    fun canSeeTags(viewerId: ObjectId, owner: User): Boolean {
         if (viewerId == owner.id) return true
 
         val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
-        return canSeeHobbies(viewerId, owner, interaction) {
+        return canSeeTags(viewerId, owner, interaction) {
             owner.id in groupLookupService.getCoMemberIds(viewerId)
         }
     }
 
     /**
-     * Hobby twin of [canSee]: whether [viewerId] may see [owner]'s hobbies, levels and notes, by the
-     * owner's `hobbyVisibility`. Same arguments, same pending-request rule.
+     * Tag twin of [canSee]: whether [viewerId] may see [owner]'s tags, levels and notes, by the
+     * owner's `tagVisibility`. Same arguments, same pending-request rule.
      */
-    fun canSeeHobbies(
+    fun canSeeTags(
         viewerId: ObjectId,
         owner: User,
         interaction: FriendsLookupService.UserInteraction?,
@@ -94,7 +94,7 @@ class ProfileAccessService(
     ): Boolean {
         if (viewerId == owner.id) return true
 
-        return owner.settings.hobbyVisibility.allows(
+        return owner.settings.tagVisibility.allows(
             ownerId = owner.id,
             friendshipStatus = interaction?.status,
             requesterId = interaction?.requesterId,

@@ -21,7 +21,7 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
     JsonSubTypes.Type(value = NotificationResponse.EventReminderNotificationResponse::class, name = "event_reminder"),
     JsonSubTypes.Type(value = NotificationResponse.EventUpdateNotificationResponse::class, name = "event_update"),
     JsonSubTypes.Type(value = NotificationResponse.MapSightingNotificationResponse::class, name = "map_sighting"),
-    JsonSubTypes.Type(value = NotificationResponse.HobbyEventNotificationResponse::class, name = "hobby_event")
+    JsonSubTypes.Type(value = NotificationResponse.TagEventNotificationResponse::class, name = "tag_event")
 )
 
 sealed interface NotificationResponse {
@@ -111,16 +111,16 @@ sealed interface NotificationResponse {
         val actorName: String,
     ) : NotificationResponse
 
-    //A public event tagged with one of this user's hobbies was created (hobby push). [hobbyId] is the
-    //receiver's matching hobby, a favourite first; the client shows its own localized name for it.
+    //A public event tagged with one of this user's tags was created (tag push). [tagId] is the
+    //receiver's matching tag, a favourite first; the client shows its own localized name for it.
     //startDate is epoch millis.
-    data class HobbyEventNotificationResponse(
+    data class TagEventNotificationResponse(
         val eventId: String,
         val eventTitle: String,
         val creatorId: String,
         // The push keeps a name: it is shown before the app can look anything up
         val creatorName: String,
-        val hobbyId: String,
+        val tagId: String,
         val startDate: Long,
     ) : NotificationResponse
 

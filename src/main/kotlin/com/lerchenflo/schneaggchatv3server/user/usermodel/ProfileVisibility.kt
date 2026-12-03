@@ -5,11 +5,11 @@ import org.bson.types.ObjectId
 
 /**
  * Who may see a part of a user's profile, chosen by the owner per part: the picture in
- * [PersonalUserSettings.profilePicVisibility], the hobbies (with levels and notes) in
- * [PersonalUserSettings.hobbyVisibility]. Sent and stored by its name.
+ * [PersonalUserSettings.profilePicVisibility], the tags (with levels and notes) in
+ * [PersonalUserSettings.tagVisibility]. Sent and stored by its name.
  */
 enum class ProfileVisibility {
-    /** Every logged-in user, strangers included (search results, unknown-user popup). Default of the hobbies. */
+    /** Every logged-in user, strangers included (search results, unknown-user popup). Default of the tags. */
     PUBLIC,
 
     /** Accepted friends and everyone who shares a group with the owner (event groups count). Default of the picture. */

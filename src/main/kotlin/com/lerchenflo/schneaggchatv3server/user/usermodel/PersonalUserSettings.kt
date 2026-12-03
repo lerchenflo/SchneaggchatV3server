@@ -34,13 +34,13 @@ data class PersonalUserSettings(
     // (ProfileAccessService). Documents written before this field get the default.
     val profilePicVisibility: ProfileVisibility = ProfileVisibility.FRIENDS_AND_GROUPS,
 
-    // Who may see this user's hobbies, levels and notes (user sync, popup, hobby search). Same values
+    // Who may see this user's tags, levels and notes (user sync, popup, tag search). Same values
     // and rule as the picture. Public by default, also for documents written before this field:
-    // hobbies are for finding people.
-    val hobbyVisibility: ProfileVisibility = ProfileVisibility.PUBLIC,
+    // tags are for finding people.
+    val tagVisibility: ProfileVisibility = ProfileVisibility.PUBLIC,
 
-    // Push when a public event tagged with one of this user's hobbies is created. On by default.
-    val hobbyEventPush: Boolean = true,
+    // Push when a public event tagged with one of this user's tags is created. On by default.
+    val tagEventPush: Boolean = true,
 
     // Epoch millis of the last time the contribute popup was shown on any device.
     // 0 means never seeded - a fresh account gets this filled in at registration.

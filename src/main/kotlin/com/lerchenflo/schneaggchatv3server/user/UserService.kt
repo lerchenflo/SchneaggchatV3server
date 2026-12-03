@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user
 
-import com.lerchenflo.schneaggchatv3server.hobbies.HobbyService
+import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
 import com.lerchenflo.schneaggchatv3server.group.GroupService
@@ -58,7 +58,7 @@ class UserService(
     private val imageManager: ImageManager,
     private val notificationService: NotificationService,
     private val profileAccessService: ProfileAccessService,
-    private val hobbyService: HobbyService,
+    private val tagService: TagService,
 
     @Value("\${defaultaccount.password}") private val defaultPassword: String,
 
@@ -165,7 +165,7 @@ class UserService(
                 profilePicVisible = profileAccessService.canSee(requesterId, user, interactionMap[user.id]) {
                     user.id in coMembers
                 },
-                hobbiesVisible = profileAccessService.canSeeHobbies(requesterId, user, interactionMap[user.id]) {
+                tagsVisible = profileAccessService.canSeeTags(requesterId, user, interactionMap[user.id]) {
                     user.id in coMembers
                 },
                 nickName = interactionMap[user.id]?.nickName,
@@ -185,37 +185,37 @@ class UserService(
     /**
      * New friend search (`/users/availableusers`): everyone without a friendship row with the
      * requester (any status), optionally filtered by username ([searchTerm], already normalized) and
-     * by hobbies ([hobbyIds]: hobbies and/or categories, each also matching every hobby below it).
-     * Every result carries its hobbies when the owner's hobbyVisibility allows it. With a hobby filter
-     * only those users show up at all (a hidden user is never found by hobby), a matching starred
-     * hobby first; otherwise the order is the common friend count, as before.
+     * by tags ([tagIds]: tags and/or categories, each also matching every tag below it).
+     * Every result carries its tags when the owner's tagVisibility allows it. With a tag filter
+     * only those users show up at all (a hidden user is never found by tag), a matching starred
+     * tag first; otherwise the order is the common friend count, as before.
      */
     fun getAvailableUsers(
         searchTerm: String?,
-        hobbyIds: List<String>,
+        tagIds: List<String>,
         requestingUserId: ObjectId
     ): List<NewFriendsUserResponse> {
-        require(hobbyIds.size <= HobbyService.MAX_SEARCH_FILTERS) { "Too many hobby filters" }
+        require(tagIds.size <= TagService.MAX_SEARCH_FILTERS) { "Too many tag filters" }
 
-        val matchIds = if (hobbyIds.isEmpty()) null else hobbyService.expandToSubtrees(hobbyIds.toSet())
+        val matchIds = if (tagIds.isEmpty()) null else tagService.expandToSubtrees(tagIds.toSet())
         if (matchIds != null && matchIds.isEmpty()) return emptyList()
 
         val term = searchTerm?.takeIf { it.isNotBlank() }
         val candidates = when {
-            matchIds != null -> userLookupService.findWithAnyHobby(matchIds, term)
+            matchIds != null -> userLookupService.findWithAnyTag(matchIds, term)
             term != null -> userRepository.findByUsernameContainingIgnoreCase(term)
             else -> userRepository.findAll()
         }
 
         val interactedUserIds = friendsLookupService.getAllInteractions(requestingUserId).map { it.userId }.toSet()
         // Loaded once, and only if a result's setting depends on a shared group. No friendship row
-        // in this pool, so only a public setting or a shared group shows the picture / the hobbies.
+        // in this pool, so only a public setting or a shared group shows the picture / the tags.
         val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
 
         val results = candidates
             .filter { it.id != requestingUserId && it.id !in interactedUserIds }
-            .map { user -> user to profileAccessService.canSeeHobbies(requestingUserId, user, null) { user.id in coMembers } }
-            .filter { (_, hobbiesVisible) -> matchIds == null || hobbiesVisible }
+            .map { user -> user to profileAccessService.canSeeTags(requestingUserId, user, null) { user.id in coMembers } }
+            .filter { (_, tagsVisible) -> matchIds == null || tagsVisible }
         if (results.isEmpty()) return emptyList()
 
         // One query per friend of the requester, instead of one per result
@@ -225,19 +225,19 @@ class UserService(
             results.sortedByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
         } else {
             results.sortedWith(
-                compareByDescending<Pair<User, Boolean>> { (user, _) -> user.hobbies.any { it.favourite && it.hobbyId in matchIds } }
+                compareByDescending<Pair<User, Boolean>> { (user, _) -> user.tags.any { it.favourite && it.tagId in matchIds } }
                     .thenByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
                     .thenBy { (user, _) -> user.username }
             )
         }
 
-        return sorted.map { (user, hobbiesVisible) ->
+        return sorted.map { (user, tagsVisible) ->
             NewFriendsUserResponse(
                 id = user.id.toHexString(),
                 username = user.username,
                 commonFriendCount = commonFriends[user.id] ?: 0,
                 profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
-                hobbies = if (hobbiesVisible) user.hobbies else emptyList(),
+                tags = if (tagsVisible) user.tags else emptyList(),
             )
         }
     }
@@ -531,8 +531,8 @@ class UserService(
         resetQuickReactions: Boolean?,
         developerSettings: Boolean?,
         profilePicVisibility: ProfileVisibility?,
-        hobbyVisibility: ProfileVisibility?,
-        hobbyEventPush: Boolean?,
+        tagVisibility: ProfileVisibility?,
+        tagEventPush: Boolean?,
         lastContributePopupShown: Long?,
         lastDismissedAnnouncementId: Long?,
     ) {
@@ -576,8 +576,8 @@ class UserService(
             quickReactions = newQuickReactions,
             developerSettings = developerSettings ?: current.developerSettings,
             profilePicVisibility = profilePicVisibility ?: current.profilePicVisibility,
-            hobbyVisibility = hobbyVisibility ?: current.hobbyVisibility,
-            hobbyEventPush = hobbyEventPush ?: current.hobbyEventPush,
+            tagVisibility = tagVisibility ?: current.tagVisibility,
+            tagEventPush = tagEventPush ?: current.tagEventPush,
             lastContributePopupShown = lastContributePopupShown ?: current.lastContributePopupShown,
             // Only ever moves up: a device with an outdated number must not bring back an
             // announcement that was already dismissed elsewhere.
@@ -593,8 +593,8 @@ class UserService(
         userLookupService.save(updatedUser)
 
         //Bumping updatedAt is what gets this into the next /users/sync for the user's other devices,
-        //and for everyone with a friendship row: a changed profilePicVisibility / hobbyVisibility shows
-        //or hides the picture timestamp / the hobbies on their row of this user.
+        //and for everyone with a friendship row: a changed profilePicVisibility / tagVisibility shows
+        //or hides the picture timestamp / the tags on their row of this user.
         notificationService.notifyUserUpdate(updatedUser, deleted = false)
     }
 
@@ -622,7 +622,7 @@ class UserService(
      * @param User the user to be serialized
      * @param requestingUserId the user which requested the serialisation
      */
-    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, hobbiesVisible: Boolean, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
+    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tagsVisible: Boolean, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
             return user.toSelfUserResponse(
@@ -650,7 +650,7 @@ class UserService(
                 friendShipStatus = friendshipStatus,
                 requesterId = requesterId,
                 profilePicVisible = profilePicVisible,
-                hobbiesVisible = hobbiesVisible,
+                tagsVisible = tagsVisible,
                 updatedAt = lastChangedAt,
             )
         }

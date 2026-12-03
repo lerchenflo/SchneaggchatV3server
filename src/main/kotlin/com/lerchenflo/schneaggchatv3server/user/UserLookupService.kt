@@ -1,7 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.user
 
-import com.lerchenflo.schneaggchatv3server.hobbies.model.HobbyLevel
-import com.lerchenflo.schneaggchatv3server.hobbies.model.UserHobby
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
 import org.bson.Document
 import org.springframework.data.mongodb.core.aggregation.Aggregation
 import org.springframework.data.mongodb.core.query.Update
@@ -106,49 +106,49 @@ class UserLookupService(
 
     /** The admin who registered first, or null when no user has the admin role. */
     /**
-     * Users with at least one of [hobbyIds] (index on `hobbies.hobbyId`), optionally only those whose
+     * Users with at least one of [tagIds] (index on `tags.tagId`), optionally only those whose
      * username contains [usernameContains] (already lowercased, usernames are stored lowercase).
      */
-    fun findWithAnyHobby(hobbyIds: Collection<String>, usernameContains: String?): List<User> {
-        val criteria = Criteria.where("hobbies.hobbyId").`in`(hobbyIds)
+    fun findWithAnyTag(tagIds: Collection<String>, usernameContains: String?): List<User> {
+        val criteria = Criteria.where("tags.tagId").`in`(tagIds)
         if (usernameContains != null) criteria.and("username").regex(Pattern.quote(usernameContains))
         return mongoTemplate.find(Query(criteria), User::class.java)
     }
 
     /**
-     * Receivers of a hobby push: users with one hobby that is in [hobbyIds] AND at one of [levels]
-     * (both on the same hobby), who did not turn hobbyEventPush off (documents written before that
+     * Receivers of a tag push: users with one tag that is in [tagIds] AND at one of [levels]
+     * (both on the same tag), who did not turn tagEventPush off (documents written before that
      * setting count as on). The caller drops the creator and the event's normal audience.
      */
-    fun findHobbyPushReceivers(hobbyIds: Collection<String>, levels: Collection<HobbyLevel>): List<User> {
-        val criteria = Criteria.where("hobbies").elemMatch(
-            Criteria.where("hobbyId").`in`(hobbyIds).and("level").`in`(levels.map { it.name })
-        ).and("settings.hobbyEventPush").ne(false)
+    fun findTagPushReceivers(tagIds: Collection<String>, levels: Collection<TagLevel>): List<User> {
+        val criteria = Criteria.where("tags").elemMatch(
+            Criteria.where("tagId").`in`(tagIds).and("level").`in`(levels.map { it.name })
+        ).and("settings.tagEventPush").ne(false)
         return mongoTemplate.find(Query(criteria), User::class.java)
     }
 
-    /** Every user with [hobbyId] on their profile (admin merge / delete). */
-    fun findWithHobby(hobbyId: String): List<User> =
-        mongoTemplate.find(Query(Criteria.where("hobbies.hobbyId").`is`(hobbyId)), User::class.java)
+    /** Every user with [tagId] on their profile (admin merge / delete). */
+    fun findWithTag(tagId: String): List<User> =
+        mongoTemplate.find(Query(Criteria.where("tags.tagId").`is`(tagId)), User::class.java)
 
     /**
-     * Writes only the hobbies and [updatedAt] (admin merge / delete), never the whole document, so a
+     * Writes only the tags and [updatedAt] (admin merge / delete), never the whole document, so a
      * change of the user that runs at the same moment is not overwritten. The bumped `updatedAt`
      * hands the user out again with the next `/users/sync`.
      */
-    fun setHobbies(userId: ObjectId, hobbies: List<UserHobby>, updatedAt: Instant) {
+    fun setTags(userId: ObjectId, tags: List<UserTag>, updatedAt: Instant) {
         mongoTemplate.updateFirst(
             Query(Criteria.where("_id").`is`(userId)),
-            Update().set("hobbies", hobbies).set("updatedAt", updatedAt),
+            Update().set("tags", tags).set("updatedAt", updatedAt),
             User::class.java,
         )
     }
 
-    /** Hobby id -> number of users with it (admin page). */
-    fun countUsersPerHobby(): Map<String, Int> {
+    /** Tag id -> number of users with it (admin page). */
+    fun countUsersPerTag(): Map<String, Int> {
         val aggregation = Aggregation.newAggregation(
-            Aggregation.unwind("hobbies"),
-            Aggregation.group("hobbies.hobbyId").count().`as`("count"),
+            Aggregation.unwind("tags"),
+            Aggregation.group("tags.tagId").count().`as`("count"),
         )
         return mongoTemplate.aggregate(aggregation, User::class.java, Document::class.java).mappedResults
             .associate { it.getString("_id") to (it.get("count") as Number).toInt() }

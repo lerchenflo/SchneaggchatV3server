@@ -1,6 +1,6 @@
 # Tags (unified "Über mich") – server plan
 
-Status: plan approved by the user 2026-12-03 (search entry-level, gender PUBLIC, expired looking-for hidden + renewable), contract proposed to the client, not built. Source: client handover from `schneaggchatv3-70` (user-approved 2026-12-03).
+Status: plan approved by the user 2026-12-03 (search entry-level, gender PUBLIC, expired looking-for hidden + renewable), contract agreed by the client and the user 2026-12-03 (seed names reviewed), building. Source: client handover from `schneaggchatv3-70` (user-approved 2026-12-03).
 Builds on the hobbies feature (`docs/HOBBIES_SERVER_PLAN.md`, on beta, never released).
 Flow: user reviews this plan + DTOs → contract proposal to the client → client "agreed" → build in steps.
 
@@ -16,7 +16,7 @@ Hard cut: nothing is released, old clients are force-updated. Collection `hobbie
 | `seed/hobbies.json` | `seed/tags.json` |
 | `/hobbies/sync`, `/hobbies/create`, `/hobbies/user/{id}`, `/hobbies/mine` | `/tags/sync`, `/tags/create`, `/tags/user/{id}`, `/tags/mine` |
 | `User.hobbies`, row field `hobbies` | `tags` |
-| `HobbyLevel` | `TagLevel` (same values) |
+| `HobbyLevel` | `TagLevel` (same names on wire + DB, `rank` inside: PRO 5 … INTERESTED 1, used for compare/sort instead of ordinal) |
 | event `hobbyIds` | `tagIds` (`categoryId`, `targetLevels` unchanged) |
 | setting `hobbyEventPush` | `tagEventPush` |
 | setting `hobbyVisibility` | `tagVisibility` (map per group, see 3) |
@@ -90,20 +90,15 @@ data class DeletedTagResponse(val id: String, val mergedIntoId: String?)
 
 ### Seed proposal for the new groups (en / de / it, Vori from the client)
 
-- `languages` Languages / Sprachen / Lingue: `german` German/Deutsch/Tedesco, `english` English/Englisch/Inglese,
-  `italian` Italian/Italienisch/Italiano, `french` French/Französisch/Francese, `spanish` Spanish/Spanisch/Spagnolo,
-  `portuguese` Portuguese/Portugiesisch/Portoghese, `dutch` Dutch/Niederländisch/Olandese, `polish` Polish/Polnisch/Polacco,
-  `czech` Czech/Tschechisch/Ceco, `hungarian` Hungarian/Ungarisch/Ungherese, `romanian` Romanian/Rumänisch/Rumeno,
-  `croatian` Croatian/Kroatisch/Croato, `serbian` Serbian/Serbisch/Serbo, `bosnian` Bosnian/Bosnisch/Bosniaco,
-  `albanian` Albanian/Albanisch/Albanese, `turkish` Turkish/Türkisch/Turco, `russian` Russian/Russisch/Russo,
-  `ukrainian` Ukrainian/Ukrainisch/Ucraino, `arabic` Arabic/Arabisch/Arabo, `chinese` Chinese/Chinesisch/Cinese,
-  `japanese` Japanese/Japanisch/Giapponese, `latin` Latin/Latein/Latino,
-  `sign-language` Sign language/Gebärdensprache/Lingua dei segni,
-  `vorarlbergerisch` Vorarlberg dialect/Vorarlbergerisch/Dialetto del Vorarlberg
+- `languages` Languages / Sprachen / Lingue (user review: most spoken EU languages + Latin + dialect, users create the rest):
+  `english` English/Englisch/Inglese, `german` German/Deutsch/Tedesco, `french` French/Französisch/Francese,
+  `italian` Italian/Italienisch/Italiano, `spanish` Spanish/Spanisch/Spagnolo, `polish` Polish/Polnisch/Polacco,
+  `romanian` Romanian/Rumänisch/Rumeno, `dutch` Dutch/Niederländisch/Olandese, `portuguese` Portuguese/Portugiesisch/Portoghese,
+  `latin` Latin/Latein/Latino, `vorarlbergerisch` Vorarlberg dialect/Vorarlbergerisch/Dialetto del Vorarlberg
 - `relationship` Relationship / Beziehung / Relazione: `single` Single/Single/Single,
   `in-relationship` In a relationship/Vergeben/Impegnato/a, `married` Married/Verheiratet/Sposato/a,
   `complicated` It's complicated/Kompliziert/È complicato
-- `looking-for` Looking for / Suche / Cerco: `new-friends` New friends/Neue Freunde/Nuovi amici,
+- `looking-for` Looking for / Ich suche / Cerco: `new-friends` New friends/Neue Freunde/Nuovi amici,
   `sports-partner` Sports partner/Sportpartner/Compagni di sport, `party-people` People to party with/Leute zum Feiern/Gente per fare festa,
   `carpool` Carpool/Fahrgemeinschaft/Carpooling, `travel-buddy` Travel buddy/Reisebegleitung/Compagni di viaggio,
   `language-exchange` Language exchange/Sprachtandem/Tandem linguistico, `study-group` Study group/Lerngruppe/Gruppo di studio,
