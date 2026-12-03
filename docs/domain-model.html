@@ -189,6 +189,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
   "group",
   "message",
   "events",
+  "tags",
   "schneaggmap",
   "groupextensions",
   "authentication",
@@ -221,6 +222,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "profilePicUpdatedAt: Instant",
     "lastSeen: Instant",
     "allowWakeGlobal: Boolean",
+    "tags: List<UserTag>",
     "settings: PersonalUserSettings",
     "role: UserRole"
    ],
@@ -244,7 +246,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection friendships. userId1 is always the smaller id, userId2 the bigger one; unique compound index on (userId1, userId2). Status PENDING / ACCEPTED / DECLINED / BLOCKED.",
    "x": 1520,
-   "y": 960
+   "y": 1040
   },
   {
    "id": "fsetting",
@@ -267,7 +269,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection friendship_settings. One row per user per friendship; unique on (friendshipId, userId).",
    "x": 1520,
-   "y": 1290
+   "y": 1350
   },
   {
    "id": "group",
@@ -345,10 +347,13 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "fields": [
     "id: ObjectId",
     "creatorId: ObjectId",
-    "type: EventType",
+    "categoryId: String",
+    "tagIds: List<String>",
+    "targetLevels: List<TagLevel>",
     "title: String",
     "description: String",
     "groupId: ObjectId?",
+    "previousGroupId: ObjectId?",
     "location: LatLong?",
     "startDate: Instant",
     "closeDate: Instant?",
@@ -358,11 +363,13 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "maxUsers: Int?",
     "entryFeeCents: Long",
     "groupDeleteDelay: GroupDeleteDelay",
+    "reminderMinutes: List<Int>",
+    "sentReminders: List<SentReminder>",
     "createdAt: Instant",
     "updatedAt: Instant",
     "updatedBy: ObjectId"
    ],
-   "note": "Collection events. Participations (userId, status SEEN / ACCEPTED / DISMISSED) are embedded. groupId points at the event's chat group, if one was created.",
+   "note": "Collection events. Participations (userId, status SEEN / ACCEPTED / DISMISSED) are embedded. groupId points at the event's chat group, if one was created. categoryId is a tag group with forEvents (replaced the EventType enum); tagIds are profile tags or groups; targetLevels decide who gets the tag push. previousGroupId: a detached chat that is reconnected when the group is turned on again.",
    "x": 1500,
    "y": 40
   },
@@ -405,7 +412,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection map_entry_versions. Edit history per map entry, used for reverts.",
    "x": 1250,
-   "y": 1760
+   "y": 1940
   },
   {
    "id": "userloc",
@@ -450,7 +457,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection refreshTokens. One row per device, rotated in place; previousHashedToken + rawToken allow replay recovery when a client lost a refresh response. pushProvider and pushToken are this device's push target, unique through the partial index push_token_unique.",
    "x": 420,
-   "y": 1400
+   "y": 1540
   },
   {
    "id": "apns",
@@ -464,7 +471,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection apnstokens.",
    "x": 1300,
-   "y": 1310
+   "y": 1570
   },
   {
    "id": "fcm",
@@ -478,7 +485,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection firebasetokens.",
    "x": 1060,
-   "y": 1530
+   "y": 1790
   },
   {
    "id": "conn",
@@ -494,7 +501,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "note": "Collection socketconnections. WebSocket session durations.",
    "x": 1060,
-   "y": 1310
+   "y": 1570
   },
   {
    "id": "score",
@@ -601,12 +608,15 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "pinnedChats: List<PinnedChat>",
     "quickReactions: List<String>?",
     "developerSettings: Boolean",
+    "profilePicVisibility: ProfileVisibility",
+    "tagVisibility: Map<String, ProfileVisibility>",
+    "tagEventPush: Boolean",
     "lastContributePopupShown: Long",
     "lastDismissedAnnouncementId: Long"
    ],
    "x": 0,
    "y": 0,
-   "note": "Synced settings of a user, embedded in User."
+   "note": "Synced settings of a user, embedded in User. tagVisibility: who sees the tags of a group, by tag group id; a group not in it uses the group's defaultVisibility."
   },
   {
    "id": "pinnedchat",
@@ -732,6 +742,15 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "GROUP_DESCRIPTION_CHANGED",
     "GROUP_PICTURE_CHANGED",
     "EVENT_CHANGED",
+    "EVENT_START_CHANGED",
+    "EVENT_LOCATION_CHANGED",
+    "EVENT_CANCELLED",
+    "EVENT_REMINDER",
+    "EVENT_DETACHED",
+    "EVENT_GROUP_RELINKED",
+    "GROUP_EXTENSION_CREATED",
+    "GROUP_EXTENSION_RENAMED",
+    "GROUP_EXTENSION_DELETED",
     "FRIENDSHIP_ACCEPTED",
     "WAKE_SENT"
    ],
@@ -804,29 +823,6 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "x": 0,
    "y": 0,
    "note": "Declared from open to strict. A poll edit may only make it stricter."
-  },
-  {
-   "id": "eventtype",
-   "name": "EventType",
-   "pkg": "events",
-   "kind": "enum",
-   "fields": [
-    "SPORT",
-    "FOOD",
-    "BEER",
-    "DRIVING",
-    "HORSE_RIDING",
-    "PARTY",
-    "GAMING",
-    "MOVIE",
-    "TRIP",
-    "MEETUP",
-    "OUTDOOR",
-    "WORK",
-    "OTHER"
-   ],
-   "x": 0,
-   "y": 0
   },
   {
    "id": "eventvis",
@@ -996,7 +992,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "version: Long?"
    ],
    "x": 560,
-   "y": 1960,
+   "y": 2020,
    "note": "Collection group_extensions. One extension instance of a group (a split, a quote collection, ...). A group can have any number, also several of one type. ownerId is the group id, indexed for the sync over all groups of a user. Items are embedded, so every item write bumps updatedAt, the IdTimeStamp sync key (like /map/sync). Soft delete. Every write is load-modify-save inside withOptimisticRetry on version."
   },
   {
@@ -1284,7 +1280,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "editedAt: Instant?"
    ],
    "x": 40,
-   "y": 2160,
+   "y": 2240,
    "note": "Collection feedback_comments. Only the author edits the text (/feedback/editcomment)."
   },
   {
@@ -1366,7 +1362,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "updatedAt: Instant"
    ],
    "x": 40,
-   "y": 2420,
+   "y": 2540,
    "note": "Collection announcements. id is a Long, the newest active one is shown."
   },
   {
@@ -1466,7 +1462,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "count: Int"
    ],
    "x": 2200,
-   "y": 2030,
+   "y": 2110,
    "note": "Collection app_logs. Structured server log for the admin page."
   },
   {
@@ -1494,6 +1490,135 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 0,
    "y": 0
+  },
+  {
+   "id": "sentreminder",
+   "name": "SentReminder",
+   "pkg": "events",
+   "kind": "embedded",
+   "fields": [
+    "leadMinutes: Int",
+    "startDate: Instant"
+   ],
+   "note": "A reminder already handled for this start; a moved start makes the old ones stale.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "profilevis",
+   "name": "ProfileVisibility",
+   "pkg": "user",
+   "kind": "enum",
+   "fields": [
+    "PUBLIC",
+    "FRIENDS_AND_GROUPS",
+    "FRIENDS"
+   ],
+   "note": "Who sees the profile picture (default FRIENDS_AND_GROUPS) and the tags of a group (default from the group rules).",
+   "x": 40,
+   "y": 3064
+  },
+  {
+   "id": "tag",
+   "name": "Tag",
+   "pkg": "tags",
+   "kind": "class",
+   "fields": [
+    "id: String",
+    "parentId: String?",
+    "nameEn: String",
+    "nameDe: String?",
+    "nameIt: String?",
+    "nameDeAt: String?",
+    "group: TagGroupRules?",
+    "version: Long",
+    "deleted: Boolean",
+    "mergedIntoId: String?",
+    "createdBy: ObjectId?",
+    "createdAt: Instant",
+    "updatedAt: Instant"
+   ],
+   "note": "Collection tags, one tree: an entry without parentId is a group (it carries the rules), everything below it a tag (any depth). id is a slug (@MongoId string). Soft delete: deleted + mergedIntoId keep a tombstone for the version-watermark sync (SyncCollection.TAGS). Seeded from seed/tags.json.",
+   "x": 390,
+   "y": 3064
+  },
+  {
+   "id": "taggrouprules",
+   "name": "TagGroupRules",
+   "pkg": "tags",
+   "kind": "embedded",
+   "fields": [
+    "kind: TagGroupKind",
+    "selection: TagSelection",
+    "levels: Boolean",
+    "userCreatable: Boolean",
+    "defaultVisibility: ProfileVisibility",
+    "forProfile: Boolean",
+    "forEvents: Boolean"
+   ],
+   "note": "Only on groups. Fixed kinds (RELATIONSHIP, LOOKING_FOR, GENDER) have a fixed selection, no levels, no user tags, profile only. kind and selection never change after create.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "taggroupkind",
+   "name": "TagGroupKind",
+   "pkg": "tags",
+   "kind": "enum",
+   "fields": [
+    "NORMAL",
+    "RELATIONSHIP",
+    "LOOKING_FOR",
+    "GENDER"
+   ],
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "tagselection",
+   "name": "TagSelection",
+   "pkg": "tags",
+   "kind": "enum",
+   "fields": [
+    "ONE",
+    "MANY"
+   ],
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "usertag",
+   "name": "UserTag",
+   "pkg": "tags",
+   "kind": "embedded",
+   "fields": [
+    "tagId: String",
+    "level: TagLevel?",
+    "note: String?",
+    "favourite: Boolean",
+    "partnerId: ObjectId?",
+    "linkedTagIds: List<String>",
+    "expiresAt: Instant?"
+   ],
+   "note": "Stored in User.tags. level only in groups with levels; partnerId only in the relationship group (shown only when both name each other, cleared on unfriend and account deletion); linkedTagIds (max 5) and expiresAt (30 days, renewable) only for looking-for entries.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "taglevel",
+   "name": "TagLevel",
+   "pkg": "tags",
+   "kind": "enum",
+   "fields": [
+    "PRO(5)",
+    "ADVANCED(4)",
+    "BEGINNER(3)",
+    "WANTS_TO_LEARN(2)",
+    "INTERESTED(1)"
+   ],
+   "note": "Stored and sent by name; the rank orders them (merge keeps the higher one).",
+   "x": 894,
+   "y": 3064
   }
  ],
  "relations": [
@@ -1856,6 +1981,105 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "fromCard": "*",
    "toCard": "0..1",
    "kind": "assoc"
+  },
+  {
+   "id": "rt1",
+   "from": "user",
+   "to": "usertag",
+   "label": "tags",
+   "fromCard": "1",
+   "toCard": "*",
+   "kind": "comp"
+  },
+  {
+   "id": "rt2",
+   "from": "usertag",
+   "to": "tag",
+   "label": "tagId",
+   "fromCard": "*",
+   "toCard": "1",
+   "kind": "assoc"
+  },
+  {
+   "id": "rt3",
+   "from": "usertag",
+   "to": "tag",
+   "label": "linkedTagIds",
+   "fromCard": "*",
+   "toCard": "*",
+   "kind": "assoc"
+  },
+  {
+   "id": "rt4",
+   "from": "usertag",
+   "to": "user",
+   "label": "partnerId",
+   "fromCard": "*",
+   "toCard": "0..1",
+   "kind": "assoc"
+  },
+  {
+   "id": "rt5",
+   "from": "tag",
+   "to": "tag",
+   "label": "parentId",
+   "fromCard": "*",
+   "toCard": "0..1",
+   "kind": "assoc"
+  },
+  {
+   "id": "rt6",
+   "from": "tag",
+   "to": "taggrouprules",
+   "label": "group",
+   "fromCard": "1",
+   "toCard": "0..1",
+   "kind": "comp"
+  },
+  {
+   "id": "rt7",
+   "from": "event",
+   "to": "tag",
+   "label": "categoryId",
+   "fromCard": "*",
+   "toCard": "1",
+   "kind": "assoc"
+  },
+  {
+   "id": "rt8",
+   "from": "event",
+   "to": "tag",
+   "label": "tagIds",
+   "fromCard": "*",
+   "toCard": "*",
+   "kind": "assoc"
+  },
+  {
+   "id": "rt9",
+   "from": "event",
+   "to": "sentreminder",
+   "label": "sentReminders",
+   "fromCard": "1",
+   "toCard": "*",
+   "kind": "comp"
+  },
+  {
+   "id": "rt10",
+   "from": "psettings",
+   "to": "profilevis",
+   "label": "visibility",
+   "fromCard": "1",
+   "toCard": "*",
+   "kind": "comp"
+  },
+  {
+   "id": "rt11",
+   "from": "taggrouprules",
+   "to": "profilevis",
+   "label": "defaultVisibility",
+   "fromCard": "1",
+   "toCard": "1",
+   "kind": "comp"
   }
  ],
  "questions": [],
