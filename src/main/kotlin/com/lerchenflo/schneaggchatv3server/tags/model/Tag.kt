@@ -107,7 +107,8 @@ enum class TagGroupKind(
 enum class TagSelection { ONE, MANY }
 
 // Extensions, not members: a getter on the document could end up as a stored field.
-val Tag.isCategory: Boolean get() = parentId == null
+val Tag.isGroup: Boolean get() = parentId == null
+val Tag.isCategory: Boolean get() = isGroup
 
 /** Shortcuts until every caller reads [Tag.group]; null on tags. */
 val Tag.forProfile: Boolean? get() = group?.forProfile

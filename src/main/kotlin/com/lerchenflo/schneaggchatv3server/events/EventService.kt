@@ -325,7 +325,8 @@ class EventService(
 
     /**
      * Tag push for a newly created PUBLIC event with event tags (never on an edit): every user with
-     * a tagged tag, or one below a tagged category, at one of the event's target levels, with the
+     * a tagged tag, or one below a tagged group, at one of the event's target levels (a tag of a group
+     * without levels matches any), with the
      * tag push on. Not the creator, nobody with a blocked row with the creator, and not the event's
      * normal audience (invited users and the creator's friends), who already got the `event` push.
      * No rate or distance limit.
@@ -349,7 +350,7 @@ class EventService(
         val tagIdByReceiver = candidates
             .filter { it.id !in blocked }
             .mapNotNull { user ->
-                val matching = user.tags.filter { it.tagId in matchIds && it.level in event.targetLevels }
+                val matching = user.tags.filter { it.tagId in matchIds && (it.level == null || it.level in event.targetLevels) }
                 val tag = matching.firstOrNull { it.favourite } ?: matching.firstOrNull()
                 tag?.let { user.id to it.tagId }
             }

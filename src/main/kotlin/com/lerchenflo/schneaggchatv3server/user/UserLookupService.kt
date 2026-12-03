@@ -121,13 +121,15 @@ class UserLookupService(
     }
 
     /**
-     * Receivers of a tag push: users with one tag that is in [tagIds] AND at one of [levels]
-     * (both on the same tag), who did not turn tagEventPush off (documents written before that
-     * setting count as on). The caller drops the creator and the event's normal audience.
+     * Receivers of a tag push: users with one tag that is in [tagIds] AND at one of [levels] or
+     * without a level (a group without levels), both on the same tag, who did not turn tagEventPush
+     * off (documents written before that setting count as on). Looking-for links never count.
+     * The caller drops the creator and the event's normal audience.
      */
     fun findTagPushReceivers(tagIds: Collection<String>, levels: Collection<TagLevel>): List<User> {
+        // A null in $in also matches a missing field: null levels are not written
         val criteria = Criteria.where("tags").elemMatch(
-            Criteria.where("tagId").`in`(tagIds).and("level").`in`(levels.map { it.name })
+            Criteria.where("tagId").`in`(tagIds).and("level").`in`(levels.map { it.name } + null)
         ).and("settings.tagEventPush").ne(false)
         return mongoTemplate.find(Query(criteria), User::class.java)
     }

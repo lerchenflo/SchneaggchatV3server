@@ -11,9 +11,7 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
 import com.lerchenflo.schneaggchatv3server.tags.model.TagSelection
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
-import com.lerchenflo.schneaggchatv3server.tags.model.isCategory
-import com.lerchenflo.schneaggchatv3server.tags.model.forEvents
-import com.lerchenflo.schneaggchatv3server.tags.model.forProfile
+import com.lerchenflo.schneaggchatv3server.tags.model.isGroup
 import com.lerchenflo.schneaggchatv3server.tags.model.toDeletedTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.toTagResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
@@ -73,9 +71,10 @@ class TagService(
     }
 
     /**
-     * A user adds a tag to the catalog below a tag category; everyone can use it at once.
+     * A user adds a tag to the catalog directly below a group that is on the profile and allows
+     * user tags ("Add X"; never in relationship, looking for or gender); everyone can use it at once.
      * A tag with one of the given names already in the catalog (case-insensitive, any of its four
-     * names) is returned instead, nothing is created. Users never create categories.
+     * names) is returned instead, nothing is created. Users never create groups.
      */
     fun createTag(creatorId: ObjectId, request: TagCreateRequest): TagResponse {
         val nameEn = cleanName(request.nameEn) ?: throw IllegalArgumentException("Name required")
@@ -85,12 +84,14 @@ class TagService(
         require(nameDeAt == null || nameDe != null) { "Austrian name needs a German name" }
 
         val parent = tagLookupService.findById(request.parentId)
-        require(parent != null && !parent.deleted && parent.isCategory && parent.forProfile == true) { "Invalid category" }
+        require(
+            parent != null && !parent.deleted && parent.isGroup && parent.group?.forProfile == true && parent.group.userCreatable
+        ) { "Tags can't be created here" }
 
         val requestedNames = listOfNotNull(nameEn, nameDe, nameIt, nameDeAt)
         tagLookupService.findAllLive()
             .firstOrNull { existing ->
-                !existing.isCategory && existing.names().any { name -> requestedNames.any { it.equals(name, ignoreCase = true) } }
+                !existing.isGroup && existing.names().any { name -> requestedNames.any { it.equals(name, ignoreCase = true) } }
             }
             ?.let { return it.toTagResponse() }
 
@@ -269,7 +270,7 @@ class TagService(
     private fun Map<String, Tag>.groupOrSelf(id: String): Tag? {
         var entry = this[id] ?: return null
         repeat(MAX_DEPTH) {
-            if (entry.isCategory) return entry
+            if (entry.isGroup) return entry
             entry = this[entry.parentId] ?: return null
         }
         return null
@@ -293,20 +294,22 @@ class TagService(
     }
 
     /**
-     * Checks an event's type and event tags against the live catalog: [categoryId] a category with
-     * forEvents, every tag a tag of a tag category or a category with forProfile. Tags are
-     * optional. Called before anything of the event is written.
+     * Checks an event's type and event tags against the live catalog: [categoryId] a group with
+     * forEvents; every tag a tag of a profile group with forEvents, or such a group itself (matches
+     * everything below it). Never relationship, looking for or gender. Tags are optional.
+     * Called before anything of the event is written.
      */
     fun requireValidEventTags(categoryId: String, tagIds: List<String>) {
         require(tagIds.size <= MAX_EVENT_TAGS) { "Too many event tags" }
 
         val catalog = tagLookupService.findAllLive().associateBy { it.id }
         val category = catalog[categoryId]
-        require(category != null && category.isCategory && category.forEvents == true) { "Invalid event category" }
+        require(category != null && category.isGroup && category.group?.forEvents == true) { "Invalid event category" }
 
         val tagsOk = tagIds.all { id ->
             val entry = catalog[id]
-            if (entry != null && entry.isCategory) entry.forProfile == true else catalog.profileGroupOf(id) != null
+            val group = if (entry != null && entry.isGroup) entry.takeIf { it.group?.forProfile == true } else catalog.profileGroupOf(id)
+            group?.group?.forEvents == true
         }
         if (!tagsOk) throw ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
     }
@@ -317,11 +320,11 @@ class TagService(
      */
     private fun Map<String, Tag>.profileGroupOf(id: String): Tag? {
         var entry = this[id] ?: return null
-        if (entry.isCategory) return null
+        if (entry.isGroup) return null
         // Walk up to the group; the depth bound only guards against a broken parent chain
         repeat(MAX_DEPTH) {
             entry = this[entry.parentId] ?: return null
-            if (entry.isCategory) return entry.takeIf { it.group?.forProfile == true }
+            if (entry.isGroup) return entry.takeIf { it.group?.forProfile == true }
         }
         return null
     }
@@ -334,7 +337,7 @@ class TagService(
     /** Throws 400 "Invalid tag group" unless every id is a live group (keys of the tagVisibility setting). */
     fun requireTagGroups(ids: Collection<String>) {
         if (ids.isEmpty()) return
-        val groupIds = tagLookupService.findAllLive().filter { it.isCategory }.map { it.id }.toSet()
+        val groupIds = tagLookupService.findAllLive().filter { it.isGroup }.map { it.id }.toSet()
         require(groupIds.containsAll(ids)) { "Invalid tag group" }
     }
 
