@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupKind
 import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.tags.model.isGroup
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
@@ -50,17 +51,11 @@ class AdminTagService(
     }
 
     /**
-     * A new category ([parentId] null, both flags required, not both false) or a new tag below any
-     * live entry of a tag category. Admin entries get the slug [id] the admin picks.
+     * A new group ([parentId] null, always NORMAL, with all its [group] rules) or a new tag below a live
+     * entry of a profile group. Fixed groups take entries only directly below them, the gender group
+     * none. Admin entries get the slug [id] the admin picks.
      */
-    fun create(
-        adminId: ObjectId,
-        id: String,
-        parentId: String?,
-        names: TagNames,
-        forProfile: Boolean?,
-        forEvents: Boolean?,
-    ): AdminTagResponse {
+    fun create(adminId: ObjectId, id: String, parentId: String?, names: TagNames, group: TagGroupRules?): AdminTagResponse {
         require(TagService.SLUG.matches(id) && id.length <= TagService.MAX_SLUG_LENGTH) { "Invalid id (lowercase letters, digits and dashes)" }
         val cleaned = tagService.cleanNames(names)
         if (tagLookupService.findById(id) != null) {
@@ -68,11 +63,15 @@ class AdminTagService(
         }
 
         if (parentId == null) {
-            requireCategoryFlags(forProfile, forEvents)
+            require(group != null && group.kind == TagGroupKind.NORMAL) { "A new group is NORMAL and needs its rules" }
+            requireAllowed(group)
         } else {
             val catalog = tagLookupService.loadCatalog()
             require(catalog[parentId] != null) { "Parent not found" }
-            require(catalog.groupOf(parentId)?.group?.forProfile == true) { "Parent must be in a tag category" }
+            val rules = catalog.groupOf(parentId)?.group
+            require(rules?.forProfile == true) { "Parent must be in a profile group" }
+            requireNotGender(rules)
+            require(!rules.kind.fixed || catalog[parentId]!!.isGroup) { "Entries of a fixed group stay directly below it" }
         }
 
         val now = Clock.System.now()
@@ -85,12 +84,7 @@ class AdminTagService(
                     nameDe = cleaned.nameDe,
                     nameIt = cleaned.nameIt,
                     nameDeAt = cleaned.nameDeAt,
-                    // Full group rules on the admin page come later; until then a NORMAL group, "Add X" only on the profile
-                    group = if (parentId == null) {
-                        TagGroupRules(forProfile = forProfile!!, forEvents = forEvents!!, userCreatable = forProfile)
-                    } else {
-                        null
-                    },
+                    group = group.takeIf { parentId == null },
                     version = version,
                     createdBy = adminId,
                     createdAt = now,
@@ -102,15 +96,27 @@ class AdminTagService(
         return created.toAdminTagResponse(userLookupService.findById(adminId)?.username)
     }
 
-    /** Names (translations) and, on a category, its flags. */
-    fun update(id: String, names: TagNames, forProfile: Boolean?, forEvents: Boolean?): AdminTagResponse {
+    /**
+     * Names (translations) and, on a group, its rules. `kind` and `selection` never change (stored user
+     * tags depend on them). Switching `levels` rewrites every user tag of the group: off removes the
+     * levels, on gives the tags without one INTERESTED (the lowest); those users get a new `updatedAt`.
+     */
+    fun update(id: String, names: TagNames, group: TagGroupRules?): AdminTagResponse {
         val existing = requireLive(id)
         val cleaned = tagService.cleanNames(names)
+        val oldRules = existing.group
 
-        if (existing.isGroup) {
-            requireCategoryFlags(forProfile, forEvents)
-            if (existing.group?.forProfile == true && forProfile == false) {
-                require(tagLookupService.loadCatalog().children(id).isEmpty()) { "Category still has tags" }
+        if (oldRules != null) {
+            require(group != null && group.kind == oldRules.kind && group.selection == oldRules.selection) {
+                "A group keeps its kind and selection"
+            }
+            requireAllowed(group)
+            val catalog = tagLookupService.loadCatalog()
+            if (oldRules.forProfile && !group.forProfile) {
+                require(catalog.children(id).isEmpty()) { "Category still has tags" }
+            }
+            if (oldRules.levels != group.levels) {
+                userLookupService.setLevelOfTags(catalog.subtreeIds(setOf(id)) - id, levels = group.levels, Clock.System.now())
             }
         }
 
@@ -120,12 +126,15 @@ class AdminTagService(
                 nameDe = cleaned.nameDe,
                 nameIt = cleaned.nameIt,
                 nameDeAt = cleaned.nameDeAt,
-                group = existing.group?.copy(forProfile = forProfile!!, forEvents = forEvents!!),
+                group = if (oldRules != null) group else null,
             )
         )
     }
 
-    /** Moves a tag below another live entry of a tag category. Categories never move; no cycles. */
+    /**
+     * Moves a tag below another live entry of a NORMAL profile group with the same levels rule.
+     * Groups never move, entries of fixed groups neither; no cycles.
+     */
     fun move(id: String, newParentId: String): AdminTagResponse {
         val existing = requireLive(id)
         require(!existing.isGroup) { "Categories can not be moved" }
@@ -133,7 +142,11 @@ class AdminTagService(
         val catalog = tagLookupService.loadCatalog()
         require(catalog[newParentId] != null) { "Parent not found" }
         require(newParentId !in catalog.subtreeIds(setOf(id))) { "Can not move a tag below itself" }
-        require(catalog.groupOf(newParentId)?.group?.forProfile == true) { "Parent must be in a tag category" }
+        val from = catalog.groupOf(id)?.group
+        val to = catalog.groupOf(newParentId)?.group
+        require(to?.forProfile == true) { "Parent must be in a profile group" }
+        require(from?.kind == TagGroupKind.NORMAL && to.kind == TagGroupKind.NORMAL) { "Entries of fixed groups can not move" }
+        requireCompatible(from, to)
 
         return saveChanged(existing.copy(parentId = newParentId))
     }
@@ -159,12 +172,22 @@ class AdminTagService(
         val target = requireLive(targetId)
         require(!source.isGroup && !target.isGroup) { "Only tags can be merged" }
         require(sourceId != targetId) { "Can not merge a tag into itself" }
-        require(targetId !in tagLookupService.loadCatalog().subtreeIds(setOf(sourceId))) { "Can not merge into a tag below it" }
+        val catalog = tagLookupService.loadCatalog()
+        require(targetId !in catalog.subtreeIds(setOf(sourceId))) { "Can not merge into a tag below it" }
+        val sourceGroup = catalog.groupOf(sourceId)
+        val targetGroup = catalog.groupOf(targetId)
+        requireNotGender(sourceGroup?.group)
+        requireCompatible(sourceGroup?.group, targetGroup?.group)
+        require(sourceGroup?.group?.kind == TagGroupKind.NORMAL || sourceGroup?.id == targetGroup?.id) {
+            "Entries of a fixed group merge only within it"
+        }
 
         val now = Clock.System.now()
 
         userLookupService.findWithTag(sourceId).forEach { user ->
-            userLookupService.setTags(user.id, user.tags.mergedInto(sourceId, targetId), now)
+            val tags = user.tags.mergedInto(sourceId, targetId)
+                .map { tag -> tag.copy(linkedTagIds = tag.linkedTagIds.map { if (it == sourceId) targetId else it }.distinct()) }
+            userLookupService.setTags(user.id, tags, now)
         }
         eventsLookupService.findWithTag(sourceId).forEach { event ->
             eventsLookupService.setTagIds(event.id, event.tagIds.map { if (it == sourceId) targetId else it }.distinct(), now)
@@ -180,6 +203,7 @@ class AdminTagService(
      */
     fun delete(id: String) {
         val entry = requireLive(id)
+        requireNotGender(tagLookupService.loadCatalog().groupOf(id)?.group)
 
         if (entry.isGroup) {
             val hasChildren = tagLookupService.loadCatalog().children(id).isNotEmpty()
@@ -191,7 +215,8 @@ class AdminTagService(
 
         val now = Clock.System.now()
         userLookupService.findWithTag(id).forEach { user ->
-            userLookupService.setTags(user.id, user.tags.filter { it.tagId != id }, now)
+            val tags = user.tags.filter { it.tagId != id }.map { tag -> tag.copy(linkedTagIds = tag.linkedTagIds - id) }
+            userLookupService.setTags(user.id, tags, now)
         }
         eventsLookupService.findWithTag(id).forEach { event ->
             eventsLookupService.setTagIds(event.id, event.tagIds.filter { it != id }, now)
@@ -242,6 +267,9 @@ class AdminTagService(
             level = maxOf(source.level, target.level, nullsFirst(compareBy { it.rank })),
             favourite = source.favourite || target.favourite,
             note = listOfNotNull(target.note, source.note).distinct().joinToString("\n").ifEmpty { null },
+            partnerId = target.partnerId ?: source.partnerId,
+            linkedTagIds = (target.linkedTagIds + source.linkedTagIds).distinct().take(TagService.MAX_LINKED_TAGS),
+            expiresAt = maxOf(source.expiresAt, target.expiresAt, nullsFirst(naturalOrder())),
         )
         val keepIndex = minOf(sourceIndex, targetIndex)
         return mapIndexedNotNull { index, tag ->
@@ -272,8 +300,18 @@ class AdminTagService(
         return tag
     }
 
-    private fun requireCategoryFlags(forProfile: Boolean?, forEvents: Boolean?) {
-        require(forProfile != null && forEvents != null) { "A category needs forProfile and forEvents" }
-        require(forProfile || forEvents) { "A category must be for tags, events or both" }
+    private fun requireAllowed(rules: TagGroupRules) {
+        rules.problem()?.let { throw IllegalArgumentException(it) }
+    }
+
+    private fun requireNotGender(rules: TagGroupRules?) {
+        require(rules?.kind != TagGroupKind.GENDER) { "The gender group is fixed" }
+    }
+
+    /** Move and merge only between groups of the same kind and levels rule (user tags keep fitting). */
+    private fun requireCompatible(from: TagGroupRules?, to: TagGroupRules?) {
+        if (from?.kind != to?.kind || from?.levels != to?.levels) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Groups not compatible")
+        }
     }
 }

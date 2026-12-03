@@ -134,9 +134,31 @@ class UserLookupService(
         return mongoTemplate.find(Query(criteria), User::class.java)
     }
 
-    /** Every user with [tagId] on their profile (admin merge / delete). */
-    fun findWithTag(tagId: String): List<User> =
-        mongoTemplate.find(Query(Criteria.where("tags.tagId").`is`(tagId)), User::class.java)
+    /** Every user with [tagId] on their profile or linked in a looking-for entry (admin merge / delete). */
+    fun findWithTag(tagId: String): List<User> = mongoTemplate.find(
+        Query(Criteria().orOperator(Criteria.where("tags.tagId").`is`(tagId), Criteria.where("tags.linkedTagIds").`is`(tagId))),
+        User::class.java,
+    )
+
+    /**
+     * A group's levels were switched by the admin: [levels] false removes the level of every user tag
+     * in [tagIds], true gives the ones without a level INTERESTED. Targeted (array filter), affected
+     * users get [updatedAt], so the next `/users/sync` hands them out again.
+     */
+    fun setLevelOfTags(tagIds: Set<String>, levels: Boolean, updatedAt: Instant) {
+        if (tagIds.isEmpty()) return
+        val element = Criteria.where("t.tagId").`in`(tagIds)
+        val update = if (levels) {
+            Update().set("tags.$[t].level", TagLevel.INTERESTED.name).filterArray(element.and("t.level").exists(false))
+        } else {
+            Update().unset("tags.$[t].level").filterArray(element)
+        }
+        mongoTemplate.updateMulti(
+            Query(Criteria.where("tags.tagId").`in`(tagIds)),
+            update.set("updatedAt", updatedAt),
+            User::class.java,
+        )
+    }
 
     /**
      * Writes only the tags and [updatedAt] (admin merge / delete), never the whole document, so a

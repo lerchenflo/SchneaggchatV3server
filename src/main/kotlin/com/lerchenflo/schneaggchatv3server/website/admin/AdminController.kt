@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.website.admin
 
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
 import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.website.admin.model.ConnectedUsersSnapshot
 import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
@@ -72,15 +73,14 @@ class AdminController(
     data class AdminTagCreateRequest(
         /** Slug, e.g. "supermoto". Never changes. */
         val id: String,
-        /** Null = new category. */
+        /** Null = new group. */
         val parentId: String?,
         val nameEn: String,
         val nameDe: String? = null,
         val nameIt: String? = null,
         val nameDeAt: String? = null,
-        /** Categories only. */
-        val forProfile: Boolean? = null,
-        val forEvents: Boolean? = null,
+        /** New groups only: kind NORMAL and all rules. */
+        val group: TagGroupRules? = null,
     )
 
     data class AdminTagUpdateRequest(
@@ -88,9 +88,8 @@ class AdminController(
         val nameDe: String? = null,
         val nameIt: String? = null,
         val nameDeAt: String? = null,
-        /** Categories only, ignored on tags. */
-        val forProfile: Boolean? = null,
-        val forEvents: Boolean? = null,
+        /** Groups only (all rules, kind and selection unchanged), ignored on tags. */
+        val group: TagGroupRules? = null,
     )
 
     data class AdminTagMoveRequest(val parentId: String)
@@ -111,8 +110,7 @@ class AdminController(
             id = request.id.trim(),
             parentId = request.parentId,
             names = TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
-            forProfile = request.forProfile,
-            forEvents = request.forEvents,
+            group = request.group,
         )
     }
 
@@ -122,8 +120,7 @@ class AdminController(
         return adminTagService.update(
             id = id,
             names = TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
-            forProfile = request.forProfile,
-            forEvents = request.forEvents,
+            group = request.group,
         )
     }
 
