@@ -35,6 +35,8 @@ class FriendsService(
      */
     fun sendFriendRequest(fromUserId: ObjectId, toUserId: ObjectId): Friendship {
         require(fromUserId != toUserId) { "Users cannot send friend requests to themselves" }
+        // A request towards an id without a user would leave a pending row nobody can ever answer
+        if (userLookupService.findById(toUserId) == null) throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
 
         // Check if friendship already exists (in any direction)
         val existing = friendsLookupService.findFriendship(fromUserId, toUserId)
@@ -75,8 +77,9 @@ class FriendsService(
                         notifyNewFriendRequest(fromUserId, toUserId)
                     }
                 }
+                // A client error, not a server one (an IllegalStateException would end as a 500)
                 FriendshipStatus.BLOCKED ->
-                    throw IllegalStateException("Cannot send friend request - user is blocked")
+                    throw ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot send friend request - user is blocked")
             }
         }
 

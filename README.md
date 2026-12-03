@@ -27,6 +27,22 @@ There are two docker - setups included: The one in the main structure for Localh
 ## Port
 The server will run on port 8080
 
+## Tests
+`scripts/docker-test/run.sh` runs everything against throwaway containers (it never touches `mongodb_data` or the compose stack). `run.sh unit`, `run.sh e2e` and `run.sh api` run one part:
+* `unit`: `./gradlew test` (needs the Mongo container, which the script starts)
+* `e2e`: `e2e.py`, message delivery over sockets and push attempts (Firebase and APNs are not configured, so it proves the push was tried, not that it arrived)
+* `api`: `api_test.py`, calls every controller route with every field. It fails on a 5XX, an unexpected status, an unexpected `ERROR` log line and on a route it never calls, so a new endpoint must be added there.
+
+`api_test.py` is written as an attacker as much as a user. Besides the normal flows it tries to break the rules:
+* Message privacy first: outsiders read, edit, react to, delete, vote on and download media of other chats; spoofed sender ids, stolen client message ids, answers into other chats; socket frames and sync pages are checked for foreign content.
+* Group members: non-admins removing, promoting and demoting; removed members writing; leaving, last admin, last member.
+* Events: strangers and uninvited friends joining, answering and syncing; non-creators editing, detaching and deleting; full events; unfriending hides friends-only events.
+* Profiles and locations: friends and strangers changing another user's profile, email takeover, nicknames, settings and email never in another user's data; live locations only to friends they are shared with, only the shared fields.
+* Sessions and tokens: ending another user's session, refresh with wrong or logged-out tokens, password and username changes; every protected route with no, broken, forged, unsigned and refresh tokens; every admin route as a normal user.
+* Tags, friend requests and group extensions with their edge cases. Games are only smoke-tested.
+
+Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`). When chats move from user-based to chat-based ids, only these helpers change; every check on top of them must keep passing.
+
 
 # Features
 
