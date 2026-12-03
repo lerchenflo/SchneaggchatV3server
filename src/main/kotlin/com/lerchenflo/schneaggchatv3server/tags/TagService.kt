@@ -89,7 +89,7 @@ class TagService(
         ) { "Tags can't be created here" }
 
         val requestedNames = listOfNotNull(nameEn, nameDe, nameIt, nameDeAt)
-        tagLookupService.findAllLive()
+        tagLookupService.loadCatalog().entries
             .firstOrNull { existing ->
                 !existing.isGroup && existing.names().any { name -> requestedNames.any { it.equals(name, ignoreCase = true) } }
             }
@@ -136,7 +136,7 @@ class TagService(
         require(requested.map { it.tagId }.distinct().size == requested.size) { "Duplicate tag" }
         require(requested.count { it.favourite } <= MAX_FAVOURITES) { "Too many favourites" }
 
-        val catalog = tagLookupService.findAllLive().associateBy { it.id }
+        val catalog = tagLookupService.loadCatalog()
         val groups = requested.map { catalog.profileGroupOf(it.tagId) ?: throw catalogOutdated() }
         groups.groupBy { it.id }.forEach { (_, inGroup) ->
             require(inGroup.size <= 1 || inGroup.first().rules.selection == TagSelection.MANY) { "Only one tag allowed in group" }
@@ -253,45 +253,35 @@ class TagService(
     /**
      * Search filters by group: group id -> every live id that matches a filter of that group (the
      * filter itself and everything below it). Filters of different groups combine with AND, the ids
-     * of one group with OR. Unknown and deleted ids drop out.
+     * of one group with OR (see [matchesSearch]). Unknown and deleted ids drop out.
      */
     fun searchFilterGroups(ids: Set<String>): Map<String, Set<String>> {
-        val live = tagLookupService.findAllLive()
-        val byId = live.associateBy { it.id }
+        val catalog = tagLookupService.loadCatalog()
         val result = HashMap<String, MutableSet<String>>()
         ids.forEach { id ->
-            val group = byId.groupOrSelf(id) ?: return@forEach
-            result.getOrPut(group.id) { mutableSetOf() } += live.subtreeIds(setOf(id))
+            val group = catalog.groupOf(id) ?: return@forEach
+            result.getOrPut(group.id) { mutableSetOf() } += catalog.subtreeIds(setOf(id))
         }
         return result
-    }
-
-    /** The group of a live entry (itself for a group), null when unknown or the parent chain is broken. */
-    private fun Map<String, Tag>.groupOrSelf(id: String): Tag? {
-        var entry = this[id] ?: return null
-        repeat(MAX_DEPTH) {
-            if (entry.isGroup) return entry
-            entry = this[entry.parentId] ?: return null
-        }
-        return null
     }
 
     /**
-     * [ids] that are live catalog entries, plus every entry below them (any depth): a category or
-     * a tag with sub-tags matches everything below it. Unknown and deleted ids drop out.
+     * The friend search rule on a user's [visibleTags] (already filtered for the requester, see
+     * ProfileAccessService.visibleTags): they match when they cover every filter group, or when ONE
+     * looking-for entry does (the entry tag plus its linked tags). "Skifahren AND Weiblich" finds a
+     * woman who skis and a "Sportpartner · Skifahren, Weiblich" entry, not a skier with an unrelated
+     * "Weiblich" entry. A group hidden from the requester is not in [visibleTags], so it never matches.
      */
-    fun expandToSubtrees(ids: Set<String>): Set<String> = tagLookupService.findAllLive().subtreeIds(ids)
-
-    private fun List<Tag>.subtreeIds(rootIds: Set<String>): Set<String> {
-        val children = groupBy { it.parentId }
-        val result = mutableSetOf<String>()
-        val queue = ArrayDeque(filter { it.id in rootIds }.map { it.id })
-        while (queue.isNotEmpty()) {
-            val id = queue.removeFirst()
-            if (result.add(id)) children[id]?.forEach { queue.add(it.id) }
+    fun matchesSearch(visibleTags: List<UserTagResponse>, filterGroups: Map<String, Set<String>>, catalog: TagCatalog): Boolean {
+        if (filterGroups.values.all { ids -> visibleTags.any { it.tagId in ids } }) return true
+        return visibleTags.any { entry ->
+            catalog.groupOf(entry.tagId)?.group?.kind == TagGroupKind.LOOKING_FOR &&
+                filterGroups.values.all { ids -> entry.tagId in ids || entry.linkedTagIds.any { it in ids } }
         }
-        return result
     }
+
+    /** [ids] that are live catalog entries, plus every entry below them (see [TagCatalog.subtreeIds]). */
+    fun expandToSubtrees(ids: Set<String>): Set<String> = tagLookupService.loadCatalog().subtreeIds(ids)
 
     /**
      * Checks an event's type and event tags against the live catalog: [categoryId] a group with
@@ -302,7 +292,7 @@ class TagService(
     fun requireValidEventTags(categoryId: String, tagIds: List<String>) {
         require(tagIds.size <= MAX_EVENT_TAGS) { "Too many event tags" }
 
-        val catalog = tagLookupService.findAllLive().associateBy { it.id }
+        val catalog = tagLookupService.loadCatalog()
         val category = catalog[categoryId]
         require(category != null && category.isGroup && category.group?.forEvents == true) { "Invalid event category" }
 
@@ -314,21 +304,6 @@ class TagService(
         if (!tagsOk) throw ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
     }
 
-    /**
-     * The group of a live tag (never a group itself) when that group is offered on the profile,
-     * null otherwise (unknown, deleted, a group id, an event-only group, a broken parent chain).
-     */
-    private fun Map<String, Tag>.profileGroupOf(id: String): Tag? {
-        var entry = this[id] ?: return null
-        if (entry.isGroup) return null
-        // Walk up to the group; the depth bound only guards against a broken parent chain
-        repeat(MAX_DEPTH) {
-            entry = this[entry.parentId] ?: return null
-            if (entry.isGroup) return entry.takeIf { it.group?.forProfile == true }
-        }
-        return null
-    }
-
     /** Rules of a group entry (seed and admin always set them). */
     private val Tag.rules: TagGroupRules get() = group ?: TagGroupRules()
 
@@ -337,7 +312,7 @@ class TagService(
     /** Throws 400 "Invalid tag group" unless every id is a live group (keys of the tagVisibility setting). */
     fun requireTagGroups(ids: Collection<String>) {
         if (ids.isEmpty()) return
-        val groupIds = tagLookupService.findAllLive().filter { it.isGroup }.map { it.id }.toSet()
+        val groupIds = tagLookupService.loadCatalog().groups.map { it.id }.toSet()
         require(groupIds.containsAll(ids)) { "Invalid tag group" }
     }
 
@@ -359,7 +334,6 @@ class TagService(
         const val MAX_NOTE_LENGTH = 200
         const val MAX_LINKED_TAGS = 5
         const val LOOKING_FOR_DAYS = 30
-        private const val MAX_DEPTH = 20
         const val MAX_EVENT_TAGS = 10
         /** Most tag filters one `/users/availableusers` call may send. */
         const val MAX_SEARCH_FILTERS = 20

@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.tags.TagCatalog
 import com.lerchenflo.schneaggchatv3server.tags.TagLookupService
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
@@ -82,12 +83,12 @@ class ProfileAccessService(
     }
 
     /**
-     * What a batch of tag views needs, loaded once: every live tag's group, and which of the owners
+     * What a batch of tag views needs, loaded once: the live catalog, and which of the owners
      * have a mutual partner link (their relationship tag names a user whose relationship tag names
      * them back). Build it with [tagViewContext].
      */
     class TagViewContext(
-        val groupOf: Map<String, Tag>,
+        val catalog: TagCatalog,
         val mutualPartnerOwners: Set<ObjectId>,
         val now: Instant,
     )
@@ -104,7 +105,7 @@ class ProfileAccessService(
             .filter { (ownerId, partnerId) -> partners[partnerId]?.tags?.any { it.partnerId == ownerId } == true }
             .map { it.first }
             .toSet()
-        return TagViewContext(tagLookupService.findGroupOfEachTag(), mutual, Clock.System.now())
+        return TagViewContext(tagLookupService.loadCatalog(), mutual, Clock.System.now())
     }
 
     /** Who sees [owner]'s tags of [group]: the owner's own choice, else the group default. */
@@ -129,7 +130,7 @@ class ProfileAccessService(
         val showPartner = owner.id in context.mutualPartnerOwners
         return owner.tags
             .filter { tag ->
-                val group = context.groupOf[tag.tagId] ?: return@filter false
+                val group = context.catalog.groupOf(tag.tagId) ?: return@filter false
                 val expired = tag.expiresAt?.let { it <= context.now } == true
                 !expired && allowedByGroup.getOrPut(group.id) {
                     tagVisibility(owner, group).allows(
