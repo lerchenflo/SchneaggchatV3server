@@ -16,6 +16,7 @@ import kotlin.time.Instant
 @Document("users")
 // Tag friend search and the tag event push look users up by tag
 @CompoundIndex(name = "tags_tagid_idx", def = "{'tags.tagId': 1}")
+@CompoundIndex(name = "tags_linkedtagids_idx", def = "{'tags.linkedTagIds': 1}")
 data class User(
     @Id val id: ObjectId = ObjectId.get(),
 

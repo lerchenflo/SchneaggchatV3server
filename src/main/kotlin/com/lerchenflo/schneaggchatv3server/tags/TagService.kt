@@ -250,6 +250,32 @@ class TagService(
     }
 
     /**
+     * Search filters by group: group id -> every live id that matches a filter of that group (the
+     * filter itself and everything below it). Filters of different groups combine with AND, the ids
+     * of one group with OR. Unknown and deleted ids drop out.
+     */
+    fun searchFilterGroups(ids: Set<String>): Map<String, Set<String>> {
+        val live = tagLookupService.findAllLive()
+        val byId = live.associateBy { it.id }
+        val result = HashMap<String, MutableSet<String>>()
+        ids.forEach { id ->
+            val group = byId.groupOrSelf(id) ?: return@forEach
+            result.getOrPut(group.id) { mutableSetOf() } += live.subtreeIds(setOf(id))
+        }
+        return result
+    }
+
+    /** The group of a live entry (itself for a group), null when unknown or the parent chain is broken. */
+    private fun Map<String, Tag>.groupOrSelf(id: String): Tag? {
+        var entry = this[id] ?: return null
+        repeat(MAX_DEPTH) {
+            if (entry.isCategory) return entry
+            entry = this[entry.parentId] ?: return null
+        }
+        return null
+    }
+
+    /**
      * [ids] that are live catalog entries, plus every entry below them (any depth): a category or
      * a tag with sub-tags matches everything below it. Unknown and deleted ids drop out.
      */

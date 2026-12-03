@@ -20,6 +20,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupKind
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toFriendUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toLookedUpUserResponse
@@ -187,10 +188,13 @@ class UserService(
     /**
      * New friend search (`/users/availableusers`): everyone without a friendship row with the
      * requester (any status), optionally filtered by username ([searchTerm], already normalized) and
-     * by tags ([tagIds]: tags and/or categories, each also matching every tag below it).
-     * Every result carries the tags its owner shows to the requester. With a tag filter only users
-     * with a matching visible tag show up (a hidden group is never found), a matching starred
-     * tag first; otherwise the order is the common friend count, as before.
+     * by tags ([tagIds]: tags and/or groups, each also matching every tag below it). Filters of
+     * different groups combine with AND, of one group with OR. A user matches when their own visible
+     * tags cover every filter group, or when ONE of their visible, not expired looking-for entries does
+     * (the entry tag plus its linked tags): "Skifahren AND Weiblich" finds a woman who skis and a
+     * "Sportpartner · Skifahren, Weiblich" entry, not a skier with an unrelated "Weiblich" entry.
+     * A group hidden from the requester never matches. Every result carries the tags its owner shows
+     * to the requester; with a filter a matching starred tag first, otherwise by common friends.
      */
     fun getAvailableUsers(
         searchTerm: String?,
@@ -199,8 +203,9 @@ class UserService(
     ): List<NewFriendsUserResponse> {
         require(tagIds.size <= TagService.MAX_SEARCH_FILTERS) { "Too many tag filters" }
 
-        val matchIds = if (tagIds.isEmpty()) null else tagService.expandToSubtrees(tagIds.toSet())
-        if (matchIds != null && matchIds.isEmpty()) return emptyList()
+        val filterGroups = if (tagIds.isEmpty()) null else tagService.searchFilterGroups(tagIds.toSet())
+        if (filterGroups != null && filterGroups.isEmpty()) return emptyList()
+        val matchIds = filterGroups?.values?.flatten()?.toSet()
 
         val term = searchTerm?.takeIf { it.isNotBlank() }
         val candidates = when {
@@ -218,7 +223,7 @@ class UserService(
         val tagContext = profileAccessService.tagViewContext(pool)
         val results = pool
             .map { user -> user to profileAccessService.visibleTags(requestingUserId, user, null, tagContext) { user.id in coMembers } }
-            .filter { (_, tags) -> matchIds == null || tags.any { it.tagId in matchIds } }
+            .filter { (_, tags) -> filterGroups == null || tags.matchesSearch(filterGroups, tagContext) }
         if (results.isEmpty()) return emptyList()
 
         // One query per friend of the requester, instead of one per result
@@ -242,6 +247,18 @@ class UserService(
                 profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
                 tags = tags,
             )
+        }
+    }
+
+    /** The match rule of [getAvailableUsers] on a result's visible tags. */
+    private fun List<UserTagResponse>.matchesSearch(
+        filterGroups: Map<String, Set<String>>,
+        context: ProfileAccessService.TagViewContext,
+    ): Boolean {
+        if (filterGroups.values.all { ids -> any { it.tagId in ids } }) return true
+        return any { entry ->
+            context.groupOf[entry.tagId]?.group?.kind == TagGroupKind.LOOKING_FOR &&
+                filterGroups.values.all { ids -> entry.tagId in ids || entry.linkedTagIds.any { it in ids } }
         }
     }
 

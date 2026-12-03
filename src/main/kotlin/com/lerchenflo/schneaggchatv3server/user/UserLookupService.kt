@@ -106,11 +106,16 @@ class UserLookupService(
 
     /** The admin who registered first, or null when no user has the admin role. */
     /**
-     * Users with at least one of [tagIds] (index on `tags.tagId`), optionally only those whose
-     * username contains [usernameContains] (already lowercased, usernames are stored lowercase).
+     * Users with at least one of [tagIds] as a tag or as a linked tag of a looking-for entry (indexes on
+     * `tags.tagId` and `tags.linkedTagIds`), optionally only those whose username contains
+     * [usernameContains] (already lowercased, usernames are stored lowercase). Search candidates: the
+     * caller checks visibility, expiry and the exact match.
      */
     fun findWithAnyTag(tagIds: Collection<String>, usernameContains: String?): List<User> {
-        val criteria = Criteria.where("tags.tagId").`in`(tagIds)
+        val criteria = Criteria().orOperator(
+            Criteria.where("tags.tagId").`in`(tagIds),
+            Criteria.where("tags.linkedTagIds").`in`(tagIds),
+        )
         if (usernameContains != null) criteria.and("username").regex(Pattern.quote(usernameContains))
         return mongoTemplate.find(Query(criteria), User::class.java)
     }
