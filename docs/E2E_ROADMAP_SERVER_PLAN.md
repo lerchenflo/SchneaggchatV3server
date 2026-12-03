@@ -49,8 +49,10 @@ Rules for the agent that executes this:
 
 ### 1.2 Target collections
 
+The `groups` collection is renamed to `chats` and `groupmembers` to `chatmembers` (user, 2026-12-03): the group documents stay as they are and become the GROUP chats, DIRECT chats are new documents in the same collection. The classes are renamed too (`Group` -> `Chat`, `GroupMember` -> `ChatMember`), so the compiler points at every place that reads them; each query is reviewed for a `type: GROUP` filter where only groups are meant (co-member lookup for profile privacy, group sync, expiry job, events, recap, admin stats, leave-all on account deletion).
+
 ```
-chats
+chats                           renamed from groups
   _id                ObjectId   GROUP: the old group id, unchanged. DIRECT: new id.
   type               DIRECT | GROUP
   pairKey            String?    DIRECT only: "<smallerHex>:<largerHex>" (lowercase hex, same order as
@@ -62,11 +64,13 @@ chats
                                 and on a DIRECT send-permission change (unfriend, block, re-accept)
   historyVisibility  FULL | SINCE_JOIN   new groups SINCE_JOIN, migrated groups FULL
 
-chatmembers                     replaces groupmembers; unique {chatId, userId}, index {userId}
+chatmembers                     renamed from groupmembers (userid -> userId, groupId -> chatId,
+                                admin -> role); unique {chatId, userId}, index {userId}
   chatId, userId, joinedAt, joinedAtVersion
   role               MEMBER | ADMIN      DIRECT: always MEMBER
   color              Int                 GROUP only
-  muted              Boolean             private: only returned to the member itself
+  muted              Boolean             private: only returned to the member itself. Replaces
+                                         FriendshipSetting.muted for DIRECT chats
 
 messages
   _id, chatId (ObjectId), senderId (ObjectId?, null = SYSTEM message of the chat),
@@ -140,27 +144,28 @@ Execution rules:
 - It must run **before** the web server accepts requests. `ApplicationReadyEvent` (`MainController.kt:52`) is too late: a new client could sync in the middle, move its cursor past messages that have no `chatId` yet and never get them. Run it in a bean that finishes during context start, or answer every non-health request with 503 until the marker exists.
 - Raw `Document`s only (`mongoTemplate.getCollection(...)`); the Kotlin models are already in the new shape.
 - Index pre-step: `auto-index-creation` builds indexes during context start, before the migration. Drop `senderId_version_idx`, `receiverId_version_idx` and the single `receiverId` index first. Keep `sender_client_message_idx` identical.
+- Rename pre-step: `auto-index-creation` would also create empty `chats` / `chatmembers` collections (with the new indexes) before the migration runs, and `renameCollection` fails when the target exists. So either drop an **empty** target before the rename (never one with documents), or create the indexes of `Chat` / `ChatMember` by hand after the rename. The old `groupmembers` index names move with the rename: drop the ones whose definition changes (fields renamed), so the new ones can be built.
 - Idempotent and resumable: marker document `migrations{_id: "chat_based_v1", step}`; every step uses upserts and `chatId: {$exists: false}` guards.
 - Dry run on a `mongodump` copy first; log counts and the run time per step (the run time is the length of the maintenance window); backup before the deploy.
-- **Additive** (review 2026-11-13): the migration only adds fields and collections. It does not remove `receiverId` / `groupMessage` from messages and does not overwrite the old sender of SYSTEM messages without keeping it (`legacySenderId`). A cleanup release, after stage 2b has run in production for some weeks, removes the old fields together with `groups` / `groupmembers`.
-- **Verify before the marker is written**: every message has a `chatId` that exists in `chats`; message count before = after + logged orphans; every group has a chat with the same member count; every ACCEPTED friendship has exactly one DIRECT chat with two members. If a check fails: no marker, the server does not serve, the log names the check.
-- **Way back**: the backup taken right before the deploy. Until the new clients are released (client plan section 3.8, step 3) restoring it loses nothing of value: old clients cannot write to the new server, only testers did. After that step there is no way back without losing what was sent since. Because the migration is additive, a wrong step can also be repaired in place (the old fields are still there to compute from).
+- **Additive for messages** (review 2026-11-13): the migration does not remove `receiverId` / `groupMessage` from messages and does not overwrite the old sender of SYSTEM messages without keeping it (`legacySenderId`). A cleanup release, after stage 2b has run in production for some weeks, removes the old fields. The group collections are renamed in place (user, 2026-12-03), not copied: the rename and the member field renames can be reversed by hand, the full way back is the backup.
+- **Verify before the marker is written**: every message has a `chatId` that exists in `chats`; message count before = after + logged orphans; group and member counts before the rename = GROUP chats and their members after; every ACCEPTED friendship has exactly one DIRECT chat with two members. If a check fails: no marker, the server does not serve, the log names the check.
+- **Way back**: the backup taken right before the deploy (the group collections are renamed, not copied). Until the new clients are released (client plan section 3.8, step 3) restoring it loses nothing of value: old clients cannot write to the new server, only testers did. After that step there is no way back without losing what was sent since. Because the migration is additive, a wrong step can also be repaired in place (the old fields are still there to compute from).
 
 Steps:
-1. Groups -> chats: upsert `chats{_id: group._id, type: GROUP, name, description, profilePicUpdatedAt, expiresAt, creatorId, deleted, createdAt, updatedAt, membershipVersion: 0, historyVisibility: FULL}`. Carry `membersCanAdd` (added 2026-11-27, missing = `false`). Check `S/group/model/Group.kt` for fields added since 2026-12-03 and carry every one over.
-2. `groupmembers` -> `chatmembers`: upsert by `{chatId, userId}`; `userid` -> `userId`, `admin` -> `role`; keep `joinedAt`, `joinedAtVersion`, `color`.
-3. DIRECT chats: pairs = ACCEPTED and BLOCKED friendships, plus every pair found by an aggregate over `messages{groupMessage: false}` on `{min(senderId, receiverId), max(...)}`. Skip pairs of the same user (count and log) and pairs where a user no longer exists. Upsert `chats{type: DIRECT, pairKey}` and two `chatmembers`. PENDING / DECLINED pairs get no chat.
+1. Groups -> chats: rename `groups` to `chats` (rename pre-step above), then `updateMany({type: {$exists: false}}, {$set: {type: GROUP, membershipVersion: 0, historyVisibility: FULL}})`. Every other group field (`name`, `description`, `profilePicUpdatedAt`, `expiresAt`, `membersCanAdd`, `creatorId`, `deleted`, `createdAt`, `updatedAt`) stays where it is; a missing `membersCanAdd` reads as `false`.
+2. `groupmembers` -> `chatmembers`: rename the collection, then one pipeline update on rows without `chatId`: `userid` -> `userId`, `groupId` -> `chatId`, `role = admin ? ADMIN : MEMBER`, unset `admin`, `muted: false`; keep `joinedAt`, `joinedAtVersion`, `color`.
+3. DIRECT chats: pairs = ACCEPTED and BLOCKED friendships, plus every pair found by an aggregate over `messages{groupMessage: false}` on `{min(senderId, receiverId), max(...)}`. Skip pairs of the same user (count and log) and pairs where a user no longer exists. Upsert `chats{type: DIRECT, pairKey}` and two `chatmembers`; each member's `muted` comes from their `FriendshipSetting.muted` (the mute moves from the friendship to the chat member, for both chat kinds; nickname, location, last seen and wake stay on the friendship, they are about the person). PENDING / DECLINED pairs get no chat.
 4. Group messages, one pipeline update: `updateMany({groupMessage: true, chatId: {$exists: false}}, [{$set: {chatId: "$receiverId", createdVersion: "$version"}}])`.
 5. Direct messages, per pair: `updateMany({senderId: {$in: [a, b]}, receiverId: {$in: [a, b]}, groupMessage: false, chatId: {$exists: false}}, ...)` with the same `$set`.
 6. SYSTEM sender: `updateMany({msgType: "SYSTEM", chatId: {$exists: true}}, [{$set: {legacySenderId: "$senderId", senderId: null}}])` (only where `legacySenderId` does not exist yet).
 7. Orphans: group messages whose group is missing, direct messages of skipped pairs (incl. self-messages): count, log, delete. Messages and media of groups already marked deleted are purged too.
 8. Pinned chats, per user: entries that still have a `group` field: `group == false` -> look up the DIRECT chat by `pairKey(self, chatId)`, drop if none; `group == true` -> keep if the chat exists and the user is a member. Bump `user.updatedAt`.
 9. Events: rename `groupId` -> `chatId` and `previousGroupId` -> `previousChatId` (null stays null).
-10. Write the marker `done`. Drop `groups` / `groupmembers` in a later release (they are the rollback source).
+10. Write the marker `done`.
 
 ### 1.5 Flaws found during the analysis (status re-checked 2026-12-03)
 
-Ship before stage 2b, each as its own small release (they do not need the new model): F12 and F16 (both need the client, server `Todo.md` "Needs client changes"), F7 and F13 (server only). F15 is done, F24 is not needed. F10 is a live bug today (a member who joined a group with more than 400 older messages syncs the same page forever); if stage 2b is more than a few weeks away, give it a stopgap now. Fix the other open ones in the stage 2b release.
+Ship before stage 2b, each as its own small release (they do not need the new model): F12 and F16 (both need the client, server `Todo.md` "Needs client changes"), F13 (server only). F15 is done, F24 is not needed. F10 is a live bug today (a member who joined a group with more than 400 older messages syncs the same page forever); if stage 2b is more than a few weeks away, give it a stopgap now. Fix the other open ones in the stage 2b release.
 
 | # | Flaw | Status |
 |---|---|---|
@@ -170,13 +175,13 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 | F4 | `answerId` is not checked against the chat (`MessageService.kt:114`, `:223`) | Open: the API test of 2026-12-03 sends an answer to a message of another chat; it is stored, no content of the other message comes back |
 | F5 | Adding a user to a group: friendship and user-exists check | Create checks friendship. `ADD_USER` (`GroupService.kt:396`): a member (with `membersCanAdd`) needs the friendship; an **admin skips it** and adds any user id, no user-exists check. Open: decide whether admins may add non-friends |
 | F6 | Any member may change group name / description / picture | Kept on purpose. Only the `historyVisibility` toggle is admin-only |
-| F7 | A friend can overwrite another user's global description (`UserService.changeUserProfile`) | Open, confirmed 2026-12-03: the branch for another user writes `userDescription` on the friend's user document (`UserService.kt:453-456`) and pushes it to everyone. Separate fix |
+| F7 | A friend can overwrite another user's global description (`UserService.changeUserProfile`) | **Not a flaw** (user, 2026-12-03): friends write a user's `userDescription` on purpose, the owner cannot; the owner only sets their own `userStatus` |
 | F8 | Account deletion: hard-deleted messages, only accepted friendships deleted | Leaving groups promotes an admin (`GroupService.leaveAllGroups`), partner links are cleared. Still open 2026-12-03: `deleteAllUserMessages` hard-deletes, only `getFriends` (accepted) rows are deleted, events are not touched (server `Todo.md`) |
 | F9 | Group deletion kept messages and media | Mostly fixed 2026-10-26 (`MessageLookupService.deleteAllGroupMessages`, `:159`); legacy media names and orphans are covered by migration step 7 |
 | F10 | Endless sync loop: a group joined after the cursor with more than 400 older messages returns the same page forever (`MessageLookupService.kt:92, :115-121`) | Open (unchanged 2026-12-03) -> backfill |
 | F11 | Direct socket update was built for the wrong user | **Fixed** (`NotificationService.kt:79`, per-recipient response) |
 | F12 | The changing user's other devices get no socket update | Open, needs the client: server `Todo.md` "Needs client changes" (`NotificationService.kt:66, :68`) |
-| F13 | `deleteFriendship` deletes the friendship setting by the friendship id (`FriendsService.kt:240`, `UserService.kt:682`) | **Bug**, confirmed 2026-12-03: `deleteFriendshipSettingById` deletes by the setting's own `_id`, but settings get a fresh id and store the friendship in `friendshipId`, so nothing is deleted. Orphans are never read again (a new friendship gets a new id). Fix: delete by `friendshipId` |
+| F13 | `deleteFriendship` deletes the friendship setting by the friendship id (`FriendsService.kt:240`, `UserService.kt:682`) | **Bug**, confirmed 2026-12-03: `deleteFriendshipSettingById` deletes by the setting's own `_id`, but settings get a fresh id and store the friendship in `friendshipId`, so nothing is deleted. Orphans are never read again (a new friendship gets a new id). Fix approved (user, 2026-12-03): cascade delete of the settings with their friendship, by `friendshipId` (server `Todo.md`) |
 | F14 | Friend-request push set `requesterId` to the receiver | **Fixed**: `NotificationService.kt:556` sends the requester; `:229` is the placeholder row of a deleted relation, where the viewer is set on purpose (the client needs a non-null value) |
 | F15 | Membership check ignores `deleted` (`GroupLookupService.kt:83-86`) | **Fixed** 2026-11-16 (`GroupLookupService.isUserInGroup` also needs a non-deleted group) |
 | F16 | Read receipts send one socket frame per message (`MessageService.kt:824`) | Open, needs the client: server `Todo.md` "Needs client changes" |
@@ -226,6 +231,9 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 - Group deletion deletes messages and media (2026-10-10).
 - Self-DM legacy messages are deleted as orphans (2026-10-10).
 - Group extensions keep `ownerType` + `ownerId` (2026-11-12).
+- `groups` / `groupmembers` are renamed to `chats` / `chatmembers` with their documents kept, classes renamed to `Chat` / `ChatMember`; a direct chat is a chat with `type: DIRECT` and 2 members (2026-12-03).
+- Mute moves to the chat member row for both kinds; nickname, location, last seen and wake stay on the friendship (2026-12-03).
+- Extensions in direct chats: not now (2026-12-03).
 - `membersCanAdd`: members may add their own friends; in an event's chat that only invites them to the event (2026-11-27).
 - Who sees a picture or tags (`PUBLIC` / `FRIENDS_AND_GROUPS` / `FRIENDS`) is the owner's choice per setting (2026-11-15, tags per tag group 2026-12-03).
 - E2E keys per account, not per device, although a device registry exists now (2026-11-12).
