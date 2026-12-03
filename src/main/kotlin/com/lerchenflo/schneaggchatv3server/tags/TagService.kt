@@ -10,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupKind
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
 import com.lerchenflo.schneaggchatv3server.tags.model.TagSelection
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagRequest
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.toOwnTagResponses
 import com.lerchenflo.schneaggchatv3server.tags.model.isGroup
@@ -128,7 +129,7 @@ class TagService(
      * so an offline client sending an old list never revives an expired entry.
      * A real change bumps `updatedAt` and goes out as `userchange`.
      */
-    fun setUserTags(userId: ObjectId, requested: List<TagController.UserTagRequest>): List<UserTagResponse> {
+    fun setUserTags(userId: ObjectId, requested: List<UserTagRequest>): List<UserTagResponse> {
         require(requested.size <= MAX_TAGS_PER_USER) { "Too many tags" }
         require(requested.map { it.tagId }.distinct().size == requested.size) { "Duplicate tag" }
         require(requested.count { it.favourite } <= MAX_FAVOURITES) { "Too many favourites" }

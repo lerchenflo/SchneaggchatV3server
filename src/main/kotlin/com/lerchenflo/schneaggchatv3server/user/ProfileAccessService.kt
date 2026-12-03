@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.tags.TagCatalog
 import com.lerchenflo.schneaggchatv3server.tags.TagLookupService
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.toOwnTagResponses
 import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import kotlin.time.Clock
@@ -124,7 +125,7 @@ class ProfileAccessService(
         context: TagViewContext,
         sharesGroup: () -> Boolean,
     ): List<UserTagResponse> {
-        if (viewerId == owner.id) return owner.tags.map { it.toUserTagResponse(showPartner = true) }
+        if (viewerId == owner.id) return owner.tags.toOwnTagResponses()
 
         val allowedByGroup = HashMap<String, Boolean>()
         val showPartner = owner.id in context.mutualPartnerOwners
@@ -146,7 +147,7 @@ class ProfileAccessService(
 
     /** Single view without a friendship row or context in hand (user popup). */
     fun visibleTags(viewerId: ObjectId, owner: User): List<UserTagResponse> {
-        if (viewerId == owner.id) return owner.tags.map { it.toUserTagResponse(showPartner = true) }
+        if (viewerId == owner.id) return owner.tags.toOwnTagResponses()
 
         val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
         return visibleTags(viewerId, owner, interaction, tagViewContext(listOf(owner))) {

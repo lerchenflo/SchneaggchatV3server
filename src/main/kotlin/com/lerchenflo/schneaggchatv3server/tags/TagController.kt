@@ -5,7 +5,7 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagCreateRequest
 import com.lerchenflo.schneaggchatv3server.tags.model.TagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.TagSyncResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagsResponse
-import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
+import com.lerchenflo.schneaggchatv3server.tags.model.SetUserTagsRequest
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.bson.types.ObjectId
@@ -50,25 +50,6 @@ class TagController(
         val requestingUserId = requireAuth()
         return tagService.getUserTags(viewerId = requestingUserId, userId = ObjectId(userId))
     }
-
-    /** Body of `POST /tags/mine`: the caller's full tag list, in the order the client shows them. */
-    data class SetUserTagsRequest(
-        val tags: List<UserTagRequest>,
-    )
-
-    /** One entry of [SetUserTagsRequest]; which fields may be set depends on the tag's group. */
-    data class UserTagRequest(
-        val tagId: String,
-        val level: TagLevel? = null,
-        val note: String? = null,
-        val favourite: Boolean = false,
-        /** RELATIONSHIP only: a friend's user id. */
-        val partnerId: String? = null,
-        /** LOOKING_FOR only. */
-        val linkedTagIds: List<String> = emptyList(),
-        /** LOOKING_FOR only: start a new 30 days. */
-        val renew: Boolean = false,
-    )
 
     /** Replaces the caller's own tags (online only). Returns them as stored (own view: notes trimmed, expiresAt set). */
     @PostMapping("/mine")

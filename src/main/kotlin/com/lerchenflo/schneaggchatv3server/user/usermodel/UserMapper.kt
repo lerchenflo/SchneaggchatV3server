@@ -1,7 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.user.usermodel
 
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
-import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.toOwnTagResponses
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import org.bson.types.ObjectId
@@ -19,7 +19,7 @@ fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): U
         username = username,
         updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds(),
-        tags = tags.map { it.toUserTagResponse(showPartner = true) },
+        tags = tags.toOwnTagResponses(),
         birthDate = birthDate,
         userDescription = userDescription,
         userStatus = userStatus,

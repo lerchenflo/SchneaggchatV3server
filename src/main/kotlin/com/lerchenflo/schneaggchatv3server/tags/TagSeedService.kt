@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.tags
 
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
@@ -27,6 +28,7 @@ class TagSeedService(
     private val userLookupService: UserLookupService,
     private val userService: UserService,
     private val versionCounterService: VersionCounterService,
+    private val tagService: TagService,
 ) {
 
     internal data class TagSeed(
@@ -74,13 +76,14 @@ class TagSeedService(
 
         versionCounterService.withVersions(SyncCollection.TAGS, valid.size) { versions ->
             tagLookupService.insertAll(valid.mapIndexed { index, seed ->
+                val names = seed.cleanedNames()!!
                 Tag(
                     id = seed.id,
                     parentId = seed.parentId,
-                    nameEn = seed.nameEn.trim(),
-                    nameDe = seed.nameDe?.trim()?.ifEmpty { null },
-                    nameIt = seed.nameIt?.trim()?.ifEmpty { null },
-                    nameDeAt = seed.nameDeAt?.trim()?.ifEmpty { null },
+                    nameEn = names.nameEn,
+                    nameDe = names.nameDe,
+                    nameIt = names.nameIt,
+                    nameDeAt = names.nameDeAt,
                     group = seed.group,
                     version = versions.first + index,
                     createdBy = creator.id,
@@ -94,28 +97,28 @@ class TagSeedService(
     }
 
     /**
-     * Slug id, English name within the limit, Austrian name only next to a German one. A group
-     * carries allowed rules, a tag carries none.
+     * Slug id, names that pass the same checks as user and admin names, a group with allowed rules,
+     * a tag without rules.
      */
     private fun TagSeed.isValidShape(): Boolean {
-        val namesOk = nameEn.isNotBlank() && nameEn.trim().length <= TagService.MAX_NAME_LENGTH &&
-            listOfNotNull(nameDe, nameIt, nameDeAt).all { it.trim().length <= TagService.MAX_NAME_LENGTH } &&
-            (nameDeAt.isNullOrBlank() || !nameDe.isNullOrBlank())
         val rulesOk = if (parentId == null) group != null && group.problem() == null else group == null
-        return SLUG.matches(id) && parentId != id && namesOk && rulesOk
+        return TagService.SLUG.matches(id) && id.length <= TagService.MAX_SLUG_LENGTH && parentId != id &&
+            cleanedNames() != null && rulesOk
     }
+
+    /** The names cleaned like every other entry's, null when they are not allowed. */
+    private fun TagSeed.cleanedNames(): TagNames? =
+        runCatching { tagService.cleanNames(TagNames(nameEn, nameDe, nameIt, nameDeAt)) }.getOrNull()
 
     /** Below a fixed group (relationship, looking for, gender) only directly: no sub-tags there. */
     private fun TagSeed.isFlatInFixedGroup(seedsById: Map<String, TagSeed>): Boolean {
         val parent = seedsById[parentId ?: return true] ?: return true
         val root = generateSequence(parent) { seedsById[it.parentId ?: return@generateSequence null] }
-            .take(MAX_DEPTH).last()
+            .take(TagCatalog.MAX_DEPTH).last()
         return root.group?.kind?.fixed != true || parent === root
     }
 
     private companion object {
         const val SEED_FILE = "seed/tags.json"
-        val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
-        const val MAX_DEPTH = 20
     }
 }
