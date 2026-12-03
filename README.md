@@ -74,13 +74,46 @@ The server will run on port 8080
 | `GET` | `/users/profilepic/{id}` | Get user profile picture | **Path**:<br>`id`: String |
 | `POST` | `/users/setprofilepic` | Set user profile picture | **MultiPart**:<br>`file` (implicit in body) |
 | `POST` | `/users/changeprofile` | Change user profile details | **Body**:<br>`userId`: String<br>`newDescription`: String (Optional)<br>`newStatus`: String (Optional) |
-| `GET` | `/users/availableusers` | Search or list available users | **Query**:<br>`searchterm`: String (Optional) |
+| `GET` | `/users/availableusers` | Search or list available users (everyone without a friendship row), with their visible tags | **Query**:<br>`searchterm`: String (Optional)<br>`tagids`: String, repeatable, max 20 (Optional, see [Tags](#tags-über-mich)) |
 | `GET` | `/users/addfriend/{id}` | Send friend request | **Path**:<br>`id`: String |
 | `GET` | `/users/denyfriend/{id}` | Deny friend request | **Path**:<br>`id`: String |
 | `GET` | `/users/removefriend/{id}` | Remove a friend | **Path**:<br>`id`: String |
 | `POST` | `/users/sharelocation` | Set per-friend live-location sharing (full replace) | **Body**:<br>`friendId`: String<br>`share`: Boolean<br>`shareSpeedHeading`: Boolean<br>`shareSnailTrail`: Boolean (default false) |
 
 > **Note:** The global location master switch is set via `POST /users/changeprofile` with `newLocationShared: Boolean`. Sending/receiving live locations themselves happens over the **WebSocket** — see [Live Location](#live-location) below.
+
+## Tags ("Über mich")
+
+One profile system: hobbies, languages, work, relationship, "looking for" and gender are all **tags** in one
+shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/TAGS_SERVER_PLAN.md).
+
+| Method | Endpoint | Description | Parameters |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/tags/sync` | Catalog delta sync (version watermark, tombstones with `mergedIntoId`) | **Query**:<br>`since`: Long (default 0)<br>`page_size`: Int (default 500) |
+| `POST` | `/tags/create` | "Add X": a new tag directly below a group that allows user tags; an existing name returns that tag; 20 per day | **Body**:<br>`parentId`, `nameEn`: String<br>`nameDe`, `nameIt`, `nameDeAt`: String (Optional) |
+| `GET` | `/tags/user/{id}` | One user's tags for the user popup, as the caller may see them | **Path**:<br>`id`: String |
+| `POST` | `/tags/mine` | Replace the caller's own tags (whole list) | **Body**:<br>`tags`: List of `{ tagId, level?, note?, favourite, partnerId?, linkedTagIds, renew }` |
+
+- **Groups** are the catalog entries without a parent. Their `group` rules come with the catalog: `kind`
+  (`NORMAL`, `RELATIONSHIP`, `LOOKING_FOR`, `GENDER`), `selection` (`ONE`/`MANY`), `levels`, `userCreatable`,
+  `defaultVisibility`, `forProfile`, `forEvents`. Normal groups can nest tags at any depth; the fixed kinds
+  are flat and never used for events.
+- **Levels**: one shared scale (`PRO`, `ADVANCED`, `BEGINNER`, `WANTS_TO_LEARN`, `INTERESTED`), required in groups
+  with levels and absent in the others.
+- **Relationship**: a tag may name a friend as `partnerId`; others see it only when both name each other.
+  Unfriend, block and account deletion remove the link on both sides.
+- **Looking for**: an entry links up to 5 tags of normal or gender groups and expires 30 days after it was
+  added or renewed (server time); expired entries are hidden from everyone but the owner.
+- **Privacy**: `settings.tagVisibility` holds the user's choice per group (`PUBLIC`, `FRIENDS_AND_GROUPS`,
+  `FRIENDS`); a group without a choice uses its `defaultVisibility`. Applies to sync rows, `userchange`,
+  search results and the popup.
+- **Search**: `tagids` of different groups combine with AND, of one group with OR. A user matches by their
+  own visible tags, or by one visible looking-for entry (entry + linked tags).
+- **Events** carry `categoryId` (a group with `forEvents`), up to 10 `tagIds` and `targetLevels`. Creating a public
+  event with tags pushes users with a matching tag (`tagevent` socket, `tag_event` push, setting `tagEventPush`).
+- **Admin** (`/chefdev` tab "Tags"): translate, add, move, merge, delete, group rules; every change is broadcast
+  as `tagcatalogchange`.
+- Seed: `src/main/resources/seed/tags.json`, inserted on startup for missing ids only.
 
 ## Live Location
 
