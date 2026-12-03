@@ -22,8 +22,8 @@ fun Tag.toAdminTagResponse(createdByUsername: String?): AdminTagResponse = Admin
     nameDe = nameDe,
     nameIt = nameIt,
     nameDeAt = nameDeAt,
-    forProfile = forProfile,
-    forEvents = forEvents,
+    forProfile = group?.forProfile,
+    forEvents = group?.forEvents,
     group = group,
     deleted = deleted,
     mergedIntoId = mergedIntoId,
@@ -32,6 +32,9 @@ fun Tag.toAdminTagResponse(createdByUsername: String?): AdminTagResponse = Admin
     createdAt = createdAt.toEpochMilliseconds(),
     updatedAt = updatedAt.toEpochMilliseconds(),
 )
+
+/** The owner's own view of their tags: everything, partner included. */
+fun List<UserTag>.toOwnTagResponses(): List<UserTagResponse> = map { it.toUserTagResponse(showPartner = true) }
 
 /** [showPartner] false: the partner stays hidden (one-sided link, or a viewer who may not see it). */
 fun UserTag.toUserTagResponse(showPartner: Boolean): UserTagResponse = UserTagResponse(

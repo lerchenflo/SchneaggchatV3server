@@ -6,9 +6,9 @@ import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
-import com.lerchenflo.schneaggchatv3server.tags.model.isCategory
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
+import com.lerchenflo.schneaggchatv3server.tags.model.isGroup
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
-import com.lerchenflo.schneaggchatv3server.tags.model.forProfile
 import com.lerchenflo.schneaggchatv3server.tags.model.toAdminTagResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -39,14 +39,6 @@ class AdminTagService(
     /** How many users have an entry, and how many active events use it as type or tag. */
     data class Usage(val users: Int, val events: Int)
 
-    /** Names of one entry, as the admin page sends them. */
-    data class Names(
-        val nameEn: String,
-        val nameDe: String?,
-        val nameIt: String?,
-        val nameDeAt: String?,
-    )
-
     fun listAll(): List<AdminTagResponse> {
         val all = tagLookupService.findAll()
         val creators = userLookupService.findAllById(all.map { it.createdBy }.distinct())
@@ -65,12 +57,12 @@ class AdminTagService(
         adminId: ObjectId,
         id: String,
         parentId: String?,
-        names: Names,
+        names: TagNames,
         forProfile: Boolean?,
         forEvents: Boolean?,
     ): AdminTagResponse {
-        require(SLUG.matches(id) && id.length <= MAX_ID_LENGTH) { "Invalid id (lowercase letters, digits and dashes)" }
-        val cleaned = cleanNames(names)
+        require(TagService.SLUG.matches(id) && id.length <= TagService.MAX_SLUG_LENGTH) { "Invalid id (lowercase letters, digits and dashes)" }
+        val cleaned = tagService.cleanNames(names)
         if (tagLookupService.findById(id) != null) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Id already used")
         }
@@ -78,10 +70,9 @@ class AdminTagService(
         if (parentId == null) {
             requireCategoryFlags(forProfile, forEvents)
         } else {
-            val catalog = liveCatalog()
-            val parent = catalog[parentId]
-            require(parent != null) { "Parent not found" }
-            require(catalog.rootOf(parent)?.forProfile == true) { "Parent must be in a tag category" }
+            val catalog = tagLookupService.loadCatalog()
+            require(catalog[parentId] != null) { "Parent not found" }
+            require(catalog.groupOf(parentId)?.group?.forProfile == true) { "Parent must be in a tag category" }
         }
 
         val now = Clock.System.now()
@@ -112,14 +103,14 @@ class AdminTagService(
     }
 
     /** Names (translations) and, on a category, its flags. */
-    fun update(id: String, names: Names, forProfile: Boolean?, forEvents: Boolean?): AdminTagResponse {
+    fun update(id: String, names: TagNames, forProfile: Boolean?, forEvents: Boolean?): AdminTagResponse {
         val existing = requireLive(id)
-        val cleaned = cleanNames(names)
+        val cleaned = tagService.cleanNames(names)
 
-        if (existing.isCategory) {
+        if (existing.isGroup) {
             requireCategoryFlags(forProfile, forEvents)
-            if (existing.forProfile == true && forProfile == false) {
-                require(liveCatalog().values.none { it.parentId == id }) { "Category still has tags" }
+            if (existing.group?.forProfile == true && forProfile == false) {
+                require(tagLookupService.loadCatalog().children(id).isEmpty()) { "Category still has tags" }
             }
         }
 
@@ -137,13 +128,12 @@ class AdminTagService(
     /** Moves a tag below another live entry of a tag category. Categories never move; no cycles. */
     fun move(id: String, newParentId: String): AdminTagResponse {
         val existing = requireLive(id)
-        require(!existing.isCategory) { "Categories can not be moved" }
+        require(!existing.isGroup) { "Categories can not be moved" }
 
-        val catalog = liveCatalog()
-        val newParent = catalog[newParentId]
-        require(newParent != null) { "Parent not found" }
-        require(newParentId !in tagService.expandToSubtrees(setOf(id))) { "Can not move a tag below itself" }
-        require(catalog.rootOf(newParent)?.forProfile == true) { "Parent must be in a tag category" }
+        val catalog = tagLookupService.loadCatalog()
+        require(catalog[newParentId] != null) { "Parent not found" }
+        require(newParentId !in catalog.subtreeIds(setOf(id))) { "Can not move a tag below itself" }
+        require(catalog.groupOf(newParentId)?.group?.forProfile == true) { "Parent must be in a tag category" }
 
         return saveChanged(existing.copy(parentId = newParentId))
     }
@@ -167,9 +157,9 @@ class AdminTagService(
     fun merge(sourceId: String, targetId: String): AdminTagResponse {
         val source = requireLive(sourceId)
         val target = requireLive(targetId)
-        require(!source.isCategory && !target.isCategory) { "Only tags can be merged" }
+        require(!source.isGroup && !target.isGroup) { "Only tags can be merged" }
         require(sourceId != targetId) { "Can not merge a tag into itself" }
-        require(targetId !in tagService.expandToSubtrees(setOf(sourceId))) { "Can not merge into a tag below it" }
+        require(targetId !in tagLookupService.loadCatalog().subtreeIds(setOf(sourceId))) { "Can not merge into a tag below it" }
 
         val now = Clock.System.now()
 
@@ -191,8 +181,8 @@ class AdminTagService(
     fun delete(id: String) {
         val entry = requireLive(id)
 
-        if (entry.isCategory) {
-            val hasChildren = liveCatalog().values.any { it.parentId == id }
+        if (entry.isGroup) {
+            val hasChildren = tagLookupService.loadCatalog().children(id).isNotEmpty()
             val usedByEvents = eventsLookupService.getActiveEvents().any { it.categoryId == id }
             if (hasChildren || usedByEvents) throw ResponseStatusException(HttpStatus.CONFLICT, "Category not empty")
             retire(entry, newParentOfChildren = null, mergedIntoId = null)
@@ -216,7 +206,7 @@ class AdminTagService(
      */
     private fun retire(entry: Tag, newParentOfChildren: String?, mergedIntoId: String?): AdminTagResponse {
         val now = Clock.System.now()
-        val children = liveCatalog().values.filter { it.parentId == entry.id }
+        val children = tagLookupService.loadCatalog().children(entry.id)
 
         if (mergedIntoId != null) {
             tagLookupService.saveAll(
@@ -285,32 +275,5 @@ class AdminTagService(
     private fun requireCategoryFlags(forProfile: Boolean?, forEvents: Boolean?) {
         require(forProfile != null && forEvents != null) { "A category needs forProfile and forEvents" }
         require(forProfile || forEvents) { "A category must be for tags, events or both" }
-    }
-
-    private fun cleanNames(names: Names): Names {
-        val nameEn = tagService.cleanName(names.nameEn) ?: throw IllegalArgumentException("Name required")
-        val nameDe = tagService.cleanName(names.nameDe)
-        val nameDeAt = tagService.cleanName(names.nameDeAt)
-        require(nameDeAt == null || nameDe != null) { "Austrian name needs a German name" }
-        return Names(nameEn = nameEn, nameDe = nameDe, nameIt = tagService.cleanName(names.nameIt), nameDeAt = nameDeAt)
-    }
-
-    private fun liveCatalog(): Map<String, Tag> = tagLookupService.findAllLive().associateBy { it.id }
-
-    /** The category [entry] hangs below (itself for a category), null for a broken parent chain. */
-    private fun Map<String, Tag>.rootOf(entry: Tag): Tag? {
-        var current = entry
-        repeat(MAX_DEPTH) {
-            if (current.isCategory) return current
-            current = this[current.parentId] ?: return null
-        }
-        return null
-    }
-
-    private companion object {
-        const val MAX_ID_LENGTH = 40
-        const val MAX_DEPTH = 20
-        // Same rule as the seed ids
-        val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
     }
 }

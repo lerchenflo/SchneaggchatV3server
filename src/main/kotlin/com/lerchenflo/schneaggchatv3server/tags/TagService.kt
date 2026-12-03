@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.tags
 
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.TagCreateRequest
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.tags.model.TagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.TagSyncResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagsResponse
@@ -10,7 +11,7 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupKind
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
 import com.lerchenflo.schneaggchatv3server.tags.model.TagSelection
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
-import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.toOwnTagResponses
 import com.lerchenflo.schneaggchatv3server.tags.model.isGroup
 import com.lerchenflo.schneaggchatv3server.tags.model.toDeletedTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.toTagResponse
@@ -77,18 +78,14 @@ class TagService(
      * names) is returned instead, nothing is created. Users never create groups.
      */
     fun createTag(creatorId: ObjectId, request: TagCreateRequest): TagResponse {
-        val nameEn = cleanName(request.nameEn) ?: throw IllegalArgumentException("Name required")
-        val nameDe = cleanName(request.nameDe)
-        val nameIt = cleanName(request.nameIt)
-        val nameDeAt = cleanName(request.nameDeAt)
-        require(nameDeAt == null || nameDe != null) { "Austrian name needs a German name" }
+        val names = cleanNames(TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt))
 
         val parent = tagLookupService.findById(request.parentId)
         require(
             parent != null && !parent.deleted && parent.isGroup && parent.group?.forProfile == true && parent.group.userCreatable
         ) { "Tags can't be created here" }
 
-        val requestedNames = listOfNotNull(nameEn, nameDe, nameIt, nameDeAt)
+        val requestedNames = names.all()
         tagLookupService.loadCatalog().entries
             .firstOrNull { existing ->
                 !existing.isGroup && existing.names().any { name -> requestedNames.any { it.equals(name, ignoreCase = true) } }
@@ -106,10 +103,10 @@ class TagService(
                 Tag(
                     id = ObjectId.get().toHexString(),
                     parentId = parent.id,
-                    nameEn = nameEn,
-                    nameDe = nameDe,
-                    nameIt = nameIt,
-                    nameDeAt = nameDeAt,
+                    nameEn = names.nameEn,
+                    nameDe = names.nameDe,
+                    nameIt = names.nameIt,
+                    nameDeAt = names.nameDeAt,
                     version = version,
                     createdBy = creatorId,
                     createdAt = now,
@@ -201,7 +198,7 @@ class TagService(
             notificationService.notifyUserUpdate(updated, deleted = false)
             refreshPartnersNamingUser(userId, storedPartnerId, cleaned.firstNotNullOfOrNull { it.partnerId }, now)
         }
-        return cleaned.map { it.toUserTagResponse(showPartner = true) }
+        return cleaned.toOwnTagResponses()
     }
 
     /**
@@ -316,8 +313,19 @@ class TagService(
         require(groupIds.containsAll(ids)) { "Invalid tag group" }
     }
 
-    /** Trimmed name, null when blank. Throws on a name that is too long or spans lines. Also used by the admin page. */
-    fun cleanName(name: String?): String? {
+    /**
+     * Trimmed names, a blank optional one = null. Throws 400 on a missing English name, a name that is
+     * too long or spans lines, and an Austrian name without a German one. Also used by the admin page.
+     */
+    fun cleanNames(names: TagNames): TagNames {
+        val nameEn = cleanName(names.nameEn) ?: throw IllegalArgumentException("Name required")
+        val nameDe = cleanName(names.nameDe)
+        val nameDeAt = cleanName(names.nameDeAt)
+        require(nameDeAt == null || nameDe != null) { "Austrian name needs a German name" }
+        return TagNames(nameEn = nameEn, nameDe = nameDe, nameIt = cleanName(names.nameIt), nameDeAt = nameDeAt)
+    }
+
+    private fun cleanName(name: String?): String? {
         val trimmed = name?.trim()?.ifEmpty { null } ?: return null
         require(trimmed.length <= MAX_NAME_LENGTH) { "Name too long" }
         require('\n' !in trimmed && '\r' !in trimmed) { "Name must be one line" }
@@ -326,8 +334,13 @@ class TagService(
 
     private fun Tag.names(): List<String> = listOfNotNull(nameEn, nameDe, nameIt, nameDeAt)
 
+    private fun TagNames.all(): List<String> = listOfNotNull(nameEn, nameDe, nameIt, nameDeAt)
+
     companion object {
         const val MAX_NAME_LENGTH = 40
+        /** Ids of seed and admin entries: an English slug ("motorcycling"). */
+        val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
+        const val MAX_SLUG_LENGTH = 40
         const val MAX_CREATED_PER_DAY = 20
         const val MAX_TAGS_PER_USER = 120
         const val MAX_FAVOURITES = 10

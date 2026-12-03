@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.website.admin
 
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.website.admin.model.ConnectedUsersSnapshot
 import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
 import com.lerchenflo.schneaggchatv3server.core.security.AdminGuard
@@ -109,7 +110,7 @@ class AdminController(
             adminId = adminId,
             id = request.id.trim(),
             parentId = request.parentId,
-            names = AdminTagService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            names = TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
             forProfile = request.forProfile,
             forEvents = request.forEvents,
         )
@@ -120,7 +121,7 @@ class AdminController(
         adminGuard.requireAdmin()
         return adminTagService.update(
             id = id,
-            names = AdminTagService.Names(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            names = TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
             forProfile = request.forProfile,
             forEvents = request.forEvents,
         )

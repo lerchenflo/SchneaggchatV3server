@@ -106,10 +106,14 @@ enum class TagGroupKind(
 
 enum class TagSelection { ONE, MANY }
 
-// Extensions, not members: a getter on the document could end up as a stored field.
+// An extension, not a member: a getter on the document could end up as a stored field.
 val Tag.isGroup: Boolean get() = parentId == null
-val Tag.isCategory: Boolean get() = isGroup
 
-/** Shortcuts until every caller reads [Tag.group]; null on tags. */
-val Tag.forProfile: Boolean? get() = group?.forProfile
-val Tag.forEvents: Boolean? get() = group?.forEvents
+/** The four names of an entry, as users and the admin page send them (cleaned by TagService.cleanNames). */
+data class TagNames(
+    val nameEn: String,
+    val nameDe: String? = null,
+    val nameIt: String? = null,
+    /** Only allowed together with [nameDe]. */
+    val nameDeAt: String? = null,
+)
