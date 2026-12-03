@@ -7,6 +7,8 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagSyncResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTagsResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
 import com.lerchenflo.schneaggchatv3server.tags.model.isCategory
+import com.lerchenflo.schneaggchatv3server.tags.model.forEvents
+import com.lerchenflo.schneaggchatv3server.tags.model.forProfile
 import com.lerchenflo.schneaggchatv3server.tags.model.toDeletedTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.toTagResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService

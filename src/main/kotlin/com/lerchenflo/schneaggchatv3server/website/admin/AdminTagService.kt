@@ -7,6 +7,8 @@ import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.UserTag
 import com.lerchenflo.schneaggchatv3server.tags.model.isCategory
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
+import com.lerchenflo.schneaggchatv3server.tags.model.forProfile
 import com.lerchenflo.schneaggchatv3server.tags.model.toAdminTagResponse
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -92,8 +94,12 @@ class AdminTagService(
                     nameDe = cleaned.nameDe,
                     nameIt = cleaned.nameIt,
                     nameDeAt = cleaned.nameDeAt,
-                    forProfile = forProfile.takeIf { parentId == null },
-                    forEvents = forEvents.takeIf { parentId == null },
+                    // Full group rules on the admin page come later; until then a NORMAL group, "Add X" only on the profile
+                    group = if (parentId == null) {
+                        TagGroupRules(forProfile = forProfile!!, forEvents = forEvents!!, userCreatable = forProfile)
+                    } else {
+                        null
+                    },
                     version = version,
                     createdBy = adminId,
                     createdAt = now,
@@ -123,8 +129,7 @@ class AdminTagService(
                 nameDe = cleaned.nameDe,
                 nameIt = cleaned.nameIt,
                 nameDeAt = cleaned.nameDeAt,
-                forProfile = if (existing.isCategory) forProfile else null,
-                forEvents = if (existing.isCategory) forEvents else null,
+                group = existing.group?.copy(forProfile = forProfile!!, forEvents = forEvents!!),
             )
         )
     }

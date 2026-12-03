@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.tags
 
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
@@ -13,7 +14,7 @@ import tools.jackson.core.type.TypeReference
 import kotlin.time.Clock
 
 /**
- * Inserts the starter catalog from `seed/tags.json` (categories = event types, and their tags).
+ * Inserts the starter catalog from `seed/tags.json` (groups with their rules, and their tags).
  *
  * Runs on every startup and inserts only the ids missing from the collection, tombstones included:
  * an entry an admin renamed, moved, merged or deleted stays that way. The entries are attributed to
@@ -35,8 +36,8 @@ class TagSeedService(
         val nameDe: String? = null,
         val nameIt: String? = null,
         val nameDeAt: String? = null,
-        val forProfile: Boolean? = null,
-        val forEvents: Boolean? = null,
+        /** Groups only; missing fields take the [TagGroupRules] defaults. */
+        val group: TagGroupRules? = null,
     )
 
     fun seedMissingEntries() {
@@ -58,10 +59,11 @@ class TagSeedService(
         if (missing.isEmpty()) return
 
         // A parent must be a live entry: already stored and not deleted, or a valid seed of this run
+        val seedsById = seeds.associateBy { it.id }
         val validSeedIds = missing.filter { it.isValidShape() }.map { it.id }.toSet()
         val valid = missing.filter { seed ->
             val parentOk = seed.parentId == null || existing[seed.parentId] == false || seed.parentId in validSeedIds
-            (seed.isValidShape() && parentOk).also { ok ->
+            (seed.isValidShape() && parentOk && seed.isFlatInFixedGroup(seedsById)).also { ok ->
                 if (!ok) AppLogger.warn("Skipping invalid tag seed '${seed.id}'", tag = "seed_tag_invalid_entry")
             }
         }
@@ -79,8 +81,7 @@ class TagSeedService(
                     nameDe = seed.nameDe?.trim()?.ifEmpty { null },
                     nameIt = seed.nameIt?.trim()?.ifEmpty { null },
                     nameDeAt = seed.nameDeAt?.trim()?.ifEmpty { null },
-                    forProfile = seed.forProfile,
-                    forEvents = seed.forEvents,
+                    group = seed.group,
                     version = versions.first + index,
                     createdBy = creator.id,
                     createdAt = now,
@@ -93,23 +94,28 @@ class TagSeedService(
     }
 
     /**
-     * Slug id, English name within the limit, Austrian name only next to a German one. A category
-     * carries both flags (not both false), a tag carries none.
+     * Slug id, English name within the limit, Austrian name only next to a German one. A group
+     * carries allowed rules, a tag carries none.
      */
     private fun TagSeed.isValidShape(): Boolean {
         val namesOk = nameEn.isNotBlank() && nameEn.trim().length <= TagService.MAX_NAME_LENGTH &&
             listOfNotNull(nameDe, nameIt, nameDeAt).all { it.trim().length <= TagService.MAX_NAME_LENGTH } &&
             (nameDeAt.isNullOrBlank() || !nameDe.isNullOrBlank())
-        val flagsOk = if (parentId == null) {
-            forProfile != null && forEvents != null && (forProfile || forEvents)
-        } else {
-            forProfile == null && forEvents == null
-        }
-        return SLUG.matches(id) && parentId != id && namesOk && flagsOk
+        val rulesOk = if (parentId == null) group != null && group.problem() == null else group == null
+        return SLUG.matches(id) && parentId != id && namesOk && rulesOk
+    }
+
+    /** Below a fixed group (relationship, looking for, gender) only directly: no sub-tags there. */
+    private fun TagSeed.isFlatInFixedGroup(seedsById: Map<String, TagSeed>): Boolean {
+        val parent = seedsById[parentId ?: return true] ?: return true
+        val root = generateSequence(parent) { seedsById[it.parentId ?: return@generateSequence null] }
+            .take(MAX_DEPTH).last()
+        return root.group?.kind?.fixed != true || parent === root
     }
 
     private companion object {
         const val SEED_FILE = "seed/tags.json"
         val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
+        const val MAX_DEPTH = 20
     }
 }

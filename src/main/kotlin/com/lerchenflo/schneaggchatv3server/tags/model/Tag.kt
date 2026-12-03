@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.tags.model
 
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import org.bson.types.ObjectId
 import org.springframework.data.annotation.TypeAlias
 import org.springframework.data.mongodb.core.index.CompoundIndex
@@ -10,8 +11,9 @@ import org.springframework.data.mongodb.core.mapping.MongoId
 import kotlin.time.Instant
 
 /**
- * One entry of the tag catalog, shared by all users. A category has no parent; tags hang below
- * a category or below another tag (any depth). Categories double as event types (see [forEvents]).
+ * One entry of the tag catalog, shared by all users. A group (category) has no parent and carries the
+ * [group] rules; tags hang below a group or below another tag (any depth, fixed groups: directly below).
+ * Groups double as event types (see [TagGroupRules.forEvents]).
  *
  * Never hard-deleted: a deleted or merged entry stays as a tombstone, so the version sync can hand
  * the deletion (and [mergedIntoId]) to clients that have not seen it yet.
@@ -41,10 +43,8 @@ data class Tag(
     /** Vorarlbergerisch, only set when [nameDe] is set. */
     val nameDeAt: String? = null,
 
-    /** Categories only (null on tags): offered in the tag picker, "Add X" and the tag filters. */
-    val forProfile: Boolean? = null,
-    /** Categories only (null on tags): offered as an event type. Never both false. */
-    val forEvents: Boolean? = null,
+    /** Groups only, null on tags: the rules for the group and every tag below it. */
+    val group: TagGroupRules? = null,
 
     /** From SyncCollection.TAGS, a new one on every change, so the catalog sync picks it up. */
     val version: Long,
@@ -60,5 +60,55 @@ data class Tag(
     val updatedAt: Instant,
 )
 
-// An extension, not a member: a getter on the document could end up as a stored field.
+/**
+ * Rules of a group, catalog data the client gets with the group. [kind] decides the server behaviour
+ * (partner, linked tags, expiry); the fixed kinds always have the shape [problem] demands.
+ */
+data class TagGroupRules(
+    val kind: TagGroupKind = TagGroupKind.NORMAL,
+    /** ONE: a user has at most one tag of this group. */
+    val selection: TagSelection = TagSelection.MANY,
+    /** True: every user tag of the group needs a [TagLevel]. False: the level is always null. */
+    val levels: Boolean = true,
+    /** Users may add tags to this group ("Add X"). */
+    val userCreatable: Boolean = true,
+    /** Who sees a user's tags of this group while the user has not chosen it themselves. */
+    val defaultVisibility: ProfileVisibility = ProfileVisibility.PUBLIC,
+    /** Offered on the profile ("Über mich"), in the tag filters and for "Add X". */
+    val forProfile: Boolean = true,
+    /** Offered as an event type, its tags as event tags. */
+    val forEvents: Boolean = true,
+) {
+    /** Why these rules are not allowed, null when they are. */
+    fun problem(): String? = when {
+        kind == TagGroupKind.NORMAL -> if (forProfile || forEvents) null else "A group must be for the profile, events or both"
+        selection != kind.fixedSelection || levels || userCreatable || !forProfile || forEvents ->
+            "A ${kind.name} group is fixed: ${kind.fixedSelection} selection, no levels, no user tags, profile only"
+        else -> null
+    }
+}
+
+enum class TagGroupKind(
+    /** The selection a fixed kind always has, null for NORMAL (free). */
+    val fixedSelection: TagSelection?,
+) {
+    /** Hobbies, languages, work ...: everything is admin data. */
+    NORMAL(null),
+    /** Single, Vergeben ...; the user tag may name a partner. */
+    RELATIONSHIP(TagSelection.ONE),
+    /** Looking-for entries: linked tags, expire after 30 days. */
+    LOOKING_FOR(TagSelection.MANY),
+    /** Exactly the two seeded values. */
+    GENDER(TagSelection.ONE);
+
+    val fixed: Boolean get() = this != NORMAL
+}
+
+enum class TagSelection { ONE, MANY }
+
+// Extensions, not members: a getter on the document could end up as a stored field.
 val Tag.isCategory: Boolean get() = parentId == null
+
+/** Shortcuts until every caller reads [Tag.group]; null on tags. */
+val Tag.forProfile: Boolean? get() = group?.forProfile
+val Tag.forEvents: Boolean? get() = group?.forEvents
