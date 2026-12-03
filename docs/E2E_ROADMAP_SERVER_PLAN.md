@@ -199,17 +199,21 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 |---|---|
 | Send text / image / audio / poll | `chatId` instead of `receiverId` + `groupMessage`; everything else unchanged (`messageId`, `msgType`, `content`, `answerId`, `clientMessageId`, `poll`) |
 | `MessageResponse` | `messageId, chatId, senderId (nullable), createdVersion, msgType, content, pollResponse, systemEventResponse, answerId, sendDate, lastChanged, deleted, edited, version, readers, reactions, clientMessageId, mediaExpired` |
-| `POST /messages/setread` | `chatId`, `timestamp` |
+| `POST /messages/setread` | `chatId`, `timestamp` (the read time, epoch ms; used when within ±1 min of server time, else server time, as today). Marks every unread message of the chat that is visible to the member; `readers: [{userId, readAt}]` unchanged |
 | `POST /chats/sync` | request: list of `{id, timeStamp}`; response: `updatedChats`, `leftChats` (ids), `deletedChats` (ids) |
 | Chat response | `id, type, name?, description?, updatedAt, profilePicUpdatedAt, createdAt, creatorId?, expiresAt?, membersCanAdd?, membershipVersion, historyVisibility, ownMuted, members: [{userId, joinedAt, role, color}]` (no names: the client resolves user ids through `/users/lookup`) |
-| `/chats/create`, `/chats/sync`, `/chats/profilepic/{id}`, `/chats/setprofilepic`, `/chats/settings` (`chatId` instead of `groupId`; plus `muted`, and `historyVisibility` for admins), `/chats/changemembers`, `/chats/delete` | replace the `/groups/*` routes of the same name (`/groups/settings` replaced the single set-routes; check the request fields at build time) |
-| `GET /chats/{id}/messages?beforeVersion=&limit=` | list of `MessageResponse`, newest first by `createdVersion` |
-| `/users/sync` | plus users sharing a chat with me (simple shape); names alone already come from `POST /users/lookup` |
+| `/chats/create`, `/chats/sync`, `/chats/profilepic/{id}`, `/chats/setprofilepic`, `/chats/settings`, `/chats/changemembers`, `/chats/delete` | replace the `/groups/*` routes of the same name; GROUP only except `/chats/sync`, `/chats/profilepic/{id}` and `muted` in `/chats/settings` |
+| `/chats/create` (multipart, as `/groups/create`) | `name`, `memberlist` (comma-separated user ids), `description`, `profilepic` (file), `membersCanAdd` ("true"/"false"), new optional `historyVisibility` (`FULL` / `SINCE_JOIN`, default `SINCE_JOIN`; user 2026-12-03) |
+| `/chats/settings` (JSON) | `{chatId, name?, description?, expiresAt?, clearExpiresAt?, membersCanAdd?, muted?, historyVisibility?}`, null = keep. `muted`: any member, both types (own row only). `name`, `description`: any member, GROUP. `expiresAt`, `clearExpiresAt`, `membersCanAdd`, `historyVisibility`: admins, GROUP |
+| Refused chat actions | HTTP status + body = exactly the code string (error bodies are plain text today): `CHAT_NOT_FOUND` 404 (unknown or deleted chat), `CHAT_NOT_MEMBER` 403 (send / settings / backfill / read / mutate by a non-member, incl. left or removed), `CHAT_NOT_FRIENDS` 403 (send or mutate in a DIRECT chat without an ACCEPTED friendship), `CHAT_DIRECT_NOT_ALLOWED` 400 (any GROUP-only field or route on a DIRECT chat), `CHAT_ADMIN_ONLY` 403 (admin field by a non-admin). Validation errors stay plain text |
+| `GET /chats/{id}/messages?beforeVersion=&limit=` | list of `MessageResponse`, newest first by `createdVersion`; `beforeVersion` exclusive, compared to `createdVersion`, omitted = from the newest; `limit` default 50, max 200; only messages visible to the member; non-member (incl. left) → `CHAT_NOT_MEMBER` |
+| `/users/sync` | plus users sharing a chat with me in the simple shape `{id, username, updatedAt, profilePicUpdatedAt (per their visibility), tags (per their visibility), friendShipStatus, requesterId}`; nickname, location, last seen and wake are friend-only and never in it |
+| `/messages/sync` | request and paging unchanged; only `MessageResponse` changes. Only chats I am a member of right now: after leaving, nothing more from that chat (the chat moves to `leftChats`) |
 | Wake request | `chatId` |
 | `PinnedChat` | `{chatId, pinTimePoint}` |
-| Socket | `chatchange` `{chat, deleted}` replaces `groupchange` |
+| Socket | `chatchange` `{chat, deleted, left}` replaces `groupchange`; `left = true` when the receiving user left or was removed (same meaning as `leftChats`) |
 | `EventResponse` | `chatId` and `previousChatId` instead of `groupId` and `previousGroupId` |
-| Push `_class = message` | `msgId, senderName, messageType, chatId, chatType, chatName, content, senderId, reaction, sendDate, answerId` |
+| Push `_class = message` | `msgId, senderName, messageType, chatId, chatType, chatName, content, senderId, reaction, sendDate, answerId`; `chatName` is `""` for DIRECT |
 | Push `_class = wake` | `chatId`, `chatName` instead of `groupId`, `groupName` |
 
 ---
@@ -235,6 +239,7 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 - Mute moves to the chat member row for both kinds; nickname, location, last seen and wake stay on the friendship (2026-12-03).
 - Extensions in direct chats: not now (2026-12-03).
 - `membersCanAdd`: members may add their own friends; in an event's chat that only invites them to the event (2026-11-27).
+- The creator may pick `historyVisibility` at `/chats/create`, default `SINCE_JOIN` (2026-12-03).
 - Who sees a picture or tags (`PUBLIC` / `FRIENDS_AND_GROUPS` / `FRIENDS`) is the owner's choice per setting (2026-11-15, tags per tag group 2026-12-03).
 - E2E keys per account, not per device, although a device registry exists now (2026-11-12).
 
