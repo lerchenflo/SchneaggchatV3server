@@ -1,6 +1,6 @@
 # Tags (unified "Über mich") – server plan
 
-Status: plan approved by the user 2026-12-03 (search entry-level, gender PUBLIC, expired looking-for hidden + renewable), contract agreed by the client and the user 2026-12-03 (seed names reviewed), building. Source: client handover from `schneaggchatv3-70` (user-approved 2026-12-03).
+Status: built on beta 2026-12-03 (steps 1-8, review cleanup with `TagCatalog`), docker test green (unit, e2e 17/17, API 0 problems, 136 routes). Plan approved by the user 2026-12-03 (search entry-level, gender PUBLIC, expired looking-for hidden + renewable), contract agreed by the client and the user (seed names reviewed).
 Builds on the hobbies feature (`docs/HOBBIES_SERVER_PLAN.md`, on beta, never released).
 Flow: user reviews this plan + DTOs → contract proposal to the client → client "agreed" → build in steps.
 
@@ -212,6 +212,14 @@ A group hidden from the viewer never matches. Sort unchanged (favourite match fi
 Server decided (review): favourite only in NORMAL groups; notes everywhere except GENDER; limits unchanged
 (120 / 10 / 200 / 10 event tags, 5 links per looking-for entry); a group default change by the admin is not pushed to
 cached rows (rare, next sync of the row).
+
+## Built differently from the proposal
+
+- Too many event tags: 400 "Too many event tags" (proposal: "Too many tags").
+- An event tag may also be a whole group that is on the profile and has `forEvents` (matches every tag below it, as before).
+- Admin: a new group sends all its rules as `group`; edits send the full `group` too (kind and selection unchanged).
+- Shared code: `tags/TagCatalog.kt` (live snapshot: `groupOf`, `profileGroupOf`, `subtreeIds`, `children`) is the only place
+  that walks the tree; `TagService.cleanNames` cleans names for users, the admin page and the seed.
 
 ## 7. Steps (≤5 files each unless noted)
 

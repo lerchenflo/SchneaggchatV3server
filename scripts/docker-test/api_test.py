@@ -374,7 +374,7 @@ settings = {
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': b, 'group': False, 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
-    'tagVisibility': 'PUBLIC', 'tagEventPush': True,
+    'tagVisibility': {'sport': 'PUBLIC'}, 'tagEventPush': True,
 }
 for t in (ta, tb, tc, td):
     call('POST', '/users/settings', t, body=settings, ok=200)
@@ -1197,6 +1197,12 @@ def set_tags(tok, tags, ok=200, why=None):
     return body
 
 
+def core(tags):
+    """Only the fields hob() sets, for comparing rows that also carry partnerId / linkedTagIds / expiresAt."""
+    keep = ('tagId', 'level', 'note', 'favourite')
+    return [{k: t.get(k) for k in keep} for t in tags] if isinstance(tags, list) else tags
+
+
 def ids_of(tags):
     return [h.get('tagId') for h in tags] if isinstance(tags, list) else tags
 
@@ -1232,21 +1238,24 @@ entries, tombstones, v0, pages = catalog(ta, page_size=50)
 by_id = {x['id']: x for x in entries}
 cats = [x for x in entries if x.get('parentId') is None]
 seed_tags = [x['id'] for x in entries if x.get('parentId') is not None]
-check(len(cats) == 16 and len(seed_tags) == 108 and pages == 3 and not tombstones,
-      f'catalog first sync: 16 categories and 108 tags in 3 pages, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
-check({x['id'] for x in cats if x.get('forProfile') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
-check(all(x.get('forEvents') is True for x in cats) and all(by_id[h].get('forProfile') is None and by_id[h].get('forEvents') is None for h in seed_tags),
+check(len(cats) == 20 and len(seed_tags) == 133 and pages == 4 and not tombstones,
+      f'catalog first sync: 20 groups and 133 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
+check({x['id'] for x in cats if x['group'].get('forProfile') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
+FIXED_GROUPS = {'relationship', 'looking-for', 'gender'}
+PROFILE_GROUPS = [x['id'] for x in cats if x['group'].get('forProfile')]
+vis_all = lambda v: {g: v for g in PROFILE_GROUPS}
+check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in cats) and all(by_id[h].get('group') is None for h in seed_tags),
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') is None,
       f'catalog: seed names, Austrian empty: {by_id.get("football")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '124', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '153', 'catalog seed: createdBy is the testaccount (no admin at startup)')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
       f'catalog sync at the newest version: nothing new: {str(body)[:120]}')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0 + 1000}, ok=200)
-check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 124 and body.get('newVersion') == v0,
+check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 153 and body.get('newVersion') == v0,
       'catalog sync ahead of the server (database reset): full resync')
 call('GET', '/tags/sync', tb, params={'since': -1}, ok=400)
 call('GET', '/tags/sync', tb, params={'page_size': 0}, ok=400)
@@ -1260,7 +1269,7 @@ code, created = call('POST', '/tags/create', tc, body={'parentId': 'motor', 'nam
                                                           'nameIt': 'Supermotard', 'nameDeAt': 'Supermoto'}, ok=200)
 sm = created.get('id', 'none') if isinstance(created, dict) else 'none'
 check(re.fullmatch(r'[0-9a-f]{24}', sm) is not None and created.get('nameEn') == 'Supermoto' and created.get('parentId') == 'motor'
-      and created.get('forProfile') is None and created.get('nameDeAt') == 'Supermoto', f'create tag: ObjectId-hex id, trimmed names: {created}')
+      and created.get('group') is None and created.get('nameDeAt') == 'Supermoto', f'create tag: ObjectId-hex id, trimmed names: {created}')
 check(mongo(f"print(typeof db.tags.findOne({{_id: '{sm}'}})._id)") == 'string', 'created tag: hex id stored as a string, not an ObjectId')
 time.sleep(.6)
 changes = [m for m in ws_b.messages if m.get('_class') == 'tagcatalogchange']
@@ -1271,8 +1280,11 @@ code, again = call('POST', '/tags/create', td, body={'parentId': 'other', 'nameE
 check(isinstance(again, dict) and again.get('id') == sm, 'create with an existing name (other case): the existing tag comes back')
 code, again = call('POST', '/tags/create', td, body={'parentId': 'sport', 'nameEn': 'Soccer', 'nameDe': 'fußball'}, ok=200)
 check(isinstance(again, dict) and again.get('id') == 'football', 'create with the German name of a tag: that tag comes back')
-for body, why in [({'parentId': 'party', 'nameEn': 'Rave'}, 'Invalid category'), ({'parentId': 'football', 'nameEn': 'Futsal'}, 'Invalid category'),
-                  ({'parentId': 'nope', 'nameEn': 'Nix'}, 'Invalid category'), ({'parentId': 'other', 'nameEn': '   '}, 'Name required'),
+NOT_HERE = "Tags can't be created here"
+for body, why in [({'parentId': 'party', 'nameEn': 'Rave'}, NOT_HERE), ({'parentId': 'football', 'nameEn': 'Futsal'}, NOT_HERE),
+                  ({'parentId': 'nope', 'nameEn': 'Nix'}, NOT_HERE), ({'parentId': 'gender', 'nameEn': 'Divers'}, NOT_HERE),
+                  ({'parentId': 'relationship', 'nameEn': 'Offen'}, NOT_HERE), ({'parentId': 'looking-for', 'nameEn': 'Babysitter'}, NOT_HERE),
+                  ({'parentId': 'single', 'nameEn': 'Frisch getrennt'}, NOT_HERE), ({'parentId': 'other', 'nameEn': '   '}, 'Name required'),
                   ({'parentId': 'other', 'nameEn': 'x' * 41}, 'Name too long'), ({'parentId': 'other', 'nameEn': 'Zwei\nZeilen'}, 'Name must be one line'),
                   ({'parentId': 'other', 'nameEn': 'Yodeling', 'nameDeAt': 'Jodla'}, 'Austrian name needs a German name')]:
     code, rejected = call('POST', '/tags/create', td, body=body, ok=400)
@@ -1291,18 +1303,26 @@ ws_a = WS(ta)
 time.sleep(.4)
 ws_a.messages.clear()
 stored = set_tags(tc, [hob('motorcycling', 'PRO', '  nur Supermoto, keine Harleys  ', True), hob('beer', 'BEGINNER', '   ')])
-check(stored == [hob('motorcycling', 'PRO', 'nur Supermoto, keine Harleys', True), hob('beer', 'BEGINNER')], f'own tags: trimmed note, blank note null: {stored}')
+check(core(stored) == [hob('motorcycling', 'PRO', 'nur Supermoto, keine Harleys', True), hob('beer', 'BEGINNER')], f'own tags: trimmed note, blank note null: {stored}')
 time.sleep(.6)
 rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == c]
 check(bool(rows) and ids_of(rows[-1].get('tags')) == ['motorcycling', 'beer'], 'own tags: the friend gets them with userchange')
 own = sync_row(tc, c) or {}
-check(own.get('tags') == stored and own.get('settings', {}).get('tagVisibility') == 'PUBLIC' and own.get('settings', {}).get('tagEventPush') is True,
+check(own.get('tags') == stored and isinstance(own.get('settings', {}).get('tagVisibility'), dict) and own.get('settings', {}).get('tagEventPush') is True,
       f'own row: tags and both tag settings: {str(own)[:200]}')
-choice = seed_tags + by_frank
+def group_of(tag_id):
+    entry = by_id.get(tag_id)
+    while entry and entry.get('parentId'):
+        entry = by_id.get(entry['parentId'])
+    return entry
+
+
+# Only tags of normal groups with levels (fixed groups allow one tag / no level)
+choice = [t for t in seed_tags if (group_of(t) or {}).get('group', {}).get('kind') == 'NORMAL'] + by_frank
 set_tags(td, [hob(h, 'INTERESTED') for h in choice[:121]], 400, 'Too many tags')
 set_tags(td, [hob(h, 'INTERESTED', fav=True) for h in choice[:11]], 400, 'Too many favourites')
 set_tags(td, [hob('cars', 'PRO'), hob('cars', 'BEGINNER')], 400, 'Duplicate tag')
-set_tags(td, [hob('cars', 'PRO', 'x' * 201)], 400, 'Note too long')
+set_tags(td, [hob('cars', 'PRO', 'x' * 201)], 400, 'Invalid note')
 set_tags(td, [hob('sport', 'PRO')], 409, 'Catalog outdated')
 set_tags(td, [hob('nope', 'PRO')], 409, 'Catalog outdated')
 call('POST', '/tags/mine', td, body={'tags': [{'tagId': 'cars', 'level': 'GURU', 'note': None, 'favourite': False}]}, ok=400)
@@ -1317,7 +1337,7 @@ check(user_updated_at(d) == before, 'own tags sent unchanged: no new updatedAt')
 set_tags(ta, [hob('motorcycling', 'ADVANCED')])
 set_tags(tb, [hob('motorcycling', 'PRO')])
 set_tags(te, [hob(sm, 'INTERESTED')])
-call('POST', '/users/settings', tc, body={'tagVisibility': 'EVERYONE'}, ok=400)
+call('POST', '/users/settings', tc, body={'tagVisibility': {'sport': 'EVERYONE'}}, ok=400)
 
 # Privacy of carol's tags: alice is a friend, frank shares a group with her (made here), erin shares nothing
 mp = multipart([('name', 'Tag-Gruppe', None, None), ('memberlist', f'{c},{f}', None, None), ('description', '', None, None),
@@ -1325,7 +1345,7 @@ mp = multipart([('name', 'Tag-Gruppe', None, None), ('memberlist', f'{c},{f}', N
 code, tag_group = call('POST', '/groups/create', tb, data=mp[0], ctype=mp[1], ok=200)
 carol = ['motorcycling', 'beer']
 for vis, group_sees, stranger_sees in [('PUBLIC', True, True), ('FRIENDS_AND_GROUPS', True, False), ('FRIENDS', False, False)]:
-    call('POST', '/users/settings', tc, body={'tagVisibility': vis}, ok=200)
+    call('POST', '/users/settings', tc, body={'tagVisibility': vis_all(vis)}, ok=200)
     check(popup(tf, c) == (carol if group_sees else []), f'{vis}: popup of a group co-member')
     check(popup(te, c) == (carol if stranger_sees else []), f'{vis}: popup of a stranger')
     check(popup(ta, c) == carol and sync_tags(ta, c) == carol, f'{vis}: a friend always sees them (popup, sync row)')
@@ -1333,19 +1353,19 @@ for vis, group_sees, stranger_sees in [('PUBLIC', True, True), ('FRIENDS_AND_GRO
     check((c in [u.get('id') for u in found_by_tag(te, ['motor'])]) == stranger_sees, f'{vis}: tag search of a stranger')
     plain = next((u for u in found_by_tag(te, []) if u.get('id') == c), {})
     check(ids_of(plain.get('tags')) == (carol if stranger_sees else []), f'{vis}: unfiltered search of a stranger: {plain}')
-call('POST', '/users/settings', tc, body={'tagVisibility': 'PUBLIC'}, ok=200)
+call('POST', '/users/settings', tc, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
 # Pending erin -> alice: the receiver always sees the sender's, the sender only what the receiver allows
-call('POST', '/users/settings', ta, body={'tagVisibility': 'FRIENDS'}, ok=200)
+call('POST', '/users/settings', ta, body={'tagVisibility': vis_all('FRIENDS')}, ok=200)
 check(sync_tags(te, a) == [], 'pending sender: receiver hides them with FRIENDS')
 ws_a.messages.clear()
-call('POST', '/users/settings', te, body={'tagVisibility': 'FRIENDS'}, ok=200)
+call('POST', '/users/settings', te, body={'tagVisibility': vis_all('FRIENDS')}, ok=200)
 time.sleep(.6)
 rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == e]
 check(sync_tags(ta, e) == [sm] and bool(rows) and ids_of(rows[-1].get('tags')) == [sm],
       'pending receiver sees the sender\'s tags with FRIENDS (sync row and userchange)')
-call('POST', '/users/settings', ta, body={'tagVisibility': 'PUBLIC'}, ok=200)
+call('POST', '/users/settings', ta, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
 check(sync_tags(te, a) == ['motorcycling'], 'pending sender: receiver shows them with PUBLIC')
-call('POST', '/users/settings', te, body={'tagVisibility': 'PUBLIC'}, ok=200)
+call('POST', '/users/settings', te, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
 call('GET', '/tags/user/{id}', ta, vars={'id': 'nope'}, ok=400)
 call('GET', '/tags/user/{id}', ta, vars={'id': '0' * 24}, ok=404)
 
@@ -1363,13 +1383,166 @@ check(found_by_tag(tf, ['nope']) == [], 'tag search with unknown ids only: empty
 found_by_tag(tf, [f'x{i}' for i in range(21)], ok=400)
 check(all('tags' in u for u in found_by_tag(tf, [])), 'search without a tag filter: every result carries tags')
 
+# Group rules: relationship (partner), looking for (linked tags, 30-day expiry, renew), gender, levels,
+# visibility per group and the AND search across groups. alice and carol are friends, frank shares a
+# group with carol, erin shares nothing with her. Tags and settings of everyone are restored at the end.
+def own_tags(tok, user_id):
+    row = sync_row(tok, user_id) or {}
+    return [{k: v for k, v in t.items() if k != 'expiresAt'} for t in row.get('tags') or []]
+
+
+def tag_of(tags, tag_id):
+    return next((t for t in tags if t.get('tagId') == tag_id), None) if isinstance(tags, list) else None
+
+
+def popup_tags(tok, user_id):
+    code, body = call('GET', '/tags/user/{id}', tok, vars={'id': user_id}, ok=200)
+    return body.get('tags') if isinstance(body, dict) else []
+
+
+def expire(user_id, tag_id):
+    mongo(f"db.users.updateOne({{_id: ObjectId('{user_id}'), 'tags.tagId': '{tag_id}'}}, "
+          f"{{$set: {{'tags.$.expiresAt': {{epochSeconds: NumberLong(1000), nanosecondsOfSecond: 0}}}}}})")
+
+
+lf = lambda tag_id, links=(), renew=False: {'tagId': tag_id, 'linkedTagIds': list(links), 'renew': renew}
+saved = {u: own_tags(tok, u) for u, tok in ((a, ta), (c, tc), (e, te), (f, tf))}
+for tok in (ta, tc, te):
+    call('POST', '/users/settings', tok, body={'tagVisibility': {}}, ok=200)
+check(isinstance(by_id.get('gender'), dict) and by_id['gender']['group'] == {'kind': 'GENDER', 'selection': 'ONE', 'levels': False, 'userCreatable': False,
+      'defaultVisibility': 'PUBLIC', 'forProfile': True, 'forEvents': False}, f'catalog: gender group rules: {by_id.get("gender")}')
+check(by_id.get('relationship', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS'
+      and by_id.get('looking-for', {}).get('group', {}).get('selection') == 'MANY'
+      and by_id.get('languages', {}).get('group', {}).get('levels') is True and by_id.get('languages', {}).get('parentId') is None
+      and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female'}
+      and by_id.get('looking-for', {}).get('nameDe') == 'Ich suche', 'catalog: relationship, looking for, languages and gender seeded with their rules')
+
+# Every rule of /tags/mine, each on top of carol's normal tags
+base_c = saved[c]
+for extra, status, why in [
+    ([{'tagId': 'single'}, {'tagId': 'married'}], 400, 'Only one tag allowed in group'),
+    ([{'tagId': 'male'}, {'tagId': 'female'}], 400, 'Only one tag allowed in group'),
+    ([{'tagId': 'single', 'level': 'PRO'}], 400, 'Invalid level'),
+    ([{'tagId': 'english'}], 400, 'Invalid level'),
+    ([{'tagId': 'single', 'favourite': True}], 400, 'Invalid favourite'),
+    ([{'tagId': 'sports-partner', 'favourite': True}], 400, 'Invalid favourite'),
+    ([{'tagId': 'female', 'note': 'x'}], 400, 'Invalid note'),
+    ([{'tagId': 'single', 'note': 'n' * 201}], 400, 'Invalid note'),
+    ([{'tagId': 'english', 'level': 'PRO', 'partnerId': a}], 400, 'Invalid partner'),
+    ([{'tagId': 'single', 'partnerId': c}], 400, 'Invalid partner'),
+    ([{'tagId': 'single', 'partnerId': 'nope'}], 400, 'Invalid partner'),
+    ([{'tagId': 'single', 'partnerId': f}], 409, 'Partner must be a friend'),
+    ([{'tagId': 'single', 'partnerId': e}], 409, 'Partner must be a friend'),
+    ([{'tagId': 'single', 'partnerId': '0' * 24}], 409, 'Partner must be a friend'),
+    ([{'tagId': 'english', 'level': 'PRO', 'linkedTagIds': ['skiing']}], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['skiing', 'hiking', 'climbing', 'cars', 'beer', 'female'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['skiing', 'skiing'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['single'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['new-friends'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['sport'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['party'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['nope'])], 409, 'Catalog outdated'),
+    ([{'tagId': 'relationship'}], 409, 'Catalog outdated'),
+    ([{'tagId': 'party', 'level': 'PRO'}], 409, 'Catalog outdated'),
+    ([{'tagId': 'gender'}], 409, 'Catalog outdated'),
+]:
+    set_tags(tc, base_c + extra, status, why)
+check(core((sync_row(tc, c) or {}).get('tags')) == core(base_c), 'rejected saves change nothing')
+
+# A valid save of every kind: partner (one-sided first), looking-for entry with links, gender, a language
+before_a = user_updated_at(a)
+full_c = base_c + [{'tagId': 'in-relationship', 'partnerId': a, 'note': 'seit 2020'}, lf('sports-partner', ['skiing', 'female']),
+                   {'tagId': 'female'}, {'tagId': 'english', 'level': 'ADVANCED'}]
+mine = set_tags(tc, full_c)
+sp, rel = tag_of(mine, 'sports-partner'), tag_of(mine, 'in-relationship')
+in_30_days = (time.time() + 30 * 86400) * 1000
+check(isinstance(sp, dict) and abs((sp.get('expiresAt') or 0) - in_30_days) < 300000 and sp.get('linkedTagIds') == ['skiing', 'female']
+      and sp.get('level') is None, f'looking-for entry: expires in 30 days, linked tags kept, no level: {sp}')
+check(isinstance(rel, dict) and rel.get('partnerId') == a and rel.get('level') is None and rel.get('expiresAt') is None and rel.get('note') == 'seit 2020',
+      f'own view: own partner, no level, no expiry: {rel}')
+check(tag_of(mine, 'female') == {'tagId': 'female', 'level': None, 'note': None, 'favourite': False, 'partnerId': None, 'linkedTagIds': [], 'expiresAt': None},
+      f'gender tag: every field in the reply: {tag_of(mine, "female")}')
+check(user_updated_at(a) == before_a, 'a one-sided link does not touch the partner')
+
+# Visibility per group: relationship FRIENDS, the rest PUBLIC by default
+visible_c = set(carol + ['sports-partner', 'female', 'english'])
+check(set(ids_of(popup_tags(tf, c))) == visible_c and set(ids_of(popup_tags(te, c))) == visible_c,
+      'group defaults: a co-member and a stranger see everything but the relationship')
+check(set(sync_tags(ta, c)) == visible_c | {'in-relationship'}, 'a friend also sees the relationship (sync row)')
+rel_a = tag_of(popup_tags(ta, c), 'in-relationship')
+check(isinstance(rel_a, dict) and rel_a.get('partnerId') is None and rel_a.get('note') == 'seit 2020',
+      f'one-sided link: the friend sees the status, never the partner id: {rel_a}')
+check(set(ids_of(next((u for u in found_by_tag(te, []) if u.get('id') == c), {}).get('tags'))) == visible_c, 'search result: same view as the popup')
+before_c = user_updated_at(c)
+time.sleep(1.1)
+set_tags(ta, saved[a] + [{'tagId': 'married', 'partnerId': c}])
+time.sleep(.6)
+rel_a = tag_of(popup_tags(ta, c), 'in-relationship')
+check(isinstance(rel_a, dict) and rel_a.get('partnerId') == a, f'mutual link: the partner id shows: {rel_a}')
+check((tag_of((sync_row(ta, c) or {}).get('tags'), 'in-relationship') or {}).get('partnerId') == a, 'mutual link on the sync row')
+check(user_updated_at(c) > before_c, 'linking back bumps the partner, so cached rows of her get the partner')
+call('POST', '/users/settings', tc, body={'tagVisibility': {'relationship': 'PUBLIC', 'gender': 'FRIENDS'}}, ok=200)
+seen_by_f = popup_tags(tf, c)
+check(tag_of(seen_by_f, 'in-relationship') is not None and tag_of(seen_by_f, 'in-relationship').get('partnerId') == a and tag_of(seen_by_f, 'female') is None,
+      f'own choices per group: relationship shown with the mutual partner, gender hidden: {ids_of(seen_by_f)}')
+check((sync_row(tc, c) or {}).get('settings', {}).get('tagVisibility') == {'relationship': 'PUBLIC', 'gender': 'FRIENDS'}, 'own row: only own choices in tagVisibility')
+for bad in ({'nope': 'PUBLIC'}, {'football': 'PUBLIC'}, {'relationship': 'EVERYONE'}):
+    code, x = call('POST', '/users/settings', tc, body={'tagVisibility': bad}, ok=400)
+    if 'EVERYONE' not in str(bad):
+        rejected_for(x, 'Invalid tag group', 'tagVisibility key')
+set_tags(ta, saved[a])
+time.sleep(.3)
+check(isinstance(tag_of(popup_tags(tf, c), 'in-relationship'), dict) and tag_of(popup_tags(tf, c), 'in-relationship').get('partnerId') is None,
+      'the partner unlinks: one-sided again, the id disappears')
+
+# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool)
+set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female'])])
+ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
+check(c in ids and e not in ids, f'AND: one looking-for entry covers both groups; a skier with an unrelated entry does not match: {ids}')
+ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'snowboarding'])]
+check(c in ids and e in ids, f'OR inside one group: own skiing or a linked one: {ids}')
+ids = [u.get('id') for u in found_by_tag(tf, ['winter-sports', 'sports-partner'])]
+check(c in ids and e not in ids, f'a group filter and a looking-for filter: the entry with a linked winter sport: {ids}')
+ids = [u.get('id') for u in found_by_tag(tf, ['new-friends'])]
+check(e in ids and c not in ids, f'filter on a looking-for entry itself: {ids}')
+set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female']), {'tagId': 'female'}])
+ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
+check(c in ids and e in ids, f'AND by the own profile: a skier who is female: {ids}')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['female'], term='zzz')], 'tag filter with a username term that matches nobody')
+check(c in [u.get('id') for u in found_by_tag(tf, ['english'])], 'search by a language')
+call('POST', '/users/settings', tc, body={'tagVisibility': {'languages': 'FRIENDS', 'gender': 'FRIENDS'}}, ok=200)
+check(c not in [u.get('id') for u in found_by_tag(tf, ['english'])], 'a group hidden from the requester never matches')
+check(c in [u.get('id') for u in found_by_tag(tf, ['female'])], 'a hidden gender is still found through her looking-for entry (what she looks for)')
+expire(c, 'sports-partner')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])], 'an expired looking-for entry never matches')
+check(tag_of(popup_tags(tf, c), 'sports-partner') is None and tag_of((sync_row(ta, c) or {}).get('tags'), 'sports-partner') is None,
+      'expired entry hidden from others (popup, friend row)')
+own_sp = tag_of((sync_row(tc, c) or {}).get('tags'), 'sports-partner')
+check(isinstance(own_sp, dict) and own_sp.get('expiresAt') == 1000000, f'the owner still sees the expired entry: {own_sp}')
+again = set_tags(tc, own_tags(tc, c))
+check(tag_of(again, 'sports-partner').get('expiresAt') == 1000000 if tag_of(again, 'sports-partner') else False,
+      'an old list sent back (offline phone) never revives an expired entry')
+renewed = set_tags(tc, [{**t, 'renew': t.get('tagId') == 'sports-partner'} for t in own_tags(tc, c)])
+check(abs((tag_of(renewed, 'sports-partner') or {}).get('expiresAt', 0) - in_30_days) < 300000, 'renew: a new 30 days')
+removed = set_tags(tc, [t for t in own_tags(tc, c) if t.get('tagId') != 'sports-partner'])
+expire_back = set_tags(tc, removed + [lf('sports-partner', ['skiing'])]) if isinstance(removed, list) else None
+check(abs((tag_of(expire_back, 'sports-partner') or {}).get('expiresAt', 0) - in_30_days) < 300000, 'remove + add: a new entry, a new 30 days')
+for u, tok in ((a, ta), (c, tc), (e, te), (f, tf)):
+    set_tags(tok, saved[u])
+for tok in (ta, tc, te):
+    call('POST', '/users/settings', tok, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
+
 # Event type and event tags
 ev_h = {'eventId': None, 'categoryId': 'motor', 'title': 'Ausfahrt', 'description': 'Kurven', 'location': None, 'startDate': NOW + 5 * DAY,
         'closeDate': None, 'invitedUsers': [], 'visibility': 'PUBLIC', 'maxUsers': None, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY',
         'createGroup': False, 'reminderMinutes': [], 'membersCanAdd': False, 'tagIds': ['motor'], 'targetLevels': ['PRO', 'ADVANCED', 'INTERESTED']}
 for patch, status, why in [({'categoryId': 'beer'}, 400, 'Invalid event category'), ({'categoryId': 'nope'}, 400, 'Invalid event category'),
                            ({'tagIds': seed_tags[:11]}, 400, 'Too many event tags'), ({'tagIds': ['nope']}, 409, 'Catalog outdated'),
-                           ({'tagIds': ['party']}, 409, 'Catalog outdated')]:
+                           ({'tagIds': ['party']}, 409, 'Catalog outdated'), ({'categoryId': 'gender'}, 400, 'Invalid event category'),
+                           ({'categoryId': 'looking-for'}, 400, 'Invalid event category'), ({'categoryId': 'relationship'}, 400, 'Invalid event category'),
+                           ({'tagIds': ['female']}, 409, 'Catalog outdated'), ({'tagIds': ['sports-partner']}, 409, 'Catalog outdated'),
+                           ({'tagIds': ['single']}, 409, 'Catalog outdated'), ({'tagIds': ['gender']}, 409, 'Catalog outdated'),
+                           ({'categoryId': 'skiing'}, 400, 'Invalid event category')]:
     code, rejected = upsert_event(tf, {**ev_h, **patch, 'visibility': 'FRIENDS_ONLY'}, status)
     rejected_for(rejected, why, 'event tags')
 bare = {k: v for k, v in ev_h.items() if k not in ('tagIds', 'targetLevels')}
@@ -1444,7 +1617,7 @@ for old, (category, tags) in OLD_TYPES.items():
 print('\n== Tag admin')
 call('GET', '/chefdev/api/tags', tb, ok=404)
 code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
-check(isinstance(admin_list, list) and len(admin_list) == 124 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
+check(isinstance(admin_list, list) and len(admin_list) == 153 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
       f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
 check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
 code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)
@@ -1452,20 +1625,20 @@ check(isinstance(usage, dict) and usage.get('motorcycling', {}).get('users') == 
       f'admin usage: users per tag, active events per type and tag: {usage.get("motorcycling") if isinstance(usage, dict) else usage}, {usage.get("motor") if isinstance(usage, dict) else ""}')
 admin_create = lambda body, ok: call('POST', '/chefdev/api/tags', ta, body=body, ok=ok)
 code, wellness = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Wellness', 'nameDe': 'Wellness', 'nameIt': 'Benessere',
-                               'nameDeAt': 'Wellness', 'forProfile': True, 'forEvents': False}, 200)
-check(isinstance(wellness, dict) and wellness.get('forProfile') is True and wellness.get('forEvents') is False, 'admin: new tag-only category')
-code, x = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Again', 'forProfile': True, 'forEvents': True}, 409)
+                               'nameDeAt': 'Wellness', 'group': {'kind': 'NORMAL', 'forProfile': True, 'forEvents': False}}, 200)
+check(isinstance(wellness, dict) and (wellness.get('group') or {}).get('forProfile') is True and (wellness.get('group') or {}).get('forEvents') is False, 'admin: new tag-only category')
+code, x = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Again', 'group': {'kind': 'NORMAL', 'forProfile': True, 'forEvents': True}}, 409)
 rejected_for(x, 'Id already used', 'admin create')
-code, x = admin_create({'id': 'Bad Id', 'parentId': None, 'nameEn': 'X', 'forProfile': True, 'forEvents': True}, 400)
+code, x = admin_create({'id': 'Bad Id', 'parentId': None, 'nameEn': 'X', 'group': {'kind': 'NORMAL', 'forProfile': True, 'forEvents': True}}, 400)
 rejected_for(x, 'Invalid id', 'admin create')
-code, x = admin_create({'id': 'nothing', 'parentId': None, 'nameEn': 'Nothing', 'forProfile': False, 'forEvents': False}, 400)
-rejected_for(x, 'for tags, events or both', 'admin create')
+code, x = admin_create({'id': 'nothing', 'parentId': None, 'nameEn': 'Nothing', 'group': {'kind': 'NORMAL', 'forProfile': False, 'forEvents': False}}, 400)
+rejected_for(x, 'for the profile, events or both', 'admin create')
 code, x = admin_create({'id': 'rave', 'parentId': 'party', 'nameEn': 'Rave'}, 400)
-rejected_for(x, 'Parent must be in a tag category', 'admin create')
+rejected_for(x, 'Parent must be in a profile group', 'admin create')
 code, x = upsert_event(tf, {**ev_h, 'categoryId': 'wellness', 'visibility': 'FRIENDS_ONLY'}, 400)
 rejected_for(x, 'Invalid event category', 'event type of a tag-only category')
 code, x = admin_create({'id': 'chopper', 'parentId': 'motorcycling', 'nameEn': 'Chopper', 'nameDe': 'Chopper'}, 200)
-check(isinstance(x, dict) and x.get('parentId') == 'motorcycling' and x.get('forProfile') is None, 'admin: sub-tag below a tag (split)')
+check(isinstance(x, dict) and x.get('parentId') == 'motorcycling' and x.get('group') is None, 'admin: sub-tag below a tag (split)')
 admin_create({'id': 'chopper-custom', 'parentId': 'chopper', 'nameEn': 'Custom chopper'}, 200)
 admin_create({'id': 'supermoto-racing', 'parentId': sm, 'nameEn': 'Supermoto racing'}, 200)
 set_tags(td, dave_tags + [hob('chopper', 'PRO')])
@@ -1478,9 +1651,68 @@ delta, _, v3, _ = catalog(ta, since=v2)
 check([(x['id'], x.get('nameDeAt')) for x in delta] == [('football', 'Tschutta')], f'admin translate: the entry comes in the delta: {delta}')
 code, x = admin_put('football', {'nameEn': 'Football', 'nameDeAt': 'Tschutta'}, 400)
 rejected_for(x, 'Austrian name needs a German name', 'admin translate')
-code, x = admin_put('sport', {'nameEn': 'Sport', 'nameDe': 'Sport', 'forProfile': False, 'forEvents': True}, 400)
+code, x = admin_put('sport', {'nameEn': 'Sport', 'nameDe': 'Sport', 'group': {'kind': 'NORMAL', 'forProfile': False, 'forEvents': True}}, 400)
 rejected_for(x, 'Category still has tags', 'admin flags')
 admin_put('0' * 24, {'nameEn': 'X'}, 404)
+
+# Group rules on the admin page: kind / selection fixed, fixed shapes, gender lock, flat fixed groups,
+# compatible moves and merges, the levels switch rewriting the users' levels
+rules_of = lambda gid: dict(by_id[gid]['group'])
+names_of = lambda gid: {k: by_id[gid].get(k) for k in ('nameEn', 'nameDe', 'nameIt', 'nameDeAt')}
+for gid, change, status, why in [('languages', {'kind': 'GENDER'}, 400, 'keeps its kind and selection'),
+                                 ('languages', {'selection': 'ONE'}, 400, 'keeps its kind and selection'),
+                                 ('relationship', {'forEvents': True}, 400, 'is fixed'),
+                                 ('relationship', {'levels': True}, 400, 'is fixed'),
+                                 ('gender', {'userCreatable': True}, 400, 'is fixed')]:
+    code, x = admin_put(gid, {**names_of(gid), 'group': {**rules_of(gid), **change}}, status)
+    rejected_for(x, why, f'admin rules {gid} {change}')
+code, x = admin_put('gender', {**names_of('gender'), 'group': {**rules_of('gender'), 'defaultVisibility': 'FRIENDS_AND_GROUPS'}}, 200)
+check(isinstance(x, dict) and x.get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', 'admin: a fixed group keeps its default visibility editable')
+admin_put('gender', {**names_of('gender'), 'group': rules_of('gender')}, 200)
+admin_put('male', names_of('male'), 200)
+for body, status, why in [({'id': 'diverse', 'parentId': 'gender', 'nameEn': 'Diverse'}, 400, 'gender group is fixed'),
+                          ({'id': 'single-again', 'parentId': 'single', 'nameEn': 'Single again'}, 400, 'directly below it'),
+                          ({'id': 'fixed-new', 'parentId': None, 'nameEn': 'Fixed', 'group': {'kind': 'RELATIONSHIP', 'selection': 'ONE', 'levels': False,
+                            'userCreatable': False, 'forEvents': False}}, 400, 'NORMAL'),
+                          ({'id': 'no-rules', 'parentId': None, 'nameEn': 'No rules'}, 400, 'NORMAL')]:
+    code, x = admin_create(body, status)
+    rejected_for(x, why, f'admin create {body["id"]}')
+code, x = admin_create({'id': 'hiking-buddies', 'parentId': 'looking-for', 'nameEn': 'Hiking buddies', 'nameDe': 'Wanderbegleitung'}, 200)
+check(isinstance(x, dict) and x.get('parentId') == 'looking-for', 'admin: a new looking-for entry directly below the group')
+code, likes = admin_create({'id': 'likes', 'parentId': None, 'nameEn': 'Likes', 'nameDe': 'Mag ich',
+                            'group': {'kind': 'NORMAL', 'levels': False, 'defaultVisibility': 'FRIENDS'}}, 200)
+check((likes or {}).get('group', {}).get('levels') is False if isinstance(likes, dict) else False, 'admin: a new group without levels')
+admin_move = lambda tag_id, parent, ok: call('POST', '/chefdev/api/tags/{id}/move', ta, vars={'id': tag_id}, body={'parentId': parent}, ok=ok)
+for tag_id, parent, status, why in [('single', 'sport', 400, 'fixed groups can not move'), ('skiing', 'looking-for', 400, 'fixed groups can not move'),
+                                    ('beer', 'likes', 409, 'Groups not compatible'), ('english', 'party', 400, 'profile group')]:
+    code, x = admin_move(tag_id, parent, status)
+    rejected_for(x, why, f'admin move {tag_id}')
+merge_x = lambda source, target, ok: call('POST', '/chefdev/api/tags/{id}/merge', ta, vars={'id': source}, body={'targetId': target}, ok=ok)
+for source, target, status, why in [('skiing', 'single', 409, 'Groups not compatible'), ('male', 'female', 400, 'gender group is fixed'),
+                                    ('new-friends', 'single', 409, 'Groups not compatible'), ('hiking-buddies', 'skiing', 409, 'Groups not compatible')]:
+    code, x = merge_x(source, target, status)
+    rejected_for(x, why, f'admin merge {source}')
+for gone in ('male', 'gender'):
+    code, x = call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': gone}, ok=400)
+    rejected_for(x, 'gender group is fixed', f'admin delete {gone}')
+call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': 'hiking-buddies'}, ok=200)
+call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': 'likes'}, ok=200)
+# Levels switch: off removes every user's level in the group, on gives the tags without one INTERESTED
+keep_c = own_tags(tc, c)
+set_tags(tc, keep_c + [{'tagId': 'english', 'level': 'PRO'}])
+before_c = user_updated_at(c)
+time.sleep(1.1)
+code, x = admin_put('languages', {**names_of('languages'), 'group': {**rules_of('languages'), 'levels': False}}, 200)
+english = tag_of((sync_row(tc, c) or {}).get('tags'), 'english')
+check(isinstance(english, dict) and english.get('level') is None and user_updated_at(c) > before_c, f'levels off: the level is gone, updatedAt moved: {english}')
+beer_now = tag_of((sync_row(tc, c) or {}).get('tags'), 'beer')
+check(core([beer_now] if beer_now else []) == core([t for t in keep_c if t['tagId'] == 'beer']), 'levels off: tags of other groups keep their level')
+set_tags(tc, keep_c + [{'tagId': 'english', 'level': 'PRO'}], 400, 'Invalid level')
+set_tags(tc, keep_c + [{'tagId': 'english'}])
+admin_put('languages', {**names_of('languages'), 'group': rules_of('languages')}, 200)
+english = tag_of((sync_row(tc, c) or {}).get('tags'), 'english')
+check(isinstance(english, dict) and english.get('level') == 'INTERESTED', f'levels on: tags without a level get INTERESTED: {english}')
+set_tags(tc, keep_c)
 
 admin_move = lambda tag_id, parent, ok: call('POST', '/chefdev/api/tags/{id}/move', ta, vars={'id': tag_id}, body={'parentId': parent}, ok=ok)
 code, x = admin_move('motorcycling', 'chopper-custom', 400)
@@ -1488,7 +1720,7 @@ rejected_for(x, 'below itself', 'admin move')
 code, x = admin_move('sport', 'motor', 400)
 rejected_for(x, 'Categories can not be moved', 'admin move')
 code, x = admin_move('beer', 'party', 400)
-rejected_for(x, 'Parent must be in a tag category', 'admin move')
+rejected_for(x, 'Parent must be in a profile group', 'admin move')
 code, x = admin_move('chopper-custom', 'motorcycling', 200)
 check(isinstance(x, dict) and x.get('parentId') == 'motorcycling', 'admin move: new parent')
 admin_move('chopper-custom', 'chopper', 200)
@@ -1507,12 +1739,16 @@ rejected_for(x, 'into itself', 'admin merge')
 code, x = admin_merge('motorcycling', 'chopper', 400)
 rejected_for(x, 'below it', 'admin merge')
 admin_merge('0' * 24, 'beer', 404)
+frank_keep = own_tags(tf, f)
+set_tags(tf, frank_keep + [lf('band-members', [sm, 'chopper', 'motorcycling'])])
 before_b, before_e = user_updated_at(b), user_updated_at(e)
 time.sleep(1.1)
 code, merged = admin_merge(sm, 'motorcycling', 200)
+links = (tag_of((sync_row(tf, f) or {}).get('tags'), 'band-members') or {}).get('linkedTagIds')
+check(links == ['motorcycling', 'chopper'], f'merge: linked tags of looking-for entries point at the target, no duplicate: {links}')
 check(isinstance(merged, dict) and merged.get('deleted') is True and merged.get('mergedIntoId') == 'motorcycling', f'admin merge: tombstone: {merged}')
 bob_now = (sync_row(tb, b) or {}).get('tags')
-check(bob_now == [hob('beer', 'INTERESTED'), hob('motorcycling', 'ADVANCED', long_moto + '\n' + long_sm, True)],
+check(core(bob_now) == [hob('beer', 'INTERESTED'), hob('motorcycling', 'ADVANCED', long_moto + '\n' + long_sm, True)],
       f'merge, user had both: earlier place, higher level, star, notes joined in full: {str(bob_now)[:160]}')
 check(ids_of((sync_row(te, e) or {}).get('tags')) == ['motorcycling'], 'merge, user had the source only: replaced in place')
 check(user_updated_at(b) > before_b and user_updated_at(e) > before_e, 'merge: updatedAt of the affected users moved')
@@ -1524,12 +1760,15 @@ check({'id': sm, 'mergedIntoId': 'motorcycling'} in gone_entries and any(x['id']
 check(isinstance(set_tags(tb, bob_now), list), 'a merged note over 200 passes while unchanged')
 if isinstance(bob_now, list) and len(bob_now) == 2:
     code, x = call('POST', '/tags/mine', tb, body={'tags': [bob_now[0], {**bob_now[1], 'note': bob_now[1]['note'] + '!'}]}, ok=400)
-    rejected_for(x, 'Note too long', 'edited merged note')
+    rejected_for(x, 'Invalid note', 'edited merged note')
 set_tags(tb, [hob(sm, 'PRO')], 409, 'Catalog outdated')
 
 # Delete: a tag goes from users and events, its sub-tags move up; a category only when empty
 admin_delete = lambda tag_id, ok: call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': tag_id}, ok=ok)
 admin_delete('chopper', 200)
+links = (tag_of((sync_row(tf, f) or {}).get('tags'), 'band-members') or {}).get('linkedTagIds')
+check(links == ['motorcycling'], f'delete: the tag is dropped from linked tags: {links}')
+set_tags(tf, frank_keep)
 check(ids_of((sync_row(td, d) or {}).get('tags')) == ['cars', 'hiking'], 'delete: tag removed from the user')
 tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).tagIds))") if evm else ''
 check(tags == '["motorcycling"]', f'delete: event tag removed: {tags}')
@@ -1622,7 +1861,19 @@ call('DELETE', '/chefdev/api/donations/{id}', ta, vars={'id': don}, ok=200)
 call('DELETE', '/chefdev/api/faq/{id}', ta, vars={'id': faq}, ok=200)
 call('DELETE', '/events/delete', ta, params={'eventid': ev_b, 'deletegroup': 'false', 'deleteevent': 'true'}, ok=200)
 call('DELETE', '/groups/delete', ta, params={'groupid': group2}, ok=200)
+keep_a, keep_d = own_tags(ta, a), own_tags(td, d)
+set_tags(ta, keep_a + [{'tagId': 'married', 'partnerId': d}])
+set_tags(td, keep_d + [{'tagId': 'married', 'partnerId': a}])
+before_a, before_d = user_updated_at(a), user_updated_at(d)
+time.sleep(1.1)
 call('POST', '/users/removefriend/{id}', ta, vars={'id': d}, ok=200)
+married_a = tag_of((sync_row(ta, a) or {}).get('tags'), 'married')
+married_d = tag_of((sync_row(td, d) or {}).get('tags'), 'married')
+check(isinstance(married_a, dict) and married_a.get('partnerId') is None and isinstance(married_d, dict) and married_d.get('partnerId') is None
+      and user_updated_at(a) > before_a and user_updated_at(d) > before_d, f'unfriend: the partner link is gone on both sides, status kept: {married_a}, {married_d}')
+set_tags(ta, keep_a + [{'tagId': 'married', 'partnerId': d}], 409, 'Partner must be a friend')
+set_tags(ta, keep_a)
+set_tags(td, keep_d)
 
 # ─── Checks ───────────────────────────────────────────────────────────────────
 print('\n== Event reminder')
