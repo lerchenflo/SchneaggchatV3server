@@ -144,6 +144,30 @@ class UserLookupService(
         )
     }
 
+    /**
+     * Removes the partner link to [partnerId] from [userId]'s tags, targeted (positional), so a change
+     * of the user at the same moment is not overwritten. True when there was one.
+     */
+    fun clearPartner(userId: ObjectId, partnerId: ObjectId, updatedAt: Instant): Boolean =
+        mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(userId).and("tags.partnerId").`is`(partnerId)),
+            Update().unset("tags.$.partnerId").set("updatedAt", updatedAt),
+            User::class.java,
+        ).modifiedCount > 0
+
+    /** Users whose relationship tag names [partnerId] (account deletion, rare: no index). */
+    fun findWithPartner(partnerId: ObjectId): List<User> =
+        mongoTemplate.find(Query(Criteria.where("tags.partnerId").`is`(partnerId)), User::class.java)
+
+    /** Bumps only `updatedAt`, so the next `/users/sync` hands the user out again. */
+    fun touchUpdatedAt(userId: ObjectId, updatedAt: Instant) {
+        mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(userId)),
+            Update().set("updatedAt", updatedAt),
+            User::class.java,
+        )
+    }
+
     /** Tag id -> number of users with it (admin page). */
     fun countUsersPerTag(): Map<String, Int> {
         val aggregation = Aggregation.newAggregation(

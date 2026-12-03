@@ -683,6 +683,9 @@ class UserService(
             friendsLookupService.deleteFriendshipEntry(friendship)
         }
 
+        //Partner links of others pointing at this user go away (their rows stop naming the deleted account)
+        tagService.removePartnerLinksTo(userId)
+
         //Leave all groups - co-members' devices drop the user from the member list right away
         groupService.leaveAllGroups(userId)
 

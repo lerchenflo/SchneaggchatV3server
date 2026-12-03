@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user.friends
 
+import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -24,6 +25,7 @@ class FriendsService(
     private val notificationService: NotificationService,
     private val friendsSettingsService: FriendsSettingsService,
     private val systemMessageService: SystemMessageService,
+    private val tagService: TagService,
 ) {
 
     /**
@@ -185,6 +187,8 @@ class FriendsService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Friendship not found")
 
         deleteFriendship(friendship)
+        // A partner must be a friend: the shown link breaks on both sides
+        tagService.breakPartnerLink(userId, friendId)
 
         //No row left, so both sides get the other user as deleted
         notificationService.notifyRelationChange(recipientId = userId, otherUserId = friendId)
@@ -208,7 +212,10 @@ class FriendsService(
             status = FriendshipStatus.BLOCKED
         )
 
-        return friendsLookupService.saveFriendship(friendship)
+        return friendsLookupService.saveFriendship(friendship).also {
+            // A partner must be a friend: the shown link breaks on both sides
+            tagService.breakPartnerLink(blockingUserId, blockedUserId)
+        }
     }
 
     /**

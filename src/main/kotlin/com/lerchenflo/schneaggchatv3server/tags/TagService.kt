@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 @Service
 class TagService(
@@ -197,8 +198,44 @@ class TagService(
             userLookupService.save(updated)
             // Own devices and everyone with a friendship row; the rest sees it on the next popup / search
             notificationService.notifyUserUpdate(updated, deleted = false)
+            refreshPartnersNamingUser(userId, storedPartnerId, cleaned.firstNotNullOfOrNull { it.partnerId }, now)
         }
         return cleaned.map { it.toUserTagResponse(showPartner = true) }
+    }
+
+    /**
+     * A partner change of [userId] flips the mutual link of an old or new partner who names [userId]:
+     * their row shows or hides the partner for everyone else, so it is bumped and sent again.
+     */
+    private fun refreshPartnersNamingUser(userId: ObjectId, oldPartnerId: ObjectId?, newPartnerId: ObjectId?, now: Instant) {
+        if (oldPartnerId == newPartnerId) return
+        listOfNotNull(oldPartnerId, newPartnerId).forEach { partnerId ->
+            val partner = userLookupService.findById(partnerId) ?: return@forEach
+            if (partner.tags.none { it.partnerId == userId }) return@forEach
+            userLookupService.touchUpdatedAt(partnerId, now)
+            notificationService.notifyUserUpdate(partner.copy(updatedAt = now), deleted = false)
+        }
+    }
+
+    /**
+     * Unfriend or block between [userA] and [userB]: removes the partner link pointing at the other
+     * user on both sides. A changed user goes out as a user update, so the partner disappears from
+     * every row, and a later re-friend does not bring the link back.
+     */
+    fun breakPartnerLink(userA: ObjectId, userB: ObjectId) {
+        val now = Clock.System.now()
+        listOf(userA to userB, userB to userA).forEach { (owner, partner) -> clearPartnerAndNotify(owner, partner, now) }
+    }
+
+    /** Account deletion of [userId]: every partner link pointing at them is removed. */
+    fun removePartnerLinksTo(userId: ObjectId) {
+        val now = Clock.System.now()
+        userLookupService.findWithPartner(userId).forEach { owner -> clearPartnerAndNotify(owner.id, userId, now) }
+    }
+
+    private fun clearPartnerAndNotify(ownerId: ObjectId, partnerId: ObjectId, now: Instant) {
+        if (!userLookupService.clearPartner(ownerId, partnerId, now)) return
+        userLookupService.findById(ownerId)?.let { notificationService.notifyUserUpdate(it, deleted = false) }
     }
 
     /** One user's tags for the user popup: only what the owner shows to [viewerId] (ProfileAccessService.visibleTags). */
