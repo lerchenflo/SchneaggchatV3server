@@ -56,9 +56,7 @@ data class AdminTagResponse(
     val nameDe: String?,
     val nameIt: String?,
     val nameDeAt: String?,
-    // Flat flags stay for the admin page until it reads [group]
-    val forProfile: Boolean?,
-    val forEvents: Boolean?,
+    /** Groups only, null on tags. */
     val group: TagGroupRules?,
     val deleted: Boolean,
     val mergedIntoId: String?,

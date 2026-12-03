@@ -425,7 +425,7 @@
                             <option value="deleted">Gelöschte</option>
                         </select>
                         <button id="tags-add-category" type="button" class="secondary-button admin-inline-button">
-                            <i class="fa-solid fa-folder-plus"></i> Neue Kategorie
+                            <i class="fa-solid fa-folder-plus"></i> Neue Gruppe
                         </button>
                         <button id="tags-add-tag" type="button" class="primary-button admin-inline-button">
                             <i class="fa-solid fa-plus"></i> Neues Tag
@@ -433,7 +433,7 @@
                     </div>
                 </div>
                 <p class="admin-hint">
-                    Kategorien sind zugleich die Event-Typen. Aufteilen: ein Unter-Tag unter dem Tag anlegen,
+                    Gruppen sind zugleich die Event-Typen, ihre Regeln gehen mit dem Katalog an die App. Aufteilen: ein Unter-Tag unter dem Tag anlegen,
                     die Nutzer behalten das alte. Zusammenführen behält bei jedem Nutzer den Eintrag (höhere Stufe,
                     Notizen zusammengehängt). Löschen entfernt das Tag bei allen Nutzern und Events.
                     Jede Änderung holen sich die Apps sofort.
@@ -736,8 +736,22 @@
             </div>
 
             <div class="form-group" id="tag-form-flags-group">
-                <label><input type="checkbox" id="tag-form-for-tags"> Für Tags (Tag-Auswahl, Filter)</label>
-                <label><input type="checkbox" id="tag-form-for-events"> Als Event-Typ</label>
+                <p id="tag-form-kind" class="admin-muted"></p>
+                <label for="tag-form-selection">Auswahl pro Nutzer</label>
+                <select id="tag-form-selection" class="admin-select">
+                    <option value="MANY">Mehrere</option>
+                    <option value="ONE">Eines</option>
+                </select>
+                <label for="tag-form-visibility">Standard-Sichtbarkeit</label>
+                <select id="tag-form-visibility" class="admin-select">
+                    <option value="PUBLIC">Alle</option>
+                    <option value="FRIENDS_AND_GROUPS">Freunde und Gruppen</option>
+                    <option value="FRIENDS">Nur Freunde</option>
+                </select>
+                <label><input type="checkbox" id="tag-form-for-tags"> Im Profil (Über mich, Filter)</label>
+                <label><input type="checkbox" id="tag-form-for-events"> Als Event-Typ und Event-Tags</label>
+                <label><input type="checkbox" id="tag-form-levels"> Mit Level (Ausschalten entfernt die Level aller Nutzer)</label>
+                <label><input type="checkbox" id="tag-form-user-creatable"> Nutzer dürfen Tags anlegen</label>
             </div>
 
             <p id="tag-form-error" class="admin-form-error"></p>

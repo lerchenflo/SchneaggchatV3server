@@ -723,12 +723,17 @@ function tagSubtreeIds(id) {
     return ids;
 }
 
+const TAG_GROUP_KINDS = { NORMAL: 'Gruppe', RELATIONSHIP: 'Beziehung', LOOKING_FOR: 'Ich suche', GENDER: 'Geschlecht' };
+
 function tagKindLabel(entry) {
     if (entry.parentId) return 'Tag';
+    const rules = entry.group || {};
     const parts = [];
-    if (entry.forProfile) parts.push('Tags');
-    if (entry.forEvents) parts.push('Events');
-    return `Kategorie (${parts.join(' + ')})`;
+    if (rules.forProfile) parts.push('Profil');
+    if (rules.forEvents) parts.push('Events');
+    if (rules.levels) parts.push('Level');
+    if (rules.selection === 'ONE') parts.push('eines');
+    return `${TAG_GROUP_KINDS[rules.kind] || 'Gruppe'} (${parts.join(' + ')})`;
 }
 
 function tagMatchesFilter(entry, search, filter) {
@@ -813,12 +818,12 @@ function openTagForm(mode, entry) {
     tagsState.mode = mode;
     tagsState.entry = entry;
     const live = liveTagMap();
-    const inTagCategory = (e) => tagRoot(e, live)?.forProfile === true;
+    const inTagCategory = (e) => tagRoot(e, live)?.group?.forProfile === true;
 
     const titles = {
         'create-tag': 'Neues Tag',
-        'create-category': 'Neue Kategorie',
-        edit: entry && !entry.parentId ? 'Kategorie bearbeiten' : 'Tag bearbeiten',
+        'create-category': 'Neue Gruppe',
+        edit: entry && !entry.parentId ? 'Gruppe bearbeiten' : 'Tag bearbeiten',
         move: 'Tag verschieben',
         merge: 'Tag zusammenführen',
     };
@@ -839,8 +844,20 @@ function openTagForm(mode, entry) {
     document.getElementById('tag-form-name-de').value = mode === 'edit' ? entry.nameDe || '' : '';
     document.getElementById('tag-form-name-it').value = mode === 'edit' ? entry.nameIt || '' : '';
     document.getElementById('tag-form-name-at').value = mode === 'edit' ? entry.nameDeAt || '' : '';
-    document.getElementById('tag-form-for-tags').checked = mode === 'edit' ? Boolean(entry.forProfile) : true;
-    document.getElementById('tag-form-for-events').checked = mode === 'edit' ? Boolean(entry.forEvents) : true;
+    // New groups start as a normal hobby group; kind and selection never change afterwards
+    const rules = (mode === 'edit' && entry.group) || {
+        kind: 'NORMAL', selection: 'MANY', levels: true, userCreatable: true,
+        defaultVisibility: 'PUBLIC', forProfile: true, forEvents: true,
+    };
+    document.getElementById('tag-form-kind').textContent = `Art: ${TAG_GROUP_KINDS[rules.kind]}`;
+    document.getElementById('tag-form-selection').value = rules.selection;
+    document.getElementById('tag-form-selection').disabled = mode === 'edit';
+    document.getElementById('tag-form-visibility').value = rules.defaultVisibility;
+    document.getElementById('tag-form-for-tags').checked = rules.forProfile;
+    document.getElementById('tag-form-for-events').checked = rules.forEvents;
+    document.getElementById('tag-form-levels').checked = rules.levels;
+    document.getElementById('tag-form-user-creatable').checked = rules.userCreatable;
+    tagsState.rules = rules;
 
     if (mode === 'create-tag') {
         fillTagSelect('tag-form-parent', inTagCategory, null);
@@ -876,7 +893,7 @@ async function deleteTag(entry) {
     const usage = tagsState.usage[entry.id] || { users: 0, events: 0 };
     const question = entry.parentId
         ? `"${entry.nameEn}" löschen? ${usage.users} Nutzer verlieren es (samt Notiz), ${usage.events} aktive Events den Tag. Unter-Tags rutschen eine Ebene hoch.`
-        : `Kategorie "${entry.nameEn}" löschen? Geht nur, wenn keine Tags darunter hängen und kein aktives Event sie als Typ hat.`;
+        : `Gruppe "${entry.nameEn}" löschen? Geht nur, wenn keine Tags darunter hängen und kein aktives Event sie als Typ hat.`;
     if (!confirm(question)) return;
     try {
         await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
@@ -899,8 +916,15 @@ document.getElementById('tag-form')?.addEventListener('submit', async (e) => {
     const { mode, entry } = tagsState;
     const json = (body) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const flags = () => ({
-        forProfile: document.getElementById('tag-form-for-tags').checked,
-        forEvents: document.getElementById('tag-form-for-events').checked,
+        group: {
+            kind: tagsState.rules.kind,
+            selection: document.getElementById('tag-form-selection').value,
+            levels: document.getElementById('tag-form-levels').checked,
+            userCreatable: document.getElementById('tag-form-user-creatable').checked,
+            defaultVisibility: document.getElementById('tag-form-visibility').value,
+            forProfile: document.getElementById('tag-form-for-tags').checked,
+            forEvents: document.getElementById('tag-form-for-events').checked,
+        },
     });
 
     try {
