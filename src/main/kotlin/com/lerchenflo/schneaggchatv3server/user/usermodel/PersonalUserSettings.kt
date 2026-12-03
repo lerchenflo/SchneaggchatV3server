@@ -34,10 +34,10 @@ data class PersonalUserSettings(
     // (ProfileAccessService). Documents written before this field get the default.
     val profilePicVisibility: ProfileVisibility = ProfileVisibility.FRIENDS_AND_GROUPS,
 
-    // Who may see this user's tags, levels and notes (user sync, popup, tag search). Same values
-    // and rule as the picture. Public by default, also for documents written before this field:
-    // tags are for finding people.
-    val tagVisibility: ProfileVisibility = ProfileVisibility.PUBLIC,
+    // Who may see this user's tags of a group (user sync, popup, tag search), by group id. Same values
+    // and rule as the picture. Only the user's own choices: a missing group uses the group's
+    // defaultVisibility (catalog data).
+    val tagVisibility: Map<String, ProfileVisibility> = emptyMap(),
 
     // Push when a public event tagged with one of this user's tags is created. On by default.
     val tagEventPush: Boolean = true,

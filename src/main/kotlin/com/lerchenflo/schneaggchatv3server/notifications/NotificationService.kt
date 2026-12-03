@@ -162,19 +162,20 @@ class NotificationService(
 
         // Loaded once for all counterparts, and only if one of them needs the group check
         val coMembers by lazy { profileAccessService.coMemberIds(user.id) }
+        val tagContext = profileAccessService.tagViewContext(listOf(user))
 
         friendsLookupService.getCounterpartInteractions(user.id).forEach { (counterpartId, interaction) ->
             val profilePicVisible = profileAccessService.canSee(counterpartId, user, interaction) {
                 counterpartId in coMembers
             }
-            val tagsVisible = profileAccessService.canSeeTags(counterpartId, user, interaction) {
+            val tags = profileAccessService.visibleTags(counterpartId, user, interaction, tagContext) {
                 counterpartId in coMembers
             }
             deliveryService.send(
                 counterpartId,
                 Delivery.Live(
                     SocketConnectionMessage.UserChange(
-                        user = user.toUserResponseFor(interaction, profilePicVisible, tagsVisible),
+                        user = user.toUserResponseFor(interaction, profilePicVisible, tags),
                         deleted = deleted
                     )
                 ),
@@ -239,7 +240,9 @@ class NotificationService(
                     profilePicVisible = profileAccessService.canSee(recipientId, otherUser, interaction) {
                         otherUserId in coMembers
                     },
-                    tagsVisible = profileAccessService.canSeeTags(recipientId, otherUser, interaction) {
+                    tags = profileAccessService.visibleTags(
+                        recipientId, otherUser, interaction, profileAccessService.tagViewContext(listOf(otherUser)),
+                    ) {
                         otherUserId in coMembers
                     },
                 ),

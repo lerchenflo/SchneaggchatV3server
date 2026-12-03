@@ -42,6 +42,26 @@ class TagLookupService(
     /** Every live entry, categories included. The catalog is small (a few hundred entries). */
     fun findAllLive(): List<Tag> = mongoTemplate.find(Query(Criteria.where("deleted").`is`(false)), Tag::class.java)
 
+    /**
+     * Every live tag's group (the root of its parent chain), keyed by tag id; groups themselves are
+     * left out, as are tags with a broken parent chain.
+     */
+    fun findGroupOfEachTag(): Map<String, Tag> {
+        val live = findAllLive().associateBy { it.id }
+        val result = HashMap<String, Tag>()
+        live.values.filter { it.parentId != null }.forEach { tag ->
+            var current = tag
+            repeat(MAX_DEPTH) {
+                current = live[current.parentId] ?: return@forEach
+                if (current.parentId == null) {
+                    result[tag.id] = current
+                    return@forEach
+                }
+            }
+        }
+        return result
+    }
+
     /** Entries [userId] created since [sinceEpochSeconds], deleted ones included (for the daily create limit). */
     fun countCreatedBy(userId: ObjectId, sinceEpochSeconds: Long): Long = mongoTemplate.count(
         Query(Criteria.where("createdBy").`is`(userId).and("createdAt.epochSeconds").gte(sinceEpochSeconds)),
@@ -64,5 +84,6 @@ class TagLookupService(
 
     private companion object {
         const val COLLECTION = "tags"
+        const val MAX_DEPTH = 20
     }
 }

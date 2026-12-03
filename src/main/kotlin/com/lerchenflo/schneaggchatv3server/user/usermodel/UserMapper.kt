@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.user.usermodel
 
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import org.bson.types.ObjectId
@@ -17,7 +19,7 @@ fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): U
         username = username,
         updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds(),
-        tags = tags,
+        tags = tags.map { it.toUserTagResponse(showPartner = true) },
         birthDate = birthDate,
         userDescription = userDescription,
         userStatus = userStatus,
@@ -36,10 +38,11 @@ fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): U
  * for the friend DTO, for the same reason as [toSelfUserResponse]: the client replaces the whole
  * user row with it, so a field forgotten in one hand-built copy silently resets that value.
  * The sharing / wake flags are the RECIPIENT's own settings towards this user. Accepted friends
- * always see each other's picture and tags (every visibility value includes friends), so both
- * are always set here.
+ * always see each other's picture (every visibility value includes friends). [tags] is the friend's
+ * view from ProfileAccessService.visibleTags (expired entries out, partner only when mutual).
  */
 fun User.toFriendUserResponse(
+    tags: List<UserTagResponse>,
     requesterId: ObjectId?,
     nickName: String?,
     shareLocation: Boolean,
@@ -70,14 +73,14 @@ fun User.toFriendUserResponse(
 
 /**
  * Builds this user's [UserResponse.SimpleUserResponse] (pending, declined or blocked row).
- * [profilePicVisible] and [tagsVisible] come from ProfileAccessService; a hidden picture sends
- * a null timestamp, hidden tags an empty list.
+ * [profilePicVisible] and [tags] (the viewer's view, ProfileAccessService.visibleTags) come from
+ * ProfileAccessService; a hidden picture sends a null timestamp.
  */
 fun User.toSimpleUserResponse(
     friendShipStatus: FriendshipStatus?,
     requesterId: ObjectId?,
     profilePicVisible: Boolean,
-    tagsVisible: Boolean,
+    tags: List<UserTagResponse>,
     updatedAt: Long? = null,
 ): UserResponse.SimpleUserResponse {
     return UserResponse.SimpleUserResponse(
@@ -85,7 +88,7 @@ fun User.toSimpleUserResponse(
         username = username,
         updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds().takeIf { profilePicVisible },
-        tags = if (tagsVisible) tags else emptyList(),
+        tags = tags,
         friendShipStatus = friendShipStatus,
         requesterId = requesterId?.toHexString(),
     )
@@ -95,13 +98,13 @@ fun User.toSimpleUserResponse(
  * This user as seen by the viewer whose [interaction] it is - the shape `/users/sync` hands out:
  * the friend row for an accepted friendship, the simple row for anything else. `updatedAt` is the
  * newer of the user's and the friendship's last change, so a client that stores it does not get
- * the same row again on its next sync. [profilePicVisible] and [tagsVisible] are the viewer's
- * access to this user's picture and tags (ProfileAccessService); they only matter for the simple row.
+ * the same row again on its next sync. [profilePicVisible] is the viewer's access to this user's
+ * picture (only matters for the simple row), [tags] the viewer's view of the tags (ProfileAccessService).
  */
 fun User.toUserResponseFor(
     interaction: FriendsLookupService.UserInteraction,
     profilePicVisible: Boolean,
-    tagsVisible: Boolean,
+    tags: List<UserTagResponse>,
 ): UserResponse {
     val lastChangedAt = maxOf(
         updatedAt.toEpochMilliseconds(),
@@ -110,6 +113,7 @@ fun User.toUserResponseFor(
 
     return if (interaction.status == FriendshipStatus.ACCEPTED) {
         toFriendUserResponse(
+            tags = tags,
             requesterId = interaction.requesterId,
             nickName = interaction.nickName,
             shareLocation = interaction.shareLocation,
@@ -123,7 +127,7 @@ fun User.toUserResponseFor(
             friendShipStatus = interaction.status,
             requesterId = interaction.requesterId,
             profilePicVisible = profilePicVisible,
-            tagsVisible = tagsVisible,
+            tags = tags,
             updatedAt = lastChangedAt,
         )
     }

@@ -20,6 +20,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toFriendUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toLookedUpUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
@@ -148,6 +149,7 @@ class UserService(
 
         // Loaded once, and only if a row's picture access depends on a shared group
         val coMembers by lazy { profileAccessService.coMemberIds(requesterId) }
+        val tagContext = profileAccessService.tagViewContext(finalExistingToUpdate)
 
         val addusers = finalExistingToUpdate.map { user ->
 
@@ -165,7 +167,7 @@ class UserService(
                 profilePicVisible = profileAccessService.canSee(requesterId, user, interactionMap[user.id]) {
                     user.id in coMembers
                 },
-                tagsVisible = profileAccessService.canSeeTags(requesterId, user, interactionMap[user.id]) {
+                tags = profileAccessService.visibleTags(requesterId, user, interactionMap[user.id], tagContext) {
                     user.id in coMembers
                 },
                 nickName = interactionMap[user.id]?.nickName,
@@ -186,8 +188,8 @@ class UserService(
      * New friend search (`/users/availableusers`): everyone without a friendship row with the
      * requester (any status), optionally filtered by username ([searchTerm], already normalized) and
      * by tags ([tagIds]: tags and/or categories, each also matching every tag below it).
-     * Every result carries its tags when the owner's tagVisibility allows it. With a tag filter
-     * only those users show up at all (a hidden user is never found by tag), a matching starred
+     * Every result carries the tags its owner shows to the requester. With a tag filter only users
+     * with a matching visible tag show up (a hidden group is never found), a matching starred
      * tag first; otherwise the order is the common friend count, as before.
      */
     fun getAvailableUsers(
@@ -212,10 +214,11 @@ class UserService(
         // in this pool, so only a public setting or a shared group shows the picture / the tags.
         val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
 
-        val results = candidates
-            .filter { it.id != requestingUserId && it.id !in interactedUserIds }
-            .map { user -> user to profileAccessService.canSeeTags(requestingUserId, user, null) { user.id in coMembers } }
-            .filter { (_, tagsVisible) -> matchIds == null || tagsVisible }
+        val pool = candidates.filter { it.id != requestingUserId && it.id !in interactedUserIds }
+        val tagContext = profileAccessService.tagViewContext(pool)
+        val results = pool
+            .map { user -> user to profileAccessService.visibleTags(requestingUserId, user, null, tagContext) { user.id in coMembers } }
+            .filter { (_, tags) -> matchIds == null || tags.any { it.tagId in matchIds } }
         if (results.isEmpty()) return emptyList()
 
         // One query per friend of the requester, instead of one per result
@@ -225,19 +228,19 @@ class UserService(
             results.sortedByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
         } else {
             results.sortedWith(
-                compareByDescending<Pair<User, Boolean>> { (user, _) -> user.tags.any { it.favourite && it.tagId in matchIds } }
+                compareByDescending<Pair<User, List<UserTagResponse>>> { (_, tags) -> tags.any { it.favourite && it.tagId in matchIds } }
                     .thenByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
                     .thenBy { (user, _) -> user.username }
             )
         }
 
-        return sorted.map { (user, tagsVisible) ->
+        return sorted.map { (user, tags) ->
             NewFriendsUserResponse(
                 id = user.id.toHexString(),
                 username = user.username,
                 commonFriendCount = commonFriends[user.id] ?: 0,
                 profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
-                tags = if (tagsVisible) user.tags else emptyList(),
+                tags = tags,
             )
         }
     }
@@ -531,7 +534,7 @@ class UserService(
         resetQuickReactions: Boolean?,
         developerSettings: Boolean?,
         profilePicVisibility: ProfileVisibility?,
-        tagVisibility: ProfileVisibility?,
+        tagVisibility: Map<String, ProfileVisibility>?,
         tagEventPush: Boolean?,
         lastContributePopupShown: Long?,
         lastDismissedAnnouncementId: Long?,
@@ -550,6 +553,7 @@ class UserService(
             require(ValidationUtils.validateReactionContent(it)) { "Invalid quick reaction" }
         }
         require(quickReactions == null || quickReactions.distinct().size == quickReactions.size) { "Duplicate quick reaction" }
+        tagVisibility?.let { tagService.requireTagGroups(it.keys) }
 
         val current = user.settings
 
@@ -622,7 +626,7 @@ class UserService(
      * @param User the user to be serialized
      * @param requestingUserId the user which requested the serialisation
      */
-    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tagsVisible: Boolean, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
+    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tags: List<UserTagResponse>, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
             return user.toSelfUserResponse(
@@ -634,6 +638,7 @@ class UserService(
         //User requests friends data
         else if (friendshipStatus == FriendshipStatus.ACCEPTED) {
             return user.toFriendUserResponse(
+                tags = tags,
                 requesterId = requesterId,
                 nickName = nickName,
                 shareLocation = shareLocation,
@@ -650,7 +655,7 @@ class UserService(
                 friendShipStatus = friendshipStatus,
                 requesterId = requesterId,
                 profilePicVisible = profilePicVisible,
-                tagsVisible = tagsVisible,
+                tags = tags,
                 updatedAt = lastChangedAt,
             )
         }

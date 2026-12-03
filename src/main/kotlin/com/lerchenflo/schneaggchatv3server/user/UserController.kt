@@ -268,8 +268,9 @@ class UserController(
         val developerSettings: Boolean? = null,
         // Unknown value: the body can't be read, so 400
         val profilePicVisibility: ProfileVisibility? = null,
-        // Who sees the tags, levels and notes. Same values as profilePicVisibility, unknown value = 400
-        val tagVisibility: ProfileVisibility? = null,
+        // Who sees the tags of a group, by group id; replaced wholesale like pinnedChats. Same values as
+        // profilePicVisibility, unknown value = 400; a key that is not a live group is checked in the service
+        val tagVisibility: Map<String, ProfileVisibility>? = null,
         val tagEventPush: Boolean? = null,
         val lastContributePopupShown: Long? = null,
         val lastDismissedAnnouncementId: Long? = null,

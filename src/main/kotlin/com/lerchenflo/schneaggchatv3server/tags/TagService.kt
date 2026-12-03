@@ -201,18 +201,14 @@ class TagService(
         return cleaned.map { it.toUserTagResponse(showPartner = true) }
     }
 
-    /** One user's tags for the user popup, empty when the owner's tagVisibility hides them from [viewerId]. */
+    /** One user's tags for the user popup: only what the owner shows to [viewerId] (ProfileAccessService.visibleTags). */
     fun getUserTags(viewerId: ObjectId, userId: ObjectId): UserTagsResponse {
         val owner = userLookupService.findById(userId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
 
         return UserTagsResponse(
             userId = owner.id.toHexString(),
-            tags = if (profileAccessService.canSeeTags(viewerId, owner)) {
-                owner.tags.map { it.toUserTagResponse(showPartner = false) }
-            } else {
-                emptyList()
-            },
+            tags = profileAccessService.visibleTags(viewerId, owner),
         )
     }
 
@@ -271,6 +267,13 @@ class TagService(
     private val Tag.rules: TagGroupRules get() = group ?: TagGroupRules()
 
     private fun catalogOutdated() = ResponseStatusException(HttpStatus.CONFLICT, "Catalog outdated")
+
+    /** Throws 400 "Invalid tag group" unless every id is a live group (keys of the tagVisibility setting). */
+    fun requireTagGroups(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val groupIds = tagLookupService.findAllLive().filter { it.isCategory }.map { it.id }.toSet()
+        require(groupIds.containsAll(ids)) { "Invalid tag group" }
+    }
 
     /** Trimmed name, null when blank. Throws on a name that is too long or spans lines. Also used by the admin page. */
     fun cleanName(name: String?): String? {

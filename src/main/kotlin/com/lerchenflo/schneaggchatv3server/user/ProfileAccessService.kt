@@ -1,5 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.tags.TagLookupService
+import com.lerchenflo.schneaggchatv3server.tags.model.Tag
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
+import kotlin.time.Clock
+import kotlin.time.Instant
 import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
@@ -13,13 +20,15 @@ import org.springframework.stereotype.Service
  * [com.lerchenflo.schneaggchatv3server.user.usermodel.allows]). Used by `/users/profilepic/{id}`,
  * the user rows of `/users/sync` and the socket `userchange`, the search results and `/users/lookup`.
  *
- * The tags (with levels and notes) follow the same rule by the owner's own `tagVisibility`,
- * see [canSeeTags].
+ * The tags follow the same rule per tag group, by the owner's own `tagVisibility` or the group
+ * default, see [visibleTags].
  */
 @Service
 class ProfileAccessService(
     private val friendsLookupService: FriendsLookupService,
     private val groupLookupService: GroupLookupService,
+    private val userLookupService: UserLookupService,
+    private val tagLookupService: TagLookupService,
 ) {
 
     /** Single check: reads the friendship row and, only when needed, the shared groups. */
@@ -72,34 +81,76 @@ class ProfileAccessService(
         }.map { it.id }.toSet()
     }
 
-    /** Single tag check without a friendship row in hand: reads it and, only when needed, the shared groups. */
-    fun canSeeTags(viewerId: ObjectId, owner: User): Boolean {
-        if (viewerId == owner.id) return true
+    /**
+     * What a batch of tag views needs, loaded once: every live tag's group, and which of the owners
+     * have a mutual partner link (their relationship tag names a user whose relationship tag names
+     * them back). Build it with [tagViewContext].
+     */
+    class TagViewContext(
+        val groupOf: Map<String, Tag>,
+        val mutualPartnerOwners: Set<ObjectId>,
+        val now: Instant,
+    )
 
-        val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
-        return canSeeTags(viewerId, owner, interaction) {
-            owner.id in groupLookupService.getCoMemberIds(viewerId)
+    /** One catalog query, plus one user query when an owner names a partner. */
+    fun tagViewContext(owners: Collection<User>): TagViewContext {
+        val partnerOf = owners.mapNotNull { owner -> owner.tags.firstNotNullOfOrNull { it.partnerId }?.let { owner.id to it } }
+        val partners = if (partnerOf.isEmpty()) {
+            emptyMap()
+        } else {
+            userLookupService.findAllById(partnerOf.map { it.second }.distinct()).associateBy { it.id }
         }
+        val mutual = partnerOf
+            .filter { (ownerId, partnerId) -> partners[partnerId]?.tags?.any { it.partnerId == ownerId } == true }
+            .map { it.first }
+            .toSet()
+        return TagViewContext(tagLookupService.findGroupOfEachTag(), mutual, Clock.System.now())
     }
 
+    /** Who sees [owner]'s tags of [group]: the owner's own choice, else the group default. */
+    fun tagVisibility(owner: User, group: Tag): ProfileVisibility =
+        owner.settings.tagVisibility[group.id] ?: group.group?.defaultVisibility ?: ProfileVisibility.PUBLIC
+
     /**
-     * Tag twin of [canSee]: whether [viewerId] may see [owner]'s tags, levels and notes, by the
-     * owner's `tagVisibility`. Same arguments, same pending-request rule.
+     * [owner]'s tags as [viewerId] gets them: only groups whose [tagVisibility] allows the viewer (same
+     * rule as the picture, the pending receiver sees the sender's), no expired LOOKING_FOR entries, the
+     * partner only on a mutual link. The owner gets everything. [interaction] and [sharesGroup] as in [canSee].
      */
-    fun canSeeTags(
+    fun visibleTags(
         viewerId: ObjectId,
         owner: User,
         interaction: FriendsLookupService.UserInteraction?,
+        context: TagViewContext,
         sharesGroup: () -> Boolean,
-    ): Boolean {
-        if (viewerId == owner.id) return true
+    ): List<UserTagResponse> {
+        if (viewerId == owner.id) return owner.tags.map { it.toUserTagResponse(showPartner = true) }
 
-        return owner.settings.tagVisibility.allows(
-            ownerId = owner.id,
-            friendshipStatus = interaction?.status,
-            requesterId = interaction?.requesterId,
-            sharesGroup = sharesGroup,
-        )
+        val allowedByGroup = HashMap<String, Boolean>()
+        val showPartner = owner.id in context.mutualPartnerOwners
+        return owner.tags
+            .filter { tag ->
+                val group = context.groupOf[tag.tagId] ?: return@filter false
+                val expired = tag.expiresAt?.let { it <= context.now } == true
+                !expired && allowedByGroup.getOrPut(group.id) {
+                    tagVisibility(owner, group).allows(
+                        ownerId = owner.id,
+                        friendshipStatus = interaction?.status,
+                        requesterId = interaction?.requesterId,
+                        sharesGroup = sharesGroup,
+                    )
+                }
+            }
+            .map { it.toUserTagResponse(showPartner) }
+    }
+
+    /** Single view without a friendship row or context in hand (user popup). */
+    fun visibleTags(viewerId: ObjectId, owner: User): List<UserTagResponse> {
+        if (viewerId == owner.id) return owner.tags.map { it.toUserTagResponse(showPartner = true) }
+
+        val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
+        return visibleTags(viewerId, owner, interaction, tagViewContext(listOf(owner))) {
+            owner.id in groupLookupService.getCoMemberIds(viewerId)
+        }
     }
 
     /** Everyone who shares a group with [userId], for [canSee] batches. */
