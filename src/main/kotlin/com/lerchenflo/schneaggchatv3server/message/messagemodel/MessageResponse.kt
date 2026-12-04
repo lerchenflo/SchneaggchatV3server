@@ -2,10 +2,13 @@ package com.lerchenflo.schneaggchatv3server.message.messagemodel
 
 data class MessageResponse(
     val messageId: String, //Objectid
-    val senderId: String,
-    val receiverId: String,
-    val groupMessage: Boolean,
+    val chatId: String,
+    /** Null for a SYSTEM message: it speaks for the chat, the actor is in `systemEventResponse`. */
+    val senderId: String?,
+    /** The version at insert, never changes: orders a chat by age (backfill, initial load). */
+    val createdVersion: Long,
     val msgType: MessageType,
+    /** `""` for a deleted message (tombstone). */
     val content: String,
     val pollResponse: PollResponse?,
     val systemEventResponse: SystemEventResponse?,

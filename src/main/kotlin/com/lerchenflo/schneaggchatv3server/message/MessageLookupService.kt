@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.message
 
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatAccess
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.repository.MessageRepository
@@ -20,7 +21,7 @@ class MessageLookupService(
     private val messageRepository: MessageRepository,
 
     private val mongoTemplate: MongoTemplate,
-    private val groupLookupService: GroupLookupService,
+    private val chatLookupService: ChatLookupService,
     private val imageManager: ImageManager,
     private val audioManager: AudioManager,
 ) {
@@ -31,6 +32,10 @@ class MessageLookupService(
     fun findById(messageId: ObjectId) : Message? {
         return messageRepository.findById(messageId).getOrNull()
     }
+
+    fun findByIds(messageIds: Collection<ObjectId>): List<Message> =
+        if (messageIds.isEmpty()) emptyList()
+        else mongoTemplate.find(Query(Criteria.where("_id").`in`(messageIds)), Message::class.java)
 
     /**
      * Send idempotency lookup - resolves a retried send (same [senderId], same
@@ -48,82 +53,44 @@ class MessageLookupService(
         return messageRepository.count()
     }
 
-    fun getAllUserMessages(userId: ObjectId, includeDeleted: Boolean = false): List<Message> {
-        val userGroups = groupLookupService.getUserGroupIds(userId)
-
-        val query = Query()
-        // Build criteria: user is sender OR receiver OR (groupMessage AND receiver is in user's groups)
-        val criteria = Criteria().orOperator(
-            Criteria.where("senderId").`is`(userId),
-            Criteria.where("receiverId").`is`(userId),
-            Criteria().andOperator(
-                Criteria.where("groupMessage").`is`(true),
-                Criteria.where("receiverId").`in`(userGroups)
-            )
-        )
-
-        query.addCriteria(criteria)
-
-        if (!includeDeleted) {
-            query.addCriteria(Criteria.where("deleted").`is`(false))
+    /**
+     * Visible-to-member over several chats: whole chats with FULL history, only messages after the
+     * join (`createdVersion > joinedAtVersion`) with SINCE_JOIN. Null when there is no chat.
+     * Criteria are built fresh on every call: `Criteria.and()` appends to a shared chain.
+     */
+    private fun visibleIn(accesses: List<ChatAccess>): Criteria? {
+        if (accesses.isEmpty()) return null
+        val (full, sinceJoin) = accesses.partition { it.visibleAfter == null }
+        val branches = mutableListOf<Criteria>()
+        if (full.isNotEmpty()) branches += Criteria.where("chatId").`in`(full.map { it.chat.id })
+        sinceJoin.forEach { access ->
+            branches += Criteria.where("chatId").`is`(access.chat.id).and("createdVersion").gt(access.visibleAfter!!)
         }
+        return branches.singleOrNull() ?: Criteria().orOperator(branches)
+    }
 
+    /** Every message [userId] can see in the chats they are a member of now, newest first (recap). */
+    fun getAllUserMessages(userId: ObjectId, includeDeleted: Boolean = false): List<Message> {
+        val visible = visibleIn(chatLookupService.getAccesses(userId)) ?: return emptyList()
+        val query = Query(visible)
+        if (!includeDeleted) query.addCriteria(Criteria.where("deleted").`is`(false))
         query.with(Sort.by(Sort.Direction.DESC, "sendDate"))
-
-
         return mongoTemplate.find(query, Message::class.java)
     }
 
-
     /**
-     * Messages visible to [userId] with `since < version <= watermark`, oldest-first, capped at
-     * [limit] + 1 (the caller uses the extra row purely to detect "more pages exist" without a
-     * second count query). Backs `/messages/sync` - see `MessageService.messageSync`.
+     * `/messages/sync`: messages of [accesses] with `since < version <= watermark`, visible to the
+     * member, tombstones included (a deleted message is a row with a new version), oldest version
+     * first, capped at [limit] + 1 (the extra row only tells "more pages exist").
      *
-     * Soft-deleted messages are deliberately included: a deleted message's `version` bump is the
-     * tombstone the client relies on to remove it locally.
-     *
-     * Groups joined after [since] was already reached (`GroupMember.joinedAtVersion > since`) have
-     * their `version` floor dropped entirely, so a client catches up on the group's full history
-     * exactly once - the run it first learns about the group via `/groups/sync`.
+     * The caller reads the watermark **before** the member list ([accesses]).
      */
-    fun getMessagesSince(userId: ObjectId, since: Long, watermark: Long, limit: Int): List<Message> {
-        val userGroups = groupLookupService.getUserGroupIds(userId)
-        val fullHistoryGroups = groupLookupService.getGroupIdsJoinedAfterVersion(userId, since)
-
-        // Sender/receiver only grant access to direct messages. A group message is visible through
-        // current membership alone - otherwise a user who left a group keeps syncing their own
-        // messages there (every read receipt/reaction bumps the version) and the client then hits
-        // "You are not a member of this group" fetching their media.
-        val visibility = Criteria().orOperator(
-            Criteria().andOperator(
-                Criteria.where("groupMessage").`is`(false),
-                Criteria().orOperator(
-                    Criteria.where("senderId").`is`(userId),
-                    Criteria.where("receiverId").`is`(userId),
-                )
-            ),
-            Criteria().andOperator(
-                Criteria.where("groupMessage").`is`(true),
-                Criteria.where("receiverId").`in`(userGroups)
-            )
-        )
-
-        val versionFloors = mutableListOf<Criteria>(
-            Criteria.where("version").gt(since).lte(watermark)
-        )
-        if (fullHistoryGroups.isNotEmpty()) {
-            versionFloors += Criteria().andOperator(
-                Criteria.where("groupMessage").`is`(true),
-                Criteria.where("receiverId").`in`(fullHistoryGroups),
-                Criteria.where("version").lte(watermark)
-            )
-        }
-
+    fun getMessagesSince(accesses: List<ChatAccess>, since: Long, watermark: Long, limit: Int): List<Message> {
+        val visible = visibleIn(accesses) ?: return emptyList()
         val query = Query(
             Criteria().andOperator(
-                visibility,
-                Criteria().orOperator(*versionFloors.toTypedArray())
+                visible,
+                Criteria.where("version").gt(since).lte(watermark),
             )
         )
             .with(Sort.by(Sort.Direction.ASC, "version"))
@@ -132,40 +99,55 @@ class MessageLookupService(
         return mongoTemplate.find(query, Message::class.java)
     }
 
-    fun deleteAllUserMessages(userId: ObjectId) {
-        val messages = getAllUserMessages(
-            userId = userId,
-            includeDeleted = true
+    /**
+     * Initial load and backfill: the newest [limit] messages of one chat visible to the member, by
+     * `createdVersion` (age), newest first, older than [beforeVersion] (exclusive) when set.
+     * Tombstones are left out: a stored tombstone on the client already beats any older copy.
+     * Index `chatId_createdVersion_idx`.
+     */
+    fun getNewestVisible(access: ChatAccess, beforeVersion: Long?, limit: Int): List<Message> {
+        val created = Criteria.where("createdVersion")
+        access.visibleAfter?.let { created.gt(it) }
+        beforeVersion?.let { created.lt(it) }
+
+        val criteria = Criteria.where("chatId").`is`(access.chat.id).and("deleted").`is`(false)
+        val query = Query(
+            if (access.visibleAfter != null || beforeVersion != null) Criteria().andOperator(criteria, created) else criteria
+        )
+            .with(Sort.by(Sort.Direction.DESC, "createdVersion"))
+            .limit(limit)
+
+        return mongoTemplate.find(query, Message::class.java)
+    }
+
+    /** Messages of [userId] that are not tombstones yet (account deletion). */
+    fun findUndeletedBySender(userId: ObjectId): List<Message> =
+        mongoTemplate.find(
+            Query(Criteria.where("senderId").`is`(userId).and("deleted").`is`(false)),
+            Message::class.java,
         )
 
-        messages.forEach { message ->
-            when (message.msgType) {
-                MessageType.IMAGE -> imageManager.deleteMessageImage(message.id, message.groupMessage)
-                MessageType.AUDIO -> audioManager.deleteMessageAudio(message.id, message.groupMessage)
-                else -> {}
-            }
+    fun deleteMedia(message: Message) {
+        when (message.msgType) {
+            MessageType.IMAGE -> imageManager.deleteMessageImage(message.id)
+            MessageType.AUDIO -> audioManager.deleteMessageAudio(message.id)
+            else -> {}
         }
-
-        messageRepository.deleteAll(messages)
     }
 
     /**
-     * Hard-deletes every message of a group (its system messages too - they carry
-     * `receiverId = groupId`) together with their image/audio files. Only for a group that is
-     * gone: no member is left to sync tombstones, and clients wipe the chat locally on the group
-     * delete. Readers, reactions and poll votes live inside the message document and go with it.
+     * Hard-deletes every message of a chat (its system messages too) together with their
+     * image/audio files. Only for a chat that is gone: no member is left to sync tombstones, and
+     * clients wipe the chat locally on the delete. Readers, reactions and poll votes live inside
+     * the message document and go with it.
      * @return the number of deleted messages
      */
-    fun deleteAllGroupMessages(groupId: ObjectId): Long {
-        // A function, not a val: Criteria.and() appends to a shared chain, so one instance can't be
-        // reused for both queries.
-        fun groupMessages() = Criteria.where("groupMessage").`is`(true).and("receiverId").`is`(groupId)
-
-        // Only the media messages need their file deleted, so only their id is loaded - a big group
+    fun deleteAllChatMessages(chatId: ObjectId): Long {
+        // Only the media messages need their file deleted, so only their id is loaded - a big chat
         // must not pull its whole history into memory. Raw documents, because a projected Message
         // can't be constructed.
         val mediaQuery = Query(
-            groupMessages().and("msgType").`in`(MessageType.IMAGE.name, MessageType.AUDIO.name)
+            Criteria.where("chatId").`is`(chatId).and("msgType").`in`(MessageType.IMAGE.name, MessageType.AUDIO.name)
         )
         mediaQuery.fields().include("_id", "msgType")
 
@@ -173,12 +155,11 @@ class MessageLookupService(
             .forEach { document ->
                 val messageId = document.getObjectId("_id")
                 when (document.getString("msgType")) {
-                    MessageType.IMAGE.name -> imageManager.deleteMessageImage(messageId, group = true)
-                    MessageType.AUDIO.name -> audioManager.deleteMessageAudio(messageId, group = true)
+                    MessageType.IMAGE.name -> imageManager.deleteMessageImage(messageId)
+                    MessageType.AUDIO.name -> audioManager.deleteMessageAudio(messageId)
                 }
             }
 
-        return mongoTemplate.remove(Query(groupMessages()), Message::class.java).deletedCount
+        return mongoTemplate.remove(Query(Criteria.where("chatId").`is`(chatId)), Message::class.java).deletedCount
     }
-
 }
