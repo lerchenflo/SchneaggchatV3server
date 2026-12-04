@@ -167,10 +167,13 @@ class MessageService(
             }
         }
 
-        // F4: an answer points to a message of the same chat that the sender can see.
+        // F4: an answer points to a message of the same chat that the sender can see. A foreign or
+        // invisible one answers like a missing one (404), so nothing tells it exists.
         if (answerId != null) {
             val answered = messageLookupService.findById(answerId)
-            require(answered != null && access.canSee(answered)) { "Answered message not found" }
+            if (answered == null || !access.canSee(answered)) {
+                throw ResponseStatusException(HttpStatus.NOT_FOUND, "Answered message not found")
+            }
         }
 
 

@@ -1948,8 +1948,8 @@ check(uz not in {m.get('userId') for m in gs_row.get('members', [])} and gs_row.
 check(event_for(ti, zev_id) is None and (not zev_chat or chat_row(ti, zev_chat) is not None), 'F8: his own event is gone, its chat stays a GROUP chat')
 ie = event_for(ti, iev_id) or {}
 check(uz not in ie.get('invitedUsers', []) and uz not in {p.get('userId') for p in ie.get('participations', [])}, f'F8: removed from the invite and participant lists of other events: {str(ie)[:160]}')
-code, _ = call('POST', '/chats/sync', tz, body=[], ok=(401, 403))
-check(code in (401, 403), f'F8: the deleted account\'s token stops working (plan 3.3): {code}')
+code, _ = call('POST', '/chats/sync', tz, body=[], ok=(200, 401, 403))
+check(code == 401, f'F8: the deleted account\'s token stops working at once (plan 3.3): {code}')
 
 # Group delete: deletedChats, chatchange deleted=true to members only, nothing delivered afterwards (plan 2, 3.3)
 clear_ws()
@@ -1974,6 +1974,92 @@ except Exception as ex:
     check(False, f'gzip request failed: {ex}')
 for w in ALL_WS + (ws_z,):
     w.close()
+
+# ─── Token invalidation: an access token dies with its session, at once (plan 3.3) ──────────
+# Every way to end a session: one device, logout, logout of all devices, password change,
+# password reset, admin logout, account deletion. Each time the ended tokens get 401 on HTTP and
+# at the socket handshake, the refresh token is refused, and a session that was not ended keeps working.
+def sign(claims):
+    """A token signed with the server's key, like the server's own."""
+    enc = lambda obj: base64.urlsafe_b64encode(json.dumps(obj, separators=(',', ':')).encode()).rstrip(b'=').decode()
+    head = enc({'alg': 'HS256'}) + '.' + enc(claims)
+    return head + '.' + base64.urlsafe_b64encode(hmac.new(os.environ.get('JWT_SECRET', '').encode(), head.encode(), hashlib.sha256).digest()).rstrip(b'=').decode()
+
+
+def token_status(tok):
+    """Status codes of everyday routes and the socket handshake: {200, 101} alive, {401} dead."""
+    codes = {call('POST', '/users/sync', tok, body=[], ok=(200, 401))[0],
+             call('POST', '/chats/sync', tok, body=[], ok=(200, 401))[0],
+             call('GET', '/messages/initial', tok, ok=(200, 401))[0],
+             call('GET', '/messages/sync', tok, params={'since': 0, 'page_size': 10}, ok=(200, 401))[0]}
+    w = WS(tok)
+    codes.add(int(w.status.split(' ')[1]))
+    w.close()
+    return codes
+
+
+def refresh_code(rt):
+    return call('POST', '/auth/refresh', body={'refreshToken': rt, 'deviceName': 'Test', 'deviceType': 'ANDROID'}, ok=(200, 401))[0]
+
+
+ALIVE, DEAD = {200, 101}, {401}
+ut, _ = make_user('tia')
+T1, T2, T3 = (login('tia', f'tia {n} - androidId: t{n}', 'ANDROID') for n in (1, 2, 3))
+for n, x in enumerate((T1, T2, T3), 1):
+    check(token_status(x['accessToken']) == ALIVE, f'tokens: device {n} works before anything ends')
+
+# One device ended in the session list: only that device dies
+call('DELETE', '/sessions/{sessionId}', T1['accessToken'], vars={'sessionId': jwt_claims(T3['accessToken'])['sid']}, ok=200)
+check(token_status(T3['accessToken']) == DEAD, 'tokens: an ended device gets 401 at once, HTTP and socket')
+check(refresh_code(T3['refreshToken']) == 401, 'tokens: an ended device can not refresh')
+check(token_status(T1['accessToken']) == ALIVE and token_status(T2['accessToken']) == ALIVE, 'tokens: the other devices keep working')
+
+# Logout of this device only
+call('POST', '/auth/logout', T2['accessToken'], body={'refreshToken': T2['refreshToken'], 'allDevices': False}, ok=200)
+check(token_status(T2['accessToken']) == DEAD, 'tokens: after logout the device\'s access token gets 401 at once')
+check(token_status(T1['accessToken']) == ALIVE, 'tokens: logout of one device leaves the others alive')
+
+# Logout of all devices
+T4 = login('tia', 'tia 4 - androidId: t4', 'ANDROID')
+call('POST', '/auth/logout', T1['accessToken'], body={'refreshToken': T1['refreshToken'], 'allDevices': True}, ok=200)
+check(token_status(T1['accessToken']) == DEAD and token_status(T4['accessToken']) == DEAD, 'tokens: logout of all devices kills every token at once')
+check(refresh_code(T4['refreshToken']) == 401, 'tokens: no device can refresh after logout of all devices')
+
+# Password change: every device dies, the changing one too; the new password logs in again
+T5, T6 = (login('tia', f'tia {n} - androidId: t{n}', 'ANDROID') for n in (5, 6))
+call('POST', '/users/changepassword', T5['accessToken'], body={'oldPassword': PASSWORD, 'newPassword': 'TiaNeu1234!'}, ok=200)
+check(token_status(T5['accessToken']) == DEAD and token_status(T6['accessToken']) == DEAD, 'tokens: a password change kills every token, the changing device too')
+check(refresh_code(T6['refreshToken']) == 401, 'tokens: no refresh after a password change')
+T7 = login('tia', 'tia 7 - androidId: t7', 'ANDROID', password='TiaNeu1234!')
+check(token_status(T7['accessToken']) == ALIVE, 'tokens: login with the new password works')
+
+# Password reset by the email link: every device dies
+now_s = int(time.time())
+reset = sign({'sub': ut, 'type': 'passwordreset', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600})
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': reset, 'newPassword': 'TiaReset1234!'}, ok=200)
+check(str(body).strip().lower() == 'true', f'tokens: the signed reset link changes the password: {body}')
+check(token_status(T7['accessToken']) == DEAD, 'tokens: a password reset kills every token at once')
+T8 = login('tia', 'tia 8 - androidId: t8', 'ANDROID', password='TiaReset1234!')
+
+# Admin logout: every device dies
+call('POST', '/chefdev/api/users/{id}/logout', ta, vars={'id': ut}, ok=200)
+check(token_status(T8['accessToken']) == DEAD, 'tokens: an admin logout kills every token at once')
+
+# Signed tokens the server never handed out for a live session: unknown session, no session, deleted user
+T9 = login('tia', 'tia 9 - androidId: t9', 'ANDROID', password='TiaReset1234!')
+live = jwt_claims(T9['accessToken'])
+check(token_status(sign({**live, 'sid': '0' * 24})) == DEAD, 'tokens: a signed token of an unknown session gets 401')
+no_sid = {k: v for k, v in live.items() if k != 'sid'}
+check(token_status(sign({**no_sid, 'sub': '0' * 24})) == DEAD, 'tokens: a signed token without a session (admin-panel style) of a user who does not exist gets 401')
+
+# Account deletion: every token dies
+now_s = int(time.time())
+confirm = sign({'sub': ut, 'type': 'accountdeletionconfirm', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600})
+call('POST', '/auth/confirm_delete_account', params={'confirmToken': confirm}, ok=200)
+time.sleep(1)
+check(token_status(T9['accessToken']) == DEAD, 'tokens: account deletion kills every token at once')
+check(refresh_code(T9['refreshToken']) == 401, 'tokens: no refresh after account deletion')
+check(token_status(ta) == ALIVE, 'tokens: nothing of this touched another user\'s session')
 
 # ─── Map: one entry per location type, every attribute filled ────────────────
 map_ids = []

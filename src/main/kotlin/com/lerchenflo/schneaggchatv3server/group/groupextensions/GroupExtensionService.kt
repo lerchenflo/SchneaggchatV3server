@@ -2,7 +2,9 @@
 
 package com.lerchenflo.schneaggchatv3server.group.groupextensions
 
+import com.lerchenflo.schneaggchatv3server.chat.ChatError
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.chatError
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatRole
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.*
@@ -271,11 +273,13 @@ class GroupExtensionService(
     private fun requireMember(groupId: ObjectId, userId: ObjectId, action: String): List<ChatMember> {
         val isGroup = chatLookupService.getChat(groupId)?.type == ChatType.GROUP
         val members = if (isGroup) chatLookupService.getMembers(groupId) else emptyList()
-        requireOrLog(
-            "group_extension_not_member",
-            members.any { it.userId == userId },
-            { "Unauthorized group extension action - user: ${userLookupService.getUsername(userId)}, action: $action, group: ${chatLookupService.getChatName(groupId)}: Not in group" }
-        ) { "You are not a member of this group" }
+        if (members.none { it.userId == userId }) {
+            AppLogger.warn(
+                "Unauthorized group extension action - user: ${userLookupService.getUsername(userId)}, action: $action, group: ${chatLookupService.getChatName(groupId)}: Not in group",
+                tag = "group_extension_not_member",
+            )
+            chatError(ChatError.CHAT_NOT_MEMBER)
+        }
         return members
     }
 

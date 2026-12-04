@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.util
 
 import org.springframework.dao.OptimisticLockingFailureException
 import kotlin.math.min
+import kotlin.random.Random
 
 /**
  * Executes an operation with optimistic locking retry logic
@@ -29,8 +30,9 @@ inline fun <T> withOptimisticRetry(
                     "Failed after $maxRetries retries due to optimistic locking conflicts", e
                 )
             }
-            // Optional: Add exponential backoff
-            Thread.sleep(min(100L * retryCount, 1000L))
+            // Random wait up to a growing cap: writers that clashed retry at different times instead
+            // of clashing again in lockstep (14 parallel reactions on one message lost one before)
+            Thread.sleep(Random.nextLong(10L, min(100L * retryCount, 1000L) + 1))
         }
     }
 }

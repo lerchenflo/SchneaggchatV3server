@@ -130,10 +130,12 @@ class UserService(
         // Create a map for easy lookup
         val interactionMap = allFriendInteractions.associateBy { it.userId }
 
-        //Find all friend objects from interactions
-        val currentFriends = userRepository.findAllById(allFriendInteractions.map { interaction ->
-            interaction.userId
-        })
+        //Plus everyone who shares a chat with me (event groups, ex-friends in a read-only DIRECT chat):
+        //without a friendship row they get the simple shape, so the client has their name
+        val chatPartnerIds = chatLookupService.getCoMemberIds(requesterId) - interactionMap.keys
+
+        //Find all user objects; a deleted account is not found and leaves the client's list
+        val currentFriends = userRepository.findAllById(interactionMap.keys + chatPartnerIds).toList()
 
         val usersToAdd = currentFriends
             .filter { it.id.toHexString() !in clientUsers.keys }
@@ -146,7 +148,7 @@ class UserService(
                 } ?: false
             }
 
-        val currentFriendIdStrings = allFriendInteractions.map { it.userId.toHexString() }.toSet()
+        val currentFriendIdStrings = currentFriends.map { it.id.toHexString() }.toSet()
         val usersToRemove = clientUsers.keys.filter { it !in currentFriendIdStrings && it != requesterId.toHexString() } //do not remove own user
 
         val finalExistingToUpdate = usersToUpdate + usersToAdd
