@@ -14,14 +14,15 @@ import kotlin.time.Instant
 @TypeAlias("message")
 @Document("messages")
 @CompoundIndexes(
-    // Backs the version-sync range scan: sender/receiver visibility filter + `version > since`.
-    CompoundIndex(name = "senderId_version_idx", def = "{'senderId': 1, 'version': 1}"),
-    CompoundIndex(name = "receiverId_version_idx", def = "{'receiverId': 1, 'version': 1}"),
+    // Sync: `chatId IN myChats AND version > since`.
+    CompoundIndex(name = "chatId_version_idx", def = "{'chatId': 1, 'version': 1}"),
+    // Backfill (older messages of one chat by createdVersion) and the visible-to-member filter.
+    CompoundIndex(name = "chatId_createdVersion_idx", def = "{'chatId': 1, 'createdVersion': 1}"),
     // Send idempotency: a retried send (offline queue, lost response, replayed auth-refresh
     // request) reuses the client's original `clientMessageId` and must resolve to the SAME
     // document instead of creating a duplicate. Partial on {'$type': 'string'} so SYSTEM
-    // messages (never keyed, and `senderId` there is a group id, not a user id - see below)
-    // and plain nulls don't collide with each other.
+    // messages (never keyed, `senderId` null) and plain nulls don't collide with each other.
+    // Keep this definition byte-identical: production already has it.
     CompoundIndex(
         name = "sender_client_message_idx",
         def = "{'senderId': 1, 'clientMessageId': 1}",
@@ -32,19 +33,25 @@ import kotlin.time.Instant
 data class Message(
     val id: ObjectId = ObjectId.get(),
 
+    /** The chat (DIRECT or GROUP) this message belongs to. */
+    val chatId: ObjectId,
+
     /**
-     * For `msgType == SYSTEM && groupMessage`, this is the **group id**, not a user id - the group
-     * "speaks for itself" so sync visibility, delete permission and
-     * [com.lerchenflo.schneaggchatv3server.user.recap.RecapService] sent-message stats aren't affected
-     * by who performed the action (see [com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService]).
-     * The actor is recorded in `systemEvent.actorId` instead. Every other message (including
-     * direct SYSTEM messages) has a real user id here.
+     * Null for SYSTEM messages: the chat "speaks for itself", so sync, delete permission and
+     * [com.lerchenflo.schneaggchatv3server.user.recap.RecapService] stats are not affected by who
+     * performed the action. The actor is in `systemEvent.actorId`
+     * (see [com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService]).
      */
     @Indexed
-    val senderId: ObjectId,
-    @Indexed
-    val receiverId: ObjectId,
-    val groupMessage: Boolean,
+    val senderId: ObjectId?,
+
+    /**
+     * [version] at insert, never changed afterwards. Decides whether a member sees the message
+     * (`createdVersion > member.joinedAtVersion` unless the chat is FULL) and pages the backfill.
+     * Never use [version] for that: a reaction on an old message would make it visible.
+     */
+    val createdVersion: Long = 0,
+
     val msgType: MessageType,
     val answerId: ObjectId?,
 
@@ -70,8 +77,7 @@ data class Message(
      * Monotonic per-collection version stamped by [com.lerchenflo.schneaggchatv3server.util.VersionCounterService]
      * on every write (send/edit/react/vote/delete/read-receipt). This - not [lastChanged] - is the
      * cursor `/messages/sync` filters and paginates on. Not indexed on
-     * its own - every sync query filters by sender/receiver first, so the compound indexes above
-     * cover it; a bare index here would be redundant overhead on every write.
+     * its own - every sync query filters by chatId first, so `chatId_version_idx` covers it.
      */
     val version: Long = 0,
 
@@ -86,6 +92,16 @@ data class Message(
      * the sender themselves (see [toMessageResponse]) - every other viewer gets `null`.
      */
     val clientMessageId: String? = null,
+
+    /*
+     * Fields of the old addressing (before chat-based, 2026-12). The migration keeps them on old
+     * documents so a wrong step can be repaired in place; they are mapped only so a save (edit,
+     * reaction, ...) does not drop them. Never set or read by new code. The cleanup release
+     * removes them from the documents and from here.
+     */
+    val receiverId: ObjectId? = null,
+    val groupMessage: Boolean? = null,
+    val legacySenderId: ObjectId? = null,
 )
 
 data class Reader(

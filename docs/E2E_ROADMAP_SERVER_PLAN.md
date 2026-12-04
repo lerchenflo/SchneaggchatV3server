@@ -13,8 +13,8 @@ Paths: `S/` = `src/main/kotlin/com/lerchenflo/schneaggchatv3server/`.
 | Stage | What | Server work |
 |---|---|---|
 | 1a-1c, 2a | Client only: stored sync cursor, one inbound handler, one notifier, `chatId` inside the client on today's wire format | **none** |
-| 2b | Chat-based addressing: `chatId` replaces `receiverId` + `groupMessage` | sections 1-4 of this file. Same release as client phase 2b. Runs on the test server with a migrated copy of production first; the client is built against that. |
-| 3 | End-to-end encryption | section 5 (Phase 0) first and alone; later phases are client work |
+| 2b | Chat-based addressing: `chatId` replaces `receiverId` + `groupMessage` | sections 1-5 of this file. Same release as client phase 2b. Runs on the test server with a migrated copy of production first; the client is built against that. |
+| 3 | End-to-end encryption | section 6 (Phase 0) first and alone; later phases are client work |
 
 Rules for the agent that executes this:
 
@@ -60,9 +60,10 @@ chats                           renamed from groups
   name, description, profilePicUpdatedAt, expiresAt, creatorId,
   membersCanAdd                                                    GROUP only (nullable)
   createdAt, updatedAt, deleted
-  membershipVersion  Long       +1 on every member-set change (join, leave, remove, account deletion)
-                                and on a DIRECT send-permission change (unfriend, block, re-accept)
-  historyVisibility  FULL | SINCE_JOIN   new groups SINCE_JOIN, migrated groups FULL
+  membershipVersion  Long       +1 on every member-set change (join, leave, remove, account deletion
+                                in GROUP chats); friendship changes do not touch it
+  historyVisibility  FULL | SINCE_JOIN   picked at create (default SINCE_JOIN), never changed;
+                                         migrated groups and DIRECT chats FULL
 
 chatmembers                     renamed from groupmembers (userid -> userId, groupId -> chatId,
                                 admin -> role); unique {chatId, userId}, index {userId}
@@ -74,10 +75,13 @@ chatmembers                     renamed from groupmembers (userid -> userId, gro
 
 messages
   _id, chatId (ObjectId), senderId (ObjectId?, null = SYSTEM message of the chat),
-  createdVersion (Long, immutable, = version at insert),
+  createdVersion (Long, immutable, = version at insert; migrated messages: rank by sendDate),
   msgType, answerId, content, poll, systemEvent, sendDate, lastChanged, deleted, edited,
   version, readers, reactions, clientMessageId, mediaExpired
   removed: receiverId, groupMessage
+  deleted message = tombstone (user 2026-12-04): the row stays with deleted = true and a new version;
+  content emptied, poll and reactions cleared, media file deleted as today. A response never
+  carries the content of a deleted message.
 ```
 
 Indexes on `messages`: `{chatId: 1, version: 1}` (sync), `{chatId: 1, createdVersion: 1}` (backfill and visibility), and `sender_client_message_idx` kept byte-identical in name and definition (a changed definition under the same name aborts the startup with an index conflict).
@@ -87,7 +91,9 @@ Fixed rules:
 - DIRECT chats are created only by the server, idempotent by `pairKey`, at friendship accept and by the migration. A pair of the same user is rejected.
 - All SYSTEM messages (group and direct) get `senderId = null`; the actor stays in `systemEvent.actorId`.
 - `chatId` is an `ObjectId` everywhere in Mongo, never a hex string.
-- A DIRECT chat outlives the friendship. Removed / declined / blocked: the chat and both members stay, sending and mutating is refused, `membershipVersion` is bumped, both sides are told. Re-accept reuses the same chat.
+- A DIRECT chat outlives the friendship. Removed / declined / blocked: the chat and both members stay, sending and mutating is refused. Re-accept reuses the same chat. The friendship status (from `/users/sync`) is the only source for "may write": friendship changes do not touch the chat (no `membershipVersion` bump, no `chatchange`; user 2026-12-04).
+- A DIRECT chat always has exactly two member rows, also after an account deletion (user 2026-12-04).
+- `historyVisibility` is fixed at create, never changed (user 2026-12-04).
 
 ### 1.3 What the server must do
 
@@ -95,11 +101,13 @@ Fixed rules:
 - One lookup for membership that also checks `chat.deleted` (as `GroupLookupService.isUserInGroup`, `S/group/GroupLookupService.kt:97`, does since 2026-11-16).
 - `canSend(userId, chatId)` = member and (GROUP, or the friendship is ACCEPTED).
 - Everything `GroupService` does today (create, name, description, picture, expiry, `membersCanAdd`, `performUserAction` `:358`, `leaveAllGroups` `:604`, delete `:719`, `deleteExpiredGroups` `:792`) works on chats; every member-set change bumps `membershipVersion` and `updatedAt`.
+- Adding a member (F5, user 2026-12-04): admins and members add only their own friends (ACCEPTED friendship, user exists), else `CHAT_NOT_FRIENDS`. Event join stays the one way a non-friend enters a GROUP chat.
+- Every join (create, add, event join): write the member row with `joinedAtVersion` = the current message version **before** the system message about the join, so the new member sees that message also with `SINCE_JOIN`.
 - `/chats/sync`: same id + timestamp diff as `/groups/sync` (`GroupService.syncGroups`, `:167`), over all my chats including DIRECT. It answers three lists: changed chats, chats I left or was removed from (the client keeps them read-only), deleted chats (the client wipes them).
-- `/users/sync` also returns every user who shares a chat with me, in the simple user shape (name, picture timestamp; later the key fields of section 5). Without this, co-members of event groups and ex-friends have no name on the client and no reachable keys.
-- Friendship accept: get or create the DIRECT chat, tell both sides about the chat **first**, then write the "friendship accepted" system message into it. Remove / block / unblock: bump `membershipVersion`, tell both sides (today `removeFriend` only sends the relation change, `FriendsService.kt:188`).
+- `/users/sync` also returns every user who shares a chat with me, in the simple user shape (name, picture timestamp; later the key fields of section 6). Without this, co-members of event groups and ex-friends have no name on the client and no reachable keys.
+- Friendship accept: get or create the DIRECT chat, tell both sides about the chat **first**, then write the "friendship accepted" system message into it. Remove / block / unblock: only the relation change as today; the chat is not touched (user 2026-12-04).
 - "Shares a group" for `ProfileVisibility.FRIENDS_AND_GROUPS` (pictures, tags, `/users/lookup`) counts **GROUP chats only**. A DIRECT chat outlives the friendship, so counting it would let an ex-friend or a blocked user keep seeing what `FRIENDS_AND_GROUPS` hides. Keep calling `onSharedGroupChanged` on every GROUP member-set change.
-- New per-member settings: mute (private) and, admins only, `historyVisibility`.
+- New per-member setting: mute (private). A mute change bumps `chat.updatedAt` (so the user's other devices get the new `ownMuted` through `/chats/sync`) and sends `chatchange` to the muting user's devices only. `historyVisibility` is set at create only.
 
 **Messages**
 - Every request takes `chatId` instead of `receiverId` + `groupMessage` (`MessageController.kt:22-130`, `MessageRequest.kt`).
@@ -108,22 +116,31 @@ Fixed rules:
   - read (media fetch, sync, backfill): member and visible-to-member;
   - mutate (react, vote, edit, delete, set read): `canSend` and visible-to-member;
   - **visible-to-member** = `historyVisibility == FULL` or `message.createdVersion > member.joinedAtVersion`. Use the immutable `createdVersion`, never `version` (a reaction on an old message would leak it).
-- Send (`MessageService.sendMessage`, `:114`, unchanged): set `createdVersion = version`; check that `answerId` is a message of the same chat and visible to the sender.
-- Set read (`setMessagesRead`, `:741`): by `chatId`; one socket frame for the whole batch instead of one `notifyMessageUpdate` per message (`:824`).
+- Send (`MessageService.sendMessage`, `:114`, unchanged): set `createdVersion = version`; every later change (readers, reaction, vote, edit, poll edit, tombstone) gets a new, higher `version`, so `version == createdVersion` only for an unchanged new message (the client tells new from changed by it); check that `answerId` is a message of the same chat and visible to the sender.
+- Set read (`setMessagesRead`, `:741`): by `chatId`; the changed rows go out as `messageschange` frames (full rows, at most 200 per frame, user 2026-12-04) instead of one `notifyMessageUpdate` per message (`:824`, F16), to every member's devices, the reader's own devices included (their unread badges, F12).
+- Delete: tombstone (see `messages` in 1.2); the HTTP answer and the socket `messagechange` carry the tombstone row.
+- Every write answer (send, edit, react, vote, poll edit, delete poll option, delete) is the full `MessageResponse` with `version` and `createdVersion`.
 - System messages: every event by `chatId`, `senderId = null`.
-- Account deletion (`UserService.deleteAccount`, `:668`): leave every chat through the chat service (admin promotion, empty-group deletion, notifications, `membershipVersion`); delete all friendships of the user, not only accepted ones; messages become tombstones (soft delete + version bump) so other clients learn about it.
+- Account deletion (`UserService.deleteAccount`, `:668`): leave every GROUP chat through the chat service (admin promotion, empty-group deletion, notifications, `membershipVersion`); delete all friendships of the user, not only accepted ones; messages become tombstones (version bump, sent as `messageschange` frames to online members) so other clients learn about it. DIRECT chats keep both member rows: the partner keeps a read-only chat (no friendship, so nobody can write). Events the user created are deleted (their chat stays a normal GROUP chat); the user is removed from the participant and invite lists of other events (F8).
 
-**Sync and backfill**
-- `getMessagesSince`: `chatId IN myChats AND version > since AND version <= watermark AND visible-to-member`. Remove `fullHistoryGroups` from the stream (flaw F10 below).
-- New backfill call: older messages of one chat, newest first by `createdVersion`, paged with `beforeVersion` and `limit`, filtered by visible-to-member. The client calls it when a chat appears for the first time or after a rejoin.
+**Sync and backfill** (meant as the last redesign of message sync; user 2026-12-04: "rock solid")
+- One rule for every message row the client gets (initial load, sync, backfill, socket): upsert by id, the higher `version` wins, an equal version keeps the stored row. A deleted message is a row too (tombstone), so a stale copy can never bring it back.
+- `getMessagesSince`: `chatId IN myChats AND version > since AND version <= watermark AND visible-to-member`, the watermark read **before** the member list (as in the initial load), tombstones included, oldest version first. Remove `fullHistoryGroups` from the stream (flaw F10 below). The response loses `deletedMessages`: tombstones are rows in `updatedMessages`.
+- The cursor moves only with a `/messages/sync` page or the initial load answer, stored in the same transaction as its messages. Socket frames, pushes and backfill pages never move it.
+- Initial load (user 2026-12-04): a client with an empty database (fresh install, login, destructive database bump) does not replay the history through `/messages/sync`. It calls `GET /messages/initial` once: the server takes the safe watermark **first** (the cursor), then for every chat I am a member of now the newest 100 visible messages by `createdVersion`, tombstones excluded (one indexed query per chat on `chatId_createdVersion_idx`). The first `/messages/sync` runs only after that answer is stored (a sync from cursor 0 would replay everything). Nothing extra in the answer: no unread count (a chat whose 100 loaded messages are all unread shows "100+"), no `hasMore` (fewer than 100 = start of the history).
+- Backfill `GET /chats/{id}/messages`: older messages of one chat, newest first by `createdVersion`, paged with `beforeVersion` (exclusive) and `limit`, visible-to-member, tombstones excluded. Fewer rows than `limit` = start of the history.
+- Loading on scroll, one rule for every chat (user 2026-12-04): per chat a lower edge (the oldest `createdVersion` of the loaded, gap-free range). The chat shows only messages from the edge up; scrolling up past the edge loads the next backfill page with `beforeVersion = edge`, never from the oldest stored message. A chat that appears later (new, joined) starts empty and loads its first page without `beforeVersion`. A row below the edge (a change to an old message) is stored but not shown, and no media is loaded, until the backfill reaches it.
+- Rejoin = fresh chat: when the own member row's `joinedAt` in the chat response differs from the stored one, the client deletes its local messages of that chat and starts it empty. This also catches a leave and rejoin while the app was offline. No server change.
+- Why nothing is missed: a backfill page (or the initial load) holds every visible message from its oldest row up to the moment it was read. A message stored after that moment has a version above the safe watermark of that moment, and the cursor never passes the safe watermark, so the stream brings it. Changes to rows already stored arrive with a higher version and win; stale copies lose.
 - A removed member gets no sync, no backfill and no access by id.
+- HTTP gzip for JSON answers (`server.compression.enabled`, negotiated by `Accept-Encoding`, user 2026-12-04): the initial load stays one answer without paging.
 
 **Notifications** (on the `beta` delivery code)
 - `notifyMessageUpdate` (`NotificationService.kt:66`): one path over the members of `chatId` instead of the group / direct branch. Also deliver a change to the changing user's **other** devices (today they are skipped, F12).
 - `notifySystemMessage` (`:135`), `groupNameOf` (`:122`), `reactionNotification` (`:109`), `notifyWake` (`:486`): chat-based.
 - Push model: drop `receiverId`, `groupMessage`, `groupName`, `groupId`; add `chatId`, `chatType`, `chatName` (empty for DIRECT). Same for the wake push. Keep `_class`.
 - Do not push to a member who muted the chat.
-- Socket: `groupchange` becomes `chatchange` carrying the chat response; `EventResponse.groupId` becomes `chatId`.
+- Socket: `groupchange` becomes `chatchange` carrying the chat response; `EventResponse.groupId` becomes `chatId`. New `messageschange {messages}`: full rows, at most 200 per frame, no alert, no ack (setread, account deletion tombstones).
 
 **Other places that carry a group or receiver id**
 | Area | Change |
@@ -131,7 +148,7 @@ Fixed rules:
 | Events (`S/events/`) | `Event.groupId` -> `chatId` (same value, stays nullable for events without a chat), `previousGroupId` -> `previousChatId`. Event join adds non-friends to a GROUP chat: keep that as the one exception to "only friends can be added" (a second join of the same user is a no-op since 2026-12-03). With `membersCanAdd`, a member's add in an event chat stays an invite, not a membership. |
 | Wake (`S/user/wake/`) | request by `chatId`; for a DIRECT chat the target is the partner. |
 | Recap (`S/user/recap/`) | `RecapService`, `RecapChatHabits`, `RecapLogStats`: group by `chatId` and chat type. |
-| Media (`S/util/ImageManager.kt`, `AudioManager.kt`, `S/message/MediaRetentionService.kt`) | new files named by message id only; reads try the new name first, then both old names. No rename migration. The retention job reads `groupMessage` to find the file: it must delete the new name and both old names. |
+| Media (`S/util/ImageManager.kt`, `AudioManager.kt`, `S/message/MediaRetentionService.kt`) | every file named `<messageId>.<ext>`, whatever the chat type. The migration renames all existing files once (user 2026-12-04), so the code knows one name only; no fallback reads. The retention job no longer needs `groupMessage`. |
 | Pinned chats (`S/user/usermodel/PersonalUserSettings.kt:22, :43`, `UserController.kt:235`) | `PinnedChat(chatId, pinTimePoint)`; reject entries that are not chats of the user. |
 | Group extensions (`S/group/groupextensions/`) | keys unchanged; membership checks go through the chat lookup; deleting a chat deletes its extensions as today. |
 | `S/core/MainController.kt` | remove or rewrite every startup helper that reads `Group::class` or the old `Message` shape; they cannot map documents in the new shape (none left on 2026-12-03; check again at build time). |
@@ -151,21 +168,26 @@ Execution rules:
 - **Verify before the marker is written**: every message has a `chatId` that exists in `chats`; message count before = after + logged orphans; group and member counts before the rename = GROUP chats and their members after; every ACCEPTED friendship has exactly one DIRECT chat with two members. If a check fails: no marker, the server does not serve, the log names the check.
 - **Way back**: the backup taken right before the deploy (the group collections are renamed, not copied). Until the new clients are released (client plan section 3.8, step 3) restoring it loses nothing of value: old clients cannot write to the new server, only testers did. After that step there is no way back without losing what was sent since. Because the migration is additive, a wrong step can also be repaired in place (the old fields are still there to compute from).
 
-Steps:
-1. Groups -> chats: rename `groups` to `chats` (rename pre-step above), then `updateMany({type: {$exists: false}}, {$set: {type: GROUP, membershipVersion: 0, historyVisibility: FULL}})`. Every other group field (`name`, `description`, `profilePicUpdatedAt`, `expiresAt`, `membersCanAdd`, `creatorId`, `deleted`, `createdAt`, `updatedAt`) stays where it is; a missing `membersCanAdd` reads as `false`.
-2. `groupmembers` -> `chatmembers`: rename the collection, then one pipeline update on rows without `chatId`: `userid` -> `userId`, `groupId` -> `chatId`, `role = admin ? ADMIN : MEMBER`, unset `admin`, `muted: false`; keep `joinedAt`, `joinedAtVersion`, `color`.
-3. DIRECT chats: pairs = ACCEPTED and BLOCKED friendships, plus every pair found by an aggregate over `messages{groupMessage: false}` on `{min(senderId, receiverId), max(...)}`. Skip pairs of the same user (count and log) and pairs where a user no longer exists. Upsert `chats{type: DIRECT, pairKey}` and two `chatmembers`; each member's `muted` comes from their `FriendshipSetting.muted` (the mute moves from the friendship to the chat member, for both chat kinds; nickname, location, last seen and wake stay on the friendship, they are about the person). PENDING / DECLINED pairs get no chat.
-4. Group messages, one pipeline update: `updateMany({groupMessage: true, chatId: {$exists: false}}, [{$set: {chatId: "$receiverId", createdVersion: "$version"}}])`.
-5. Direct messages, per pair: `updateMany({senderId: {$in: [a, b]}, receiverId: {$in: [a, b]}, groupMessage: false, chatId: {$exists: false}}, ...)` with the same `$set`.
-6. SYSTEM sender: `updateMany({msgType: "SYSTEM", chatId: {$exists: true}}, [{$set: {legacySenderId: "$senderId", senderId: null}}])` (only where `legacySenderId` does not exist yet).
-7. Orphans: group messages whose group is missing, direct messages of skipped pairs (incl. self-messages): count, log, delete. Messages and media of groups already marked deleted are purged too.
-8. Pinned chats, per user: entries that still have a `group` field: `group == false` -> look up the DIRECT chat by `pairKey(self, chatId)`, drop if none; `group == true` -> keep if the chat exists and the user is a member. Bump `user.updatedAt`.
-9. Events: rename `groupId` -> `chatId` and `previousGroupId` -> `previousChatId` (null stays null).
-10. Write the marker `done`.
+Steps (as built in `S/core/migration/ChatBasedMigration.kt`, marker `step` = the number of the last finished step):
+1. Drop the old message indexes (index pre-step).
+2. Groups -> chats: `updateMany({type: {$exists: false}}, {$set: {type: GROUP, membershipVersion: 0, historyVisibility: FULL}})` on `groups`, rename it to `chats` (rename pre-step), build the `Chat` indexes; the same update again on `chats` for a run that crashed after the rename. Every other group field (`name`, `description`, `profilePicUpdatedAt`, `expiresAt`, `membersCanAdd`, `creatorId`, `deleted`, `createdAt`, `updatedAt`) stays where it is; a missing `membersCanAdd` reads as `false`.
+3. `groupmembers` -> `chatmembers`: drop its old indexes, one pipeline update on rows without `chatId`: `userid` -> `userId`, `groupId` -> `chatId`, `role = admin ? ADMIN : MEMBER`, unset `admin`, `muted: false`; keep `joinedAt`, `joinedAtVersion`, `color`. Then rename and build the `ChatMember` indexes (fields first, so the unique `{chatId, userId}` index never sees null pairs).
+4. DIRECT chats: pairs = ACCEPTED and BLOCKED friendships, plus every pair found by an aggregate over `messages{groupMessage: false}` on `{min(senderId, receiverId), max(...)}`. Skip pairs of the same user (count and log) and pairs where a user no longer exists. Upsert `chats{type: DIRECT, pairKey}` and two `chatmembers`; each member's `muted` comes from their `FriendshipSetting.muted` (the mute moves from the friendship to the chat member, for both chat kinds; nickname, location, last seen and wake stay on the friendship, they are about the person). PENDING / DECLINED pairs get no chat.
+5. Group messages, one pipeline update: `updateMany({groupMessage: true, chatId: {$exists: false}}, [{$set: {chatId: "$receiverId"}}])`.
+6. Direct messages, per pair: `updateMany({senderId: {$in: [a, b]}, receiverId: {$in: [a, b]}, groupMessage: false, chatId: {$exists: false}, $expr: senderId != receiverId}, ...)` setting the chat id.
+7. SYSTEM sender: `updateMany({msgType: "SYSTEM", chatId: {$exists: true}}, [{$set: {legacySenderId: "$senderId", senderId: null}}])` (only where `legacySenderId` does not exist yet).
+8. Media files: rename `group|user_image|audio_<id>_message.<ext>` to `<id>.<ext>` in `/app/images_messages` and `/app/audio_messages` (resumable; an old duplicate next to a renamed file is deleted).
+9. Orphans: messages without `chatId` (skipped pairs, incl. self-messages) or whose chat is missing or deleted: count, log, delete with their media. Refused when more than 1000 and more than 20 % of all messages (a wrong step, not orphans).
+10. `createdVersion` by age (client review 2026-12-04): `version` is the last change, so an old message reacted to last week would rank among the newest 100. Instead rank 1..N over all messages by `sendDate` (server time at insert), tie by `_id`, and raise the message counter (`counters{_id: "messages"}.seq`) to at least N, so every message sent after the migration gets a higher `createdVersion`. Recomputed in full on a resume (same order, same values). Migrated chats are all `FULL`, so no visibility changes.
+11. Pinned chats, per user: entries that still have a `group` field: `group == false` -> look up the DIRECT chat by `pairKey(self, chatId)`, drop if none; `group == true` -> keep if the chat exists and the user is a member. Bump `user.updatedAt`.
+12. Events: rename `groupId` -> `chatId` and `previousGroupId` -> `previousChatId` (null stays null).
+13. Verify (execution rules above, plus: every message has `createdVersion > 0`, none above the counter), then write the marker `done`.
+
+Deleted messages already in the database keep their content; the response mapper sends no content for a deleted row, so no migration step is needed for them.
 
 ### 1.5 Flaws found during the analysis (status re-checked 2026-12-03)
 
-Ship before stage 2b, each as its own small release (they do not need the new model): F12 and F16 (both need the client, server `Todo.md` "Needs client changes"), F13 (server only). F15 is done, F24 is not needed. F10 is a live bug today (a member who joined a group with more than 400 older messages syncs the same page forever); if stage 2b is more than a few weeks away, give it a stopgap now. Fix the other open ones in the stage 2b release.
+Ship before stage 2b, each as its own small release (they do not need the new model): F13 (server only). F12 and F16 moved into stage 2b. F15 is done, F24 is not needed. F10 is a live bug today (a member who joined a group with more than 400 older messages syncs the same page forever); if stage 2b is more than a few weeks away, give it a stopgap now. Fix the other open ones in the stage 2b release.
 
 | # | Flaw | Status |
 |---|---|---|
@@ -173,23 +195,23 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 | F2 | New group members can fetch pre-join messages and media by id | Open -> visible-to-member rule |
 | F3 | Unfriended / blocked users keep full mutation access to direct messages | Open (2026-12-03: `canUserAccessMessage` per message checks only sender or receiver) -> `canSend` for mutations |
 | F4 | `answerId` is not checked against the chat (`MessageService.kt:114`, `:223`) | Open: the API test of 2026-12-03 sends an answer to a message of another chat; it is stored, no content of the other message comes back |
-| F5 | Adding a user to a group: friendship and user-exists check | Create checks friendship. `ADD_USER` (`GroupService.kt:396`): a member (with `membersCanAdd`) needs the friendship; an **admin skips it** and adds any user id, no user-exists check. Open: decide whether admins may add non-friends |
-| F6 | Any member may change group name / description / picture | Kept on purpose. Only the `historyVisibility` toggle is admin-only |
+| F5 | Adding a user to a group: friendship and user-exists check | **Decided** (user, 2026-12-04): admins and members alike add only their own friends (accepted friendship, user exists); `ADD_USER` (`GroupService.kt:396`) loses the admin exception. Event join stays the one way a non-friend enters a GROUP chat |
+| F6 | Any member may change group name / description / picture | Kept on purpose. `historyVisibility` is picked at create only (2026-12-04) |
 | F7 | A friend can overwrite another user's global description (`UserService.changeUserProfile`) | **Not a flaw** (user, 2026-12-03): friends write a user's `userDescription` on purpose, the owner cannot; the owner only sets their own `userStatus` |
-| F8 | Account deletion: hard-deleted messages, only accepted friendships deleted | Leaving groups promotes an admin (`GroupService.leaveAllGroups`), partner links are cleared. Still open 2026-12-03: `deleteAllUserMessages` hard-deletes, only `getFriends` (accepted) rows are deleted, events are not touched (server `Todo.md`) |
-| F9 | Group deletion kept messages and media | Mostly fixed 2026-10-26 (`MessageLookupService.deleteAllGroupMessages`, `:159`); legacy media names and orphans are covered by migration step 7 |
+| F8 | Account deletion: hard-deleted messages, only accepted friendships deleted | **Decided** (user, 2026-12-04), fix in stage 2b: messages become tombstones, every friendship row of the user is deleted, GROUP chats are left (admin promotion), DIRECT chats keep both rows; events the user created are deleted (their chat stays as a normal GROUP chat), the user is removed from the participant and invite lists of other events |
+| F9 | Group deletion kept messages and media | Mostly fixed 2026-10-26 (`MessageLookupService.deleteAllGroupMessages`, `:159`); legacy media names and orphans are covered by migration steps 8 and 9 |
 | F10 | Endless sync loop: a group joined after the cursor with more than 400 older messages returns the same page forever (`MessageLookupService.kt:92, :115-121`) | Open (unchanged 2026-12-03) -> backfill |
 | F11 | Direct socket update was built for the wrong user | **Fixed** (`NotificationService.kt:79`, per-recipient response) |
-| F12 | The changing user's other devices get no socket update | Open, needs the client: server `Todo.md` "Needs client changes" (`NotificationService.kt:66, :68`) |
+| F12 | The changing user's other devices get no socket update | Fixed in stage 2b (client review 2026-12-04): every change, `messageschange` from setread included, also goes to the changing user's own devices (`NotificationService.kt:66, :68`) |
 | F13 | `deleteFriendship` deletes the friendship setting by the friendship id (`FriendsService.kt:240`, `UserService.kt:682`) | **Bug**, confirmed 2026-12-03: `deleteFriendshipSettingById` deletes by the setting's own `_id`, but settings get a fresh id and store the friendship in `friendshipId`, so nothing is deleted. Orphans are never read again (a new friendship gets a new id). Fix approved (user, 2026-12-03): cascade delete of the settings with their friendship, by `friendshipId` (server `Todo.md`) |
 | F14 | Friend-request push set `requesterId` to the receiver | **Fixed**: `NotificationService.kt:556` sends the requester; `:229` is the placeholder row of a deleted relation, where the viewer is set on purpose (the client needs a non-null value) |
 | F15 | Membership check ignores `deleted` (`GroupLookupService.kt:83-86`) | **Fixed** 2026-11-16 (`GroupLookupService.isUserInGroup` also needs a non-deleted group) |
-| F16 | Read receipts send one socket frame per message (`MessageService.kt:824`) | Open, needs the client: server `Todo.md` "Needs client changes" |
+| F16 | Read receipts send one socket frame per message (`MessageService.kt:824`) | Fixed in stage 2b: `messageschange` frames, at most 200 full rows each (user 2026-12-04) |
 | F19 | Push payload over 4 KB | FCM handled (`FirebaseService.kt:65, :195`); APNs: still no size handling in `ApnsService` (2026-12-03) |
 | F20 | `VersionCounterService.safeWatermark` works for one server instance only | Note, no fix now |
-| F23 | Server reads message content: recap stats, image re-encoding | Text-only E2E touches only the recap (section 5) |
+| F23 | Server reads message content: recap stats, image re-encoding | Text-only E2E touches only the recap (section 6) |
 | F24 | Startup migrations run after the server accepts traffic (`MainController.kt:52`) | Not a problem (user, 2026-11-16): no runner, one-shot migrations run in `MainController.onStartup` and are removed once they ran on production (server `Todo.md`) |
-| F25 | `/users/sync` misses non-friend co-members (`UserService.kt:110`) | Names and pictures: covered by `POST /users/lookup` (2026-11-15). Open for the keys of section 5: either `/users/sync` returns co-members or `/users/lookup` carries the key fields |
+| F25 | `/users/sync` misses non-friend co-members (`UserService.kt:110`) | Names and pictures: covered by `POST /users/lookup` (2026-11-15). Open for the keys of section 6: either `/users/sync` returns co-members or `/users/lookup` carries the key fields |
 
 ---
 
@@ -198,36 +220,73 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 | Call | Fields |
 |---|---|
 | Send text / image / audio / poll | `chatId` instead of `receiverId` + `groupMessage`; everything else unchanged (`messageId`, `msgType`, `content`, `answerId`, `clientMessageId`, `poll`) |
-| `MessageResponse` | `messageId, chatId, senderId (nullable), createdVersion, msgType, content, pollResponse, systemEventResponse, answerId, sendDate, lastChanged, deleted, edited, version, readers, reactions, clientMessageId, mediaExpired` |
-| `POST /messages/setread` | `chatId`, `timestamp` (the read time, epoch ms; used when within ±1 min of server time, else server time, as today). Marks every unread message of the chat that is visible to the member; `readers: [{userId, readAt}]` unchanged |
+| `MessageResponse` (every write answer is the full row) | `messageId, chatId, senderId (nullable), createdVersion, msgType, content, pollResponse, systemEventResponse, answerId, sendDate, lastChanged, deleted, edited, version, readers, reactions, clientMessageId, mediaExpired`. A deleted message is a tombstone row: `deleted = true`, `content` `""`, `pollResponse` null, `reactions` empty |
+| `POST /messages/setread` | `chatId`, `timestamp` (the read time, epoch ms; used when within ±1 min of server time, else server time, as today). Marks every unread message of the chat that is visible to the member; `readers: [{userId, readAt}]` unchanged. Every member's devices, the reader's own included, get the changed rows as `messageschange` frames |
 | `POST /chats/sync` | request: list of `{id, timeStamp}`; response: `updatedChats`, `leftChats` (ids), `deletedChats` (ids) |
 | Chat response | `id, type, name?, description?, updatedAt, profilePicUpdatedAt, createdAt, creatorId?, expiresAt?, membersCanAdd?, membershipVersion, historyVisibility, ownMuted, members: [{userId, joinedAt, role, color}]` (no names: the client resolves user ids through `/users/lookup`) |
 | `/chats/create`, `/chats/sync`, `/chats/profilepic/{id}`, `/chats/setprofilepic`, `/chats/settings`, `/chats/changemembers`, `/chats/delete` | replace the `/groups/*` routes of the same name; GROUP only except `/chats/sync`, `/chats/profilepic/{id}` and `muted` in `/chats/settings` |
 | `/chats/create` (multipart, as `/groups/create`) | `name`, `memberlist` (comma-separated user ids), `description`, `profilepic` (file), `membersCanAdd` ("true"/"false"), new optional `historyVisibility` (`FULL` / `SINCE_JOIN`, default `SINCE_JOIN`; user 2026-12-03) |
-| `/chats/settings` (JSON) | `{chatId, name?, description?, expiresAt?, clearExpiresAt?, membersCanAdd?, muted?, historyVisibility?}`, null = keep. `muted`: any member, both types (own row only). `name`, `description`: any member, GROUP. `expiresAt`, `clearExpiresAt`, `membersCanAdd`, `historyVisibility`: admins, GROUP |
-| Refused chat actions | HTTP status + body = exactly the code string (error bodies are plain text today): `CHAT_NOT_FOUND` 404 (unknown or deleted chat), `CHAT_NOT_MEMBER` 403 (send / settings / backfill / read / mutate by a non-member, incl. left or removed), `CHAT_NOT_FRIENDS` 403 (send or mutate in a DIRECT chat without an ACCEPTED friendship), `CHAT_DIRECT_NOT_ALLOWED` 400 (any GROUP-only field or route on a DIRECT chat), `CHAT_ADMIN_ONLY` 403 (admin field by a non-admin). Validation errors stay plain text |
-| `GET /chats/{id}/messages?beforeVersion=&limit=` | list of `MessageResponse`, newest first by `createdVersion`; `beforeVersion` exclusive, compared to `createdVersion`, omitted = from the newest; `limit` default 50, max 200; only messages visible to the member; non-member (incl. left) → `CHAT_NOT_MEMBER` |
+| `/chats/settings` (JSON) | `{chatId, name?, description?, expiresAt?, clearExpiresAt?, membersCanAdd?, muted?}`, null = keep. `muted`: any member, both types (own row only). `name`, `description`: any member, GROUP. `expiresAt`, `clearExpiresAt`, `membersCanAdd`: admins, GROUP. No `historyVisibility` (fixed at create, 2026-12-04) |
+| Refused chat actions | HTTP status + body = exactly the code string (error bodies are plain text today): `CHAT_NOT_FOUND` 404 (unknown or deleted chat), `CHAT_NOT_MEMBER` 403 (send / settings / backfill / read / mutate by a non-member, incl. left or removed), `CHAT_NOT_FRIENDS` 403 (send or mutate in a DIRECT chat without an ACCEPTED friendship; adding a user to a GROUP chat who is not the adder's friend, admins included), `CHAT_DIRECT_NOT_ALLOWED` 400 (any GROUP-only field or route on a DIRECT chat), `CHAT_ADMIN_ONLY` 403 (admin field by a non-admin). Validation errors stay plain text |
+| `GET /messages/initial` | `{cursor, messages: [MessageResponse]}`: the newest 100 visible messages of every chat I am a member of, tombstones excluded, one flat list (each message carries `chatId`); `cursor` = the starting point for `/messages/sync`. Called when the client's database is empty (fresh install, login, destructive bump), before the first `/messages/sync`; fewer than 100 for a chat = start of its history; client rules in 1.3 |
+| `GET /chats/{id}/messages?beforeVersion=&limit=` | list of `MessageResponse`, newest first by `createdVersion`; `beforeVersion` exclusive, compared to `createdVersion`, omitted = from the newest; `limit` default 50, max 200; only messages visible to the member, tombstones excluded; fewer than `limit` = start of the history; non-member (incl. left) → `CHAT_NOT_MEMBER` |
 | `/users/sync` | plus users sharing a chat with me in the simple shape `{id, username, updatedAt, profilePicUpdatedAt (per their visibility), tags (per their visibility), friendShipStatus, requesterId}`; nickname, location, last seen and wake are friend-only and never in it |
-| `/messages/sync` | request and paging unchanged; only `MessageResponse` changes. Only chats I am a member of right now: after leaving, nothing more from that chat (the chat moves to `leftChats`) |
+| `/messages/sync` | request and paging unchanged; response `{updatedMessages, newVersion, moreMessages}`: `deletedMessages` is gone, deletions are tombstone rows in `updatedMessages`. Only chats I am a member of right now: after leaving, nothing more from that chat (the chat moves to `leftChats`) |
+| `DELETE /messages/delete` | answers the tombstone `MessageResponse` (`deleted = true`, new version); today it answers nothing |
 | Wake request | `chatId` |
 | `PinnedChat` | `{chatId, pinTimePoint}` |
-| Socket | `chatchange` `{chat, deleted, left}` replaces `groupchange`; `left = true` when the receiving user left or was removed (same meaning as `leftChats`) |
+| Socket | `chatchange` `{chat, deleted, left}` replaces `groupchange`; `left = true` when the receiving user left or was removed (same meaning as `leftChats`). New `messageschange` `{messages: [MessageResponse]}`: changed rows in bulk (setread, account deletion), at most 200 per frame, no alert, no ack. `messagechange` stays for single changes; a delete carries the tombstone row |
 | `EventResponse` | `chatId` and `previousChatId` instead of `groupId` and `previousGroupId` |
 | Push `_class = message` | `msgId, senderName, messageType, chatId, chatType, chatName, content, senderId, reaction, sendDate, answerId`; `chatName` is `""` for DIRECT |
 | Push `_class = wake` | `chatId`, `chatName` instead of `groupId`, `groupName` |
 
 ---
 
-## 3. Release
+## 3. Tests (user 2026-12-04: "really important")
+
+Before the release, two extended test runs; both must pass.
+
+1. **Docker API test** (`scripts/docker-test/run.sh`), extended to every rule of 1.3 and every row of section 2:
+   - initial load: 100 per chat, `cursor` = watermark, tombstones excluded, `SINCE_JOIN` hides pre-join messages, a message sent during the call comes again through the sync;
+   - backfill: `beforeVersion` paging by age, `limit` bounds, fewer than `limit` at the start, non-member and left member get `CHAT_NOT_MEMBER`;
+   - sync: tombstones as rows (no `deletedMessages`), only current chats, paging through many changes;
+   - write answers: full row with `version` and `createdVersion`, `createdVersion == version` on insert, every later change higher; delete answers the tombstone;
+   - sockets: `messageschange` from setread to other members **and** the reader's second socket, at most 200 rows per frame; `chatchange` for mute only to the muting user;
+   - rules: DIRECT not writable after unfriend / block (`CHAT_NOT_FRIENDS`), same chat after re-accept, F5 (admin adding a non-friend refused), F8 account deletion (tombstones, DIRECT rows kept, own events deleted, removed from other events), rejoin gives a new `joinedAt`, join system message visible to the joiner with `SINCE_JOIN`, mute skips the push, gzip when asked;
+   - the attacker tests of rule 7 (section 0) unchanged against the new model.
+2. **Migration test, as hard as possible** (user 2026-12-04):
+   - Seed the old shape into the test Mongo before the server starts, with every edge case:
+     - groups, including a deleted one with members and a missing group that messages point to;
+     - groupmembers with `admin` true / false / missing;
+     - friendships of every status, and pairs that only exist through messages;
+     - self-messages, and messages to a deleted user;
+     - SYSTEM messages with a group sender;
+     - equal `sendDate`s (tie by `_id`), and old messages reacted to after newer ones (P1);
+     - pins to a deleted group, a group the user is not in, the user itself, and invalid ids;
+     - events with and without a group;
+     - old media names: duplicates next to new names, files of orphans, a missing media directory.
+   - Start the server, then check:
+     - every count;
+     - chat ids and DIRECT pairs;
+     - `createdVersion` in `sendDate` order, and the counter above all of them;
+     - media names, pins, event fields, the marker;
+     - that the API answers on the migrated data (sync, initial load, backfill, send).
+   - **Crash test:** kill the server (`docker kill`, no shutdown) at random moments during the migration, several times, then let it finish. The result must equal an uninterrupted run on the same seed: compare the collections after normalising generated ids. Every step is idempotent for this; the orphan count is taken once, before the delete.
+   - **Re-run:** a second start after `done` changes nothing. Removing the marker on migrated data must make the start refuse, not migrate twice.
+   - **Volume:** a generated seed of production size or larger (≥ 200 000 messages). Log the run time per step: that is the maintenance window.
+   - **Production copy:** a dry run on a `mongodump` of production, with the counts and run time per step compared to production. It must pass before the release.
+3. **Against the client**: the new client build runs against the test server with a migrated copy of production (with the client session): fresh install initial load, scroll-up backfill, send / edit / react / delete in DIRECT and GROUP chats on two devices, read receipts on a second device of the reader, join a long group, leave and rejoin (also while offline), unfriend and re-friend, account deletion of a partner, push with the app closed on Android and iOS.
+
+## 4. Release
 
 1. Backup. Dry-run the migration on a copy.
 2. The client submits Android and iOS and holds both after approval (Play managed publishing, App Store manual release). Then: backup, deploy (the migration runs before serving), release both store versions and the desktop build at once. Details and the old-client check: client plan section 3.8.
-3. Smoke test with the new client build: sync on a fresh install, send in a DIRECT and a GROUP chat, join a group with a long history (backfill), unfriend and re-friend (same chat comes back), leave a group (the chat disappears on the client; the read-only view comes with client phase 2c).
+3. Smoke test with the new client build: initial load on a fresh install (newest 100 per chat, older ones on scroll), delete a message and see it gone on a second device, send in a DIRECT and a GROUP chat, join a group with a long history (backfill), unfriend and re-friend (same chat comes back), leave a group (the chat disappears on the client; the read-only view comes with client phase 2c).
 
-## 4. Decisions that bind the server (user)
+## 5. Decisions that bind the server (user)
 
 - DIRECT chat with a non-friend: hidden on the client, sending refused by the server (2026-10-10).
-- New groups `SINCE_JOIN`, migrated groups `FULL`, toggle admin-only (2026-10-10).
+- New groups `SINCE_JOIN`, migrated groups `FULL` (2026-10-10; the admin toggle was dropped 2026-12-04, see below).
 - Group metadata: any member (2026-10-10).
 - No DM to group conversion (2026-10-10).
 - No min-version gate (2026-10-10); old versions unsupported (2026-11-05).
@@ -239,14 +298,30 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 - Mute moves to the chat member row for both kinds; nickname, location, last seen and wake stay on the friendship (2026-12-03).
 - Extensions in direct chats: not now (2026-12-03).
 - `membersCanAdd`: members may add their own friends; in an event's chat that only invites them to the event (2026-11-27).
-- The creator may pick `historyVisibility` at `/chats/create`, default `SINCE_JOIN` (2026-12-03).
+- The creator may pick `historyVisibility` at `/chats/create`, default `SINCE_JOIN` (2026-12-03). It never changes afterwards (2026-12-04).
+- A DIRECT chat is writable only while the friendship is ACCEPTED; the client reads that from the friendship status, friendship changes do not touch the chat, `membershipVersion` counts only real member changes (2026-12-04).
+- Account deletion keeps both member rows of every DIRECT chat; the partner keeps a read-only chat with the deleted user's messages as tombstones (2026-12-04).
+- Read receipts stay a `readers` list per message (read pointer rejected, 2026-12-04). Backfill kept instead of bumping old messages on a join (2026-12-04).
+- Initial load: a fresh install gets the newest 100 messages per chat in one call, older ones only through the backfill; no unread count from the server, the client shows "100+" (2026-12-04).
+- Media files: one name `<messageId>.<ext>`, renamed once by the migration (2026-12-04).
+- Adding to a group: admins and members add only their own friends; event join is the one exception (2026-12-04, F5).
+- Account deletion: own events deleted (chat stays), removed from other events' participant and invite lists (2026-12-04, F8).
+- Long-offline clients: no reload answer; `/messages/sync` pages through every waiting change, however many (2026-12-04).
+- Rejoin = fresh chat on the client: on rejoin the app deletes its local messages of that chat and loads history through the backfill (FULL: everything again, SINCE_JOIN: from the rejoin on). No server change; the server never keeps an old join point (that would show messages sent while the user was out) (2026-12-04).
+- Planning first: plan changes go to the client only when the user says planning is finished (2026-12-04). Planning of stage 2b finished 2026-12-04.
+- Deleted messages are tombstone rows with a version, also in `/messages/sync` (`deletedMessages` removed); content is cleared on delete (2026-12-04).
+- Bulk changes (setread, account deletion) go out as `messageschange` frames with full rows, at most 200 per frame (2026-12-04).
+- Initial load stays one answer; HTTP gzip on for JSON answers (2026-12-04).
+- Loading on scroll for every chat: a new, joined or rejoined chat loads only its newest page, older pages when the user scrolls up (2026-12-04).
+- This is meant as the last redesign of message sync: "rock solid" (2026-12-04).
+- Extended Docker API test, a migration test and a test run against the client before the release (2026-12-04, section 3).
 - Left chats keep a gap (2026-12-03): messages sent between a member's last sync and the leave / removal are not delivered; no backfill for former members (`CHAT_NOT_MEMBER`), no `leftAtVersion`.
 - Who sees a picture or tags (`PUBLIC` / `FRIENDS_AND_GROUPS` / `FRIENDS`) is the owner's choice per setting (2026-11-15, tags per tag group 2026-12-03).
 - E2E keys per account, not per device, although a device registry exists now (2026-11-12).
 
 ---
 
-## 5. Stage 3, Phase 0: fields, key endpoints, share store, backup store
+## 6. Stage 3, Phase 0: fields, key endpoints, share store, backup store
 
 Deployable alone and inert (no client uses it until client Phase 1). Do it only after stage 2 is live. The protocol itself (ratchet, key shares, backup, safety numbers) is in the client plan, section 4.3; the server only stores opaque strings.
 

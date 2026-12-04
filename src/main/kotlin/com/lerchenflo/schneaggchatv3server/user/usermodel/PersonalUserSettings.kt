@@ -52,8 +52,8 @@ data class PersonalUserSettings(
     val lastDismissedAnnouncementId: Long = 0L,
 )
 
+/** [chatId]: hex id of a chat (DIRECT or GROUP) the user is a member of. */
 data class PinnedChat(
     val chatId: String,
-    val group: Boolean,
     val pinTimePoint: Long
 )
