@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server.user
 import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.chat.ChatService
 import com.lerchenflo.schneaggchatv3server.events.EventService
 import com.lerchenflo.schneaggchatv3server.message.MessageService
@@ -52,6 +53,7 @@ class UserService(
     private val friendsSettingsService: FriendsSettingsService,
 
     private val chatService: ChatService,
+    private val chatLookupService: ChatLookupService,
     private val eventService: EventService,
 
     private val messageService: MessageService,
@@ -557,6 +559,13 @@ class UserService(
         require(quickReactions == null || quickReactions.distinct().size == quickReactions.size) { "Duplicate quick reaction" }
         tagVisibility?.let { tagService.requireTagGroups(it.keys) }
 
+        // A pin names one of the user's chats. A pin of a chat the user left, or one that is gone,
+        // is dropped instead of failing the request, so a stale pin on the client never blocks saving.
+        val ownPins = pinnedChats?.let { pins ->
+            val myChats = chatLookupService.getChatIds(userId).toSet()
+            pins.map { it.copy(chatId = ObjectId(it.chatId).toHexString()) }.filter { ObjectId(it.chatId) in myChats }
+        }
+
         val current = user.settings
 
         // Spelled out instead of the `?:` the other fields use: null is already taken here
@@ -578,7 +587,7 @@ class UserService(
             sortMapUsersByPinned = sortMapUsersByPinned ?: current.sortMapUsersByPinned,
             mapSightingPush = mapSightingPush ?: current.mapSightingPush,
             mapStyle = mapStyle ?: current.mapStyle,
-            pinnedChats = pinnedChats ?: current.pinnedChats,
+            pinnedChats = ownPins ?: current.pinnedChats,
             quickReactions = newQuickReactions,
             developerSettings = developerSettings ?: current.developerSettings,
             profilePicVisibility = profilePicVisibility ?: current.profilePicVisibility,

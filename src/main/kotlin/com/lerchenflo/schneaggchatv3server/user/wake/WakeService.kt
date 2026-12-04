@@ -1,6 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.user.wake
 
+import com.lerchenflo.schneaggchatv3server.chat.ChatError
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.chatError
+import com.lerchenflo.schneaggchatv3server.chat.directPartnerOf
+import com.lerchenflo.schneaggchatv3server.chat.model.Chat
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
@@ -57,27 +62,27 @@ class WakeService(
         const val GROUP_TRUST_RATIO = 0.5
     }
 
-    fun sendWake(senderId: ObjectId, targetId: ObjectId, isGroup: Boolean, reason: String): WakeResponse {
+    /**
+     * Wake the partner of a DIRECT chat or the members of a GROUP chat. Sending rights as for a
+     * message: CHAT_NOT_FOUND / CHAT_NOT_MEMBER, and CHAT_NOT_FRIENDS in a DIRECT chat without an
+     * ACCEPTED friendship.
+     */
+    fun sendWake(senderId: ObjectId, chatId: ObjectId, reason: String): WakeResponse {
+        val chat = chatLookupService.requireSender(senderId, chatId).chat
         val sender = userLookupService.findById(senderId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Sender not found")
 
-        return if (isGroup) {
-            sendGroupWake(senderId, sender.username, targetId, reason)
-        } else {
-            sendUserWake(senderId, sender.username, targetId, reason)
+        return when (chat.type) {
+            ChatType.DIRECT -> sendUserWake(senderId, sender.username, chat.directPartnerOf(senderId), chat.id, reason)
+            ChatType.GROUP -> sendGroupWake(senderId, sender.username, chat, reason)
         }
     }
 
-    private fun sendUserWake(senderId: ObjectId, senderName: String, targetId: ObjectId, reason: String): WakeResponse {
-        if (senderId == targetId) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot wake yourself")
-        }
-
-        //Not being friends is a hard error rather than an outcome - there is no legitimate way to
-        //reach this from the UI, so it means a malformed or hand-crafted request.
+    private fun sendUserWake(senderId: ObjectId, senderName: String, targetId: ObjectId, chatId: ObjectId, reason: String): WakeResponse {
+        //requireSender checked the friendship already; read again for its settings row
         val friendship = friendsLookupService.findFriendship(senderId, targetId)
         if (friendship == null || friendship.status != FriendshipStatus.ACCEPTED) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You can only wake friends")
+            chatError(ChatError.CHAT_NOT_FRIENDS)
         }
 
         val target = userLookupService.findById(targetId)
@@ -101,8 +106,7 @@ class WakeService(
             senderId = senderId,
             senderName = senderName,
             reason = reason,
-            // The pair's DIRECT chat (exists for every friendship accepted since the chat migration)
-            chatId = chatLookupService.getDirectChat(senderId, targetId)?.id,
+            chatId = chatId,
             chatName = "",
             wokenUserCount = 1,
             wokenDeviceCount = deviceCount,
@@ -113,9 +117,8 @@ class WakeService(
         return WakeResponse(WakeOutcome.WOKEN, userCount = 1, deviceCount = deviceCount, skippedCount = 0)
     }
 
-    private fun sendGroupWake(senderId: ObjectId, senderName: String, groupId: ObjectId, reason: String): WakeResponse {
-        // CHAT_NOT_FOUND (404) / CHAT_NOT_MEMBER (403) / CHAT_DIRECT_NOT_ALLOWED (400)
-        val group = chatLookupService.requireMember(senderId, groupId).requireGroup().chat
+    private fun sendGroupWake(senderId: ObjectId, senderName: String, group: Chat, reason: String): WakeResponse {
+        val groupId = group.id
 
         val candidates = chatLookupService.getMembers(groupId)
             .map { it.userId }

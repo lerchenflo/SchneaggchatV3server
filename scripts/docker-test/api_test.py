@@ -475,10 +475,11 @@ settings = {
 # A pin names one of the user's own chats (plan 1.3): everyone pins a DIRECT chat they are in
 for t, pin in ((ta, direct_chat_id(a, b)), (tb, direct_chat_id(a, b)), (tc, direct_chat_id(a, c)), (td, direct_chat_id(a, d))):
     call('POST', '/users/settings', t, body={**settings, 'pinnedChats': [{'chatId': pin, 'pinTimePoint': NOW}]}, ok=200)
-for label, pin in (('a chat of others', direct_chat_id(a, b)), ('a user id', a), ('an unknown id', '0' * 24), ('no id', 'nope')):
-    call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': pin, 'pinTimePoint': NOW}]}, ok=400)
+# Pins of chats that are not his (another pair's chat, a user id, an unknown id) are not stored; a malformed id fails the request
+call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': pin, 'pinTimePoint': NOW} for pin in (direct_chat_id(a, d), direct_chat_id(a, b), a, '0' * 24)]}, ok=200)
+call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': 'nope', 'pinTimePoint': NOW}]}, ok=400)
 pins_d = mongo(f"print(JSON.stringify(db.users.findOne({{_id: ObjectId('{d}')}}).settings.pinnedChats.map(p => p.chatId)))")
-check(pins_d == json.dumps([direct_chat_id(a, d)]).replace(' ', ''), f'pins of chats dave is not in are refused, his pin stays (plan 1.3): {pins_d}')
+check(pins_d == json.dumps([direct_chat_id(a, d)]).replace(' ', ''), f'only pins of dave\'s own chats are stored (plan 1.3): {pins_d}')
 
 call('POST', '/users/changeprofile', ta, body={'userId': a, 'newDescription': None, 'newStatus': 'Am Testen', 'newEmail': None,
                                                'newBirthDate': '1999-05-05', 'newNickName': None, 'newPhoneNumber': '+43 664 1111111'}, ok=200)
@@ -2954,8 +2955,13 @@ A3 = login('testaccount', 'Old tablet - androidId: a3', 'ANDROID')
 other = [x['id'] for x in (call('GET', '/sessions', ta, ok=200)[1] or []) if isinstance(x, dict) and x.get('id') == jwt_claims(A3['accessToken']).get('sid')]
 call('DELETE', '/sessions/{sessionId}', ta, vars={'sessionId': other[0] if other else '0' * 24}, ok=200)
 call('POST', '/chefdev/api/users/{id}/logout', ta, vars={'id': e}, ok=200)
+call('POST', '/users/sync', te, body=[], ok=401)  # an ended session stops its access token at once
+te = login('erin', 'erin phone - androidId: e2', 'ANDROID')['accessToken']
 call('POST', '/users/changeusername', tc, text='caroline', ok=200)
 call('POST', '/users/changepassword', td, body={'oldPassword': PASSWORD, 'newPassword': 'NewPass1234!'}, ok=200)
+call('POST', '/users/sync', td, body=[], ok=401)  # a password change ends every session, this one too
+td = login('dave', 'Galaxy S24 - androidId: d1', 'ANDROID', password='NewPass1234!')['accessToken']
+USER_OF[td] = d
 call('POST', '/auth/send_reset_email', params={'email': 'carol@test.local'}, ok=200)
 call('POST', '/auth/send_delete_email', params={'email': 'carol@test.local'}, ok=200)
 call('GET', '/auth/reset_password', params={'token': 'not-a-token'})
