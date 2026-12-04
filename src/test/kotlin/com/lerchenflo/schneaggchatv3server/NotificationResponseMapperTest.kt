@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
@@ -15,8 +16,8 @@ class NotificationResponseMapperTest {
         val expected = mapOf(
             "map_sighting" to NotificationResponse.MapSightingNotificationResponse("e", "Bödele", MapSightingType.RADAR),
             "message" to NotificationResponse.MessageNotificationResponse(
-                msgId = "m", senderName = "s", groupMessage = false, messageType = MessageType.TEXT,
-                groupName = "", content = "hi", senderId = "a", receiverId = "b",
+                msgId = "m", senderName = "s", messageType = MessageType.TEXT,
+                chatId = "c", chatType = ChatType.DIRECT, chatName = "", content = "hi", senderId = "a",
             ),
             "friend_request" to NotificationResponse.FriendRequestNotificationResponse("a", "name", accepted = true),
             "system" to NotificationResponse.SystemNotificationResponse("title", "text"),
@@ -37,11 +38,11 @@ class NotificationResponseMapperTest {
     @Test
     fun `numbers, booleans and enums travel as strings`() {
         val data = NotificationResponse.MessageNotificationResponse(
-            msgId = "m", senderName = "s", groupMessage = true, messageType = MessageType.IMAGE,
-            groupName = "g", content = "", senderId = "a", receiverId = "b", sendDate = 42L,
+            msgId = "m", senderName = "s", messageType = MessageType.IMAGE,
+            chatId = "c", chatType = ChatType.GROUP, chatName = "g", content = "", senderId = "a", sendDate = 42L,
         ).toPushData()
 
-        assertEquals("true", data["groupMessage"])
+        assertEquals("GROUP", data["chatType"])
         assertEquals("42", data["sendDate"])
         assertEquals("IMAGE", data["messageType"])
         assertEquals("false", data["reaction"])

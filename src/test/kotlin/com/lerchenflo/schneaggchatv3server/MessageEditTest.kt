@@ -1,5 +1,12 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.chat.ChatAccess
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.model.Chat
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatMember
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
+import com.lerchenflo.schneaggchatv3server.chat.model.HistoryVisibility
+import com.lerchenflo.schneaggchatv3server.chat.model.directPairKey
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
@@ -37,13 +44,12 @@ class MessageEditTest {
     private val lookup = mockk<MessageLookupService>(relaxed = true)
     private val notifications = mockk<NotificationService>(relaxed = true)
     private val versions = mockk<VersionCounterService>()
+    private val chats = mockk<ChatLookupService>()
 
     private val service = MessageService(
         mongoTemplate = mongoTemplate,
         messageLookupService = lookup,
-        friendsService = mockk(relaxed = true),
-        friendsLookupService = mockk(relaxed = true),
-        groupLookupService = mockk(relaxed = true),
+        chatLookupService = chats,
         userLookupService = mockk(relaxed = true),
         imageManager = mockk(relaxed = true),
         audioManager = mockk(relaxed = true),
@@ -56,8 +62,23 @@ class MessageEditTest {
     private val other = ObjectId()
     private val writes = slot<UpdateDefinition>()
 
+    // The DIRECT chat of sender and other, both members and friends: access is not what these tests are about
+    private val chat = Chat(
+        type = ChatType.DIRECT,
+        pairKey = directPairKey(sender, other),
+        createdAt = Instant.fromEpochMilliseconds(0),
+        updatedAt = Instant.fromEpochMilliseconds(0),
+        historyVisibility = HistoryVisibility.FULL,
+    )
+
     init {
         every { versions.withVersion<Message?>(any(), any()) } answers { secondArg<(Long) -> Message?>().invoke(1L) }
+        every { chats.requireSender(any(), chat.id) } answers {
+            ChatAccess(chat, ChatMember(chatId = chat.id, userId = firstArg(), joinedAt = Instant.fromEpochMilliseconds(0)))
+        }
+        every { chats.requireMember(any(), chat.id) } answers {
+            ChatAccess(chat, ChatMember(chatId = chat.id, userId = firstArg(), joinedAt = Instant.fromEpochMilliseconds(0)))
+        }
     }
 
     private fun message(
@@ -65,9 +86,9 @@ class MessageEditTest {
         poll: PollMessage? = null,
         deleted: Boolean = false,
     ) = Message(
+        chatId = chat.id,
         senderId = sender,
-        receiverId = other,
-        groupMessage = false,
+        createdVersion = 1,
         msgType = type,
         answerId = null,
         content = "text",

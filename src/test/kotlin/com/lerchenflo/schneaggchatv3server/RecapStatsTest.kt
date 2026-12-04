@@ -1,5 +1,9 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.chat.model.Chat
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
+import com.lerchenflo.schneaggchatv3server.chat.model.HistoryVisibility
+import com.lerchenflo.schneaggchatv3server.chat.model.directPairKey
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Reader
@@ -9,6 +13,10 @@ import com.lerchenflo.schneaggchatv3server.user.recap.RecapTextStats
 import com.lerchenflo.schneaggchatv3server.user.recap.buildChatHabitsRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.buildWakeRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.crashDetails
+import com.lerchenflo.schneaggchatv3server.user.recap.forRecap
+import com.lerchenflo.schneaggchatv3server.user.recap.recapGroup
+import com.lerchenflo.schneaggchatv3server.user.recap.recapSender
+import com.lerchenflo.schneaggchatv3server.user.recap.recapTarget
 import com.lerchenflo.schneaggchatv3server.user.recap.median
 import com.lerchenflo.schneaggchatv3server.user.recap.model.EmojiCount
 import com.lerchenflo.schneaggchatv3server.user.recap.model.NamedCount
@@ -48,6 +56,8 @@ class RecapStatsTest {
         type: MessageType = MessageType.TEXT,
         systemEvent: SystemEvent? = null,
     ) = Message(
+        // Already in the shape forRecap gives (sender, target, group), so the chat id plays no part
+        chatId = ObjectId(),
         senderId = from,
         receiverId = to,
         groupMessage = groupMessage,
@@ -171,5 +181,34 @@ class RecapStatsTest {
         assertNull(median(emptyList()))
         assertEquals(2L, median(listOf(3L, 1L, 2L)))
         assertEquals(15L, median(listOf(10L, 20L)))
+    }
+
+    @Test
+    fun `forRecap reads sender and target from the chat`() {
+        val now = Instant.fromEpochMilliseconds(0)
+        val direct = Chat(type = ChatType.DIRECT, pairKey = directPairKey(me, friend), createdAt = now, updatedAt = now, historyVisibility = HistoryVisibility.FULL)
+        val groupChat = Chat(type = ChatType.GROUP, name = "g", createdAt = now, updatedAt = now, historyVisibility = HistoryVisibility.SINCE_JOIN)
+        val chats = mapOf(direct.id to direct, groupChat.id to groupChat)
+        fun raw(chatId: ObjectId, sender: ObjectId?, event: SystemEvent? = null) = Message(
+            chatId = chatId, senderId = sender, msgType = if (event == null) MessageType.TEXT else MessageType.SYSTEM,
+            answerId = null, content = "", systemEvent = event, sendDate = t0, lastChanged = t0, deleted = false, readers = emptyList(),
+        )
+
+        val fromFriend = raw(direct.id, friend).forRecap(chats)!!
+        assertEquals(friend, fromFriend.recapSender)
+        assertEquals(me, fromFriend.recapTarget)
+        assertEquals(false, fromFriend.recapGroup)
+
+        val inGroup = raw(groupChat.id, me).forRecap(chats)!!
+        assertEquals(groupChat.id, inGroup.recapTarget)
+        assertEquals(true, inGroup.recapGroup)
+
+        // SYSTEM messages have no sender: the actor counts
+        val wake = raw(direct.id, null, SystemEvent(eventType = SystemEventType.WAKE_SENT, actorId = friend)).forRecap(chats)!!
+        assertEquals(friend, wake.recapSender)
+        assertEquals(me, wake.recapTarget)
+
+        // A chat the user is not in (any more) is left out
+        assertNull(raw(ObjectId(), me).forRecap(chats))
     }
 }
