@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import org.bson.types.ObjectId
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
@@ -25,6 +26,7 @@ class FriendsService(
     private val notificationService: NotificationService,
     private val friendsSettingsService: FriendsSettingsService,
     private val systemMessageService: SystemMessageService,
+    private val chatLookupService: ChatLookupService,
     private val tagService: TagService,
 ) {
 
@@ -147,6 +149,11 @@ class FriendsService(
             receivingUser = requesterId,
             accepted = true,
         )
+
+        // The DIRECT chat (new, or the old one after unfriend / block), told to both sides before
+        // the system message goes into it
+        val chat = chatLookupService.getOrCreateDirectChat(acceptingUserId, requesterId)
+        notificationService.notifyChatUpdate(chat = chat, members = chatLookupService.getMembers(chat.id))
 
         systemMessageService.friendshipAccepted(
             acceptingUserId = acceptingUserId,

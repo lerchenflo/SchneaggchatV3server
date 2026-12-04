@@ -13,8 +13,10 @@ import com.lerchenflo.schneaggchatv3server.repository.ChatMemberRepository
 import com.lerchenflo.schneaggchatv3server.repository.ChatRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import org.bson.types.ObjectId
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
 import kotlin.jvm.optionals.getOrNull
+import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -163,4 +165,41 @@ class ChatLookupService(
     /** True if a row was deleted. */
     fun removeMember(chatId: ObjectId, userId: ObjectId): Boolean =
         chatMemberRepository.deleteByChatIdAndUserId(chatId, userId) > 0
+
+    /**
+     * The DIRECT chat of [a] and [b] with both member rows, created on their first friendship
+     * accept. A chat that exists is reused as it is (re-accept after unfriend or block). Safe
+     * against a parallel accept: the unique `pairKey` and `(chatId, userId)` indexes let only one
+     * insert win, the loser reads the winner's row. DIRECT chats show the whole history (FULL), so
+     * `joinedAtVersion` stays 0. Lives here, not in ChatService, because FriendsService calls it and
+     * ChatService already depends on FriendsService.
+     */
+    fun getOrCreateDirectChat(a: ObjectId, b: ObjectId): Chat {
+        val pairKey = directPairKey(a, b)
+        val now = Clock.System.now()
+
+        val chat = chatRepository.findByPairKey(pairKey) ?: try {
+            chatRepository.insert(
+                Chat(
+                    type = ChatType.DIRECT,
+                    pairKey = pairKey,
+                    createdAt = now,
+                    updatedAt = now,
+                    historyVisibility = HistoryVisibility.FULL,
+                )
+            )
+        } catch (e: DuplicateKeyException) {
+            chatRepository.findByPairKey(pairKey) ?: throw e
+        }
+
+        listOf(a, b).forEach { userId ->
+            if (chatMemberRepository.findByChatIdAndUserId(chat.id, userId) != null) return@forEach
+            try {
+                chatMemberRepository.insert(ChatMember(chatId = chat.id, userId = userId, joinedAt = now))
+            } catch (_: DuplicateKeyException) {
+                // A parallel accept wrote the same row
+            }
+        }
+        return chat
+    }
 }

@@ -9,7 +9,7 @@ import com.lerchenflo.schneaggchatv3server.tags.model.toUserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import kotlin.time.Clock
 import kotlin.time.Instant
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service
 @Service
 class ProfileAccessService(
     private val friendsLookupService: FriendsLookupService,
-    private val groupLookupService: GroupLookupService,
+    private val chatLookupService: ChatLookupService,
     private val userLookupService: UserLookupService,
     private val tagLookupService: TagLookupService,
 ) {
@@ -39,7 +39,7 @@ class ProfileAccessService(
 
         val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
         return canSee(viewerId, owner, interaction) {
-            owner.id in groupLookupService.getCoMemberIds(viewerId)
+            owner.id in chatLookupService.getGroupCoMemberIds(viewerId)
         }
     }
 
@@ -71,7 +71,7 @@ class ProfileAccessService(
     fun visibleOwnerIds(viewerId: ObjectId, owners: Collection<User>): Set<ObjectId> {
         val rows = friendsLookupService.getRowsBetween(viewerId, owners.map { it.id }.toSet())
             .associateBy { if (it.userId1 == viewerId) it.userId2 else it.userId1 }
-        val coMembers by lazy { groupLookupService.getCoMemberIds(viewerId) }
+        val coMembers by lazy { chatLookupService.getGroupCoMemberIds(viewerId) }
 
         return owners.filter { owner ->
             owner.id == viewerId || owner.settings.profilePicVisibility.allows(
@@ -151,10 +151,10 @@ class ProfileAccessService(
 
         val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = owner.id)
         return visibleTags(viewerId, owner, interaction, tagViewContext(listOf(owner))) {
-            owner.id in groupLookupService.getCoMemberIds(viewerId)
+            owner.id in chatLookupService.getGroupCoMemberIds(viewerId)
         }
     }
 
-    /** Everyone who shares a group with [userId], for [canSee] batches. */
-    fun coMemberIds(userId: ObjectId): Set<ObjectId> = groupLookupService.getCoMemberIds(userId)
+    /** Everyone who shares a GROUP chat with [userId] (DIRECT chats do not count), for [canSee] batches. */
+    fun coMemberIds(userId: ObjectId): Set<ObjectId> = chatLookupService.getGroupCoMemberIds(userId)
 }

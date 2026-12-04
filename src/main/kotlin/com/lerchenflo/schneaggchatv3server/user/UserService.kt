@@ -3,8 +3,8 @@ package com.lerchenflo.schneaggchatv3server.user
 import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
-import com.lerchenflo.schneaggchatv3server.group.GroupService
-import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatService
+import com.lerchenflo.schneaggchatv3server.message.MessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
@@ -50,9 +50,9 @@ class UserService(
     private val friendsLookupService: FriendsLookupService,
     private val friendsSettingsService: FriendsSettingsService,
 
-    private val groupService: GroupService,
+    private val chatService: ChatService,
 
-    private val messageLookupService: MessageLookupService,
+    private val messageService: MessageService,
 
     private val hashEncoder: HashEncoder,
     private val deviceSessions: DeviceSessions,
@@ -674,10 +674,9 @@ class UserService(
         //End every device session, push targets and sockets included
         deviceSessions.endAll(userId)
 
-        //Delete all friendships
-        val frienduserids = friendsLookupService.getFriends(userId)
-        frienduserids.forEach { friendId ->
-            val friendship = friendsLookupService.findFriendship(userId, friendId)!!
+        //Delete all friendships, pending, declined and blocked rows included
+        friendsLookupService.getAllInteractions(userId).forEach { interaction ->
+            val friendship = friendsLookupService.findFriendship(userId, interaction.userId) ?: return@forEach
 
             friendsSettingsService.deleteFriendshipSettingById(friendship.id)
             friendsLookupService.deleteFriendshipEntry(friendship)
@@ -686,11 +685,13 @@ class UserService(
         //Partner links of others pointing at this user go away (their rows stop naming the deleted account)
         tagService.removePartnerLinksTo(userId)
 
-        //Leave all groups - co-members' devices drop the user from the member list right away
-        groupService.leaveAllGroups(userId)
+        //Every message of the user becomes a tombstone (no content, media gone), sent to the chats'
+        //online members. Before leaving the groups, so a group deleted on the way purges them for good.
+        messageService.tombstoneAllOf(userId)
 
-        //delete all user messages
-        messageLookupService.deleteAllUserMessages(userId)
+        //Leave all GROUP chats - co-members' devices drop the user from the member list right away.
+        //DIRECT chats keep both rows: the partner keeps a read-only chat.
+        chatService.leaveAllGroupChats(userId)
 
         //delete profile pic
         imageManager.deleteProfilePic(userId.toHexString(), group = false)
