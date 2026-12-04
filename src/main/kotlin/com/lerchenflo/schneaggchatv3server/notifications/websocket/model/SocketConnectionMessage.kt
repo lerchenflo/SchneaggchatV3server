@@ -2,10 +2,10 @@ package com.lerchenflo.schneaggchatv3server.notifications.websocket.model
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
 import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.GroupExtensionResponse
-import com.lerchenflo.schneaggchatv3server.group.model.GroupResponse
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageResponse
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.MapEntryResponse
 import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.FriendLocationPayload
@@ -21,7 +21,8 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
 @JsonSubTypes(
     JsonSubTypes.Type(value = SocketConnectionMessage.MessageChange::class, name = "messagechange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.UserChange::class, name = "userchange"),
-    JsonSubTypes.Type(value = SocketConnectionMessage.GroupChange::class, name = "groupchange"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.MessagesChange::class, name = "messageschange"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.ChatChange::class, name = "chatchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.GroupExtensionChange::class, name = "groupextensionchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.EventChange::class, name = "eventchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.EventReminder::class, name = "eventreminder"),
@@ -44,7 +45,18 @@ sealed interface SocketConnectionMessage {
 
     data class UserChange(val user: UserResponse, val deleted: Boolean) : SocketConnectionMessage
 
-    data class GroupChange(val group: GroupResponse, val deleted: Boolean) : SocketConnectionMessage
+    /**
+     * OUTBOUND: many changed rows at once (read receipts, account deletion tombstones), full rows,
+     * at most 200 per frame. No alert, no ack. Merged like every row: higher `version` wins.
+     */
+    data class MessagesChange(val messages: List<MessageResponse>) : SocketConnectionMessage
+
+    /**
+     * OUTBOUND: a chat of the receiver changed ([chat] built for the receiver: `ownMuted`).
+     * [deleted]: the chat is gone for everyone. [left]: the receiver left or was removed, the chat
+     * itself still exists (same meaning as `leftChats` in `/chats/sync`).
+     */
+    data class ChatChange(val chat: ChatResponse, val deleted: Boolean, val left: Boolean) : SocketConnectionMessage
 
     /** OUTBOUND: an extension of one of the receiver's groups changed. For [deleted] only `extension.id` matters. */
     data class GroupExtensionChange(val extension: GroupExtensionResponse, val deleted: Boolean) : SocketConnectionMessage

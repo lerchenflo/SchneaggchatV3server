@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.notifications.firebase.model
 
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -29,18 +30,18 @@ sealed interface NotificationResponse {
     data class MessageNotificationResponse(
         val msgId: String,
         val senderName: String,
-        val groupMessage: Boolean,
         val messageType: MessageType,
-        val groupName: String,
+        //The chat the message belongs to, both types
+        val chatId: String,
+        val chatType: ChatType,
+        //The group's name, "" for a DIRECT chat (the client shows the sender there)
+        val chatName: String,
         //Message text for TEXT messages, the emoji for reactions. Sent as plaintext: the old
         //shared-key obfuscation was removed, real confidentiality comes with end-to-end encryption.
         val content: String,
+        //The message's sender, for a reaction the reacting user
         val senderId: String,
-        val receiverId: String,
         val reaction: Boolean = false,
-        //The chat this notification belongs to when it is a group message. Empty for 1:1
-        //messages, where the chat is identified by senderId instead.
-        val groupId: String = "",
         //Lets the client order a provisionally-upserted message correctly without waiting for sync.
         val sendDate: Long = 0L,
         val answerId: String = ""
@@ -70,9 +71,9 @@ sealed interface NotificationResponse {
         val senderId: String,
         val senderName: String,
         val reason: String,
-        //Empty when this was a 1:1 wake
-        val groupId: String = "",
-        val groupName: String = "",
+        //The chat the wake was sent in, both types. chatName is "" for a DIRECT chat
+        val chatId: String = "",
+        val chatName: String = "",
         //How many other people got woken by the same request, so the receiver can see they are
         //not alone. Resolved before dispatch, so it counts devices we sent to - not devices
         //that actually rang.
