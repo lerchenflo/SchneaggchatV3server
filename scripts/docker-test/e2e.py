@@ -5,7 +5,7 @@ database. Started by run.sh, standard library only.
 Firebase and APNs are not configured here, so a push can not go out. A push attempt fails with the
 log tag send_fcm_unexpected, and counting that tag shows whether the server tried to push.
 """
-import base64, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+import base64, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.request, uuid, zlib
 
 LOG, MONGO_CONTAINER, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 BASE = f'http://127.0.0.1:{PORT}'
@@ -15,6 +15,18 @@ def http(m,p,tok=None,body=None):
     try:
         with urllib.request.urlopen(r,timeout=15) as x: return x.status,x.read().decode()
     except urllib.error.HTTPError as e: return e.code,e.read().decode()
+def form(p,tok,parts):
+    bnd='----e2e'+uuid.uuid4().hex; body=b''
+    for name,val,fn,ct in parts:
+        body+=f'--{bnd}\r\nContent-Disposition: form-data; name="{name}"'.encode()+(f'; filename="{fn}"'.encode() if fn else b'')+b'\r\n'+(f'Content-Type: {ct}\r\n'.encode() if ct else b'')+b'\r\n'+(val if isinstance(val,bytes) else str(val).encode())+b'\r\n'
+    body+=f'--{bnd}--\r\n'.encode()
+    r=urllib.request.Request(BASE+p,method='POST',data=body,headers={'Content-Type':'multipart/form-data; boundary='+bnd,'Authorization':'Bearer '+tok})
+    try:
+        with urllib.request.urlopen(r,timeout=15) as x: return x.status,x.read().decode()
+    except urllib.error.HTTPError as e: return e.code,e.read().decode()
+def png1():
+    ch=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+    return b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+ch(b'IDAT',zlib.compress(b'\x00\xff\x00\x00'))+ch(b'IEND',b'')
 def mongo(js):
     o=subprocess.run(['docker','exec',MONGO_CONTAINER,'mongosh','--quiet','db','--eval',js],capture_output=True,text=True)
     return o.stdout.strip()+o.stderr.strip()
@@ -87,15 +99,28 @@ check('D connect snapshot only reaches new session',len(wp.of('friendonlinestatu
 a0=fcm_attempts()
 c,b=http('POST','/users/addfriend/'+alice,bo['accessToken']); time.sleep(1.2)
 check('E friend request reaches both sockets, no push',c==200 and wp.of('friendrequest') and wd.of('friendrequest') and fcm_attempts()==a0,(c,b[:80],fcm_attempts()-a0))
-c,b=http('POST','/users/addfriend/'+bob,ph['accessToken']); time.sleep(.5)
-def send(text):
-    c,b=http('POST','/messages/send/text',bo['accessToken'],{'messageId':None,'receiverId':alice,'groupMessage':False,'msgType':'TEXT','content':text,'answerId':None,'clientMessageId':str(uuid.uuid4())})
+c,b=http('POST','/users/addfriend/'+bob,ph['accessToken']); time.sleep(.8)
+c,b=http('POST','/chats/sync',bo['accessToken'],[]); chats=json.loads(b)['updatedChats'] if c==200 else []
+chat=chats[0]['id'] if len(chats)==1 and chats[0]['type']=='DIRECT' else None
+check('E2 accept creates the DIRECT chat, chatchange reaches both sockets',bool(chat and wp.of('chatchange') and wd.of('chatchange')),(c,b[:120]))
+def send_to(tok,cid,text):
+    c,b=http('POST','/messages/send/text',tok,{'messageId':None,'chatId':cid,'msgType':'TEXT','content':text,'answerId':None,'clientMessageId':str(uuid.uuid4())})
     assert c==200,(c,b); return json.loads(b)['messageId']
+def send(text): return send_to(bo['accessToken'],chat,text)
 a0=fcm_attempts(); m=send('one'); time.sleep(.3)
 wp.send({'_class':'messageack','messageId':m}); time.sleep(3.6)
 check('F phone acks in time, no push',fcm_attempts()==a0,fcm_attempts()-a0)
 a0=fcm_attempts(); m=send('two'); time.sleep(1.2); early=fcm_attempts()-a0; time.sleep(2.8)
 check('G phone does not ack, push after 3 s',early==0 and fcm_attempts()==a0+1,(early,fcm_attempts()-a0))
+n_wp,n_wd=len(wp.of('chatchange')),len(wd.of('chatchange'))
+c,b=http('POST','/chats/settings',ph['accessToken'],{'chatId':chat,'muted':True}); time.sleep(.6)
+mute_frames=wp.of('chatchange')[n_wp:]+wd.of('chatchange')[n_wd:]
+check('G2 mute: chatchange with ownMuted true on both of her devices (plan 1.3)',c==200 and len(mute_frames)==2 and all(f['chat']['ownMuted'] is True for f in mute_frames),(c,b[:80],mute_frames[:1]))
+a0=fcm_attempts(); m=send('muted'); time.sleep(4)
+check('G3 muted chat: no push (plan 1.3)',fcm_attempts()==a0,fcm_attempts()-a0)
+http('POST','/chats/settings',ph['accessToken'],{'chatId':chat,'muted':False}); time.sleep(.3)
+a0=fcm_attempts(); m=send('unmuted'); time.sleep(4)
+check('G4 unmuted again: push after 3 s',fcm_attempts()==a0+1,fcm_attempts()-a0)
 wp.close(); time.sleep(.6)
 a0=fcm_attempts(); m=send('three'); wd.send({'_class':'messageack','messageId':m}); time.sleep(1.2)
 check('H desktop open and acking, phone without socket gets push at once',fcm_attempts()==a0+1,fcm_attempts()-a0)
@@ -120,6 +145,22 @@ check('P account switch moves token, one owner only',st=='1|1',st)
 r=json.loads(http('POST','/auth/refresh',None,{'refreshToken':bo['refreshToken'],'deviceName':'Bob - androidId: b1','deviceType':'ANDROID'})[1])
 st=mongo("print(db.refreshTokens.countDocuments({pushToken:'fcm-shared'}))")
 check('Q refresh keeps sid and push token',sid(r['accessToken']).get('sid')==sid(bo['accessToken']).get('sid') and st=='1',st)
+mongo("var u=db.users.findOne({username:'testaccount'}); u._id=new ObjectId(); u.username='pushcarol'; u.email='carol@test.local'; db.users.insertOne(u); print('ok')")
+ca=login('pushcarol','Carol - androidId: c1','ANDROID'); carol=sid(ca['accessToken'])['sub']
+http('POST','/users/addfriend/'+carol,de['accessToken']); http('POST','/users/addfriend/'+alice,ca['accessToken'])
+c,b=form('/chats/create',de['accessToken'],[('name','Push-Gruppe',None,None),('memberlist',f'{bob},{carol}',None,None),('description','',None,None),
+                                             ('profilepic',png1(),'g.png','image/png'),('membersCanAdd','false',None,None)])
+grp=json.loads(b).get('id') if c==200 else None
+check('R group created (alice, bob with a push token, carol without)',bool(grp),(c,b[:120]))
+time.sleep(4); a0=fcm_attempts(); send_to(de['accessToken'],grp,'Gruppe eins'); time.sleep(1.5)
+check('S group message: push to the member without a socket',fcm_attempts()==a0+1,fcm_attempts()-a0)
+http('POST','/chats/settings',bo['accessToken'],{'chatId':grp,'muted':True}); time.sleep(.3)
+a0=fcm_attempts(); send_to(de['accessToken'],grp,'Gruppe stumm'); time.sleep(1.5)
+check('T muted group: no push (plan 1.3)',fcm_attempts()==a0,fcm_attempts()-a0)
+http('POST','/chats/settings',bo['accessToken'],{'chatId':grp,'muted':False})
+c,b=http('POST','/chats/changemembers',de['accessToken'],{'action':'REMOVE_USER','chatId':grp,'userId':bob}); time.sleep(1.5)
+a0=fcm_attempts(); send_to(de['accessToken'],grp,'Ohne Bob'); time.sleep(4)
+check('U removed member: no push for the chat any more (plan 3.3)',c==200 and fcm_attempts()==a0,(c,b[:80],fcm_attempts()-a0))
 wd.close()
 print('RESULT',sum(res),'/',len(res))
 sys.exit(0 if all(res) else 1)
