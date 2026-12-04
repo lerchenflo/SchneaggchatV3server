@@ -2,9 +2,11 @@
 
 package com.lerchenflo.schneaggchatv3server.group.groupextensions
 
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatRole
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.*
-import com.lerchenflo.schneaggchatv3server.group.model.GroupMember
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatMember
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
@@ -33,7 +35,7 @@ import kotlin.time.ExperimentalTime
 @Service
 class GroupExtensionService(
     private val groupExtensionLookupService: GroupExtensionLookupService,
-    private val groupLookupService: GroupLookupService,
+    private val chatLookupService: ChatLookupService,
     private val userLookupService: UserLookupService,
     private val notificationService: NotificationService,
     private val loggingService: LoggingService,
@@ -106,8 +108,8 @@ class GroupExtensionService(
     }
 
     private fun postSystemMessage(extension: GroupExtension, eventType: SystemEventType, actorId: ObjectId, previousTitle: String? = null) {
-        systemMessageService.groupEvent(
-            groupId = extension.ownerId,
+        systemMessageService.chatEvent(
+            chatId = extension.ownerId,
             eventType = eventType,
             actorId = actorId,
             text = extension.title,
@@ -124,7 +126,7 @@ class GroupExtensionService(
             val members = requireMember(extension.ownerId, requesterId, action = "DELETE")
             requireOrLog(
                 "delete_group_extension_not_allowed",
-                extension.createdBy == requesterId || groupLookupService.isAdmin(requesterId, members),
+                extension.createdBy == requesterId || isAdmin(requesterId, members),
                 { "Unauthorized group extension action - user: ${userLookupService.getUsername(requesterId)}, action: DELETE, extension: ${extension.id}: Not creator or admin" }
             ) { "Only the creator or a group admin can delete this extension" }
 
@@ -207,7 +209,7 @@ class GroupExtensionService(
                 ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Item not found")
             requireOrLog(
                 "delete_group_extension_item_not_allowed",
-                item.createdBy == requesterId || extension.createdBy == requesterId || groupLookupService.isAdmin(requesterId, members),
+                item.createdBy == requesterId || extension.createdBy == requesterId || isAdmin(requesterId, members),
                 { "Unauthorized group extension action - user: ${userLookupService.getUsername(requesterId)}, action: DELETE_ITEM, extension: ${extension.id}: Not creator or admin" }
             ) { "Only the creator or a group admin can delete this item" }
 
@@ -239,7 +241,7 @@ class GroupExtensionService(
         requesterId: ObjectId,
     ): GroupExtensionSyncResponse {
         val clientMap = clientEntries.associate { it.id to it.timeStamp }
-        val groupIds = groupLookupService.getUserGroupIds(requesterId)
+        val groupIds = chatLookupService.getAccesses(requesterId).filter { it.chat.type == ChatType.GROUP }.map { it.chat.id }
         val allExtensions = groupExtensionLookupService.findActiveByGroups(groupIds)
         val serverIds = allExtensions.map { it.id.toHexString() }.toSet()
 
@@ -262,16 +264,23 @@ class GroupExtensionService(
         groupExtensionLookupService.findActive(extensionId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Extension not found")
 
-    /** Throws unless [userId] is a member of group [groupId]; returns the group's members. */
-    private fun requireMember(groupId: ObjectId, userId: ObjectId, action: String): List<GroupMember> {
-        val members = groupLookupService.getGroupMembers(groupId)
+    /**
+     * Throws unless [userId] is a member of the GROUP chat [groupId] (extensions exist for GROUP
+     * chats only; a DIRECT or deleted chat counts as not a member); returns the chat's members.
+     */
+    private fun requireMember(groupId: ObjectId, userId: ObjectId, action: String): List<ChatMember> {
+        val isGroup = chatLookupService.getChat(groupId)?.type == ChatType.GROUP
+        val members = if (isGroup) chatLookupService.getMembers(groupId) else emptyList()
         requireOrLog(
             "group_extension_not_member",
-            members.any { it.userid == userId },
-            { "Unauthorized group extension action - user: ${userLookupService.getUsername(userId)}, action: $action, group: ${groupLookupService.getGroupName(groupId)}: Not in group" }
+            members.any { it.userId == userId },
+            { "Unauthorized group extension action - user: ${userLookupService.getUsername(userId)}, action: $action, group: ${chatLookupService.getChatName(groupId)}: Not in group" }
         ) { "You are not a member of this group" }
         return members
     }
+
+    private fun isAdmin(userId: ObjectId, members: List<ChatMember>): Boolean =
+        members.any { it.userId == userId && it.role == ChatRole.ADMIN }
 
     private fun validateSettings(type: GroupExtensionType, settings: ExtensionSettings) {
         require(type.settingsType.isInstance(settings)) {
@@ -292,12 +301,12 @@ class GroupExtensionService(
     private fun validateItem(
         data: ExtensionItemData,
         existing: GroupExtensionItem?,
-        members: List<GroupMember>,
+        members: List<ChatMember>,
         items: List<GroupExtensionItem>,
     ) {
         val errors = data.validate().toMutableList()
 
-        val allowedIds = members.map { it.userid.toHexString() }.toSet() +
+        val allowedIds = members.map { it.userId.toHexString() }.toSet() +
             (existing?.data?.referencedUserIds() ?: emptySet())
         val unknownIds = data.referencedUserIds() - allowedIds
         if (unknownIds.isNotEmpty()) errors += "users not in this group: ${unknownIds.joinToString()}"

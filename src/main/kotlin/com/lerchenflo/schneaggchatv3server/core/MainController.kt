@@ -5,8 +5,6 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
 import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
-import com.lerchenflo.schneaggchatv3server.repository.GroupRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
 import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -34,12 +32,10 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 class MainController(
     private val userLookupService: UserLookupService,
-    private val groupLookupService: GroupLookupService,
 
     private val userService: UserService,
 
     private val mongoTemplate: MongoTemplate,
-    private val groupRepository: GroupRepository,
 
     private val faqSeedService: FaqSeedService,
 
@@ -157,7 +153,6 @@ class MainController(
         }
 
         //listMongoIndexes()
-        //printAllGroups()
 
 
         AppLogger.success("Server started successfully")
@@ -214,64 +209,6 @@ class MainController(
                 .unique()
                 .partial(PartialIndexFilter.of(org.bson.Document("pushToken", org.bson.Document("\$type", "string"))))
         )
-    }
-
-
-    /**
-     * Prints all groups with their members, creator, and admin status in a table format.
-     * ★ = Creator, ☆ = Admin (non-creator)
-     */
-    fun printAllGroups() {
-        val groups = groupRepository.findAll()
-
-        if (groups.isEmpty()) {
-            AppLogger.info("No groups found.")
-            return
-        }
-
-        AppLogger.info("╔════════════════════════════════════════════════════════════════════════════════╗")
-        AppLogger.info("║                              ALL GROUPS REPORT                                 ║")
-        AppLogger.info("╠════════════════════════════════════════════════════════════════════════════════╣")
-
-        groups.forEach { group ->
-            val members = groupLookupService.getGroupMembers(group.id)
-            val creatorId = group.creatorId
-
-            AppLogger.info("║                                                                                ║")
-            AppLogger.info("║  Group: ${group.name.padEnd(68)}║")
-            AppLogger.info("║  Description: ${group.description.take(60).padEnd(62)}║")
-            AppLogger.info("║  ID: ${group.id.toHexString().padEnd(71)}║")
-            AppLogger.info("╟────────────────────────────────────────────────────────────────────────────────╢")
-            AppLogger.info("║  Members:                                                                      ║")
-            AppLogger.info("║  ┌──────────────────────────────────┬──────────────┬──────────────────────────┐║")
-            AppLogger.info("║  │ Username                         │ Role         │ User ID                  │║")
-            AppLogger.info("║  ├──────────────────────────────────┼──────────────┼──────────────────────────┤║")
-
-            members.forEach { member ->
-                val username = userLookupService.getUsername(member.userid)
-                val isCreator = member.userid == creatorId
-                val isAdmin = member.admin
-
-                val roleMarker = when {
-                    isCreator -> "★ Creator"
-                    isAdmin -> "☆ Admin"
-                    else -> "  Member"
-                }
-
-                val displayName = username.take(30).padEnd(32)
-                val roleDisplay = roleMarker.padEnd(12)
-                val userIdShort = member.userid.toHexString().take(24).padEnd(24)
-
-                AppLogger.info("║  │ $displayName │ $roleDisplay │ $userIdShort │║")
-            }
-
-            AppLogger.info("║  └──────────────────────────────────┴──────────────┴──────────────────────────┘║")
-            AppLogger.info("║  Total members: ${members.size.toString().padEnd(60)}║")
-            AppLogger.info("╠════════════════════════════════════════════════════════════════════════════════╣")
-        }
-
-        AppLogger.info("║  Total groups: ${groups.size.toString().padEnd(61)}║")
-        AppLogger.info("╚════════════════════════════════════════════════════════════════════════════════╝\n")
     }
 
 

@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user.wake
 
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
@@ -40,7 +40,7 @@ data class WakeResponse(
 @Service
 class WakeService(
     private val userLookupService: UserLookupService,
-    private val groupLookupService: GroupLookupService,
+    private val chatLookupService: ChatLookupService,
     private val friendsLookupService: FriendsLookupService,
     private val friendsSettingsService: FriendsSettingsService,
     private val notificationService: NotificationService,
@@ -101,8 +101,9 @@ class WakeService(
             senderId = senderId,
             senderName = senderName,
             reason = reason,
-            groupId = null,
-            groupName = "",
+            // The pair's DIRECT chat (exists for every friendship accepted since the chat migration)
+            chatId = chatLookupService.getDirectChat(senderId, targetId)?.id,
+            chatName = "",
             wokenUserCount = 1,
             wokenDeviceCount = deviceCount,
         )
@@ -113,15 +114,11 @@ class WakeService(
     }
 
     private fun sendGroupWake(senderId: ObjectId, senderName: String, groupId: ObjectId, reason: String): WakeResponse {
-        val group = groupLookupService.getGroupById(groupId)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found")
+        // CHAT_NOT_FOUND (404) / CHAT_NOT_MEMBER (403) / CHAT_DIRECT_NOT_ALLOWED (400)
+        val group = chatLookupService.requireMember(senderId, groupId).requireGroup().chat
 
-        if (!groupLookupService.isUserInGroup(senderId, groupId)) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this group")
-        }
-
-        val candidates = groupLookupService.getGroupMembers(groupId)
-            .map { it.userid }
+        val candidates = chatLookupService.getMembers(groupId)
+            .map { it.userId }
             .filter { it != senderId }
             .distinct()
 
@@ -161,8 +158,8 @@ class WakeService(
                 senderId = senderId,
                 senderName = senderName,
                 reason = reason,
-                groupId = groupId,
-                groupName = group.name,
+                chatId = groupId,
+                chatName = group.name.orEmpty(),
                 wokenUserCount = userCount,
                 wokenDeviceCount = deviceCount,
             )
@@ -173,7 +170,7 @@ class WakeService(
         return when {
             userCount > 0 -> {
                 logWake(senderId, groupId, isGroup = true, reason = reason, deviceCount = deviceCount)
-                systemMessageService.wakeSentToGroup(groupId = groupId, actorId = senderId, reason = reason)
+                systemMessageService.wakeSentToGroup(chatId = groupId, actorId = senderId, reason = reason)
                 WakeResponse(WakeOutcome.WOKEN, userCount, deviceCount, skippedCount)
             }
             skippedCount > 0 -> WakeResponse(WakeOutcome.NOT_ALLOWED, 0, 0, skippedCount)
@@ -205,8 +202,8 @@ class WakeService(
         senderId: ObjectId,
         senderName: String,
         reason: String,
-        groupId: ObjectId?,
-        groupName: String,
+        chatId: ObjectId?,
+        chatName: String,
         wokenUserCount: Int,
         wokenDeviceCount: Int,
     ) {
@@ -216,8 +213,8 @@ class WakeService(
                 senderId = senderId.toHexString(),
                 senderName = senderName,
                 reason = reason,
-                groupId = groupId?.toHexString() ?: "",
-                groupName = groupName,
+                chatId = chatId?.toHexString() ?: "",
+                chatName = chatName,
                 wokenUserCount = wokenUserCount,
                 wokenDeviceCount = wokenDeviceCount,
             )
