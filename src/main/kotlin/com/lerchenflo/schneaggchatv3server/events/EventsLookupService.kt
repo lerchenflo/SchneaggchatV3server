@@ -91,12 +91,12 @@ class EventsLookupService(
         return findById(ObjectId(eventId))
     }
 
-    fun findByGroupId(groupId: ObjectId): Event? {
-        return eventRepository.findByGroupId(groupId)
+    fun findByChatId(chatId: ObjectId): Event? {
+        return eventRepository.findByChatId(chatId)
     }
 
-    fun findByPreviousGroupId(groupId: ObjectId): List<Event> {
-        return eventRepository.findByPreviousGroupId(groupId)
+    fun findByPreviousChatId(chatId: ObjectId): List<Event> {
+        return eventRepository.findByPreviousChatId(chatId)
     }
 
     fun save(event: Event): Event {
@@ -118,7 +118,7 @@ class EventsLookupService(
 
     /**
      * Writes the creator-editable fields of [edited] onto the stored event. Never a whole-document
-     * save: the group link (`groupId`, `previousGroupId`) and the `participations` are left as they
+     * save: the group link (`chatId`, `previousChatId`) and the `participations` are left as they
      * are in the database, so an edit can not write back a group that was detached or deleted
      * meanwhile, nor drop a response that came in while the edit ran.
      *
@@ -151,17 +151,17 @@ class EventsLookupService(
     }
 
     /**
-     * Connects [groupId] to the event, but only while the event has no group: of two saves that
-     * try to give the same event a chat at the same moment, only one wins. Clears `previousGroupId`.
+     * Connects [chatId] to the event, but only while the event has no group: of two saves that
+     * try to give the same event a chat at the same moment, only one wins. Clears `previousChatId`.
      *
      * @return the updated event, or null when the event is gone or already has a group.
      */
-    fun linkGroup(eventId: ObjectId, groupId: ObjectId, updatedBy: ObjectId): Event? {
+    fun linkChat(eventId: ObjectId, chatId: ObjectId, updatedBy: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("groupId").`is`(null)),
+            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(null)),
             Update()
-                .set("groupId", groupId)
-                .set("previousGroupId", null)
+                .set("chatId", chatId)
+                .set("previousChatId", null)
                 .set("updatedAt", Clock.System.now())
                 .set("updatedBy", updatedBy),
             FindAndModifyOptions.options().returnNew(true),
@@ -170,20 +170,20 @@ class EventsLookupService(
     }
 
     /**
-     * Takes [groupId] off the event, only while the event is still linked to it. [previousGroupId]
+     * Takes [chatId] off the event, only while the event is still linked to it. [previousChatId]
      * is what the event remembers for a later reconnect (null = nothing). [updatedBy] null keeps
      * the stored value (system deletes have no user).
      *
-     * @return the updated event, or null when the event is gone or not linked to [groupId].
+     * @return the updated event, or null when the event is gone or not linked to [chatId].
      */
-    fun detachGroup(eventId: ObjectId, groupId: ObjectId, previousGroupId: ObjectId?, updatedBy: ObjectId?): Event? {
+    fun detachChat(eventId: ObjectId, chatId: ObjectId, previousChatId: ObjectId?, updatedBy: ObjectId?): Event? {
         val update = Update()
-            .set("groupId", null)
-            .set("previousGroupId", previousGroupId)
+            .set("chatId", null)
+            .set("previousChatId", previousChatId)
             .set("updatedAt", Clock.System.now())
         updatedBy?.let { update.set("updatedBy", it) }
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("groupId").`is`(groupId)),
+            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(chatId)),
             update,
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
@@ -191,16 +191,16 @@ class EventsLookupService(
     }
 
     /**
-     * Forgets [groupId] as the chat the event can be reconnected to (that chat was deleted, or
+     * Forgets [chatId] as the chat the event can be reconnected to (that chat was deleted, or
      * the creator left it).
      *
-     * @return the updated event, or null when the event no longer remembers [groupId].
+     * @return the updated event, or null when the event no longer remembers [chatId].
      */
-    fun clearPreviousGroup(eventId: ObjectId, groupId: ObjectId): Event? {
+    fun clearPreviousChat(eventId: ObjectId, chatId: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("previousGroupId").`is`(groupId)),
+            Query(Criteria.where("_id").`is`(eventId).and("previousChatId").`is`(chatId)),
             Update()
-                .set("previousGroupId", null)
+                .set("previousChatId", null)
                 .set("updatedAt", Clock.System.now()),
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java

@@ -11,9 +11,9 @@ data class EventResponse(
     val targetLevels: List<TagLevel>,
     val title: String,
     val description: String,
-    val groupId: String?,
-    /** Chat a createGroup on this event reconnects instead of creating a new one, see Event.previousGroupId. Null = none. */
-    val previousGroupId: String? = null,
+    val chatId: String?,
+    /** Chat a createGroup on this event reconnects instead of creating a new one, see Event.previousChatId. Null = none. */
+    val previousChatId: String? = null,
     val location: LatLong?,
     val startDate: Long,
     val closeDate: Long?,
