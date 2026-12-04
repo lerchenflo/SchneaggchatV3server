@@ -740,10 +740,11 @@ class MessageService(
     /**
      * Marks every unread, visible, not deleted message of the chat as read by [readingUser]. The
      * changed rows go out as `messageschange` frames to every member's devices, the reader's own
-     * included (F12, F16).
+     * included (F12, F16). Membership is enough, also in a read-only DIRECT chat after unfriend or
+     * block, so unread messages from before can always be cleared (user 2026-12-04).
      */
     fun setMessagesRead(readingUser: ObjectId, chatId: ObjectId, timeStamp: Long) {
-        val access = chatLookupService.requireSender(readingUser, chatId)
+        val access = chatLookupService.requireMember(readingUser, chatId)
 
         val serverInstant = Instant.fromEpochMilliseconds(System.currentTimeMillis())
         val clientInstant = Instant.fromEpochMilliseconds(timeStamp)

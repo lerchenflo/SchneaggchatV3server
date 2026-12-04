@@ -23,7 +23,7 @@ class MessageController(
     fun sendTextMessage(
         @Valid @RequestBody messageRequest: MessageRequest
     ): MessageResponse {
-        require(ValidationUtils.validateObjectId(messageRequest.receiverId)) { "Invalid receiver ID" }
+        require(ValidationUtils.validateObjectId(messageRequest.chatId)) { "Invalid chat ID" }
         if (messageRequest.messageId != null) require(ValidationUtils.validateObjectId(messageRequest.messageId)) { "Invalid message ID" }
         if (messageRequest.answerId != null) require(ValidationUtils.validateObjectId(messageRequest.answerId)) { "Invalid answer ID" }
         require(ValidationUtils.validateClientMessageId(messageRequest.clientMessageId)) { "Invalid client message ID" }
@@ -37,8 +37,7 @@ class MessageController(
         //println("Message received: $messageRequest")
         val message = messageService.sendMessage(
             sender = requestingUserId,
-            receiver = ObjectId(messageRequest.receiverId),
-            groupMessage = messageRequest.groupMessage,
+            chatId = ObjectId(messageRequest.chatId),
             messageType = MessageType.TEXT,
             content = MessageService.MessageContent.Text(messageRequest.content),
             answerId = if (messageRequest.answerId != null) ObjectId(messageRequest.answerId) else null,
@@ -55,7 +54,7 @@ class MessageController(
         @RequestPart("image") image: MultipartFile,
         @Valid @RequestPart("request") messageRequest: ImageMessageRequest
     ): MessageResponse {
-        require(ValidationUtils.validateObjectId(messageRequest.receiverId)) { "Invalid receiver ID" }
+        require(ValidationUtils.validateObjectId(messageRequest.chatId)) { "Invalid chat ID" }
         if (messageRequest.messageId != null) require(ValidationUtils.validateObjectId(messageRequest.messageId)) { "Invalid message ID" }
         if (messageRequest.answerId != null) require(ValidationUtils.validateObjectId(messageRequest.answerId)) { "Invalid answer ID" }
         require(ValidationUtils.validateClientMessageId(messageRequest.clientMessageId)) { "Invalid client message ID" }
@@ -64,8 +63,7 @@ class MessageController(
 
         val message = messageService.sendMessage(
             sender = requestingUserId,
-            receiver = ObjectId(messageRequest.receiverId),
-            groupMessage = messageRequest.groupMessage,
+            chatId = ObjectId(messageRequest.chatId),
             messageType = MessageType.IMAGE,
             content = MessageService.MessageContent.Image(image, messageRequest.content),
             answerId = if (messageRequest.answerId != null) ObjectId(messageRequest.answerId) else null,
@@ -81,7 +79,7 @@ class MessageController(
         @RequestPart("audio") audio: MultipartFile,
         @Valid @RequestPart("request") messageRequest: AudioMessageRequest
     ): MessageResponse {
-        require(ValidationUtils.validateObjectId(messageRequest.receiverId)) { "Invalid receiver ID" }
+        require(ValidationUtils.validateObjectId(messageRequest.chatId)) { "Invalid chat ID" }
         if (messageRequest.messageId != null) require(ValidationUtils.validateObjectId(messageRequest.messageId)) { "Invalid message ID" }
         if (messageRequest.answerId != null) require(ValidationUtils.validateObjectId(messageRequest.answerId)) { "Invalid answer ID" }
         require(ValidationUtils.validateClientMessageId(messageRequest.clientMessageId)) { "Invalid client message ID" }
@@ -90,8 +88,7 @@ class MessageController(
 
         val message = messageService.sendMessage(
             sender = requestingUserId,
-            receiver = ObjectId(messageRequest.receiverId),
-            groupMessage = messageRequest.groupMessage,
+            chatId = ObjectId(messageRequest.chatId),
             messageType = MessageType.AUDIO,
             content = MessageService.MessageContent.Audio(audio),
             answerId = if (messageRequest.answerId != null) ObjectId(messageRequest.answerId) else null,
@@ -106,7 +103,7 @@ class MessageController(
     fun sendPollMessage(
         @Valid @RequestBody pollMessageRequest: PollMessageRequest
     ): MessageResponse {
-        require(ValidationUtils.validateObjectId(pollMessageRequest.receiverId)) { "Invalid receiver ID" }
+        require(ValidationUtils.validateObjectId(pollMessageRequest.chatId)) { "Invalid chat ID" }
         if (pollMessageRequest.answerId != null) require(ValidationUtils.validateObjectId(pollMessageRequest.answerId)) { "Invalid answer ID" }
         require(ValidationUtils.validateClientMessageId(pollMessageRequest.clientMessageId)) { "Invalid client message ID" }
 
@@ -115,8 +112,7 @@ class MessageController(
         //println("Message received: $messageRequest")
         val message = messageService.sendMessage(
             sender = requestingUserId,
-            receiver = ObjectId(pollMessageRequest.receiverId),
-            groupMessage = pollMessageRequest.groupMessage,
+            chatId = ObjectId(pollMessageRequest.chatId),
             messageType = MessageType.POLL,
             content = MessageService.MessageContent.Poll(
                 poll = pollMessageRequest.poll.toPoll(creatorId = requestingUserId)
@@ -162,9 +158,9 @@ class MessageController(
 
 
     /**
-     * Version-based incremental sync: the client sends only the highest `version` it has already
-     * seen (0 on first sync), and gets back everything newer plus the ids of anything deleted since.
-     * Replaces the old id/timestamp-list based sync - see docs/CLIENT_SYNC_MIGRATION.md.
+     * Version-based incremental sync: the client sends the cursor it holds and gets every row of its
+     * chats changed since then (deletions as tombstone rows), only rows it may see. On the last page
+     * `newVersion` is the watermark, the client's next cursor.
      */
     @GetMapping("/sync")
     fun messageSync(
@@ -184,23 +180,32 @@ class MessageController(
 
     }
 
+    /** Marks every unread message of the chat that the caller can see as read. */
     @PostMapping("/setread")
     fun setMessagesRead(
-        @RequestParam(value = "userid") userId: String,
-        @RequestParam(value = "group") group: Boolean,
+        @RequestParam(value = "chatid") chatId: String,
         @RequestParam(value = "timestamp") timestamp: Long
-
     ){
-        require(ValidationUtils.validateObjectId(userId)) { "Invalid user ID" }
+        require(ValidationUtils.validateObjectId(chatId)) { "Invalid chat ID" }
         require(ValidationUtils.validateTimestamp(timestamp)) { "Invalid timestamp" }
         val requestingUserId = requireAuth()
 
-
         messageService.setMessagesRead(
-            requestingUserId, ObjectId(userId),
-            group = group,
+            readingUser = requestingUserId,
+            chatId = ObjectId(chatId),
             timeStamp = timestamp,
         )
+    }
+
+    /**
+     * Fresh install / wiped client: the sync cursor plus the newest messages of every chat. The
+     * client stores the cursor and continues with `/messages/sync`; older messages come per chat
+     * from `GET /chats/{id}/messages`.
+     */
+    @GetMapping("/initial")
+    fun initialLoad(): MessageService.InitialLoadResponse {
+        val requestingUserId = requireAuth()
+        return messageService.initialLoad(requestingUserId)
     }
 
 
@@ -279,6 +284,7 @@ class MessageController(
 
     @GetMapping("/audios/{id}")
     fun getAudio(@PathVariable("id") messageId: String): ResponseEntity<ByteArray> {
+        require(ValidationUtils.validateObjectId(messageId)) { "Invalid message ID" }
         val requestingUserId = requireAuth()
 
         val bytearray = messageService.getAudioMessage(
@@ -295,11 +301,12 @@ class MessageController(
     @DeleteMapping("/delete")
     fun deleteMessage(
         @RequestParam(value = "messageid") messageId: String
-    ) {
+    ): MessageResponse {
         require(ValidationUtils.validateObjectId(messageId)) { "Invalid message ID" }
         val requestingUserId = requireAuth()
 
-        messageService.deleteMessage(
+        // The tombstone row, like every write answer
+        return messageService.deleteMessage(
             messageId = ObjectId(messageId),
             deletingUserId = requestingUserId,
         )

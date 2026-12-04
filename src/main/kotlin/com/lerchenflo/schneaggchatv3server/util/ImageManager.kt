@@ -70,10 +70,10 @@ class ImageManager {
      * those stored before the change to as-is storage are all PNG (`.png`), so every known
      * extension is tried.
      */
-    fun loadMessageImage(messageId: ObjectId, group: Boolean): StoredMessageImage {
+    fun loadMessageImage(messageId: ObjectId): StoredMessageImage {
         val imagesDir = File(MESSAGE_IMAGES_DIR)
         for (format in MessageImageFormat.entries) {
-            val file = File(imagesDir, getImageMessageFileName(messageId, group, format))
+            val file = File(imagesDir, getImageMessageFileName(messageId, format))
             if (file.exists()) return StoredMessageImage(file.readBytes(), format)
         }
 
@@ -86,7 +86,7 @@ class ImageManager {
      * bytes are checked by [checkMessageImage]; MediaRetentionService removes the file after the
      * retention time.
      */
-    fun saveImageMessage(image: MultipartFile, messageId: ObjectId, group: Boolean): String {
+    fun saveImageMessage(image: MultipartFile, messageId: ObjectId): String {
         val imageBytes = image.bytes
         val format = checkMessageImage(imageBytes)
 
@@ -98,9 +98,9 @@ class ImageManager {
         // Downscaling is off. To shrink chat images again (e.g. the disk fills up), re-enable these
         // two lines and remove the two lines below them: that stores an upright PNG of at most
         // MAX_FILE_SIZE_BYTES, without metadata.
-        //val targetFile = File(imagesDir, getImageMessageFileName(messageId, group, MessageImageFormat.PNG))
+        //val targetFile = File(imagesDir, getImageMessageFileName(messageId, MessageImageFormat.PNG))
         //ImageIO.write(downscaleIfNeeded(readUprightImage(image)), "PNG", targetFile)
-        val targetFile = File(imagesDir, getImageMessageFileName(messageId, group, format))
+        val targetFile = File(imagesDir, getImageMessageFileName(messageId, format))
         targetFile.writeBytes(imageBytes)
 
         return targetFile.name
@@ -146,13 +146,15 @@ class ImageManager {
         return format
     }
 
-    fun getImageMessageFileName(messageId: ObjectId, group: Boolean, format: MessageImageFormat): String {
-        return "${if (group) "group" else "user"}_image_${messageId.toHexString()}_message.${format.extension}"
+    /** One name per message whatever the chat type (the chat-based migration renamed the old files). */
+    fun getImageMessageFileName(messageId: ObjectId, format: MessageImageFormat): String {
+        return "${messageId.toHexString()}.${format.extension}"
     }
 
-    fun deleteMessageImage(messageId: ObjectId, group: Boolean) {
+    /** A missing file (already expired or deleted) is fine. */
+    fun deleteMessageImage(messageId: ObjectId) {
         MessageImageFormat.entries.forEach { format ->
-            File(MESSAGE_IMAGES_DIR, getImageMessageFileName(messageId, group, format)).delete()
+            File(MESSAGE_IMAGES_DIR, getImageMessageFileName(messageId, format)).delete()
         }
     }
 

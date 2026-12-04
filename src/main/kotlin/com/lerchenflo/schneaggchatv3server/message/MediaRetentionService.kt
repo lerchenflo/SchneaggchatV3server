@@ -55,12 +55,12 @@ class MediaRetentionService(
 
             // Raw documents with only the fields needed: a projected Message can't be constructed
             val query = Query(criteria).with(Sort.by(Sort.Direction.ASC, "_id")).limit(BATCH_SIZE)
-            query.fields().include("_id", "msgType", "groupMessage")
+            query.fields().include("_id", "msgType", "version")
             val batch = mongoTemplate.find(query, Document::class.java, mongoTemplate.getCollectionName<Message>())
 
             batch.forEach { document ->
                 val messageId = document.getObjectId("_id")
-                if (expire(messageId, document.getString("msgType"), document.getBoolean("groupMessage") == true)) expired++
+                if (expire(messageId, document.getString("msgType"), (document["version"] as? Number)?.toLong())) expired++
             }
 
             if (batch.size < BATCH_SIZE) break
@@ -76,22 +76,26 @@ class MediaRetentionService(
      * File first, flag second: if the flag write fails, the next run finds the message again and
      * the file delete is a no-op. The other way round, a failed file delete would leave the file
      * on disk forever.
-     * @return whether the message was marked (false when it was deleted or marked in the meantime)
+     * The write is guarded by the [version] read above, like every message write: a change that
+     * came in meanwhile (reaction, edit) already holds a higher version, and writing the version
+     * reserved here would move the row's version down, so clients past it would never see the
+     * flag. A lost race leaves the flag for the next run (the file delete is a no-op then).
+     * @return whether the message was marked (false when it was deleted, marked or changed in the meantime)
      */
-    private fun expire(messageId: ObjectId, msgType: String, group: Boolean): Boolean {
+    private fun expire(messageId: ObjectId, msgType: String, version: Long?): Boolean {
         when (msgType) {
-            MessageType.IMAGE.name -> imageManager.deleteMessageImage(messageId, group)
-            MessageType.AUDIO.name -> audioManager.deleteMessageAudio(messageId, group)
+            MessageType.IMAGE.name -> imageManager.deleteMessageImage(messageId)
+            MessageType.AUDIO.name -> audioManager.deleteMessageAudio(messageId)
         }
 
-        val query = Query(
-            Criteria.where("_id").`is`(messageId)
-                .and("deleted").`is`(false)
-                .and("mediaExpired").ne(true)
-        )
+        val criteria = Criteria.where("_id").`is`(messageId)
+            .and("deleted").`is`(false)
+            .and("mediaExpired").ne(true)
+        if (version != null) criteria.and("version").`is`(version) else criteria.and("version").exists(false)
+        val query = Query(criteria)
 
         return versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
-            // lastChanged moves too, so an edit or reaction racing this write retries on the new state
+            // lastChanged moves too, like on every change of the row
             val update = Update()
                 .set("mediaExpired", true)
                 .set("lastChanged", Clock.System.now())
