@@ -211,6 +211,35 @@ class EventsLookupService(
         eventRepository.delete(event)
     }
 
+    /** Every event [userId] created (account deletion). */
+    fun findByCreator(userId: ObjectId): List<Event> =
+        mongoTemplate.find(Query(Criteria.where("creatorId").`is`(userId)), Event::class.java)
+
+    /**
+     * Account deletion: takes [userId] off every other event's invite list and participations.
+     * @return the changed events, for the event update to their audience.
+     */
+    fun removeUserFromEvents(userId: ObjectId): List<Event> {
+        val query = Query(
+            Criteria().orOperator(
+                Criteria.where("invitedUsers").`is`(userId),
+                Criteria.where("participations.userId").`is`(userId),
+            )
+        )
+        val ids = mongoTemplate.find(query, Event::class.java).map { it.id }
+        if (ids.isEmpty()) return emptyList()
+
+        mongoTemplate.updateMulti(
+            Query(Criteria.where("_id").`in`(ids)),
+            Update()
+                .pull("invitedUsers", userId)
+                .pull("participations", Query(Criteria.where("userId").`is`(userId)).queryObject)
+                .set("updatedAt", Clock.System.now()),
+            Event::class.java
+        )
+        return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids)), Event::class.java)
+    }
+
     fun findParticipation(event: Event, userId: ObjectId): EventParticipation? {
         return event.participations.firstOrNull { it.userId == userId }
     }

@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
 import com.lerchenflo.schneaggchatv3server.chat.ChatService
+import com.lerchenflo.schneaggchatv3server.events.EventService
 import com.lerchenflo.schneaggchatv3server.message.MessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
@@ -51,6 +52,7 @@ class UserService(
     private val friendsSettingsService: FriendsSettingsService,
 
     private val chatService: ChatService,
+    private val eventService: EventService,
 
     private val messageService: MessageService,
 
@@ -673,6 +675,10 @@ class UserService(
 
         //End every device session, push targets and sockets included
         deviceSessions.endAll(userId)
+
+        //Own events deleted, taken off everyone else's events (F8). Before the friendships go:
+        //an event's audience is the creator's friends.
+        eventService.removeUser(userId)
 
         //Delete all friendships, pending, declined and blocked rows included
         friendsLookupService.getAllInteractions(userId).forEach { interaction ->

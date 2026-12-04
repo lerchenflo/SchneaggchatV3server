@@ -22,8 +22,8 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toDurationOrNull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
-import com.lerchenflo.schneaggchatv3server.group.GroupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
@@ -37,18 +37,33 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.server.ResponseStatusException
+import kotlin.reflect.KProperty1
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+
+/** Every creator-editable field of an event: exactly what [EventsLookupService.updateContent] writes. */
+private val CONTENT_FIELDS: List<KProperty1<Event, *>> = listOf(
+    Event::categoryId, Event::tagIds, Event::targetLevels, Event::title, Event::description,
+    Event::location, Event::startDate, Event::closeDate, Event::invitedUsers, Event::visibility,
+    Event::maxUsers, Event::entryFeeCents, Event::groupDeleteDelay, Event::reminderMinutes,
+)
+
+/**
+ * Changes without the generic EVENT_CHANGED chat message: start and location get their own
+ * message, who gets the tag push and the creator's reminders are no news for the chat.
+ */
+private val CHAT_SILENT_FIELDS: Set<KProperty1<Event, *>> =
+    setOf(Event::startDate, Event::location, Event::targetLevels, Event::reminderMinutes)
 
 @Service
 class EventService(
     private val eventsLookupService: EventsLookupService,
     private val userLookupService: UserLookupService,
     private val friendsLookupService: FriendsLookupService,
-    private val groupService: GroupService,
-    private val groupLookupService: GroupLookupService,
+    private val chatService: ChatService,
+    private val chatLookupService: ChatLookupService,
     private val notificationService: NotificationService,
     private val systemMessageService: SystemMessageService,
     private val tagService: TagService,
@@ -147,8 +162,8 @@ class EventService(
             targetLevels = targetLevels,
             title = eventRequest.title,
             description = eventRequest.description,
-            groupId = existing?.groupId,
-            previousGroupId = existing?.previousGroupId,
+            chatId = existing?.chatId,
+            previousChatId = existing?.previousChatId,
             location = eventRequest.location,
             startDate = startDate,
             closeDate = closeDate,
@@ -175,12 +190,12 @@ class EventService(
         // set by hand in the chat, but a real change of the delay - including away from NEVER, or
         // after an admin cleared the timer - has to arm or move it again. The old "only if a timer
         // is currently set" rule could never re-arm a cleared or NEVER timer.
-        if (existing.groupId != null) {
+        if (existing.chatId != null) {
             val timerInputsChanged = existing.startDate != startDate
                     || existing.closeDate != closeDate
                     || existing.groupDeleteDelay != eventRequest.groupDeleteDelay
-            if (timerInputsChanged && groupLookupService.getGroupById(existing.groupId) != null) {
-                groupService.setGroupExpiresAt(existing.groupId, groupExpiresAt)
+            if (timerInputsChanged && chatLookupService.getChat(existing.chatId) != null) {
+                chatService.setChatExpiresAt(existing.chatId, groupExpiresAt)
             }
         }
 
@@ -190,31 +205,19 @@ class EventService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Existing event not found")
 
         // After the content write, so a reconnect's added invites are not overwritten by it
-        val linked = existing.groupId == null && eventRequest.createGroup &&
+        val linked = existing.chatId == null && eventRequest.createGroup &&
             linkGroup(updated, upsertingUser, eventRequest, profilePic, groupExpiresAt)
 
         val response = (if (linked) eventsLookupService.findById(existing.id) ?: updated else updated).toResponse()
 
         // The creator decides it with the event, also for a chat they are no admin of (any more).
         // A chat created by linkGroup already has it, a reconnected one takes it over here.
-        response.groupId?.let { groupService.setMembersCanAdd(ObjectId(it), eventRequest.membersCanAdd) }
+        response.chatId?.let { chatService.setMembersCanAdd(ObjectId(it), eventRequest.membersCanAdd) }
 
         // Content-diff so a no-op resubmission triggers neither the client notification nor the
         // group system message - only a real change (or a newly linked chat) should notify anyone.
-        val contentChanged = existing.categoryId != event.categoryId
-                || existing.tagIds != event.tagIds
-                || existing.targetLevels != event.targetLevels
-                || existing.title != event.title
-                || existing.description != event.description
-                || existing.location != event.location
-                || existing.startDate != event.startDate
-                || existing.closeDate != event.closeDate
-                || existing.invitedUsers != event.invitedUsers
-                || existing.visibility != event.visibility
-                || existing.maxUsers != event.maxUsers
-                || existing.entryFeeCents != event.entryFeeCents
-                || existing.groupDeleteDelay != event.groupDeleteDelay
-                || existing.reminderMinutes != event.reminderMinutes
+        val changedFields = CONTENT_FIELDS.filter { it.get(existing) != it.get(event) }
+        val contentChanged = changedFields.isNotEmpty()
 
         if (contentChanged || linked) {
             notificationService.notifyEventUpdate(
@@ -235,22 +238,12 @@ class EventService(
         // not spam the group chat.
         // Start and location get their own message each, every other field the generic one. The
         // reminders are left out: they are the creator's settings, no news for the chat.
-        if (existing.groupId != null && contentChanged) {
-            // targetLevels left out: who gets the tag push is no news for the chat
-            val otherFieldsChanged = existing.categoryId != event.categoryId
-                    || existing.tagIds != event.tagIds
-                    || existing.title != event.title
-                    || existing.description != event.description
-                    || existing.closeDate != event.closeDate
-                    || existing.invitedUsers != event.invitedUsers
-                    || existing.visibility != event.visibility
-                    || existing.maxUsers != event.maxUsers
-                    || existing.entryFeeCents != event.entryFeeCents
-                    || existing.groupDeleteDelay != event.groupDeleteDelay
+        if (existing.chatId != null && contentChanged) {
+            val otherFieldsChanged = changedFields.any { it !in CHAT_SILENT_FIELDS }
 
             if (EventChangeKind.START in changes) {
-                systemMessageService.groupEvent(
-                    groupId = existing.groupId,
+                systemMessageService.chatEvent(
+                    chatId = existing.chatId,
                     eventType = SystemEventType.EVENT_START_CHANGED,
                     actorId = upsertingUser,
                     text = event.title,
@@ -258,16 +251,16 @@ class EventService(
                 )
             }
             if (EventChangeKind.LOCATION in changes) {
-                systemMessageService.groupEvent(
-                    groupId = existing.groupId,
+                systemMessageService.chatEvent(
+                    chatId = existing.chatId,
                     eventType = SystemEventType.EVENT_LOCATION_CHANGED,
                     actorId = upsertingUser,
                     text = event.title,
                 )
             }
             if (otherFieldsChanged) {
-                systemMessageService.groupEvent(
-                    groupId = existing.groupId,
+                systemMessageService.chatEvent(
+                    chatId = existing.chatId,
                     eventType = SystemEventType.EVENT_CHANGED,
                     actorId = upsertingUser,
                     text = event.title,
@@ -301,10 +294,10 @@ class EventService(
         } else null
 
         val saved = try {
-            eventsLookupService.save(event.copy(groupId = groupId))
+            eventsLookupService.save(event.copy(chatId = groupId))
         } catch (e: Exception) {
             groupId?.let { orphan ->
-                runCatching { groupService.deleteGroup(orphan, deletedBy = event.creatorId) }
+                runCatching { chatService.deleteChat(orphan, deletedBy = event.creatorId) }
                     .onFailure { AppLogger.error("Removing the chat of a failed event save failed: ${it.message}", tag = "event_orphan_group_cleanup_failed", error = it) }
             }
             throw e
@@ -360,8 +353,8 @@ class EventService(
     }
 
     private fun createEventGroup(creatorId: ObjectId, eventRequest: EventRequest, profilePic: MultipartFile?, groupExpiresAt: Instant?): ObjectId =
-        groupService.createGroup(
-            groupName = eventRequest.title.trim(), //Full title, the client marks event groups with an icon
+        chatService.createGroupChat(
+            name = eventRequest.title.trim(), //Full title, the client marks event groups with an icon
             members = emptyList(), //only creator
             creatorId = creatorId,
             description = eventRequest.description.take(200),
@@ -373,7 +366,7 @@ class EventService(
 
     /**
      * Gives a groupless [event] a group chat on edit: the chat it was detached from
-     * ([Event.previousGroupId]) while that chat still exists and the creator is still in it, else a
+     * ([Event.previousChatId]) while that chat still exists and the creator is still in it, else a
      * new one. The link is only written while the event is still groupless, so two saves at the
      * same moment can not each attach a chat; a new chat that lost that race is deleted again.
      *
@@ -386,25 +379,25 @@ class EventService(
      * @return true when this call linked a chat.
      */
     private fun linkGroup(event: Event, upsertingUser: ObjectId, eventRequest: EventRequest, profilePic: MultipartFile?, groupExpiresAt: Instant?): Boolean {
-        val oldGroupId = event.previousGroupId?.takeIf { groupLookupService.isUserInGroup(event.creatorId, it) }
+        val oldGroupId = event.previousChatId?.takeIf { chatLookupService.isMember(event.creatorId, it) }
         val groupId = oldGroupId ?: createEventGroup(event.creatorId, eventRequest, profilePic, groupExpiresAt)
 
-        val linked = eventsLookupService.linkGroup(event.id, groupId, updatedBy = upsertingUser)
+        val linked = eventsLookupService.linkChat(event.id, groupId, updatedBy = upsertingUser)
         if (linked == null) {
             // Another save gave the event a chat first (or the event is gone) - that one stays
-            if (oldGroupId == null) groupService.deleteGroup(groupId, deletedBy = upsertingUser)
+            if (oldGroupId == null) chatService.deleteChat(groupId, deletedBy = upsertingUser)
             return false
         }
 
         // The old chat may have been deleted between the check above and the link. deleteGroup
         // marks the group deleted before it looks for its event, so either it found and detached
         // the event, or the group shows as deleted here.
-        if (oldGroupId != null && groupLookupService.getGroupById(oldGroupId) == null) {
-            eventsLookupService.detachGroup(event.id, oldGroupId, previousGroupId = null, updatedBy = null)
+        if (oldGroupId != null && chatLookupService.getChat(oldGroupId) == null) {
+            eventsLookupService.detachChat(event.id, oldGroupId, previousChatId = null, updatedBy = null)
             return false
         }
 
-        val members = groupLookupService.getGroupMembers(groupId).map { it.userid }.toSet()
+        val members = chatLookupService.getMembers(groupId).map { it.userId }.toSet()
 
         val acceptedOutside = linked.participations
             .filter { it.status == EventParticipationStatus.ACCEPTED && it.userId != linked.creatorId && it.userId !in members }
@@ -412,7 +405,7 @@ class EventService(
             .distinct()
         acceptedOutside.forEach { userId ->
             try {
-                groupService.addUserToGroup(groupId = groupId, memberId = userId)
+                chatService.addMember(chatId = groupId, memberId = userId)
             } catch (_: IllegalArgumentException) {
                 // joined the chat at the same moment - already where they belong
             }
@@ -430,10 +423,10 @@ class EventService(
                 eventsLookupService.upsertParticipation(linked.id, memberId, EventParticipationStatus.ACCEPTED)
             }
 
-            groupService.setGroupExpiresAt(groupId, groupExpiresAt)
+            chatService.setChatExpiresAt(groupId, groupExpiresAt)
 
-            systemMessageService.groupEvent(
-                groupId = groupId,
+            systemMessageService.chatEvent(
+                chatId = groupId,
                 eventType = SystemEventType.EVENT_GROUP_RELINKED,
                 actorId = upsertingUser,
                 text = linked.title,
@@ -441,11 +434,8 @@ class EventService(
         }
 
         if (acceptedOutside.isNotEmpty()) {
-            groupService.touchGroup(groupId)
-            notificationService.notifyGroupUpdate(
-                groupResponse = groupLookupService.getGroupAsGroupResponse(groupId),
-                deleted = false
-            )
+            chatService.touchChat(groupId)
+            notifyChat(groupId)
         }
 
         return true
@@ -507,9 +497,9 @@ class EventService(
                 )
 
                 // Seen by every group member; silent, the reminder push above is the notification
-                event.groupId?.let { groupId ->
-                    systemMessageService.groupEvent(
-                        groupId = groupId,
+                event.chatId?.let { groupId ->
+                    systemMessageService.chatEvent(
+                        chatId = groupId,
                         eventType = SystemEventType.EVENT_REMINDER,
                         actorId = event.creatorId,
                         text = event.title,
@@ -538,7 +528,7 @@ class EventService(
             { "Unauthorized event action - user: ${userLookupService.getUsername(requestingUser)}, eventId: ${event.id.toHexString()}, creator: ${userLookupService.getUsername(event.creatorId)}" }
         ) { "You can not change this event, you are not the creator" }
 
-        val groupId = event.groupId
+        val groupId = event.chatId
         val now = Clock.System.now()
 
         if (deleteEvent) {
@@ -561,8 +551,8 @@ class EventService(
                     actorId = requestingUser,
                 )
                 if (groupId != null && !deleteGroup) {
-                    systemMessageService.groupEvent(
-                        groupId = groupId,
+                    systemMessageService.chatEvent(
+                        chatId = groupId,
                         eventType = SystemEventType.EVENT_CANCELLED,
                         actorId = requestingUser,
                         text = event.title,
@@ -572,11 +562,11 @@ class EventService(
         } else if (groupId != null) {
             // A kept chat is remembered (while the creator is still in it), so turning the group
             // on again in the event reconnects this chat instead of making a second one
-            val keptChat = groupId.takeIf { !deleteGroup && groupLookupService.isUserInGroup(requestingUser, it) }
-            eventsLookupService.detachGroup(
+            val keptChat = groupId.takeIf { !deleteGroup && chatLookupService.isMember(requestingUser, it) }
+            eventsLookupService.detachChat(
                 eventId = event.id,
-                groupId = groupId,
-                previousGroupId = keptChat,
+                chatId = groupId,
+                previousChatId = keptChat,
                 updatedBy = requestingUser,
             )?.let { detached ->
                 notificationService.notifyEventUpdate(
@@ -585,8 +575,8 @@ class EventService(
                     deleted = false
                 )
                 if (!deleteGroup) {
-                    systemMessageService.groupEvent(
-                        groupId = groupId,
+                    systemMessageService.chatEvent(
+                        chatId = groupId,
                         eventType = SystemEventType.EVENT_DETACHED,
                         actorId = requestingUser,
                         text = event.title,
@@ -597,7 +587,7 @@ class EventService(
 
         if (deleteGroup && groupId != null) {
             // The event side is already handled above, so the group must not cascade into it
-            groupService.deleteGroup(groupId, deletedBy = requestingUser, deleteConnectedEvent = false)
+            chatService.deleteChat(groupId, deletedBy = requestingUser, deleteConnectedEvent = false)
         }
     }
 
@@ -613,36 +603,33 @@ class EventService(
             { "Unauthorized event action - user: ${userLookupService.getUsername(joiningUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
 
-        val groupId = event.groupId
+        val groupId = event.chatId
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "This event has no group to join")
 
         // A retried join that already went through is a no-op: same answer, no second system message or push
-        if (groupLookupService.isUserInGroup(joiningUser, groupId)) {
+        if (chatLookupService.isMember(joiningUser, groupId)) {
             return EventJoinResponse(
-                groupResponse = groupLookupService.getGroupAsGroupResponse(groupId),
+                chat = chatService.getChatResponse(groupId, joiningUser),
                 event = event.toResponse()
             )
         }
 
         //Enforce the optional participant cap - re-joining an existing member must stay a no-op
         event.maxUsers?.let { max ->
-            val members = groupLookupService.getGroupMembers(groupId)
-            require(members.any { it.userid == joiningUser } || members.size < max) { "Event is full" }
+            val members = chatLookupService.getMembers(groupId)
+            require(members.any { it.userId == joiningUser } || members.size < max) { "Event is full" }
         }
 
         //Add to group
-        groupService.addUserToGroup(
-            groupId = groupId,
+        chatService.addMember(
+            chatId = groupId,
             memberId = joiningUser
         )
-        groupService.touchGroup(groupId)
-        notificationService.notifyGroupUpdate(
-            groupResponse = groupLookupService.getGroupAsGroupResponse(groupId),
-            deleted = false
-        )
+        chatService.touchChat(groupId)
+        notifyChat(groupId)
 
-        systemMessageService.groupEvent(
-            groupId = groupId,
+        systemMessageService.chatEvent(
+            chatId = groupId,
             eventType = SystemEventType.GROUP_MEMBER_JOINED_EVENT,
             actorId = joiningUser,
         )
@@ -664,7 +651,7 @@ class EventService(
         }
 
         return EventJoinResponse(
-            groupResponse = groupLookupService.getGroupAsGroupResponse(groupId),
+            chat = chatService.getChatResponse(groupId, joiningUser),
             event = eventResponse
         )
 
@@ -691,7 +678,7 @@ class EventService(
         //a member can not dismiss it (they have to leave the group), and anything weaker than
         //ACCEPTED becomes ACCEPTED. That second rule also repairs members who joined before
         //participations existed - their first open writes the entry they should have had.
-        val isGroupMember = event.groupId != null && groupLookupService.isUserInGroup(requestingUser, event.groupId)
+        val isGroupMember = event.chatId != null && chatLookupService.isMember(requestingUser, event.chatId)
 
         require(!(isGroupMember && request.status == EventParticipationStatus.DISMISSED)) {
             "You joined this event, leave the group chat first"
@@ -704,7 +691,7 @@ class EventService(
         val status = if (isGroupMember && !alreadyAccepted) EventParticipationStatus.ACCEPTED else request.status
 
         //Groupless events have no member list, so their cap can only be enforced through the accepts
-        if (status == EventParticipationStatus.ACCEPTED && event.groupId == null) {
+        if (status == EventParticipationStatus.ACCEPTED && event.chatId == null) {
             event.maxUsers?.let { max ->
                 val accepted = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }
                 require(accepted.any { it.userId == requestingUser } || accepted.size < max) { "Event is full" }
@@ -751,4 +738,28 @@ class EventService(
 
 
 
+
+    /**
+     * Account deletion (F8): the user's own events are deleted, and the user is taken off every
+     * other event's invite list and participations. The audience learns it through the event update.
+     * Runs before the friendships are deleted, so an event's audience (the creator's friends) is
+     * still known. The chats of deleted events stay as plain groups for the remaining members.
+     */
+    fun removeUser(userId: ObjectId) {
+        eventsLookupService.findByCreator(userId).forEach { event ->
+            runCatching {
+                eventsLookupService.deleteEvent(event)
+                notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+            }.onFailure { AppLogger.warn("Deleting event ${event.id} on account deletion failed: ${it.message}", user = userId) }
+        }
+        eventsLookupService.removeUserFromEvents(userId).forEach { event ->
+            notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = false)
+        }
+    }
+
+    /** `chatchange` with the current state to every member of [chatId], after members were added here. */
+    private fun notifyChat(chatId: ObjectId) {
+        val chat = chatLookupService.getChat(chatId) ?: return
+        notificationService.notifyChatUpdate(chat = chat, members = chatLookupService.getMembers(chatId))
+    }
 }
