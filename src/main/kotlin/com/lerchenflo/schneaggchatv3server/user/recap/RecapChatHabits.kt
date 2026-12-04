@@ -45,8 +45,8 @@ internal fun buildChatHabitsRecap(
     var longestMonologue: MonologueRecap? = null
 
     val directChats = messages
-        .filter { !it.groupMessage && it.senderId != it.receiverId }
-        .groupBy { if (it.senderId == requesterId) it.receiverId else it.senderId }
+        .filter { !it.recapGroup && it.recapSender != it.recapTarget }
+        .groupBy { if (it.recapSender == requesterId) it.recapTarget else it.recapSender }
 
     for ((partnerId, chat) in directChats) {
         var previous: Message? = null

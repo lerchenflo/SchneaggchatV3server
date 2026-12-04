@@ -90,14 +90,14 @@ internal fun buildWakeRecap(
     val wakeMessages = rawMessages.filter {
         it.msgType == MessageType.SYSTEM && it.systemEvent?.eventType == SystemEventType.WAKE_SENT
     }
-    val received = wakeMessages.filter { !it.groupMessage && it.receiverId == requesterId && it.senderId != requesterId }
+    val received = wakeMessages.filter { !it.recapGroup && it.recapTarget == requesterId && it.recapSender != requesterId }
     val receivedThisYear = received.filter { it.sendDate.epochSeconds in yearStart until yearEnd }
     val topWaker = receivedThisYear
-        .groupBy { it.senderId }
+        .groupBy { it.recapSender }
         .maxByOrNull { (_, wakes) -> wakes.size }
         ?.let { (wakerId, wakes) -> NamedCount(wakerId.toHexString(), nameFor(wakerId, false), false, wakes.size.toLong()) }
     val groupWakesThisYear = wakeMessages.count {
-        it.groupMessage && it.systemEvent?.actorId != requesterId && it.sendDate.epochSeconds in yearStart until yearEnd
+        it.recapGroup && it.systemEvent?.actorId != requesterId && it.sendDate.epochSeconds in yearStart until yearEnd
     }
 
     return WakeRecap(
