@@ -2442,7 +2442,7 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') is None,
       f'catalog: seed names, Austrian empty: {by_id.get("football")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '153', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '156', 'catalog seed: createdBy is the testaccount (no admin at startup)')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
