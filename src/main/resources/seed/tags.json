@@ -18,6 +18,7 @@
   {"id": "languages", "parentId": null, "nameEn": "Languages", "nameDe": "Sprachen", "nameIt": "Lingue", "group": {"kind": "NORMAL"}},
   {"id": "relationship", "parentId": null, "nameEn": "Relationship", "nameDe": "Beziehung", "nameIt": "Relazione", "group": {"kind": "RELATIONSHIP", "selection": "ONE", "levels": false, "userCreatable": false, "defaultVisibility": "FRIENDS", "forEvents": false}},
   {"id": "looking-for", "parentId": null, "nameEn": "Looking for", "nameDe": "Ich suche", "nameIt": "Cerco", "group": {"kind": "LOOKING_FOR", "selection": "MANY", "levels": false, "userCreatable": false, "forEvents": false}},
+  {"id": "love", "parentId": null, "nameEn": "Love", "nameDe": "Liebe", "nameIt": "Amore", "group": {"kind": "LOOKING_FOR", "selection": "MANY", "levels": false, "userCreatable": false, "defaultVisibility": "FRIENDS", "forEvents": false}},
   {"id": "gender", "parentId": null, "nameEn": "Gender", "nameDe": "Geschlecht", "nameIt": "Genere", "group": {"kind": "GENDER", "selection": "ONE", "levels": false, "userCreatable": false, "defaultVisibility": "PUBLIC", "forEvents": false}},
   {"id": "football", "parentId": "sport", "nameEn": "Football", "nameDe": "Fußball", "nameIt": "Calcio"},
   {"id": "basketball", "parentId": "sport", "nameEn": "Basketball", "nameDe": "Basketball", "nameIt": "Pallacanestro"},
@@ -150,6 +151,8 @@
   {"id": "study-group", "parentId": "looking-for", "nameEn": "Study group", "nameDe": "Lerngruppe", "nameIt": "Gruppo di studio"},
   {"id": "band-members", "parentId": "looking-for", "nameEn": "Band members", "nameDe": "Bandmitglieder", "nameIt": "Membri per una band"},
   {"id": "gaming-buddies", "parentId": "looking-for", "nameEn": "Gaming buddies", "nameDe": "Mitspieler", "nameIt": "Compagni di gioco"},
+  {"id": "partner", "parentId": "love", "nameEn": "Partner", "nameDe": "Partner*in", "nameIt": "Partner"},
+  {"id": "date", "parentId": "love", "nameEn": "Date", "nameDe": "Date", "nameIt": "Date"},
   {"id": "male", "parentId": "gender", "nameEn": "Male", "nameDe": "Männlich", "nameIt": "Maschile"},
   {"id": "female", "parentId": "gender", "nameEn": "Female", "nameDe": "Weiblich", "nameIt": "Femminile"}
 ]

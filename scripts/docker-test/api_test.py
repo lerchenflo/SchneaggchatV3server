@@ -2431,10 +2431,10 @@ entries, tombstones, v0, pages = catalog(ta, page_size=50)
 by_id = {x['id']: x for x in entries}
 cats = [x for x in entries if x.get('parentId') is None]
 seed_tags = [x['id'] for x in entries if x.get('parentId') is not None]
-check(len(cats) == 20 and len(seed_tags) == 133 and pages == 4 and not tombstones,
-      f'catalog first sync: 20 groups and 133 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
+check(len(cats) == 21 and len(seed_tags) == 135 and pages == 4 and not tombstones,
+      f'catalog first sync: 21 groups and 135 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
 check({x['id'] for x in cats if x['group'].get('forProfile') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
-FIXED_GROUPS = {'relationship', 'looking-for', 'gender'}
+FIXED_GROUPS = {'relationship', 'looking-for', 'love', 'gender'}
 PROFILE_GROUPS = [x['id'] for x in cats if x['group'].get('forProfile')]
 vis_all = lambda v: {g: v for g in PROFILE_GROUPS}
 check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in cats) and all(by_id[h].get('group') is None for h in seed_tags),
@@ -2448,7 +2448,7 @@ code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
       f'catalog sync at the newest version: nothing new: {str(body)[:120]}')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0 + 1000}, ok=200)
-check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 153 and body.get('newVersion') == v0,
+check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 156 and body.get('newVersion') == v0,
       'catalog sync ahead of the server (database reset): full resync')
 call('GET', '/tags/sync', tb, params={'since': -1}, ok=400)
 call('GET', '/tags/sync', tb, params={'page_size': 0}, ok=400)
@@ -2814,7 +2814,7 @@ for old, (category, tags) in OLD_TYPES.items():
 print('\n== Tag admin')
 call('GET', '/chefdev/api/tags', tb, ok=404)
 code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
-check(isinstance(admin_list, list) and len(admin_list) == 153 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
+check(isinstance(admin_list, list) and len(admin_list) == 156 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
       f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
 check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
 code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)

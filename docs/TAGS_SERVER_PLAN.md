@@ -67,6 +67,7 @@ Fixed by kind (seed + admin enforce it): RELATIONSHIP, LOOKING_FOR and GENDER ar
 | `languages` (new) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
 | `relationship` (new) | RELATIONSHIP | ONE | off | no | FRIENDS | yes | no |
 | `looking-for` (new) | LOOKING_FOR | MANY | off | no | PUBLIC | yes | no |
+| `love` (2026-12-05) | LOOKING_FOR | MANY | off | no | FRIENDS | yes | no |
 | `gender` (new) | GENDER | ONE | off | no | PUBLIC | yes | no |
 
 The hobby `languages` (below culture) leaves the seed; the id becomes the new group.
@@ -103,6 +104,7 @@ data class DeletedTagResponse(val id: String, val mergedIntoId: String?)
   `carpool` Carpool/Fahrgemeinschaft/Carpooling, `travel-buddy` Travel buddy/Reisebegleitung/Compagni di viaggio,
   `language-exchange` Language exchange/Sprachtandem/Tandem linguistico, `study-group` Study group/Lerngruppe/Gruppo di studio,
   `band-members` Band members/Bandmitglieder/Membri per una band, `gaming-buddies` Gaming buddies/Mitspieler/Compagni di gioco
+- `love` Love / Liebe / Amore (user 2026-12-05, via the client session; own group so it has its own visibility, FRIENDS by default; searchable and linkable like the other looking-for entries, no new field): `partner` Partner/Partner*in/Partner, `date` Date/Date/Date
 - `gender` Gender / Geschlecht / Genere: `male` Male/Männlich/Maschile, `female` Female/Weiblich/Femminile
 
 ## 2. User tags
