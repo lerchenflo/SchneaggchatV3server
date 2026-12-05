@@ -238,6 +238,12 @@ class MessageService(
                 ))
             } to false
         } catch (e: DuplicateKeyException) {
+            // The loser's media file was written under an id that never became a message
+            when (content) {
+                is Image -> imageManager.deleteMessageImage(savedObjectId)
+                is MessageContent.Audio -> audioManager.deleteMessageAudio(savedObjectId)
+                else -> {}
+            }
             val existing = messageLookupService.findByClientMessageId(sender, clientMessageId) ?: throw e
             existing to true
         }
