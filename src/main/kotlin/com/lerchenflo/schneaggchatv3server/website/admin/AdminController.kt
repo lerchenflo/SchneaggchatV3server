@@ -482,9 +482,9 @@ class AdminController(
         }
 
     private fun parseLevels(levels: String): List<AppLogLevel> =
-        levels.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map {
-            runCatching { AppLogLevel.valueOf(it.uppercase()) }.getOrElse {
-                throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown level: $it")
+        levels.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { level ->
+            runCatching { AppLogLevel.valueOf(level.uppercase()) }.getOrElse {
+                throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown level: $level")
             }
         }
 

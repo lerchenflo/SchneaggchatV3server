@@ -13,8 +13,13 @@ fun requireAuth(): ObjectId =
  * endpoints that must still work for a client whose access token already expired (logout).
  */
 fun optionalAuth(): ObjectId? =
-    (SecurityContextHolder.getContext().authentication?.principal as? String)?.let { ObjectId(it) }
+    // Without a token Spring's anonymous principal is the String "anonymousUser", which is no user id
+    (SecurityContextHolder.getContext().authentication?.principal as? String)
+        ?.takeIf { ObjectId.isValid(it) }
+        ?.let { ObjectId(it) }
 
 /** The device this request came from, its `refreshTokens` row. Null for a token without one. */
 fun currentDeviceOrNull(): ObjectId? =
-    (SecurityContextHolder.getContext().authentication?.details as? String)?.let { ObjectId(it) }
+    (SecurityContextHolder.getContext().authentication?.details as? String)
+        ?.takeIf { ObjectId.isValid(it) }
+        ?.let { ObjectId(it) }

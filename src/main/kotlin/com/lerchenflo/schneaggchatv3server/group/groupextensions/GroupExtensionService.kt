@@ -4,7 +4,6 @@ package com.lerchenflo.schneaggchatv3server.group.groupextensions
 
 import com.lerchenflo.schneaggchatv3server.chat.ChatError
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
-import com.lerchenflo.schneaggchatv3server.chat.chatError
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatRole
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.*
@@ -267,20 +266,22 @@ class GroupExtensionService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Extension not found")
 
     /**
-     * Throws unless [userId] is a member of the GROUP chat [groupId] (extensions exist for GROUP
-     * chats only; a DIRECT or deleted chat counts as not a member); returns the chat's members.
+     * Throws unless [userId] is a member of the GROUP chat [groupId], with the codes of every chat
+     * route: [ChatError.CHAT_NOT_FOUND] (unknown or deleted), [ChatError.CHAT_NOT_MEMBER], and
+     * [ChatError.CHAT_DIRECT_NOT_ALLOWED] for a DIRECT chat (extensions are GROUP only). Returns the members.
      */
     private fun requireMember(groupId: ObjectId, userId: ObjectId, action: String): List<ChatMember> {
-        val isGroup = chatLookupService.getChat(groupId)?.type == ChatType.GROUP
-        val members = if (isGroup) chatLookupService.getMembers(groupId) else emptyList()
-        if (members.none { it.userId == userId }) {
+        val access = try {
+            chatLookupService.requireMember(userId, groupId)
+        } catch (e: ResponseStatusException) {
             AppLogger.warn(
                 "Unauthorized group extension action - user: ${userLookupService.getUsername(userId)}, action: $action, group: ${chatLookupService.getChatName(groupId)}: Not in group",
                 tag = "group_extension_not_member",
             )
-            chatError(ChatError.CHAT_NOT_MEMBER)
+            throw e
         }
-        return members
+        access.requireGroup()
+        return chatLookupService.getMembers(groupId)
     }
 
     private fun isAdmin(userId: ObjectId, members: List<ChatMember>): Boolean =

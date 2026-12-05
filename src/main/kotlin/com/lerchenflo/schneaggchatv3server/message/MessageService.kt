@@ -280,7 +280,11 @@ class MessageService(
 
             //Resolve which poll level this request is about: the poll holding the voted option, or for a
             //new custom option the sub poll of parentOptionId (null = root poll)
-            val votedPath = pollVoteRequest.id?.let { rootPoll.optionPath(it) }
+            val votedPath = pollVoteRequest.id?.let {
+                // An unknown option is refused before anything changes: with maxAnswers the vote
+                // below would otherwise drop the voter's oldest vote for an option that is not there
+                rootPoll.optionPath(it) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Vote option not found")
+            }
             val parentPath: List<PollVoteOption> = when {
                 votedPath != null -> votedPath.dropLast(1)
                 pollVoteRequest.parentOptionId != null -> rootPoll.optionPath(pollVoteRequest.parentOptionId)
