@@ -224,7 +224,13 @@ class ChatBasedMigration(
 
         val now = instantDocument(Clock.System.now())
         for ((low, high) in pairs) {
-            val friendship = friendships.find(Filters.and(Filters.eq("userId1", low), Filters.eq("userId2", high))).first()
+            // Rows are stored ordered (userId1 < userId2); an unordered one is still the same pair
+            val friendship = friendships.find(
+                Filters.or(
+                    Filters.and(Filters.eq("userId1", low), Filters.eq("userId2", high)),
+                    Filters.and(Filters.eq("userId1", high), Filters.eq("userId2", low)),
+                ),
+            ).first()
             val since = friendship?.get("createdAt") ?: now
             val chat = chats.findOneAndUpdate(
                 Filters.eq("pairKey", "${low.toHexString()}:${high.toHexString()}"),
@@ -363,12 +369,15 @@ class ChatBasedMigration(
                 if (batch.size == BATCH_SIZE) flush()
             }
         flush()
+        // Also above every existing `version`: the sync cursor only moves forward, so a new change
+        // below an old one would never reach a client that already passed it
+        val maxVersion = maxValue("version")
         collection(COUNTERS).updateOne(
             Filters.eq("_id", MESSAGE_COUNTER_ID),
-            Updates.max("seq", rank),
+            Updates.max("seq", maxOf(rank, maxVersion)),
             UpdateOptions().upsert(true),
         )
-        log("created versions by age: $rank messages ranked, message counter at least $rank")
+        log("created versions by age: $rank messages ranked, message counter at least ${maxOf(rank, maxVersion)}")
     }
 
     // Step 8. `group_image_<id>_message.<ext>` / `user_audio_<id>_message.m4a` -> `<id>.<ext>`:
@@ -448,8 +457,10 @@ class ChatBasedMigration(
         val withoutCreatedVersion = messages.countDocuments(Filters.not(Filters.gt("createdVersion", 0L)))
         if (withoutCreatedVersion > 0) problems += "$withoutCreatedVersion messages without createdVersion"
         val counter = collection(COUNTERS).find(Filters.eq("_id", MESSAGE_COUNTER_ID)).first()?.getLong("seq") ?: 0L
-        val maxCreated = messages.find().sort(Sorts.descending("createdVersion")).limit(1).first()?.getLong("createdVersion") ?: 0L
+        val maxCreated = maxValue("createdVersion")
         if (maxCreated > counter) problems += "createdVersion $maxCreated above the message counter $counter"
+        val maxVersion = maxValue("version")
+        if (maxVersion > counter) problems += "version $maxVersion above the message counter $counter"
 
         val messagesAfter = messages.countDocuments()
         if (before.getLong("messages") != messagesAfter + orphans) {
@@ -478,9 +489,15 @@ class ChatBasedMigration(
 
         val directByKey = chats.find(Filters.eq("type", "DIRECT")).projection(Projections.include("pairKey"))
             .map { it.getString("pairKey") }.toSet()
+        // Same pairs as step 4: a row with a deleted user or with oneself gets no chat (logged there)
+        val users = collection("users").find().projection(Projections.include("_id"))
+            .map { it.getObjectId("_id") }.toSet()
         var acceptedWithoutChat = 0
         collection("friendships").find(Filters.eq("status", "ACCEPTED")).forEach {
-            val key = "${it.getObjectId("userId1").toHexString()}:${it.getObjectId("userId2").toHexString()}"
+            val a = it.getObjectId("userId1")
+            val b = it.getObjectId("userId2")
+            if (a == null || b == null || a == b || a !in users || b !in users) return@forEach
+            val key = if (a < b) "${a.toHexString()}:${b.toHexString()}" else "${b.toHexString()}:${a.toHexString()}"
             if (key !in directByKey) acceptedWithoutChat++
         }
         if (acceptedWithoutChat > 0) problems += "$acceptedWithoutChat ACCEPTED friendships without a DIRECT chat"
@@ -504,6 +521,10 @@ class ChatBasedMigration(
         ops.dropAllIndexes() // all but _id
         IndexResolver.create(mongoTemplate.converter.mappingContext).resolveIndexFor(type).forEach { ops.createIndex(it) }
     }
+
+    /** The highest value of a numeric message field (0 without messages). */
+    private fun maxValue(field: String): Long =
+        (messages.find().projection(Projections.include(field)).sort(Sorts.descending(field)).limit(1).first()?.get(field) as? Number)?.toLong() ?: 0L
 
     /** `kotlin.time.Instant` as Spring Data stores it. */
     private fun instantDocument(instant: Instant) =
