@@ -41,7 +41,9 @@ The server will run on port 8080
 * Sessions and tokens: ending another user's session, refresh with wrong or logged-out tokens, password and username changes; every protected route with no, broken, forged, unsigned and refresh tokens; every admin route as a normal user.
 * Tags, friend requests and group extensions with their edge cases. Games are only smoke-tested.
 
-Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`). When chats move from user-based to chat-based ids, only these helpers change; every check on top of them must keep passing.
+Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`); every message route takes a `chatId`.
+
+`migration_test.sh` tests the startup migration to the chat model (`ChatBasedMigration`) on data the old server wrote: edge cases, 200 000 generated messages, kills during the run, a second start, the refusal without the marker, a missing media folder and the new API on the migrated data. `DUMP=<mongodump folder> MEDIA=<media folder>` runs the same checks on a copy of real data. On a server, `server_docker/migration_check.sh` checks read-only what the migration will do (before the update) or did (after it).
 
 
 # Features
@@ -59,25 +61,41 @@ Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body
 | `POST` | `/auth/send_delete_email` | Send account deletion email | **Query**:<br>`email`: String |
 | `GET` | `/auth/delete_account` | Delete account via token | **Query**:<br>`token`: String |
 
-## Groups
+## Chats
+Every conversation is a chat: `DIRECT` (two users, one per pair, it outlives the friendship and is read-only without an ACCEPTED friendship) or `GROUP`. Members are rows in `chatmembers` (`role` `ADMIN`/`MEMBER`, `muted`, `joinedAt`, `joinedAtVersion`). `historyVisibility`: `SINCE_JOIN` (default, also every group from before the chat model) shows a member only messages created after their join; `FULL` shows the whole history (DIRECT chats, or picked at create). Refusals answer the code as body: `CHAT_NOT_FOUND` 404, `CHAT_NOT_MEMBER` 403, `CHAT_NOT_FRIENDS` 403, `CHAT_DIRECT_NOT_ALLOWED` 400, `CHAT_ADMIN_ONLY` 403.
+
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/groups/create` | Create a new group | **Multipart/Form-Data**:<br>`name`: String<br>`memberlist[]`: List<String><br>`description`: String<br>`profilepic`: File<br>`membersCanAdd`: Boolean |
-| `POST` | `/groups/settings` | Change group settings (partial, null = unchanged) | **Body**:<br>`groupId`: String<br>`name`, `description`: String? (every member)<br>`expiresAt`: Long?, `clearExpiresAt`: Boolean?, `membersCanAdd`: Boolean? (admins) |
-| `POST` | `/groups/sync` | Sync groups for caching | **Body**:<br>List of `{ id: String, timeStamp: String }` |
-| `GET` | `/groups/profilepic/{id}` | Get group profile picture | **Path**:<br>`id`: String |
+| `POST` | `/chats/create` | Create a GROUP chat (only own friends as members) | **Multipart/Form-Data**:<br>`name`: String<br>`memberlist`: comma-separated user ids<br>`description`: String<br>`profilepic`: File<br>`membersCanAdd`: Boolean<br>`historyVisibility`: `FULL`/`SINCE_JOIN` (optional, default `SINCE_JOIN`) |
+| `POST` | `/chats/sync` | Chats of the user | **Body**:<br>List of `{ id: String, timeStamp: String }`<br>**Answer**: `updatedChats`, `leftChats` (ids), `deletedChats` (ids) |
+| `GET` | `/chats/{id}/messages` | Older messages (scroll-up backfill), newest first by `createdVersion`, tombstones left out; fewer than `limit` = start of the history | **Query**:<br>`beforeVersion`: Long (optional, exclusive)<br>`limit`: Int (default 50, max 200) |
+| `GET` | `/chats/profilepic/{id}` | Picture of a GROUP chat (members) | **Path**:<br>`id`: String |
+| `POST` | `/chats/setprofilepic` | Change the picture (any member, GROUP) | **Multipart**:<br>`chatid`: String<br>`profilepic`: File |
+| `POST` | `/chats/settings` | Change settings (partial, null = unchanged) | **Body**:<br>`chatId`: String<br>`muted`: Boolean? (own row, both types)<br>`name`, `description`: String? (every member, GROUP)<br>`expiresAt`: Long?, `clearExpiresAt`: Boolean?, `membersCanAdd`: Boolean? (admins, GROUP) |
+| `POST` | `/chats/changemembers` | Add (own friends; admins, or members with `membersCanAdd`), remove, make / revoke admin, leave (remove oneself) | **Body**:<br>`action`: `ADD_USER`/`REMOVE_USER`/`MAKE_ADMIN`/`REMOVE_ADMIN`<br>`chatId`: String<br>`userId`: String |
+| `DELETE` | `/chats/delete` | Delete a GROUP chat (admins) | **Query**:<br>`chatid`: String |
+| `POST` | `/wake` | Wake the partner (DIRECT) or the members (GROUP) | **Body**:<br>`chatId`: String<br>`reason`: String (optional) |
 
 ## Messages
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/messages/send/text` | Send a text message | **Body**:<br>`receiverId`: String<br>`groupMessage`: Boolean<br>`msgType`: String (TEXT, IMAGE)<br>`content`: String<br>`answerId`: String (Optional) |
+Every write answers the full message row (`version`, `createdVersion`; a delete answers the tombstone). `createdVersion` is set once at insert (age order, visibility), `version` changes with every edit, reaction, read or delete (sync cursor). A retried send with the same `clientMessageId` answers the stored message.
+
+| Method | Endpoint | Description | Parameters |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/messages/send/text` | Send a text message | **Body**:<br>`chatId`: String<br>`msgType`: `TEXT`<br>`content`: String<br>`answerId`: String (optional, must be visible to the sender)<br>`clientMessageId`: String |
 | `POST` | `/messages/send/image` | Send an image message, stored as uploaded (full resolution, EXIF/GPS kept) | **Multipart**:<br>`image`: JPEG, PNG or GIF, at most 6 MB (else 413 "File too large") and 100 MP<br>`request`: JSON like /send/text |
+| `POST` | `/messages/send/audio` | Send a voice message | **Multipart**:<br>`audio`: m4a<br>`request`: JSON like /send/text |
+| `POST` | `/messages/send/poll` | Send a poll | **Body**: like /send/text plus `poll` |
+| `POST` | `/messages/pollvote`, `/messages/polloption/delete`, `/messages/edit/poll` | Vote / add an option, delete an option, edit a poll | **Body**: `messageId` and the poll change |
+| `POST` | `/messages/react` | Toggle an own reaction (same emoji again removes it) | **Body**:<br>`messageId`: String<br>`content`: String |
 | `GET` | `/messages/images/{id}` | Image of an image message, content type of the stored file | 410 "Media expired" once `mediaExpired` (60 days after sending) |
 | `GET` | `/messages/audios/{id}` | Audio of a voice message | 410 "Media expired" once `mediaExpired` (60 days after sending) |
-| `POST` | `/messages/sync` | Sync messages | **Query**:<br>`page`: Int (default 0)<br>`page_size`: Int (default 400)<br>**Body**:<br>List of `{ id: String, timeStamp: String }` |
-| `POST` | `/messages/setread` | Mark messages as read | **Query**:<br>`userid`: String<br>`group`: Boolean<br>`timestamp`: Long |
+| `GET` | `/messages/initial` | Fresh install: the newest 100 visible messages of every chat, tombstones left out, plus the `cursor` for the first sync | — |
+| `GET` | `/messages/sync` | Changes since a version, tombstones as rows, only chats the user is in now; on the last page `newVersion` is the safe watermark | **Query**:<br>`since`: Long (default 0)<br>`page_size`: Int (default 400)<br>**Answer**: `updatedMessages`, `newVersion`, `moreMessages` |
+| `POST` | `/messages/setread` | Mark every visible unread message of a chat read (every member, also in a read-only DIRECT chat); members' devices get `messageschange` | **Query**:<br>`chatid`: String<br>`timestamp`: Long |
 | `POST` | `/messages/edit` | Edit a message | **Body**:<br>`messageId`: String<br>`newContent`: String |
-| `DELETE` | `/messages/delete` | Delete a message | **Query**:<br>`messageid`: String |
+| `DELETE` | `/messages/delete` | Delete an own message; answers the tombstone (content cleared, media deleted) | **Query**:<br>`messageid`: String |
 
 ## Users
 | Method | Endpoint | Description | Parameters |

@@ -186,7 +186,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
  "packages": [
   "user",
   "friends",
-  "group",
+  "chat",
   "message",
   "events",
   "tags",
@@ -273,40 +273,45 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
   },
   {
    "id": "group",
-   "name": "Group",
-   "pkg": "group",
+   "name": "Chat",
+   "pkg": "chat",
    "kind": "class",
    "fields": [
     "id: ObjectId",
-    "name: String",
-    "description: String",
-    "updatedAt: Instant",
-    "profilePicUpdatedAt: Instant",
+    "type: ChatType",
+    "pairKey: String?",
+    "name: String?",
+    "description: String?",
+    "profilePicUpdatedAt: Instant?",
     "expiresAt: Instant?",
-    "deleted: Boolean",
-    "membersCanAdd: Boolean",
+    "creatorId: ObjectId?",
+    "membersCanAdd: Boolean?",
     "createdAt: Instant",
-    "creatorId: ObjectId"
+    "updatedAt: Instant",
+    "deleted: Boolean",
+    "membershipVersion: Long",
+    "historyVisibility: HistoryVisibility"
    ],
-   "note": "Collection groups. expiresAt is set for event groups that delete themselves later. membersCanAdd lets every member add their own friends (in an event group: invite them to the event).",
+   "note": "Collection chats (the old groups collection, renamed in place: a GROUP chat keeps its old group id). DIRECT: two users, pairKey = both ids sorted (partial unique), created on the first friendship accept, read-only without an ACCEPTED friendship; group fields are null. GROUP: expiresAt is set for event groups that delete themselves later; membersCanAdd lets every member add their own friends. historyVisibility SINCE_JOIN (default, also every group from before 3.1.0) shows a member only messages created after the join; FULL shows all (DIRECT chats).",
    "x": 820,
    "y": 40
   },
   {
    "id": "gmember",
-   "name": "GroupMember",
-   "pkg": "group",
+   "name": "ChatMember",
+   "pkg": "chat",
    "kind": "class",
    "fields": [
     "id: ObjectId",
-    "userid: ObjectId",
-    "groupId: ObjectId",
+    "chatId: ObjectId",
+    "userId: ObjectId",
     "joinedAt: Instant",
-    "admin: Boolean",
-    "color: Int",
-    "joinedAtVersion: Long"
+    "joinedAtVersion: Long",
+    "role: ChatRole",
+    "color: Int?",
+    "muted: Boolean"
    ],
-   "note": "Collection groupmembers. Unique on (userid, groupId). joinedAtVersion = message sync version at join time, so a new member receives the group's older messages.",
+   "note": "Collection chatmembers (the old groupmembers, renamed in place). Unique on (chatId, userId). joinedAtVersion = message counter at the join; in a SINCE_JOIN chat the member sees only messages with a higher createdVersion (migrated rows: 0, so today's members keep everything). A DIRECT chat always has two rows.",
    "x": 1260,
    "y": 40
   },
@@ -317,9 +322,9 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "kind": "class",
    "fields": [
     "id: ObjectId",
-    "senderId: ObjectId",
-    "receiverId: ObjectId",
-    "groupMessage: Boolean",
+    "chatId: ObjectId",
+    "senderId: ObjectId?",
+    "createdVersion: Long",
     "msgType: MessageType",
     "answerId: ObjectId?",
     "content: String",
@@ -335,7 +340,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "reactions: List<Reaction>",
     "clientMessageId: String?"
    ],
-   "note": "Collection messages. receiverId is a user id when groupMessage = false and a group id when true. version comes from the counters collection and drives /messages/sync. Readers, reactions, poll and system event are embedded. IMAGE and AUDIO files are stored as uploaded and deleted 60 days after sendDate (MediaRetentionService); the message stays with mediaExpired = true.",
+   "note": "Collection messages. senderId is null for SYSTEM messages. createdVersion is set once at insert (age order, visibility, backfill); version changes on every write and drives /messages/sync, both from the counters collection. A deleted message stays as a tombstone (content cleared, media deleted). Migrated rows keep receiverId / groupMessage / legacySenderId until the cleanup release. Readers, reactions, poll and system event are embedded. IMAGE and AUDIO files are stored as uploaded and deleted 60 days after sendDate (MediaRetentionService); the message stays with mediaExpired = true.",
    "x": 400,
    "y": 40
   },
@@ -352,8 +357,8 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "targetLevels: List<TagLevel>",
     "title: String",
     "description: String",
-    "groupId: ObjectId?",
-    "previousGroupId: ObjectId?",
+    "chatId: ObjectId?",
+    "previousChatId: ObjectId?",
     "location: LatLong?",
     "startDate: Instant",
     "closeDate: Instant?",
@@ -369,7 +374,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "updatedAt: Instant",
     "updatedBy: ObjectId"
    ],
-   "note": "Collection events. Participations (userId, status SEEN / ACCEPTED / DISMISSED) are embedded. groupId points at the event's chat group, if one was created. categoryId is a tag group with forEvents (replaced the EventType enum); tagIds are profile tags or groups; targetLevels decide who gets the tag push. previousGroupId: a detached chat that is reconnected when the group is turned on again.",
+   "note": "Collection events. Participations (userId, status SEEN / ACCEPTED / DISMISSED) are embedded. chatId points at the event's GROUP chat, if one was created. categoryId is a tag group with forEvents (replaced the EventType enum); tagIds are profile tags or groups; targetLevels decide who gets the tag push. previousChatId: a detached chat that is reconnected when the group is turned on again.",
    "x": 1500,
    "y": 40
   },
@@ -625,7 +630,6 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "kind": "embedded",
    "fields": [
     "chatId: String",
-    "group: Boolean",
     "pinTimePoint: Long"
    ],
    "x": 0,
@@ -653,6 +657,42 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "ACCEPTED",
     "DECLINED",
     "BLOCKED"
+   ],
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "chattype",
+   "name": "ChatType",
+   "pkg": "chat",
+   "kind": "enum",
+   "fields": [
+    "DIRECT",
+    "GROUP"
+   ],
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "historyvis",
+   "name": "HistoryVisibility",
+   "pkg": "chat",
+   "kind": "enum",
+   "fields": [
+    "FULL",
+    "SINCE_JOIN"
+   ],
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "chatrole",
+   "name": "ChatRole",
+   "pkg": "chat",
+   "kind": "enum",
+   "fields": [
+    "MEMBER",
+    "ADMIN"
    ],
    "x": 0,
    "y": 0
@@ -1680,7 +1720,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "id": "r7",
    "from": "gmember",
    "to": "group",
-   "label": "",
+   "label": "chat",
    "fromCard": "*",
    "toCard": "1",
    "kind": "assoc"
@@ -1691,15 +1731,6 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "to": "user",
    "label": "sender",
    "fromCard": "*",
-   "toCard": "1",
-   "kind": "assoc"
-  },
-  {
-   "id": "r9",
-   "from": "message",
-   "to": "user",
-   "label": "receiver (direct)",
-   "fromCard": "*",
    "toCard": "0..1",
    "kind": "assoc"
   },
@@ -1707,9 +1738,9 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "id": "r10",
    "from": "message",
    "to": "group",
-   "label": "receiver (group)",
+   "label": "chat",
    "fromCard": "*",
-   "toCard": "0..1",
+   "toCard": "1",
    "kind": "assoc"
   },
   {
@@ -1743,7 +1774,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "id": "r14",
    "from": "event",
    "to": "group",
-   "label": "chat group",
+   "label": "GROUP chat",
    "fromCard": "0..1",
    "toCard": "0..1",
    "kind": "assoc"
@@ -1896,7 +1927,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "id": "r_gext_group",
    "from": "gext",
    "to": "group",
-   "label": "owner group",
+   "label": "owner chat",
    "fromCard": "*",
    "toCard": "1",
    "kind": "assoc"
