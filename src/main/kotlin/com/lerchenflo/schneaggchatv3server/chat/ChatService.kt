@@ -137,6 +137,9 @@ class ChatService(
         //Creator needs to be friends with everyone
         memberIds.forEach { member -> requireFriend(creatorId, member, "create_group_member_not_friend") }
 
+        // Decoded before the chat row is written: bytes that are no picture must not leave a chat without members
+        val picture = profilePic?.let { imageManager.prepareProfilePic(it) }
+
         val now = Clock.System.now()
         val chat = chatLookupService.saveChat(
             Chat(
@@ -153,9 +156,9 @@ class ChatService(
             )
         )
 
-        profilePic?.let {
-            imageManager.saveProfilePic(
-                image = profilePic,
+        picture?.let {
+            imageManager.writeProfilePic(
+                finalImage = it,
                 userId = chat.id.toHexString(),
                 group = true
             )

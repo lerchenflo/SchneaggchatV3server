@@ -38,13 +38,20 @@ class ImageManager {
         return targetFile.readBytes()
     }
 
-    fun saveProfilePic(image: MultipartFile, userId: String, group: Boolean): String {
-        val filename = getProfilePicFileName(userId, group)
+    fun saveProfilePic(image: MultipartFile, userId: String, group: Boolean): String =
+        writeProfilePic(prepareProfilePic(image), userId, group)
 
-        // Read the image, make it round, and save
-        val originalImage = readUprightImage(image)
-        val roundImage = makeImageRound(originalImage)
-        val finalImage = downscaleIfNeeded(roundImage)
+    /**
+     * Decodes [image] and makes it the round, downscaled picture that gets stored. Throws
+     * IllegalArgumentException ("Invalid image data") for bytes that are no picture, so a caller can
+     * run it before it writes anything else.
+     */
+    fun prepareProfilePic(image: MultipartFile): BufferedImage =
+        downscaleIfNeeded(makeImageRound(readUprightImage(image)))
+
+    /** Stores a picture from [prepareProfilePic]. */
+    fun writeProfilePic(finalImage: BufferedImage, userId: String, group: Boolean): String {
+        val filename = getProfilePicFileName(userId, group)
 
         val imagesDir = File("/app/images")
         if (!imagesDir.exists()) {
