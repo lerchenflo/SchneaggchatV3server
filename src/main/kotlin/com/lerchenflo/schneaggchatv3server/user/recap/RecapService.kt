@@ -157,16 +157,17 @@ class RecapService(
                 requesterId = requesterId,
                 yearStart = yearStart,
                 yearEnd = yearEnd,
-                nameFor = ::wakeNameFor,
+                nameFor = { id, group -> wakeNameFor(id, group, chatsById) },
             ),
         )
     }
 
     // Wake targets and wakers are mostly in the names resolved above, but those come from non-system
     // messages only, so a friend who was woken and never written to would be missing - look up the
-    // (at most two) ids directly.
-    private fun wakeNameFor(id: ObjectId, group: Boolean): String =
-        if (group) chatLookupService.getChatName(id).ifEmpty { "Unknown group" }
+    // (at most two) ids directly. A group only from the user's current chats: a group they left (or
+    // one deleted since) stays "Unknown group", so a later rename never reaches a former member.
+    private fun wakeNameFor(id: ObjectId, group: Boolean, chatsById: Map<ObjectId, Chat>): String =
+        if (group) chatsById[id]?.name.orEmpty().ifEmpty { "Unknown group" }
         else userLookupService.findById(id)?.username ?: "Unknown"
 
     private fun countLogs(logType: LogType, userId: ObjectId, yearStart: Long? = null, yearEnd: Long? = null): Long {
