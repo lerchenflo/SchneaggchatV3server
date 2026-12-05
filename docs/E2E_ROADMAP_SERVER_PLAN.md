@@ -155,7 +155,7 @@ Fixed rules:
 | Group extensions (`S/group/groupextensions/`) | keys unchanged; membership checks go through the chat lookup; deleting a chat deletes its extensions as today. |
 | `S/core/MainController.kt` | remove or rewrite every startup helper that reads `Group::class` or the old `Message` shape; they cannot map documents in the new shape (none left on 2026-12-03; check again at build time). |
 | Profile privacy (`S/user/ProfileAccessService.kt`, `ProfileVisibility.kt`) | co-member lookup over GROUP chats (see Chats above). |
-| Skills and docs | `.claude/skills/*` references, `docs/domain-model.html`, `README.md`, `SECURITY_AUDIT.md` after the build. |
+| Skills and docs | `.claude/skills/*` references, `docs/domain-model.html`, `README.md`, `SECURITY_AUDIT.md` after the build. Done 2026-12-05. |
 
 ### 1.4 Data migration (one shot, before serving)
 
@@ -194,15 +194,15 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 | # | Flaw | Status |
 |---|---|---|
 | F1 | Edit had no sender check and no deleted check | **Fixed** (`MessageService.kt:581-587`) |
-| F2 | New group members can fetch pre-join messages and media by id | Open -> visible-to-member rule |
-| F3 | Unfriended / blocked users keep full mutation access to direct messages | Open (2026-12-03: `canUserAccessMessage` per message checks only sender or receiver) -> `canSend` for mutations |
-| F4 | `answerId` is not checked against the chat (`MessageService.kt:114`, `:223`) | Open: the API test of 2026-12-03 sends an answer to a message of another chat; it is stored, no content of the other message comes back |
+| F2 | New group members can fetch pre-join messages and media by id | **Fixed** in stage 2b: visible-to-member rule (`ChatAccess.canSee`) on every read path; migrated groups `SINCE_JOIN` too (2026-12-05, `SECURITY_AUDIT.md` H-2) |
+| F3 | Unfriended / blocked users keep full mutation access to direct messages | **Fixed** in stage 2b: `requireWritable` (member, DIRECT only with an ACCEPTED friendship) on every mutation |
+| F4 | `answerId` is not checked against the chat (`MessageService.kt:114`, `:223`) | **Fixed** in stage 2b: the answered message must be visible in the same chat, else 404 (`MessageService.sendMessage`) |
 | F5 | Adding a user to a group: friendship and user-exists check | **Decided** (user, 2026-12-04): admins and members alike add only their own friends (accepted friendship, user exists); `ADD_USER` (`GroupService.kt:396`) loses the admin exception. Event join stays the one way a non-friend enters a GROUP chat |
 | F6 | Any member may change group name / description / picture | Kept on purpose. `historyVisibility` is picked at create only (2026-12-04) |
 | F7 | A friend can overwrite another user's global description (`UserService.changeUserProfile`) | **Not a flaw** (user, 2026-12-03): friends write a user's `userDescription` on purpose, the owner cannot; the owner only sets their own `userStatus` |
 | F8 | Account deletion: hard-deleted messages, only accepted friendships deleted | **Decided** (user, 2026-12-04), fix in stage 2b: messages become tombstones, every friendship row of the user is deleted, GROUP chats are left (admin promotion), DIRECT chats keep both rows; events the user created are deleted (their chat stays as a normal GROUP chat), the user is removed from the participant and invite lists of other events |
 | F9 | Group deletion kept messages and media | Mostly fixed 2026-10-26 (`MessageLookupService.deleteAllGroupMessages`, `:159`); legacy media names and orphans are covered by migration steps 8 and 9 |
-| F10 | Endless sync loop: a group joined after the cursor with more than 400 older messages returns the same page forever (`MessageLookupService.kt:92, :115-121`) | Open (unchanged 2026-12-03) -> backfill |
+| F10 | Endless sync loop: a group joined after the cursor with more than 400 older messages returns the same page forever (`MessageLookupService.kt:92, :115-121`) | **Fixed** in stage 2b: sync delivers only current chats, a joined chat's older history comes from the backfill `/chats/{id}/messages` |
 | F11 | Direct socket update was built for the wrong user | **Fixed** (`NotificationService.kt:79`, per-recipient response) |
 | F12 | The changing user's other devices get no socket update | Fixed in stage 2b (client review 2026-12-04): every change, `messageschange` from setread included, also goes to the changing user's own devices (`NotificationService.kt:66, :68`) |
 | F13 | `deleteFriendship` deletes the friendship setting by the friendship id (`FriendsService.kt:240`, `UserService.kt:682`) | **Bug**, confirmed 2026-12-03: `deleteFriendshipSettingById` deletes by the setting's own `_id`, but settings get a fresh id and store the friendship in `friendshipId`, so nothing is deleted. Orphans are never read again (a new friendship gets a new id). Fix approved (user, 2026-12-03): cascade delete of the settings with their friendship, by `friendshipId` (server `Todo.md`) |
@@ -213,6 +213,7 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 | F20 | `VersionCounterService.safeWatermark` works for one server instance only | Note, no fix now |
 | F23 | Server reads message content: recap stats, image re-encoding | Text-only E2E touches only the recap (section 6) |
 | F24 | Startup migrations run after the server accepts traffic (`MainController.kt:52`) | Not a problem (user, 2026-11-16): no runner, one-shot migrations run in `MainController.onStartup` and are removed once they ran on production (server `Todo.md`) |
+| F25 | A database restored from a backup moves the message counter back. A device whose cursor is above it keeps it (`newVersion = maxOf(since, watermark)`, `MessageService.kt:890`) and never syncs the messages that get the versions in between | Open (flow check 2026-12-05), needs a decision: raise the counter above every cursor handed out before serving a restore, or answer a cursor above the counter with a reset (client change) |
 | F25 | `/users/sync` misses non-friend co-members (`UserService.kt:110`) | Names and pictures: covered by `POST /users/lookup` (2026-11-15). Open for the keys of section 6: either `/users/sync` returns co-members or `/users/lookup` carries the key fields |
 
 ---
