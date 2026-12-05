@@ -600,7 +600,8 @@ def check_all(port, mc, media, password, exp_path):
           f'missing {sorted(set(exp["pairs"]) - set(directs))[:3]} extra {sorted(set(directs) - set(exp["pairs"]))[:3]}')
     deleted_groups = sorted(c[0] for c in s['chats'] if c[1] == 'GROUP' and c[2])
     check(deleted_groups == sorted(set(exp['all_groups']) - set(exp['live_groups'])), 'deleted groups stay deleted chats')
-    check(all(c[3] == 'FULL' and c[5] == 'chat' for c in s['chats']), 'every migrated chat: historyVisibility FULL, _class chat')
+    check(all(c[5] == 'chat' and c[3] == ('SINCE_JOIN' if c[1] == 'GROUP' else 'FULL') for c in s['chats']),
+          'every migrated chat: GROUP SINCE_JOIN (whoever is added later sees only from the join, user 2026-12-05), DIRECT FULL, _class chat')
     check(all(c[6] is None for c in s['chats'] if c[1] == 'GROUP'), 'GROUP chats have no pairKey')
 
     # Members
@@ -616,6 +617,7 @@ def check_all(port, mc, media, password, exp_path):
     mutes = sorted(f'{chat[2:]}|{uid}' for chat, uid, role, muted, *_ in s['members'] if muted)
     check(mutes == exp['mutes'], f'the mute moved from the friendship setting to the DIRECT member: {mutes} vs {exp["mutes"]}')
     check(all(m[5] == 'chatmember' for m in s['members']), 'member rows: _class chatmember')
+    check(all(m[4] == 0 for m in s['members']), 'every migrated member: joinedAtVersion 0, so today\'s members keep the whole history')
 
     # Messages: chat, createdVersion by age, counter, SYSTEM senders
     chat_of = {m[0]: m[1] for m in s['messages']}
@@ -659,11 +661,15 @@ def check_all(port, mc, media, password, exp_path):
     for chat, uid, *_ in s['members']:
         members_of.setdefault(chat, set()).add(uid)
     live = {c[0] for c in s['chats'] if not c[2]}
+    # The rule of the server (ChatAccess.canSee): FULL, or created after the member's join version
+    full = {c[0] for c in s['chats'] if c[3] == 'FULL'}
+    join_of = {(m[0], m[1]): m[4] for m in s['members']}
     visible = {}
-    for mid, chat, *_ in s['messages']:
+    for mid, chat, _, _, created, *_ in s['messages']:
         if chat in live:
             for u in members_of.get(chat, ()):
-                visible.setdefault(u, []).append(mid)
+                if chat in full or created > join_of[(chat, u)]:
+                    visible.setdefault(u, []).append(mid)
     new_hash = {u: hashlib.sha1(json.dumps(sorted(v)).encode()).hexdigest() for u, v in visible.items()}
     differ = [u for u in set(new_hash) | set(exp['visible_hash']) if new_hash.get(u) != exp['visible_hash'].get(u)]
     check(not differ, f'every user sees exactly the messages they saw before, minus orphans ({len(exp["visible_hash"])} users): differ for {differ[:3]}')
@@ -779,6 +785,38 @@ db.users.updateMany({{_id: {{$in: {json.dumps(list(uid_of.values()))}.map(x => O
     pinned = [p['chatId'] for p in (self_row.get('settings') or {}).get('pinnedChats', [])]
     want = [id_of.get(k) for k, _ in exp['pins'].get(acc['alice'], [])]
     check(pinned == want and len(want) == 3, f'alice\'s pins answer the migrated chat ids (partner, group, partner; the rest dropped): {pinned} vs {want}')
+
+    # Added to a migrated group after the update: nothing from before the join, by no way (user 2026-12-05)
+    dave = tokens['dave']
+    before_join = {m['messageId'] for m in api.call('GET', f'/chats/{g1}/messages', alice, params={'limit': 200})}
+    api.call('POST', '/chats/changemembers', alice, body={'action': 'ADD_USER', 'chatId': g1, 'userId': acc['dave']})
+    shown = api.call('GET', f'/chats/{g1}/messages', dave, params={'limit': 200})
+    check(before_join and not ({m['messageId'] for m in shown} & before_join) and all(m['msgType'] == 'SYSTEM' for m in shown),
+          f'dave, added to a migrated group: the backfill shows nothing from before the join ({[m["msgType"] for m in shown]})')
+    initial = api.call('GET', '/messages/initial', dave)
+    check(not ({m['messageId'] for m in initial['messages']} & before_join), 'dave: the initial load shows nothing of the group from before the join')
+    synced, since = set(), 0
+    for _ in range(100):
+        body = api.call('GET', '/messages/sync', dave, params={'since': since, 'page_size': 1000})
+        synced |= {m['messageId'] for m in body['updatedMessages']}
+        since = body['newVersion']
+        if not body['moreMessages']:
+            break
+    check(not (synced & before_join), f'dave: /messages/sync from 0 hands out nothing of the group from before the join ({len(synced & before_join)})')
+    for path, mid in (('images', ids['img_g']), ('audios', ids['au_g'])):
+        code, _ = request(port, 'GET', f'/messages/{path}/{mid}', dave)
+        check(code == 404, f'dave: a media file sent in the group before the join answers 404: {path} {code}')
+    code, _ = api.try_call('POST', '/messages/send/text', dave, body={'messageId': None, 'chatId': g1, 'msgType': 'TEXT', 'content': 'x',
+                                                                     'answerId': ids['img_g'], 'clientMessageId': str(uuid.uuid4())})
+    check(code == 404, f'dave: an answer to a message from before the join answers 404: {code}')
+    g1_row = next((c for c in api.call('POST', '/chats/sync', dave, body=[])['updatedChats'] if c['id'] == g1), {})
+    check(g1_row.get('historyVisibility') == 'SINCE_JOIN', f'the migrated group says SINCE_JOIN: {g1_row.get("historyVisibility")}')
+    bob_sees = {m['messageId'] for m in api.call('GET', f'/chats/{g1}/messages', tokens['bob'], params={'limit': 200})}
+    check(before_join <= bob_sees, 'bob, a member from before: still sees the whole history of the group')
+    new = api.call('POST', '/messages/send/text', alice, body={'messageId': None, 'chatId': g1, 'msgType': 'TEXT', 'content': 'Hallo Dave',
+                                                               'answerId': None, 'clientMessageId': str(uuid.uuid4())})
+    shown = {m['messageId'] for m in api.call('GET', f'/chats/{g1}/messages', dave, params={'limit': 200})}
+    check(new['messageId'] in shown, 'dave sees what is sent after the join')
     finish()
 
 

@@ -63,7 +63,8 @@ chats                           renamed from groups
   membershipVersion  Long       +1 on every member-set change (join, leave, remove, account deletion
                                 in GROUP chats); friendship changes do not touch it
   historyVisibility  FULL | SINCE_JOIN   picked at create (default SINCE_JOIN), never changed;
-                                         migrated groups and DIRECT chats FULL
+                                         migrated groups SINCE_JOIN (members at join version 0),
+                                         DIRECT chats FULL (user 2026-12-05)
 
 chatmembers                     renamed from groupmembers (userid -> userId, groupId -> chatId,
                                 admin -> role); unique {chatId, userId}, index {userId}
@@ -171,15 +172,15 @@ Execution rules:
 
 Steps (as built in `S/core/migration/ChatBasedMigration.kt`, marker `step` = the number of the last finished step):
 1. Drop the old message indexes (index pre-step).
-2. Groups -> chats: `updateMany({type: {$exists: false}}, {$set: {type: GROUP, membershipVersion: 0, historyVisibility: FULL}})` on `groups`, rename it to `chats` (rename pre-step), build the `Chat` indexes; the same update again on `chats` for a run that crashed after the rename. Every other group field (`name`, `description`, `profilePicUpdatedAt`, `expiresAt`, `membersCanAdd`, `creatorId`, `deleted`, `createdAt`, `updatedAt`) stays where it is; a missing `membersCanAdd` reads as `false`.
-3. `groupmembers` -> `chatmembers`: drop its old indexes, one pipeline update on rows without `chatId`: `userid` -> `userId`, `groupId` -> `chatId`, `role = admin ? ADMIN : MEMBER`, unset `admin`, `muted: false`; keep `joinedAt`, `joinedAtVersion`, `color`. Then rename and build the `ChatMember` indexes (fields first, so the unique `{chatId, userId}` index never sees null pairs).
+2. Groups -> chats: `updateMany({type: {$exists: false}}, {$set: {type: GROUP, membershipVersion: 0, historyVisibility: SINCE_JOIN}})` on `groups`, rename it to `chats` (rename pre-step), build the `Chat` indexes; the same update again on `chats` for a run that crashed after the rename. Every other group field (`name`, `description`, `profilePicUpdatedAt`, `expiresAt`, `membersCanAdd`, `creatorId`, `deleted`, `createdAt`, `updatedAt`) stays where it is; a missing `membersCanAdd` reads as `false`.
+3. `groupmembers` -> `chatmembers`: drop its old indexes, one pipeline update on rows without `chatId`: `userid` -> `userId`, `groupId` -> `chatId`, `role = admin ? ADMIN : MEMBER`, unset `admin`, `muted: false`, `joinedAtVersion: 0` (today's members keep the whole history; the old value counted versions, not the `createdVersion` of step 10); keep `joinedAt`, `color`. Then rename and build the `ChatMember` indexes (fields first, so the unique `{chatId, userId}` index never sees null pairs).
 4. DIRECT chats: pairs = ACCEPTED and BLOCKED friendships, plus every pair found by an aggregate over `messages{groupMessage: false}` on `{min(senderId, receiverId), max(...)}`. Skip pairs of the same user (count and log) and pairs where a user no longer exists. Upsert `chats{type: DIRECT, pairKey}` and two `chatmembers`; each member's `muted` comes from their `FriendshipSetting.muted` (the mute moves from the friendship to the chat member, for both chat kinds; nickname, location, last seen and wake stay on the friendship, they are about the person). PENDING / DECLINED pairs get no chat.
 5. Group messages, one pipeline update: `updateMany({groupMessage: true, chatId: {$exists: false}}, [{$set: {chatId: "$receiverId"}}])`.
 6. Direct messages, per pair: `updateMany({senderId: {$in: [a, b]}, receiverId: {$in: [a, b]}, groupMessage: false, chatId: {$exists: false}, $expr: senderId != receiverId}, ...)` setting the chat id.
 7. SYSTEM sender: `updateMany({msgType: "SYSTEM", chatId: {$exists: true}}, [{$set: {legacySenderId: "$senderId", senderId: null}}])` (only where `legacySenderId` does not exist yet).
 8. Media files: rename `group|user_image|audio_<id>_message.<ext>` to `<id>.<ext>` in `/app/images_messages` and `/app/audio_messages` (resumable; an old duplicate next to a renamed file is deleted).
 9. Orphans: messages without `chatId` (skipped pairs, incl. self-messages) or whose chat is missing or deleted: count, log, delete with their media. Refused when more than 1000 and more than 20 % of all messages (a wrong step, not orphans).
-10. `createdVersion` by age (client review 2026-12-04): `version` is the last change, so an old message reacted to last week would rank among the newest 100. Instead rank 1..N over all messages by `sendDate` (server time at insert), tie by `_id`, and raise the message counter (`counters{_id: "messages"}.seq`) to at least N, so every message sent after the migration gets a higher `createdVersion`. Recomputed in full on a resume (same order, same values). Migrated chats are all `FULL`, so no visibility changes.
+10. `createdVersion` by age (client review 2026-12-04): `version` is the last change, so an old message reacted to last week would rank among the newest 100. Instead rank 1..N over all messages by `sendDate` (server time at insert), tie by `_id`, and raise the message counter (`counters{_id: "messages"}.seq`) to at least N, so every message sent after the migration gets a higher `createdVersion`. Recomputed in full on a resume (same order, same values). Migrated members have join version 0, so they see every ranked message; whoever joins later gets the counter, above every rank.
 11. Pinned chats, per user: entries that still have a `group` field: `group == false` -> look up the DIRECT chat by `pairKey(self, chatId)`, drop if none; `group == true` -> keep if the chat exists and the user is a member. Bump `user.updatedAt`.
 12. Events: rename `groupId` -> `chatId` and `previousGroupId` -> `previousChatId` (null stays null).
 13. Verify (execution rules above, plus: every message has `createdVersion > 0`, none above the counter), then write the marker `done`.
@@ -295,7 +296,7 @@ Before the release, two extended test runs; both must pass.
 ## 5. Decisions that bind the server (user)
 
 - DIRECT chat with a non-friend: hidden on the client, sending refused by the server (2026-10-10).
-- New groups `SINCE_JOIN`, migrated groups `FULL` (2026-10-10; the admin toggle was dropped 2026-12-04, see below).
+- New groups `SINCE_JOIN`. Migrated groups `SINCE_JOIN` too, with today's members at join version 0 (user 2026-12-05, after the security check: with `FULL` anyone added to an old group later, e.g. a joiner of an old public event group, read its whole history; was `FULL` since 2026-10-10). The admin toggle was dropped 2026-12-04, see below.
 - Group metadata: any member (2026-10-10).
 - No DM to group conversion (2026-10-10).
 - No min-version gate (2026-10-10); old versions unsupported (2026-11-05).

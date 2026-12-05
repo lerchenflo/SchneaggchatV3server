@@ -149,7 +149,9 @@ class ChatBasedMigration(
             Updates.combine(
                 Updates.set("type", "GROUP"),
                 Updates.set("membershipVersion", 0L),
-                Updates.set("historyVisibility", "FULL"),
+                // Like every new group (user 2026-12-05): whoever is added later sees only what is
+                // sent from the join on. Today's members keep everything (joinedAtVersion 0, step 3).
+                Updates.set("historyVisibility", "SINCE_JOIN"),
                 Updates.set("_class", "chat"),
             ),
         )
@@ -178,6 +180,9 @@ class ChatBasedMigration(
                         .append("chatId", "\$groupId")
                         .append("role", Document("\$cond", listOf("\$admin", "ADMIN", "MEMBER")))
                         .append("muted", false)
+                        // Sees the whole history (SINCE_JOIN compares with createdVersion, which
+                        // step 10 ranks anew; the old value counted something else)
+                        .append("joinedAtVersion", 0L)
                         .append("_class", "chatmember"),
                 ),
                 Document("\$unset", listOf("userid", "groupId", "admin")),
@@ -469,6 +474,12 @@ class ChatBasedMigration(
 
         val groupChats = chats.countDocuments(Filters.eq("type", "GROUP"))
         if (groupChats != before.getLong("groups")) problems += "groups before ${before.getLong("groups")} != GROUP chats $groupChats"
+        // Nobody joined since the start: a migrated member with a join version above 0 would lose history,
+        // a group with FULL would show its whole history to whoever is added later
+        val lateJoin = members.countDocuments(Filters.ne("joinedAtVersion", 0L))
+        if (lateJoin > 0) problems += "$lateJoin member rows with a joinedAtVersion above 0"
+        val fullGroups = chats.countDocuments(Filters.and(Filters.eq("type", "GROUP"), Filters.ne("historyVisibility", "SINCE_JOIN")))
+        if (fullGroups > 0) problems += "$fullGroups GROUP chats not SINCE_JOIN"
 
         val directIds = chats.find(Filters.eq("type", "DIRECT")).projection(Projections.include("_id"))
             .map { it.getObjectId("_id") }.toList()
