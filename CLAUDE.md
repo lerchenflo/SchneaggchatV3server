@@ -20,6 +20,7 @@
 ## Local Docker test
 
 - `scripts/docker-test/run.sh` runs `./gradlew test`, an end-to-end delivery test (`e2e.py`: sockets, pushes) and an API test (`api_test.py`: fills every field, calls every controller route, fails on 5XX, on unexpected `ERROR` log lines and on routes it never calls) against throwaway containers. `run.sh unit`, `run.sh e2e` and `run.sh api` run one part. Both end-to-end parts run the server in a container built from `./Dockerfile` (so `/app` media paths exist); the build context holds only the sources. It never touches `mongodb_data` or the compose stack.
-- A new endpoint must be added to `api_test.py`, or the API test fails with "route never called".
+- A new endpoint must be added to `api_test.py`, or the API test fails with "route never called". It must also answer 2XX there at least once: the wrong-value pass at the end replays the first 2XX call of every route with one value changed at a time (null, missing, wrong JSON type, too big, invalid id, bad query parameter, broken multipart part). A field without `?` and without a default, a required `@RequestParam` and a value of the wrong JSON shape must get 400; nothing may get a 5XX. Inbound socket frames get the same treatment.
+- Every refusal of a route (each `require`, `ResponseStatusException` and `CHAT_*` code) belongs in a refusal matrix section of `api_test.py`, with its status and its reason. A new refusal gets its line there.
 - `contextLoads` only passes with Mongo running, so use this script instead of a plain `./gradlew test` when the Spring wiring changed.
 - Firebase and APNs are not configured there, so `e2e.py` proves that a push was attempted, not that it arrived.
