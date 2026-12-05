@@ -215,7 +215,7 @@ deployment/network setup, which isn't visible in the repo.
 
 ### L-7 — `/chats/sync` tells whether an unknown chat id exists
 - **Location**: `chat/ChatService.kt:231-233`
-- **Confidence**: High. Found in the chat model review (2026-12-05), not changed.
+- **Confidence**: High. Found in the chat model review (2026-12-05). **Accepted** (user 2026-12-05): the server keeps no record of former members, so answering every unknown id as deleted would make a device that left a chat delete its history.
 - **Issue**: Ids the client sends that are not its chats are sorted into `leftChats` (the chat exists) or
   `deletedChats` (it doesn't). Anyone can test whether a chat id exists; no content comes back. The
   403 `CHAT_NOT_MEMBER` vs 404 `CHAT_NOT_FOUND` codes already tell the same, by design.
@@ -230,7 +230,7 @@ deployment/network setup, which isn't visible in the repo.
 
 ### L-9 — Group extensions ignore `SINCE_JOIN`
 - **Location**: `group/groupextensions/GroupExtensionService.kt:245` (sync by GROUP membership)
-- **Confidence**: High. Found in the chat model review (2026-12-05), open for a decision.
+- **Confidence**: High. Found in the chat model review (2026-12-05). **Accepted** (user 2026-12-05): a new member sees the current state of every extension, that is what a shared tool is for.
 - **Issue**: Shared text, split, quotes and route planner show their whole content to a new member,
   whatever the join time. They are not messages, so the history rule does not cover them.
 - **Fix**: Decide whether that is wanted; if not, filter items by creation time against the member's join.
