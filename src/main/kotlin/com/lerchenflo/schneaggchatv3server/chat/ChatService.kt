@@ -370,7 +370,11 @@ class ChatService(
 
     // ---- Members ----
 
-    fun performUserAction(userAction: ChatMemberAction, requestingUser: ObjectId, targetUserId: ObjectId, chatId: ObjectId) {
+    /** Under the chat's lock ([ChatLocks]): two member changes at the same moment end as one after the other. */
+    fun performUserAction(userAction: ChatMemberAction, requestingUser: ObjectId, targetUserId: ObjectId, chatId: ObjectId) =
+        synchronized(ChatLocks.of(chatId)) { changeMembers(userAction, requestingUser, targetUserId, chatId) }
+
+    private fun changeMembers(userAction: ChatMemberAction, requestingUser: ObjectId, targetUserId: ObjectId, chatId: ObjectId) {
         val access = chatLookupService.requireMember(requestingUser, chatId).requireGroup()
         val chat = access.chat
         val members = chatLookupService.getMembers(chatId)
@@ -407,11 +411,7 @@ class ChatService(
                 }
 
                 // The same cap /events/join enforces, an admin can not get around it
-                connectedEvent?.maxUsers?.let { max ->
-                    require(target != null || members.size < max) { "Event is full" }
-                }
-
-                addMember(chatId = chatId, memberId = targetUserId, timeStamp = now)
+                addMember(chatId = chatId, memberId = targetUserId, timeStamp = now, maxMembers = connectedEvent?.maxUsers)
 
                 // Being in an event's chat is what counts as accepting that event, so an admin
                 // putting someone in has to write that accept as well - the mirror image of the
@@ -546,17 +546,20 @@ class ChatService(
         chatLookupService.getAccesses(userId).filter { it.chat.type == ChatType.GROUP }.forEach { access ->
             val chatId = access.chat.id
             runCatching {
-                val remaining = chatLookupService.getMembers(chatId).filter { it.userId != userId }
+                // One chat at a time: never two chat locks at once (see ChatLocks)
+                synchronized(ChatLocks.of(chatId)) {
+                    val remaining = chatLookupService.getMembers(chatId).filter { it.userId != userId }
 
-                if (remaining.isEmpty()) {
-                    deleteChat(chatId, deletedBy = userId)
-                } else {
-                    if (remaining.none { it.role == ChatRole.ADMIN }) promoteLongestMember(remaining)
+                    if (remaining.isEmpty()) {
+                        deleteChat(chatId, deletedBy = userId)
+                    } else {
+                        if (remaining.none { it.role == ChatRole.ADMIN }) promoteLongestMember(remaining)
 
-                    // No onSharedGroupChanged: the account and its rows are gone right after
-                    chatLookupService.removeMember(chatId, userId)
-                    updateChat(chatId, Update(), membershipChanged = true)
-                    notifyChat(chatId)
+                        // No onSharedGroupChanged: the account and its rows are gone right after
+                        chatLookupService.removeMember(chatId, userId)
+                        updateChat(chatId, Update(), membershipChanged = true)
+                        notifyChat(chatId)
+                    }
                 }
             }.onFailure { AppLogger.warn("Leaving chat $chatId on account deletion failed: ${it.message}", user = userId) }
         }
@@ -592,32 +595,37 @@ class ChatService(
      * Adds [memberId] to a GROUP chat (admin add, event join): the member row with `joinedAtVersion`
      * = the current message version, then `membershipVersion + 1`. The caller writes the system
      * message about the join afterwards, so the new member sees it (also with SINCE_JOIN).
+     * [maxMembers] is an event's cap; it is checked under the chat's lock, so two joins at the same
+     * moment can not both take the last place.
      */
-    fun addMember(chatId: ObjectId, memberId: ObjectId, timeStamp: Instant = Clock.System.now()) {
-        // No new members for a deleted chat (a join can race the chat's delete)
-        val chat = chatLookupService.getChat(chatId) ?: chatError(ChatError.CHAT_NOT_FOUND)
-        if (chat.type != ChatType.GROUP) chatError(ChatError.CHAT_DIRECT_NOT_ALLOWED)
+    fun addMember(chatId: ObjectId, memberId: ObjectId, timeStamp: Instant = Clock.System.now(), maxMembers: Int? = null) {
+        synchronized(ChatLocks.of(chatId)) {
+            // No new members for a deleted chat (a join can race the chat's delete)
+            val chat = chatLookupService.getChat(chatId) ?: chatError(ChatError.CHAT_NOT_FOUND)
+            if (chat.type != ChatType.GROUP) chatError(ChatError.CHAT_DIRECT_NOT_ALLOWED)
 
-        val members = chatLookupService.getMembers(chatId)
-        require(members.none { it.userId == memberId }) { "User is already in this group" }
+            val members = chatLookupService.getMembers(chatId)
+            require(members.none { it.userId == memberId }) { "User is already in this group" }
+            maxMembers?.let { max -> require(members.size < max) { "Event is full" } }
 
-        val newColor = ColorGenerator.generateUniqueColorsForGroup(members.mapNotNull { it.color }.toSet(), 1).first()
+            val newColor = ColorGenerator.generateUniqueColorsForGroup(members.mapNotNull { it.color }.toSet(), 1).first()
 
-        try {
-            chatLookupService.saveMember(ChatMember(
-                chatId = chatId,
-                userId = memberId,
-                joinedAt = timeStamp,
-                joinedAtVersion = versionCounterService.current(SyncCollection.MESSAGES),
-                role = ChatRole.MEMBER,
-                color = newColor,
-            ))
-        } catch (e: DuplicateKeyException) {
-            throw IllegalArgumentException("User is already in this group")
+            try {
+                chatLookupService.saveMember(ChatMember(
+                    chatId = chatId,
+                    userId = memberId,
+                    joinedAt = timeStamp,
+                    joinedAtVersion = versionCounterService.current(SyncCollection.MESSAGES),
+                    role = ChatRole.MEMBER,
+                    color = newColor,
+                ))
+            } catch (e: DuplicateKeyException) {
+                throw IllegalArgumentException("User is already in this group")
+            }
+            updateChat(chatId, Update(), timeStamp, membershipChanged = true)
+
+            friendsService.onSharedGroupChanged(listOf(memberId), members.map { it.userId })
         }
-        updateChat(chatId, Update(), timeStamp, membershipChanged = true)
-
-        friendsService.onSharedGroupChanged(listOf(memberId), members.map { it.userId })
     }
 
     /**
@@ -647,9 +655,12 @@ class ChatService(
      * through, so members are always cleaned up and clients are always notified. The chat's
      * messages with their media and its extensions are hard-deleted. A connected event (if any) is
      * detached (chatId set to null) unless [deleteConnectedEvent] is set, then it is deleted too.
-     * DIRECT chats are never deleted.
+     * DIRECT chats are never deleted. Under the chat's lock ([ChatLocks]), so no join slips in.
      */
-    fun deleteChat(chatId: ObjectId, deletedBy: ObjectId? = null, deleteConnectedEvent: Boolean = false) {
+    fun deleteChat(chatId: ObjectId, deletedBy: ObjectId? = null, deleteConnectedEvent: Boolean = false) =
+        synchronized(ChatLocks.of(chatId)) { deleteChatLocked(chatId, deletedBy, deleteConnectedEvent) }
+
+    private fun deleteChatLocked(chatId: ObjectId, deletedBy: ObjectId?, deleteConnectedEvent: Boolean) {
         val chat = chatLookupService.getChat(chatId) ?: return
         if (chat.type != ChatType.GROUP) return
         val members = chatLookupService.getMembers(chatId)

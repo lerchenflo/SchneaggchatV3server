@@ -614,17 +614,21 @@ class EventService(
             )
         }
 
-        //Enforce the optional participant cap - re-joining an existing member must stay a no-op
-        event.maxUsers?.let { max ->
-            val members = chatLookupService.getMembers(groupId)
-            require(members.any { it.userId == joiningUser } || members.size < max) { "Event is full" }
+        //Add to group, under the optional participant cap (checked under the chat's lock)
+        try {
+            chatService.addMember(
+                chatId = groupId,
+                memberId = joiningUser,
+                maxMembers = event.maxUsers,
+            )
+        } catch (e: IllegalArgumentException) {
+            // The same join from a second device at the same moment went in first: same answer as a retry
+            if (!chatLookupService.isMember(joiningUser, groupId)) throw e
+            return EventJoinResponse(
+                chat = chatService.getChatResponse(groupId, joiningUser),
+                event = event.toResponse()
+            )
         }
-
-        //Add to group
-        chatService.addMember(
-            chatId = groupId,
-            memberId = joiningUser
-        )
         chatService.touchChat(groupId)
         notifyChat(groupId)
 
