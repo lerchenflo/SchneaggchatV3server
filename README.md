@@ -43,7 +43,7 @@ The server will run on port 8080
 
 Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`); every message route takes a `chatId`.
 
-`migration_test.sh` tests the startup migration to the chat model (`ChatBasedMigration`) on data the old server wrote: edge cases, 200 000 generated messages, kills during the run, a second start, the refusal without the marker, a missing media folder and the new API on the migrated data. `DUMP=<mongodump folder> MEDIA=<media folder>` runs the same checks on a copy of real data. On a server, `server_docker/migration_check.sh` checks read-only what the migration will do (before the update) or did (after it).
+`migration_test.sh` tests the startup migration to the chat model (`ChatBasedMigration`) on data the old server wrote: edge cases, 200 000 generated messages, kills during the run, a second start, the refusal without the marker, a missing media folder and the new API on the migrated data. `DUMP=<mongodump folder> MEDIA=<media folder>` runs the same checks on a kept dump of old-shape data (never production data). On a server, `server_docker/migration_check.sh` checks read-only what the migration will do (before the update) or did (after it).
 
 
 # Features
