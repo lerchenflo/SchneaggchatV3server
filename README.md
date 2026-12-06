@@ -144,10 +144,20 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
 - **Search**: `tagids` of different groups combine with AND, of one group with OR. A user matches by their
   own visible tags, or by one visible looking-for entry (entry + linked tags).
 - **Events** carry `categoryId` (a group with `forEvents`), up to 10 `tagIds` and `targetLevels`. Creating a public
-  event with tags pushes users with a matching tag (`tagevent` socket, `tag_event` push, setting `tagEventPush`).
+  event pushes users with a matching tag and, with `publicEventPush` `ALL`, users with a notification area around
+  the event (`publicevent` socket, `public_event` push, see "Location-based notifications").
 - **Admin** (`/chefdev` tab "Tags"): translate, add, move, merge, delete, group rules; every change is broadcast
   as `tagcatalogchange`.
 - Seed: `src/main/resources/seed/tags.json`, inserted on startup for missing ids only.
+
+### Location-based notifications
+
+- `settings.notificationAreas`: up to 10 shapes the user drew (3-100 points, a name, on/off, features `RADAR`
+  / `EVENTS`). The live position is never used. Plan: `docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md`.
+- Per feature: no area ticked for it = from everywhere; ticked areas all off = nothing; else only places inside
+  an enabled ticked area. Rule: `user/notificationareas/NotificationAreaService.kt` (`NotificationAreaRules`).
+- Radar / police pushes (`mapSightingPush`) and the public event push (`publicEventPush` `OFF` / `HOBBIES` /
+  `ALL`) name the matching area (`areaName`).
 
 ## Live Location
 

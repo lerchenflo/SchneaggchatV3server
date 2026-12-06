@@ -136,7 +136,7 @@ class UserLookupService(
     }
 
     /**
-     * Receivers of a tag push: users with one tag that is in [tagIds] AND at one of [levels] or
+     * Hobby receivers of the public event push: users with one tag that is in [tagIds] AND at one of [levels] or
      * without a level (a group without levels), both on the same tag, whose `publicEventPush` is not
      * OFF (missing = ALL). Looking-for links never count. The caller applies the EVENTS areas.
      * The caller drops the creator and the event's normal audience.

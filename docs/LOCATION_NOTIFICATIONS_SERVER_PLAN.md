@@ -1,6 +1,6 @@
 # Location-based notifications – server plan
 
-Status: plan only, interview done 2026-12-03, nothing built. Client review 2026-12-03: agreed except C1-C3 (C1, C3 taken in; C2 taken in without presets) and Q1-Q7 (answered below); the client must not build before every question is answered (user). Ships in the forced-update release with tags, chat-based and extended onboarding (user, 2026-12-03): no old-app support, no compatibility path.
+Status: built 2026-12-06 (user: build now, ships in 3.1.0; commits 24be02e, 4744866, 2baa1bd, 3c1fe41 + API test). Changes from section 5, server internal only: `NotificationService.notifyMapSighting` still picks the radar receivers itself (through `NotificationAreaService.sightingReceivers`); the APNs radar text names the area ("Police seen in Vorarlberg"). Earlier: plan only, interview done 2026-12-03, nothing built. Client review 2026-12-03: agreed except C1-C3 (C1, C3 taken in; C2 taken in without presets) and Q1-Q7 (answered below); the client must not build before every question is answered (user). Ships in the forced-update release with tags, chat-based and extended onboarding (user, 2026-12-03): no old-app support, no compatibility path.
 Client side: `~/Desktop/SchneaggchatV3/plans/Todo.md:45` (plan item), `plans/PRIVACY_SETUP_PLAN.md` (card `NOTIFICATION_AREAS`).
 Flow: user reviews this plan → contract to the client → client "agreed" → build in steps.
 

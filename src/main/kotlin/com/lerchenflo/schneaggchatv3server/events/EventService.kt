@@ -58,7 +58,7 @@ private val CONTENT_FIELDS: List<KProperty1<Event, *>> = listOf(
 
 /**
  * Changes without the generic EVENT_CHANGED chat message: start and location get their own
- * message, who gets the tag push and the creator's reminders are no news for the chat.
+ * message, who gets the public event push and the creator's reminders are no news for the chat.
  */
 private val CHAT_SILENT_FIELDS: Set<KProperty1<Event, *>> =
     setOf(Event::startDate, Event::location, Event::targetLevels, Event::reminderMinutes)

@@ -615,13 +615,14 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "developerSettings: Boolean",
     "profilePicVisibility: ProfileVisibility",
     "tagVisibility: Map<String, ProfileVisibility>",
-    "tagEventPush: Boolean",
+    "notificationAreas: List<NotificationArea>",
+    "publicEventPush: PublicEventPush",
     "lastContributePopupShown: Long",
     "lastDismissedAnnouncementId: Long"
    ],
    "x": 0,
    "y": 0,
-   "note": "Synced settings of a user, embedded in User. tagVisibility: who sees the tags of a group, by tag group id; a group not in it uses the group's defaultVisibility."
+   "note": "Synced settings of a user, embedded in User. tagVisibility: who sees the tags of a group, by tag group id; a group not in it uses the group's defaultVisibility. notificationAreas: up to 10 drawn shapes {id, name?, polygon: List<LatLong>, enabled, features: RADAR/EVENTS} that limit radar and public event pushes per feature (no ticked area = everywhere). publicEventPush: OFF / HOBBIES / ALL (default ALL)."
   },
   {
    "id": "pinnedchat",

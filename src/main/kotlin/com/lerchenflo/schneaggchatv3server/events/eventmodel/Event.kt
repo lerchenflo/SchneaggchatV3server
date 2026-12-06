@@ -24,11 +24,11 @@ data class Event(
 
     /**
      * Event tags, set by the creator: tags, or categories that match every tag below them.
-     * Only these drive the tag push and the "matches your tag" badge, never [categoryId].
+     * Only these drive the hobby match of the public event push and the "matches your tag" badge, never [categoryId].
      */
     val tagIds: List<String> = emptyList(),
 
-    /** Levels the tag push is for (the badge ignores them). */
+    /** Levels the hobby match of the public event push is for (the badge ignores them). */
     val targetLevels: List<TagLevel> = TagLevel.entries,
 
     val title: String,

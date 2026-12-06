@@ -9,7 +9,7 @@ data class EventRequest(
     val categoryId: String,
     /** Optional, 0..10 event tags: tags, or categories with forProfile. Not sent = no tags. */
     val tagIds: List<String> = emptyList(),
-    /** Optional: levels the tag push is for. Not sent or empty = all levels. */
+    /** Optional: levels the hobby match of the public event push is for. Not sent or empty = all levels. */
     val targetLevels: List<TagLevel> = emptyList(),
     val title: String,
     val description: String,

@@ -485,6 +485,15 @@ call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=200)
 check(row_status(d, e) is None, 'remove friend: the row is gone for both')
 call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=404)
 
+# Notification areas (docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md): shapes as (lat, long) points
+def area(aid, poly, name=None, enabled=True, features=('RADAR', 'EVENTS')):
+    return {'id': aid, 'name': name, 'polygon': [{'lat': la, 'long': lo} for la, lo in poly], 'enabled': enabled, 'features': list(features)}
+
+
+def box(lat, long, half=0.1):
+    return [(lat - half, long - half), (lat - half, long + half), (lat + half, long + half), (lat + half, long - half)]
+
+
 # Every personal setting
 settings = {
     'mdFormat': True, 'highlightTodaysMessageTimestamp': True, 'theme': 'dark', 'language': 'de',
@@ -492,7 +501,7 @@ settings = {
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': direct_chat_id(a, b), 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
-    'tagVisibility': {'sport': 'PUBLIC'}, 'tagEventPush': True,
+    'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
 }
 # A pin names one of the user's own chats (plan 1.3): everyone pins a DIRECT chat they are in
 for t, pin in ((ta, direct_chat_id(a, b)), (tb, direct_chat_id(a, b)), (tc, direct_chat_id(a, c)), (td, direct_chat_id(a, d))):
@@ -502,6 +511,22 @@ call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': pin, 'pinTi
 call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': 'nope', 'pinTimePoint': NOW}]}, ok=400)
 pins_d = mongo(f"print(JSON.stringify(db.users.findOne({{_id: ObjectId('{d}')}}).settings.pinnedChats.map(p => p.chatId)))")
 check(pins_d == json.dumps([direct_chat_id(a, d)]).replace(' ', ''), f'only pins of dave\'s own chats are stored (plan 1.3): {pins_d}')
+code, own_sync = call('POST', '/users/sync', ta, body=[], ok=200)
+rows_ = own_sync.get('updatedUsers', []) if isinstance(own_sync, dict) else []
+own_s = next((r for r in rows_ if r.get('id') == a), {}).get('settings', {})
+own_areas = own_s.get('notificationAreas') or [{}]
+check(own_s.get('publicEventPush') == 'ALL' and len(own_areas) == 1 and own_areas[0].get('name') == 'Wien' and own_areas[0].get('id') == 'wien-1'
+      and own_areas[0].get('enabled') is True and set(own_areas[0].get('features', [])) == {'RADAR', 'EVENTS'} and len(own_areas[0].get('polygon', [])) == 4,
+      f'settings: notification area stored (name trimmed) and synced to the own devices: {str(own_s.get("notificationAreas"))[:200]}')
+code, b_sync = call('POST', '/users/sync', tb, body=[], ok=200)
+a_row_b = next((r for r in (b_sync.get('updatedUsers', []) if isinstance(b_sync, dict) else []) if r.get('id') == a), {})
+check('notificationAreas' not in json.dumps(a_row_b) and 'settings' not in a_row_b, 'settings: notification areas never in another user\'s row')
+call('POST', '/users/settings', ta, body={'notificationAreas': [{k: v for k, v in area('dflt-1', box(47.0, 9.0)).items() if k not in ('enabled', 'features', 'name')}]}, ok=200)
+dflt = mongo(f"print(JSON.stringify(db.users.findOne({{_id: ObjectId('{a}')}}).settings.notificationAreas.map(x => [x.enabled, x.features])))")
+check(dflt.strip() == '[[true,["RADAR","EVENTS"]]]', f'settings: an area without enabled / features is on for both features: {dflt.strip()}')
+for t in (ta, tb, tc, td):
+    call('POST', '/users/settings', t, body={'notificationAreas': []}, ok=200)
+check(mongo(f"print(db.users.findOne({{_id: ObjectId('{a}')}}).settings.notificationAreas.length)").strip() == '0', 'settings: [] removes every area')
 
 call('POST', '/users/changeprofile', ta, body={'userId': a, 'newDescription': None, 'newStatus': 'Am Testen', 'newEmail': None,
                                                'newBirthDate': '1999-05-05', 'newNickName': None, 'newPhoneNumber': '+43 664 1111111'}, ok=200)
@@ -2117,6 +2142,36 @@ code, me = call('POST', '/map/upsert', tc, body={'entryId': map_ids[0], 'name': 
                                                  'coordinates': {'lat': 47.41, 'long': 9.71}, 'locationData': [location_datas()[0], location_datas()[-1]]}, ok=200)
 call('POST', '/map/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
 
+
+# Radar / police push by area: testaccount has mapSightingPush and an FCM token (attempts are logged with her name)
+def fcm_of(username):
+    pattern = re.compile(r'\s' + re.escape(username) + r'\s+\|.*send_fcm_unexpected')
+    return sum(1 for line in open(LOG, errors='ignore') if pattern.search(line))
+
+
+police = next(x for x in location_datas() if x['_class'] == 'police')
+
+
+def sighting(lat, long, name):
+    fresh = {k: ({'_class': 'long', 'value': int(time.time() * 1000) - 60000} if isinstance(v, dict) and v.get('_class') == 'long' else v) for k, v in police.items()}
+    before = fcm_of('testaccount')
+    call('POST', '/map/upsert', tb, body={'entryId': None, 'name': name, 'description': '', 'coordinates': {'lat': lat, 'long': long}, 'locationData': [fresh]}, ok=200)
+    time.sleep(1.5)
+    return fcm_of('testaccount') - before
+
+
+call('POST', '/users/settings', ta, body={'notificationAreas': [area('radar-1', box(47.0, 9.0), name='Testtal', features=['RADAR'])]}, ok=200)
+check(sighting(47.0, 9.0, 'Polizei drin') > 0, 'radar push: a sighting inside a RADAR area reaches the owner')
+check(sighting(46.0, 8.0, 'Polizei draussen') == 0, 'radar push: outside every RADAR area, nothing')
+check(sighting(47.1, 9.1, 'Polizei am Rand') > 0, 'radar push: a sighting on the area\'s corner counts as inside')
+call('POST', '/users/settings', ta, body={'notificationAreas': [area('radar-1', box(47.0, 9.0), features=['EVENTS'])]}, ok=200)
+check(sighting(46.0, 8.1, 'Polizei ohne Radargebiet') > 0, 'radar push: an EVENTS-only area never limits radar')
+call('POST', '/users/settings', ta, body={'notificationAreas': [area('radar-1', box(47.0, 9.0), enabled=False, features=['RADAR'])]}, ok=200)
+check(sighting(47.0, 9.05, 'Polizei in der Pause') == 0, 'radar push: every RADAR area off, nothing (pause)')
+call('POST', '/users/settings', ta, body={'notificationAreas': [], 'mapSightingPush': False}, ok=200)
+check(sighting(47.0, 9.0, 'Polizei ohne Push') == 0, 'radar push: mapSightingPush off, nothing')
+call('POST', '/users/settings', ta, body={'mapSightingPush': True}, ok=200)
+
 # ─── Chat extensions (group chat) ─────────────────────────────────────────────────────────
 ext = {}
 for etype, settings_ in [('SHARED_TEXT', {'_class': 'none'}), ('SPLIT', {'_class': 'split', 'currency': 'EUR'}),
@@ -2524,7 +2579,7 @@ time.sleep(.6)
 rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == c]
 check(bool(rows) and ids_of(rows[-1].get('tags')) == ['motorcycling', 'beer'], 'own tags: the friend gets them with userchange')
 own = sync_row(tc, c) or {}
-check(own.get('tags') == stored and isinstance(own.get('settings', {}).get('tagVisibility'), dict) and own.get('settings', {}).get('tagEventPush') is True,
+check(own.get('tags') == stored and isinstance(own.get('settings', {}).get('tagVisibility'), dict) and own.get('settings', {}).get('publicEventPush') == 'ALL',
       f'own row: tags and both tag settings: {str(own)[:200]}')
 def tag_group_of(tag_id):
     entry = by_id.get(tag_id)
@@ -2770,10 +2825,10 @@ check(isinstance(ev_bare, dict) and ev_bare.get('categoryId') == 'motor' and ev_
 code, ev_dup = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Doppelt', 'tagIds': ['beer', 'beer'], 'targetLevels': ['PRO', 'PRO']}, 200)
 check(isinstance(ev_dup, dict) and ev_dup.get('tagIds') == ['beer'] and ev_dup.get('targetLevels') == ['PRO'], 'event: duplicate tags and levels dropped')
 
-# Tag push. Tags: motor, levels PRO / ADVANCED / INTERESTED, created by frank (friend: bob only).
+# Public event push, hobby part. Tags: motor, levels PRO / ADVANCED / INTERESTED, created by frank (friend: bob only).
 # alice (ADVANCED, offline, FCM token): push. erin (supermoto INTERESTED, below motor, connected): socket.
 # bob (PRO, frank's friend): only the normal event. carol (PRO): push off. dave (cars BEGINNER): level.
-call('POST', '/users/settings', tc, body={'tagEventPush': False}, ok=200)
+call('POST', '/users/settings', tc, body={'publicEventPush': 'OFF'}, ok=200)
 ws_a.close()
 ws_e, ws_c, ws_d = WS(te), WS(tc), WS(td)
 time.sleep(.5)
@@ -2786,12 +2841,12 @@ time.sleep(1.5)
 
 
 def tag_frames(ws, event_id):
-    return [m for m in ws.messages if m.get('_class') == 'tagevent' and (m.get('event') or {}).get('id') == event_id]
+    return [m for m in ws.messages if m.get('_class') == 'publicevent' and (m.get('event') or {}).get('id') == event_id]
 
 
 frames = tag_frames(ws_e, evp)
-check(len(frames) == 1 and frames[0].get('tagId') == sm and frames[0]['event'].get('tagIds') == ['motor'],
-      f'tag push: connected receiver gets one tagevent with the event, naming her tag below the tag: {str(frames)[:200]}')
+check(len(frames) == 1 and frames[0].get('tagId') == sm and frames[0].get('areaName') is None and frames[0]['event'].get('tagIds') == ['motor'],
+      f'tag push: connected receiver gets one publicevent with the event, naming her tag below the tag: {str(frames)[:200]}')
 check(not tag_frames(ws_b, evp) and any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == evp for m in ws_b.messages),
       'tag push: the creator\'s friend only gets the normal event')
 check(not tag_frames(ws_c, evp), 'tag push: setting off, nothing')
@@ -2801,7 +2856,7 @@ ws_e.messages.clear()
 upsert_event(tf, {**ev_h, 'eventId': evp, 'title': 'Ausfahrt neu', 'tagIds': ['motor', 'motorcycling']}, 200)
 code, ev_fo = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Nur Freunde'}, 200)
 time.sleep(1)
-check(not [m for m in ws_e.messages if m.get('_class') == 'tagevent'], 'tag push: never on an edit, never for a FRIENDS_ONLY event')
+check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: never on an edit, never for a FRIENDS_ONLY event')
 lo, hi = sorted([e, f])
 instant = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
 mongo(f"db.friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
@@ -2811,9 +2866,55 @@ for tok, other in ((te, f), (tf, e)):
     rejected_for(x, 'user is blocked', 'friend request over a blocked row (both sides)')
 check(row_status(e, f) == 'BLOCKED', 'a request never turns a blocked row into a request')
 time.sleep(1)
-check(not [m for m in ws_e.messages if m.get('_class') == 'tagevent'], 'tag push: nothing over a blocked row')
+check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: nothing over a blocked row')
 mongo(f"db.friendships.deleteOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), status: 'BLOCKED'}})")
-call('POST', '/users/settings', tc, body={'tagEventPush': True}, ok=200)
+call('POST', '/users/settings', tc, body={'publicEventPush': 'ALL'}, ok=200)
+
+# Public event push by area: EVENTS areas limit hobby matches, ALL adds every public event inside an
+# area, one push per receiver, areaName names the matching area. erin: HOBBIES + EVENTS area,
+# dave: ALL + area (no hobby match), carol: RADAR-only area, bob: frank's friend with an area.
+inside, outside = {'lat': 47.5, 'long': 9.75}, {'lat': 46.0, 'long': 8.0}
+
+
+def new_public(title, base=None, **over):
+    for ws in (ws_b, ws_c, ws_d, ws_e):
+        ws.messages.clear()
+    code, ev = upsert_event(tf, {**(base or ev_h), 'title': title, **over}, 200)
+    time.sleep(1.5)
+    return ev.get('id') if isinstance(ev, dict) else None
+
+
+call('POST', '/users/settings', te, body={'publicEventPush': 'HOBBIES', 'notificationAreas': [area('e-1', box(47.5, 9.75), name='Bregenz', features=['EVENTS'])]}, ok=200)
+call('POST', '/users/settings', td, body={'notificationAreas': [area('d-0', box(40.0, 5.0), name='Anderswo'), area('d-1', box(47.5, 9.75)),
+                                                                  area('d-2', box(47.5, 9.75, 0.2), name='Bodensee')]}, ok=200)
+call('POST', '/users/settings', tc, body={'notificationAreas': [area('c-1', box(46.0, 8.0), name='Radarland', features=['RADAR'])]}, ok=200)
+call('POST', '/users/settings', tb, body={'notificationAreas': [area('b-1', box(47.5, 9.75), name='Bregenz')]}, ok=200)
+evi = new_public('Ausfahrt Bregenz', location=inside)
+pe_e, pe_d, pe_c = tag_frames(ws_e, evi), tag_frames(ws_d, evi), tag_frames(ws_c, evi)
+check(len(pe_e) == 1 and pe_e[0].get('tagId') == sm and pe_e[0].get('areaName') == 'Bregenz',
+      f'public event push: hobby match inside her EVENTS area, once, with tag and area name: {str(pe_e)[:200]}')
+check(len(pe_d) == 1 and pe_d[0].get('tagId') is None and pe_d[0].get('areaName') == 'Bodensee' and (pe_d[0].get('event') or {}).get('location') == inside,
+      f'public event push: ALL reaches an area owner without a hobby match, naming the first named matching area: {str(pe_d)[:200]}')
+check(len(pe_c) == 1 and pe_c[0].get('tagId') == 'motorcycling' and pe_c[0].get('areaName') is None,
+      f'public event push: a RADAR-only area never limits events: {str(pe_c)[:200]}')
+check(not tag_frames(ws_b, evi), 'public event push: the creator\'s friend never gets it, also inside his area')
+evo = new_public('Ausfahrt weit weg', location=outside)
+check(not tag_frames(ws_e, evo) and not tag_frames(ws_d, evo), 'public event push: outside every EVENTS area, nothing (hobby match too)')
+check(len(tag_frames(ws_c, evo)) == 1, 'public event push: no EVENTS area, hobby match from everywhere')
+evn = new_public('Treffen ohne Tags', base=bare, location=inside)
+check([f.get('tagId') for f in tag_frames(ws_d, evn)] == [None] and not tag_frames(ws_e, evn) and not tag_frames(ws_c, evn),
+      'public event push: an event without tags reaches ALL area owners only (not HOBBIES, not users without an EVENTS area)')
+evl = new_public('Ausfahrt ohne Ort', location=None)
+check(len(tag_frames(ws_e, evl)) == 1 and not tag_frames(ws_d, evl), 'public event push: no location, hobby matches only')
+call('POST', '/users/settings', te, body={'notificationAreas': [area('e-1', box(47.5, 9.75), name='Bregenz', enabled=False, features=['EVENTS'])]}, ok=200)
+call('POST', '/users/settings', td, body={'publicEventPush': 'OFF'}, ok=200)
+evq = new_public('Ausfahrt in der Pause', location=inside)
+check(not tag_frames(ws_e, evq), 'public event push: her EVENTS areas all off, nothing (pause)')
+check(not tag_frames(ws_d, evq), 'public event push: OFF, nothing inside the area either')
+evf = new_public('Ausfahrt nur Freunde', location=inside, visibility='FRIENDS_ONLY')
+check(not any(tag_frames(w, evf) for w in (ws_b, ws_c, ws_d, ws_e)), 'public event push: never for a FRIENDS_ONLY event inside an area')
+for t in (tb, tc, td, te):
+    call('POST', '/users/settings', t, body={'notificationAreas': [], 'publicEventPush': 'ALL'}, ok=200)
 for ws in (ws_c, ws_d, ws_e):
     ws.close()
 
@@ -3715,6 +3816,28 @@ deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: quick r
 deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: empty quick reaction', body={'quickReactions': ['']})
 deny('Duplicate quick reaction', 'POST', '/users/settings', tn, 'settings: the same quick reaction twice', body={'quickReactions': ['👍', '👍']})
 call('POST', '/users/settings', tn, body={'tagVisibility': {'NO_SUCH_GROUP': 'PUBLIC'}}, ok=400)
+ring = [(47 + 0.1 * (i % 2 + 1) * ((i // 2) % 2 * 2 - 1), 9 + 0.001 * i) for i in range(101)]
+for why, areas_, label in [
+    ('Too many notification areas', [area(f'z{i}', box(47.0, 9.0)) for i in range(11)], '11 areas'),
+    ('Duplicate notification area ID', [area('z', box(47.0, 9.0)), area('z', box(48.0, 9.0))], 'the same id twice'),
+    ('Invalid notification area ID', [area('', box(47.0, 9.0))], 'empty id'),
+    ('Invalid notification area ID', [area('x' * 37, box(47.0, 9.0))], 'id over 36'),
+    ('Notification area name too long', [area('z', box(47.0, 9.0), name='n' * 41)], 'name over 40'),
+    ('Notification area needs 3 to 100 points', [area('z', box(47.0, 9.0)[:2])], '2 points'),
+    ('Notification area needs 3 to 100 points', [area('z', ring)], '101 points'),
+    ('Invalid notification area point', [area('z', [(91.0, 9.0), (47.0, 9.1), (47.1, 9.0)])], 'lat over 90'),
+    ('Invalid notification area point', [area('z', [(47.0, 181.0), (47.0, 9.1), (47.1, 9.0)])], 'long over 180'),
+    ('Notification area has no area', [area('z', [(47.0, 9.0), (47.1, 9.1), (47.2, 9.2)])], 'points on a line'),
+]:
+    deny(why, 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
+deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: unknown area feature', body={'notificationAreas': [area('z', box(47.0, 9.0), features=['NOPE'])]})
+deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: unknown publicEventPush', body={'publicEventPush': 'SOMETIMES'})
+deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: area without polygon', body={'notificationAreas': [{'id': 'z'}]})
+for label, areas_ in [('null point', [{**area('z', box(47.0, 9.0)), 'polygon': [None, {'lat': 47.0, 'long': 9.1}, {'lat': 47.1, 'long': 9.0}]}]),
+                      ('null area', [None]), ('null feature', [{**area('z', box(47.0, 9.0)), 'features': [None]}])]:
+    deny('Invalid request body', 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
+check(mongo(f"var u = db.users.findOne({{_id: ObjectId('{un}')}}); print((u.settings.notificationAreas || []).length)").strip() == '0',
+      'refused area lists left the stored areas alone')
 deny('Invalid recap year', 'GET', '/recap', tn, 'recap: year before the first', params={'year': 1999})
 deny('Invalid recap year', 'GET', '/recap', tn, 'recap: a future year', params={'year': 3000})
 deny('Invalid chat ID', 'POST', '/wake/send', tn, 'wake: chat id not an id', body={'chatId': 'nope', 'reason': 'x'})
