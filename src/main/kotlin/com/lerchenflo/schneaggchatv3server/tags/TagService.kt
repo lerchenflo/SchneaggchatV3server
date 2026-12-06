@@ -74,20 +74,24 @@ class TagService(
 
     /**
      * A user adds a tag to the catalog directly below a group that is on the profile and allows
-     * user tags ("Add X"; never in relationship, looking for or gender); everyone can use it at once.
+     * user tags, or below a branch of such a group ("Add X"; never below a leaf tag, never in
+     * relationship, looking for or gender); everyone can use it at once.
      * A tag with one of the given names already in the catalog (case-insensitive, any of its four
      * names) is returned instead, nothing is created. Users never create groups.
      */
     fun createTag(creatorId: ObjectId, request: TagCreateRequest): TagResponse {
         val names = cleanNames(TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt))
 
-        val parent = tagLookupService.findById(request.parentId)
+        // Directly below a profile group users may add to, or below a branch of one (docs/TAG_BRANCHES_PLAN.md); never below a leaf
+        val catalog = tagLookupService.loadCatalog()
+        val parent = catalog[request.parentId]
+        val rules = parent?.let { catalog.groupOf(it.id)?.group }
         require(
-            parent != null && !parent.deleted && parent.isGroup && parent.group?.forProfile == true && parent.group.userCreatable
+            parent != null && (parent.isGroup || catalog.isBranch(parent.id)) && rules?.forProfile == true && rules.userCreatable
         ) { "Tags can't be created here" }
 
         val requestedNames = names.all()
-        tagLookupService.loadCatalog().entries
+        catalog.entries
             .firstOrNull { existing ->
                 !existing.isGroup && existing.names().any { name -> requestedNames.any { it.equals(name, ignoreCase = true) } }
             }

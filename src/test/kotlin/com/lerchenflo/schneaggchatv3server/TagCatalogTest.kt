@@ -54,6 +54,28 @@ class TagCatalogTest {
     }
 
     @Test
+    fun `fits below only within group, branch, tag`() {
+        val catalog = TagCatalog(listOf(
+            group("sport"),
+            entry("winter", "sport"),
+            entry("skiing", "winter"),
+            entry("chess", "sport"),
+        ))
+        assertEquals(2, catalog.heightOf("sport"))
+        assertEquals(1, catalog.heightOf("winter"))
+        assertEquals(0, catalog.heightOf("chess"))
+        assertEquals(0, catalog.heightOf("unknown"))
+
+        assertTrue(catalog.fitsBelow("sport"), "a tag below a group")
+        assertTrue(catalog.fitsBelow("winter"), "a tag below a branch")
+        assertTrue(catalog.fitsBelow("chess"), "a leaf below a leaf of the group makes it a branch")
+        assertFalse(catalog.fitsBelow("skiing"), "below a branch's tag")
+        assertTrue(catalog.fitsBelow("sport", catalog.heightOf("winter")), "a branch directly below a group")
+        assertFalse(catalog.fitsBelow("chess", catalog.heightOf("winter")), "a branch below a tag")
+        assertFalse(catalog.fitsBelow("unknown"))
+    }
+
+    @Test
     fun `seed has sport with five branches and nothing deeper`() {
         val seeds = ClassPathResource("seed/tags.json").inputStream.use {
             Json.mapper.readValue(it, object : TypeReference<List<TagSeedService.TagSeed>>() {})

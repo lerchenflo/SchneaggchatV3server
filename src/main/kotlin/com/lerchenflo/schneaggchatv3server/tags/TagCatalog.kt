@@ -42,6 +42,16 @@ class TagCatalog(val entries: Collection<Tag>) {
     /** A live entry directly below a group with entries below it: picked like a tag, matches everything below it. */
     fun isBranch(id: String): Boolean = depthOf(id) == 1 && children(id).isNotEmpty()
 
+    /** Levels below a live entry: 0 for a leaf, 1 when its children are leaves, ...; 0 when unknown or broken. */
+    fun heightOf(id: String): Int {
+        val depth = depthOf(id) ?: return 0
+        return subtreeIds(setOf(id)).maxOf { (depthOf(it) ?: depth) - depth }
+    }
+
+    /** An entry [height] levels high fits directly below [parentId] without going past [MAX_TAG_DEPTH]. */
+    fun fitsBelow(parentId: String, height: Int = 0): Boolean =
+        (depthOf(parentId) ?: return false) + 1 + height <= MAX_TAG_DEPTH
+
     /**
      * The group of a live tag (never a group itself) when that group is on the profile, i.e. a tag a
      * user may put on their profile; null otherwise (unknown, a group id, an event-only group).

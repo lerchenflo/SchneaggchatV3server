@@ -53,7 +53,7 @@ class AdminTagService(
     /**
      * A new group ([parentId] null, always NORMAL, with all its [group] rules) or a new tag below a live
      * entry of a profile group. Fixed groups take entries only directly below them, the gender group
-     * none. Admin entries get the slug [id] the admin picks.
+     * none; elsewhere at most group -> branch -> tag. Admin entries get the slug [id] the admin picks.
      */
     fun create(adminId: ObjectId, id: String, parentId: String?, names: TagNames, group: TagGroupRules?): AdminTagResponse {
         require(TagService.SLUG.matches(id) && id.length <= TagService.MAX_SLUG_LENGTH) { "Invalid id (lowercase letters, digits and dashes)" }
@@ -72,6 +72,7 @@ class AdminTagService(
             require(rules?.forProfile == true) { "Parent must be in a profile group" }
             requireNotGender(rules)
             require(!rules.kind.fixed || catalog[parentId]!!.isGroup) { "Entries of a fixed group stay directly below it" }
+            require(catalog.fitsBelow(parentId)) { TOO_DEEP }
         }
 
         val now = Clock.System.now()
@@ -133,7 +134,8 @@ class AdminTagService(
 
     /**
      * Moves a tag below another live entry of a NORMAL profile group with the same levels rule.
-     * Groups never move, entries of fixed groups neither; no cycles.
+     * Groups never move, entries of fixed groups neither; no cycles, nothing past group -> branch -> tag
+     * (an entry with sub-tags only directly below a group).
      */
     fun move(id: String, newParentId: String): AdminTagResponse {
         val existing = requireLive(id)
@@ -147,6 +149,7 @@ class AdminTagService(
         require(to?.forProfile == true) { "Parent must be in a profile group" }
         require(from?.kind == TagGroupKind.NORMAL && to.kind == TagGroupKind.NORMAL) { "Entries of fixed groups can not move" }
         requireCompatible(from, to)
+        require(catalog.fitsBelow(newParentId, catalog.heightOf(id))) { TOO_DEEP }
 
         return saveChanged(existing.copy(parentId = newParentId))
     }
@@ -181,6 +184,8 @@ class AdminTagService(
         require(sourceGroup?.group?.kind == TagGroupKind.NORMAL || sourceGroup?.id == targetGroup?.id) {
             "Entries of a fixed group merge only within it"
         }
+        // The source's sub-tags move below the target
+        require(catalog.children(sourceId).isEmpty() || catalog.fitsBelow(targetId, catalog.heightOf(sourceId) - 1)) { TOO_DEEP }
 
         val now = Clock.System.now()
 
@@ -313,5 +318,10 @@ class AdminTagService(
         if (from?.kind != to?.kind || from?.levels != to?.levels) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Groups not compatible")
         }
+    }
+
+    private companion object {
+        /** Group -> branch -> tag (TagCatalog.MAX_TAG_DEPTH), docs/TAG_BRANCHES_PLAN.md. */
+        const val TOO_DEEP = "Too deep: one sub-level at most"
     }
 }

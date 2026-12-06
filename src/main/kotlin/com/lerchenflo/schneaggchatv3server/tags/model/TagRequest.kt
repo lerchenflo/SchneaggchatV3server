@@ -5,7 +5,7 @@ package com.lerchenflo.schneaggchatv3server.tags.model
  * [com.lerchenflo.schneaggchatv3server.tags.TagService.MAX_NAME_LENGTH]); a blank optional name counts as not set.
  */
 data class TagCreateRequest(
-    /** A group that is on the profile and allows user tags ("other" is one). */
+    /** A group that is on the profile and allows user tags ("other" is one), or a branch of one ("winter-sports"). */
     val parentId: String,
     val nameEn: String,
     val nameDe: String? = null,
