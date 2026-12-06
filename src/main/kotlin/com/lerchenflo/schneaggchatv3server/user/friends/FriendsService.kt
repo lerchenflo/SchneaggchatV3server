@@ -258,7 +258,7 @@ class FriendsService(
 
 
     fun deleteFriendship(friendship: Friendship) {
-        friendsSettingsService.deleteFriendshipSettingById(friendship.id)
+        friendsSettingsService.deleteFriendshipSettings(friendship.id)
 
         friendsLookupService.deleteFriendshipEntry(friendship)
     }

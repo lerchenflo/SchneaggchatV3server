@@ -705,7 +705,7 @@ class UserService(
         friendsLookupService.getAllInteractions(userId).forEach { interaction ->
             val friendship = friendsLookupService.findFriendship(userId, interaction.userId) ?: return@forEach
 
-            friendsSettingsService.deleteFriendshipSettingById(friendship.id)
+            friendsSettingsService.deleteFriendshipSettings(friendship.id)
             friendsLookupService.deleteFriendshipEntry(friendship)
         }
 
