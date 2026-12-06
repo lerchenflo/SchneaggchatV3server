@@ -228,8 +228,8 @@ deployment/network setup, which isn't visible in the repo.
   learns the id only: fetching it, its media or answering it again answers 404.
 - **Fix**: Accept.
 
-### L-9 — Group extensions ignore `SINCE_JOIN`
-- **Location**: `group/groupextensions/GroupExtensionService.kt:245` (sync by GROUP membership)
+### L-9 — Chat extensions ignore `SINCE_JOIN`
+- **Location**: `chat/extensions/ChatExtensionService.kt:236` (sync by chat membership; group extensions became chat extensions on 2026-12-05, also in DIRECT chats, where the history is FULL anyway)
 - **Confidence**: High. Found in the chat model review (2026-12-05). **Accepted** (user 2026-12-05): a new member sees the current state of every extension, that is what a shared tool is for.
 - **Issue**: Shared text, split, quotes and route planner show their whole content to a new member,
   whatever the join time. They are not messages, so the history rule does not cover them.

@@ -3,9 +3,9 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.core.MongoConfig
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.ExtensionItemData
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.GroupExtensionController
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.*
+import com.lerchenflo.schneaggchatv3server.chat.extensions.ExtensionItemData
+import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionController
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.*
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import org.bson.Document
 import org.bson.types.ObjectId
@@ -20,7 +20,7 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 @DisplayName("Group extension model Tests")
-class GroupExtensionModelTest {
+class ChatExtensionModelTest {
 
     private val userA = ObjectId()
     private val userB = ObjectId()
@@ -41,14 +41,14 @@ class GroupExtensionModelTest {
     // Jackson 3, like the Spring Boot 4 HTTP layer
     private val httpMapper = JsonMapper.builder().findAndAddModules().build()
 
-    private fun extension(type: GroupExtensionType, settings: ExtensionSettings, vararg data: ExtensionItemData): GroupExtension {
+    private fun extension(type: ChatExtensionType, settings: ExtensionSettings, vararg data: ExtensionItemData): ChatExtension {
         val now = Clock.System.now()
-        return GroupExtension(
-            ownerId = ObjectId(),
+        return ChatExtension(
+            chatId = ObjectId(),
             type = type,
             title = "Italien 2026",
             settings = settings,
-            items = data.map { GroupExtensionItem(data = it, createdBy = userA, createdAt = now, updatedBy = userA, updatedAt = now) },
+            items = data.map { ChatExtensionItem(data = it, createdBy = userA, createdAt = now, updatedBy = userA, updatedAt = now) },
             createdBy = userA,
             createdAt = now,
             updatedBy = userA,
@@ -56,10 +56,10 @@ class GroupExtensionModelTest {
         )
     }
 
-    private fun roundTrip(extension: GroupExtension): Pair<Document, GroupExtension> {
+    private fun roundTrip(extension: ChatExtension): Pair<Document, ChatExtension> {
         val doc = Document()
         converter.write(extension, doc)
-        return doc to converter.read(GroupExtension::class.java, doc)
+        return doc to converter.read(ChatExtension::class.java, doc)
     }
 
     // ===== MONGO MAPPING =====
@@ -68,17 +68,17 @@ class GroupExtensionModelTest {
     @DisplayName("Every payload and settings type survives a Mongo round trip")
     fun `mongo round trip keeps all payloads`() {
         val payloads = listOf(
-            extension(GroupExtensionType.SHARED_TEXT, ExtensionSettings.None,
+            extension(ChatExtensionType.SHARED_TEXT, ExtensionSettings.None,
                 ExtensionItemData.SharedText("Hallo", listOf(ExtensionItemData.SharedText.WriterRun(5, userA.toHexString())))),
-            extension(GroupExtensionType.SPLIT, ExtensionSettings.Split("CHF"),
+            extension(ChatExtensionType.SPLIT, ExtensionSettings.Split("CHF"),
                 ExtensionItemData.SplitExpense(
                     title = "Pizza", amountCents = 4200, paidBy = userA.toHexString(),
                     shares = mapOf(userA.toHexString() to ExtensionItemData.SplitExpense.Share(1, 0), userB.toHexString() to ExtensionItemData.SplitExpense.Share(2, 500)),
                     date = 1L, isSettlement = true, emoji = "🍕",
                 )),
-            extension(GroupExtensionType.QUOTES, ExtensionSettings.None,
+            extension(ChatExtensionType.QUOTES, ExtensionSettings.None,
                 ExtensionItemData.Quote(text = "Zemma!", saidByName = "Fabi", saidAt = 2L)),
-            extension(GroupExtensionType.ROUTE_PLANNER, ExtensionSettings.Route("bike", 3L),
+            extension(ChatExtensionType.ROUTE_PLANNER, ExtensionSettings.Route("bike", 3L),
                 ExtensionItemData.RoutePoint(coordinates = LatLong(47.4, 9.7), name = "Dornbirn", sortIndex = 0, kind = RoutePointKind.POI),
                 ExtensionItemData.RoutePoint(coordinates = LatLong(47.5, 9.8), name = null, sortIndex = 1, kind = RoutePointKind.WAYPOINT),
                 ExtensionItemData.RoutePoint(coordinates = LatLong(47.6, 9.9), name = "Bahnhof", sortIndex = 2, kind = RoutePointKind.TRANSFER,
@@ -96,7 +96,7 @@ class GroupExtensionModelTest {
     @Test
     @DisplayName("Stored document uses _id for items, _class discriminators and no derived fields")
     fun `mongo document shape`() {
-        val original = extension(GroupExtensionType.SPLIT, ExtensionSettings.Split(),
+        val original = extension(ChatExtensionType.SPLIT, ExtensionSettings.Split(),
             ExtensionItemData.SplitExpense(title = "Pizza", amountCents = 100, paidBy = userA.toHexString(),
                 shares = mapOf(userA.toHexString() to ExtensionItemData.SplitExpense.Share()), date = 1L))
         val (doc, _) = roundTrip(original)
@@ -113,7 +113,7 @@ class GroupExtensionModelTest {
     @Test
     @DisplayName("Settings None is stored and read as {_class: none}")
     fun `mongo none settings`() {
-        val (doc, read) = roundTrip(extension(GroupExtensionType.QUOTES, ExtensionSettings.None))
+        val (doc, read) = roundTrip(extension(ChatExtensionType.QUOTES, ExtensionSettings.None))
         assertEquals(Document("_class", "none"), doc["settings"])
         assertEquals(ExtensionSettings.None, read.settings)
     }
@@ -125,31 +125,31 @@ class GroupExtensionModelTest {
     fun `http item request uses defaults`() {
         val shared = httpMapper.readValue(
             """{"extensionId":"${ObjectId().toHexString()}","itemId":null,"data":{"_class":"shared_text","text":"Hallo"}}""",
-            GroupExtensionController.ItemRequest::class.java,
+            ChatExtensionController.ItemRequest::class.java,
         )
         assertEquals(ExtensionItemData.SharedText("Hallo"), shared.data)
 
         val split = httpMapper.readValue(
             """{"extensionId":"${ObjectId().toHexString()}","data":{"_class":"split_expense","title":"Pizza","amountCents":100,"paidBy":"a","shares":{"a":{}},"date":1}}""",
-            GroupExtensionController.ItemRequest::class.java,
+            ChatExtensionController.ItemRequest::class.java,
         )
         assertEquals(ExtensionItemData.SplitExpense.Share(weight = 1, fixedCents = 0), (split.data as ExtensionItemData.SplitExpense).shares["a"])
 
         val route = httpMapper.readValue(
             """{"extensionId":"${ObjectId().toHexString()}","data":{"_class":"route_point","coordinates":{"lat":1.0,"long":2.0},"name":"X","sortIndex":0}}""",
-            GroupExtensionController.ItemRequest::class.java,
+            ChatExtensionController.ItemRequest::class.java,
         )
         assertEquals(RoutePointKind.STOP, (route.data as ExtensionItemData.RoutePoint).kind)
 
         val waypoint = httpMapper.readValue(
             """{"extensionId":"${ObjectId().toHexString()}","data":{"_class":"route_point","coordinates":{"lat":1.0,"long":2.0},"sortIndex":0,"kind":"WAYPOINT"}}""",
-            GroupExtensionController.ItemRequest::class.java,
+            ChatExtensionController.ItemRequest::class.java,
         )
         assertNull((waypoint.data as ExtensionItemData.RoutePoint).name)
 
         val path = httpMapper.readValue(
             """{"extensionId":"${ObjectId().toHexString()}","data":{"_class":"route_path","name":"Pass","fromItemId":"a","toItemId":"b"}}""",
-            GroupExtensionController.ItemRequest::class.java,
+            ChatExtensionController.ItemRequest::class.java,
         )
         assertEquals(ExtensionItemData.RoutePath(name = "Pass", fromItemId = "a", toItemId = "b"), path.data)
     }
@@ -158,8 +158,8 @@ class GroupExtensionModelTest {
     @DisplayName("Extension request reads none settings")
     fun `http extension request none settings`() {
         val request = httpMapper.readValue(
-            """{"ownerType":"GROUP","ownerId":"${ObjectId().toHexString()}","type":"QUOTES","title":"Q","settings":{"_class":"none"}}""",
-            GroupExtensionController.ExtensionRequest::class.java,
+            """{"chatId":"${ObjectId().toHexString()}","type":"QUOTES","title":"Q","settings":{"_class":"none"}}""",
+            ChatExtensionController.ExtensionRequest::class.java,
         )
         assertEquals(ExtensionSettings.None, request.settings)
     }
@@ -167,13 +167,15 @@ class GroupExtensionModelTest {
     @Test
     @DisplayName("Response JSON has the contract keys")
     fun `http response shape`() {
-        val response = extension(GroupExtensionType.SPLIT, ExtensionSettings.Split(),
+        val response = extension(ChatExtensionType.SPLIT, ExtensionSettings.Split(),
             ExtensionItemData.SplitExpense(title = "Pizza", amountCents = 100, paidBy = userA.toHexString(),
                 shares = mapOf(userA.toHexString() to ExtensionItemData.SplitExpense.Share()), date = 1L)
-        ).toGroupExtensionResponse()
+        ).toChatExtensionResponse()
 
         val json = httpMapper.readTree(httpMapper.writeValueAsString(response))
         assertEquals("SPLIT", json["type"].asString())
+        assertTrue(json.has("chatId"))
+        assertFalse(json.has("ownerId") || json.has("ownerType"))
         assertEquals("split", json["settings"]["_class"].asString())
         val data = json["items"][0]["data"]
         assertEquals("split_expense", data["_class"].asString())
@@ -277,9 +279,9 @@ class GroupExtensionModelTest {
     @Test
     @DisplayName("Every type names its own settings class")
     fun `settings per type`() {
-        assertTrue(GroupExtensionType.SPLIT.settingsType.isInstance(ExtensionSettings.Split()))
-        assertFalse(GroupExtensionType.SPLIT.settingsType.isInstance(ExtensionSettings.None))
-        assertTrue(GroupExtensionType.QUOTES.settingsType.isInstance(ExtensionSettings.None))
-        assertEquals(1, GroupExtensionType.SHARED_TEXT.maxItems)
+        assertTrue(ChatExtensionType.SPLIT.settingsType.isInstance(ExtensionSettings.Split()))
+        assertFalse(ChatExtensionType.SPLIT.settingsType.isInstance(ExtensionSettings.None))
+        assertTrue(ChatExtensionType.QUOTES.settingsType.isInstance(ExtensionSettings.None))
+        assertEquals(1, ChatExtensionType.SHARED_TEXT.maxItems)
     }
 }

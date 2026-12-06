@@ -201,6 +201,17 @@ def seed(port, mc, media, password, volume, out_path):
     api.call('DELETE', '/messages/delete', ta, params={'messageid': gone})
     api.call('POST', '/messages/react', tb, body={'messageId': m1, 'content': '👍'})
     api.call('POST', '/messages/setread', tb, params={'userid': a, 'group': 'false', 'timestamp': NOW})
+    # Group extensions through the old API: created, renamed, an item, one deleted (soft); the chat
+    # extension migration renames them (ownerId -> chatId) and their GROUP_EXTENSION_* system messages
+    def extension(tok, gid, etype, title, ext_id=None):
+        return api.call('POST', '/groupextensions/upsert', tok, body={'extensionId': ext_id, 'ownerType': 'GROUP', 'ownerId': gid, 'type': etype,
+                                                                      'title': title, 'settings': {'_class': 'none'}})['id']
+    x_quotes = extension(ta, g1, 'QUOTES', 'Zitate')
+    extension(ta, g1, 'QUOTES', 'Zitate der Woche', ext_id=x_quotes)
+    api.call('POST', '/groupextensions/items/upsert', tb, body={'extensionId': x_quotes, 'itemId': None, 'data': {
+        '_class': 'quote', 'text': 'Des goht scho', 'saidByUserId': b, 'saidByName': None, 'saidAt': None, 'context': None}})
+    x_gone = extension(tb, g1, 'SHARED_TEXT', 'Liste')
+    api.call('DELETE', '/groupextensions/delete', tb, params={'extensionid': x_gone})
     # group 3 is left by everybody: the old server deletes it
     for tok, uid in ((tc, c), (tf, f), (tb, b)):
         members(tok, 'REMOVE_USER', uid, g3)
@@ -358,7 +369,7 @@ print('volume ok');
     expected = expectation(old, files)
     expected['accounts'] = {'alice': a, 'bob': b, 'carol': c, 'dave': d, 'erin': e, 'frank': f, 'hank': h}
     expected['ids'] = {'g1': g1, 'g2': g2, 'g3': g3, 'ev1': ev1['id'], 'ev1_group': ev1['groupId'], 'ev2': ev2['id'], 'img_dm': img_dm, 'img_g': img_g,
-                       'au_dm': au_dm, 'au_g': au_g, 'poll': poll['messageId'], 'orphan_img': orphan_img}
+                       'au_dm': au_dm, 'au_g': au_g, 'poll': poll['messageId'], 'orphan_img': orphan_img, 'x_quotes': x_quotes, 'x_gone': x_gone}
     with open(out_path, 'w') as fh:
         json.dump(expected, fh)
     print(f'seeded: {len(old["messages"])} messages, {len(old["users"])} users, {len(old["groups"])} groups, {expected["orphans"]} orphans expected')
@@ -380,6 +391,10 @@ return {
     .map(u => [s(u._id), u.settings.pinnedChats.map(p => [p.chatId, 'group' in p ? p.group : 'missing', Number(p.pinTimePoint)])]),
   events: db.events.find().toArray().map(e => [s(e._id), s(e.groupId), s(e.previousGroupId)]),
   counter: Number((db.counters.findOne({_id: 'messages'}) || {seq: 0}).seq),
+  extensions: db.getCollectionNames().includes('group_extensions')
+    ? db.group_extensions.find().toArray().map(x => [s(x._id), s(x.ownerId), x.deleted === true]) : [],
+  extension_codes: db.messages.find({'systemEvent.eventType': {$in: ['GROUP_EXTENSION_CREATED', 'GROUP_EXTENSION_RENAMED', 'GROUP_EXTENSION_DELETED']}}, {_id: 1})
+    .toArray().map(m => s(m._id)),
 };""")
 
 
@@ -514,6 +529,9 @@ def expectation(old, files, pick=None):
         'media': media,
         'all_groups': sorted(all_groups),
         'live_groups': sorted(live_groups),
+        # Chat extension migration: every extension keeps its id with chatId = the old ownerId
+        'extensions': {x: owner for x, owner, _ in old.get('extensions', [])},
+        'extension_codes': sorted(m for m in old.get('extension_codes', []) if m not in orphans),
     }
 
 
@@ -535,8 +553,12 @@ return {
   pins: db.users.find({'settings.pinnedChats.0': {$exists: true}}).toArray().map(u => [s(u._id), u.settings.pinnedChats.map(p => [k(ObjectId.isValid(p.chatId) ? ObjectId(p.chatId) : null), Number(p.pinTimePoint), Object.keys(p).sort()])]).sort(),
   events: db.events.find().toArray().map(e => [s(e._id), k(e.chatId), k(e.previousChatId), 'groupId' in e, 'previousGroupId' in e]).sort(),
   marker: [marker.step, marker.done, marker.before ? Object.fromEntries(Object.entries(marker.before).map(([k, v]) => [k, Number(v)])) : null, Number(marker.orphans)],
-  old_collections: ['groups', 'groupmembers'].filter(c => db.getCollectionNames().includes(c)),
-  indexes: {chats: idx('chats'), chatmembers: idx('chatmembers'), messages: idx('messages')},
+  old_collections: ['groups', 'groupmembers', 'group_extensions'].filter(c => db.getCollectionNames().includes(c)),
+  indexes: {chats: idx('chats'), chatmembers: idx('chatmembers'), messages: idx('messages'), chat_extensions: idx('chat_extensions')},
+  extensions: db.chat_extensions.find().toArray().map(x => [s(x._id), k(x.chatId), 'ownerId' in x || 'ownerType' in x, x._class, x.deleted === true]).sort(),
+  extension_codes: db.messages.find({'systemEvent.eventType': /EXTENSION_/}).toArray().map(m => [s(m._id), m.systemEvent.eventType, Number(m.version)]).sort(),
+  extension_marker: (() => { const m = db.migrations.findOne({_id: 'chat_extensions_v1'}) || {}; return [m.done === true, Number(m.versionBase)]; })(),
+  extension_logs: db.logs.countDocuments({logType: /^GROUP_EXTENSION_/}),
 };"""
 
 
@@ -590,7 +612,24 @@ def check_all(port, mc, media, password, exp_path):
     check(before == {'groups': exp['groups_before'], 'groupMembers': exp['members_before'], 'messages': exp['messages_before']},
           f'marker: counts before = the old collections: {before}')
     check(len(s['messages']) == exp['messages_before'] - exp['orphans'], f'messages after = before - orphans: {len(s["messages"])}')
-    check(s['old_collections'] == [], f'groups and groupmembers are gone (renamed): {s["old_collections"]}')
+    check(s['old_collections'] == [], f'groups, groupmembers and group_extensions are gone (renamed): {s["old_collections"]}')
+
+    # Chat extension migration (docs/CHAT_EXTENSIONS_PLAN.md)
+    ext_done, version_base = s['extension_marker']
+    check(ext_done is True, f'chat extension marker: done: {s["extension_marker"]}')
+    got_ext = {x: chat for x, chat, _, _, _ in s['extensions']}
+    check(got_ext == exp['extensions'], f'chat extensions: every old extension kept its id, chatId = the old ownerId: {len(got_ext)} vs {len(exp["extensions"])}')
+    check(not any(stale or cls != 'chatextension' for _, _, stale, cls, _ in s['extensions']),
+          'chat extensions: no ownerId / ownerType left, type alias chatextension')
+    codes = s['extension_codes']
+    top_created = max([m[4] for m in s['messages']] + [0])
+    check(sorted(m for m, _, _ in codes) == exp['extension_codes'] and all(code.startswith('CHAT_EXTENSION_') for _, code, _ in codes),
+          f'chat extensions: every GROUP_EXTENSION_* system message is now CHAT_EXTENSION_*: {len(codes)} vs {len(exp["extension_codes"])}')
+    check(sorted(v for _, _, v in codes) == list(range(version_base + 1, version_base + 1 + len(codes))) and version_base >= top_created
+          and s['counter'] >= version_base + len(codes), f'chat extensions: renamed system messages got new versions above every other row, counter past them')
+    check(s['extension_logs'] == 0, f'chat extensions: no GROUP_EXTENSION_* log rows left: {s["extension_logs"]}')
+    if seeded:
+        check(ids['x_quotes'] in got_ext and ids['x_gone'] in got_ext and len(codes) >= 3, f'chat extensions: the seeded ones are there with their system messages ({len(codes)})')
 
     # Chats: every group keeps its id, one DIRECT chat per expected pair, nothing else
     groups = sorted(c[0] for c in s['chats'] if c[1] == 'GROUP')
@@ -691,6 +730,12 @@ def check_all(port, mc, media, password, exp_path):
         mongo(mc, f"""const h = db.users.findOne({{username: 'testaccount'}}).hashedPassword;
 db.users.updateMany({{_id: {{$in: {json.dumps(list(uid_of.values()))}.map(x => ObjectId(x))}}}}, {{$set: {{hashedPassword: h}}}});""")
     tokens = {k: login(v) for k, v in names.items()}
+    if seeded:
+        ext_sync = api.call('POST', '/chatextensions/sync', tokens['alice'], body=[], params={'page': 0, 'page_size': 100})
+        xq = next((x for x in ext_sync['updatedExtensions'] if x['id'] == ids['x_quotes']), {})
+        check(xq.get('chatId') == ids['g1'] and xq.get('title') == 'Zitate der Woche' and len(xq.get('items', [])) == 1 and 'ownerId' not in xq,
+              f'/chatextensions/sync on migrated data: the old group extension with chatId: {str(xq)[:160]}')
+        check(ids['x_gone'] not in {x['id'] for x in ext_sync['updatedExtensions']}, '/chatextensions/sync on migrated data: the deleted one stays out')
     top = max([m[4] for m in s['messages']] + [0])
     for who, tok in tokens.items():
         rows, since = {}, 0

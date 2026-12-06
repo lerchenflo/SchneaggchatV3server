@@ -9,8 +9,8 @@ import com.lerchenflo.schneaggchatv3server.chat.model.Chat
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatMember
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.chat.model.toChatResponse
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.GroupExtension
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.toGroupExtensionResponse
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ChatExtension
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.toChatExtensionResponse
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.toMessageResponse
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
@@ -337,14 +337,14 @@ class NotificationService(
     }
 
     /**
-     * Send a changed group extension to every member of its chat, the writer included (a second
+     * Send a changed chat extension to every member of its chat, the writer included (a second
      * device of the writer needs it too). Socket only - offline members catch up with
-     * /groupextensions/sync.
+     * /chatextensions/sync.
      */
-    fun notifyGroupExtensionUpdate(extension: GroupExtension, deleted: Boolean) {
-        val response = extension.toGroupExtensionResponse()
-        deliveryService.sendAll(chatLookupService.getMembers(extension.ownerId).map { it.userId }) {
-            Delivery.Live(SocketConnectionMessage.GroupExtensionChange(extension = response, deleted = deleted))
+    fun notifyChatExtensionUpdate(extension: ChatExtension, deleted: Boolean) {
+        val response = extension.toChatExtensionResponse()
+        deliveryService.sendAll(chatLookupService.getMembers(extension.chatId).map { it.userId }) {
+            Delivery.Live(SocketConnectionMessage.ChatExtensionChange(extension = response, deleted = deleted))
         }
     }
 

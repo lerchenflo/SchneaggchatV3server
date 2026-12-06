@@ -39,7 +39,7 @@ The server will run on port 8080
 * Events: strangers and uninvited friends joining, answering and syncing; non-creators editing, detaching and deleting; full events; unfriending hides friends-only events.
 * Profiles and locations: friends and strangers changing another user's profile, email takeover, nicknames, settings and email never in another user's data; live locations only to friends they are shared with, only the shared fields.
 * Sessions and tokens: ending another user's session, refresh with wrong or logged-out tokens, password and username changes; every protected route with no, broken, forged, unsigned and refresh tokens; every admin route as a normal user.
-* Tags, friend requests and group extensions with their edge cases. Games are only smoke-tested.
+* Tags, friend requests and chat extensions with their edge cases. Games are only smoke-tested.
 
 Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`); every message route takes a `chatId`.
 

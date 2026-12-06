@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.message.messagemodel
 
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.GroupExtensionType
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ChatExtensionType
 import org.bson.types.ObjectId
 
 /**
@@ -26,9 +26,9 @@ enum class SystemEventType {
     EVENT_REMINDER,         // an event reminder went out - timestamp = start, leadMinutes = lead time; actor = creator
     EVENT_DETACHED,         // the creator took the event off this chat, the chat stays - text = event title
     EVENT_GROUP_RELINKED,   // a detached event was connected to this chat again - text = event title
-    GROUP_EXTENSION_CREATED, // text = title; extensionId + extensionType set
-    GROUP_EXTENSION_RENAMED, // text = new title, previousText = old title; extensionId + extensionType set
-    GROUP_EXTENSION_DELETED, // text = title; extensionId + extensionType set
+    CHAT_EXTENSION_CREATED, // text = title; extensionId + extensionType set
+    CHAT_EXTENSION_RENAMED, // text = new title, previousText = old title; extensionId + extensionType set
+    CHAT_EXTENSION_DELETED, // text = title; extensionId + extensionType set
     FRIENDSHIP_ACCEPTED,
     WAKE_SENT,
 }
@@ -45,10 +45,10 @@ data class SystemEvent(
     val actorId: ObjectId,
     val targets: List<SystemEventParticipant> = emptyList(),
     val text: String? = null,          // new group name, wake reason, event or extension title
-    val previousText: String? = null,  // old group name (GROUP_NAME_CHANGED), old extension title (GROUP_EXTENSION_RENAMED)
+    val previousText: String? = null,  // old group name (GROUP_NAME_CHANGED), old extension title (CHAT_EXTENSION_RENAMED)
     val timestamp: Long? = null,       // epoch millis: the new start (EVENT_START_CHANGED), the start (EVENT_REMINDER)
-    val extensionId: ObjectId? = null,              // GROUP_EXTENSION_* only
-    val extensionType: GroupExtensionType? = null,  // GROUP_EXTENSION_* only
+    val extensionId: ObjectId? = null,              // CHAT_EXTENSION_* only
+    val extensionType: ChatExtensionType? = null,  // CHAT_EXTENSION_* only
     val leadMinutes: Int? = null,      // EVENT_REMINDER only: lead time of the reminder that went out
 )
 
@@ -64,7 +64,7 @@ data class SystemEventResponse(
     val previousText: String?,
     val timestamp: Long?,
     val extensionId: String?,
-    val extensionType: GroupExtensionType?,
+    val extensionType: ChatExtensionType?,
     val leadMinutes: Int?,
 )
 

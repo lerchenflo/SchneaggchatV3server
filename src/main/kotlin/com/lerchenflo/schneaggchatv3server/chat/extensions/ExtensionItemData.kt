@@ -1,11 +1,11 @@
-package com.lerchenflo.schneaggchatv3server.group.groupextensions
+package com.lerchenflo.schneaggchatv3server.chat.extensions
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.GroupExtensionType
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.RoutePointKind
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ChatExtensionType
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.RoutePointKind
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.springframework.data.annotation.TypeAlias
@@ -16,14 +16,14 @@ import kotlin.reflect.KClass
  * ===============================
  *
  * SERVER SIDE (SchneaggchatV3server):
- * 1. Add the enum value to GroupExtensionType (model/GroupExtensionType.kt) with its max item count
+ * 1. Add the enum value to ChatExtensionType (model/ChatExtensionType.kt) with its max item count
  *    and its settings class
  * 2. Add the data class for its items in this sealed class with:
  *    - @TypeAlias annotation with a snake_case name
  *    - the same name in the @JsonSubTypes annotation below
  *    - `override val extensionType` returning the new enum value
  *    - `override fun validate()` (field limits) and `override fun referencedUserIds()` (every user
- *      id the payload holds - the service checks they are group members)
+ *      id the payload holds - the service checks they are chat members)
  *    - optionally `override fun referencedItems()` when the payload points to other items of the
  *      same extension (see RoutePath) - the service checks they exist with the right type
  *    - optionally `override fun prepareForSave()` when the server derives fields (see SharedText)
@@ -49,12 +49,12 @@ sealed class ExtensionItemData {
 
     /** The extension type this payload belongs to. Derived, never stored or sent. */
     @get:JsonIgnore
-    abstract val extensionType: GroupExtensionType
+    abstract val extensionType: ChatExtensionType
 
     /** Field limits of this payload. Empty = valid. */
     abstract fun validate(): List<String>
 
-    /** Every user id this payload references. The service only accepts group members here. */
+    /** Every user id this payload references. The service only accepts chat members here. */
     abstract fun referencedUserIds(): Set<String>
 
     /**
@@ -86,7 +86,7 @@ sealed class ExtensionItemData {
         val text: String,
         val writers: List<WriterRun> = emptyList(),
     ) : ExtensionItemData() {
-        override val extensionType get() = GroupExtensionType.SHARED_TEXT
+        override val extensionType get() = ChatExtensionType.SHARED_TEXT
 
         data class WriterRun(val length: Int, val writtenBy: String)
 
@@ -169,7 +169,7 @@ sealed class ExtensionItemData {
         val isSettlement: Boolean = false,        // true = "paidBy paid the single shares key back"
         val emoji: String? = null,
     ) : ExtensionItemData() {
-        override val extensionType get() = GroupExtensionType.SPLIT
+        override val extensionType get() = ChatExtensionType.SPLIT
 
         data class Share(val weight: Int = 1, val fixedCents: Long = 0)
 
@@ -196,12 +196,12 @@ sealed class ExtensionItemData {
     @TypeAlias("quote")
     data class Quote(
         val text: String,
-        val saidByUserId: String? = null,         // group member, or
+        val saidByUserId: String? = null,         // chat member, or
         val saidByName: String? = null,           // free text for non-members
         val saidAt: Long? = null,
         val context: String? = null,
     ) : ExtensionItemData() {
-        override val extensionType get() = GroupExtensionType.QUOTES
+        override val extensionType get() = ChatExtensionType.QUOTES
 
         override fun validate(): List<String> = buildList {
             if (text.isBlank() || text.length > 1_000) add("text: must be 1..1000 chars")
@@ -229,7 +229,7 @@ sealed class ExtensionItemData {
         val kind: RoutePointKind = RoutePointKind.STOP,
         val plannedAt: Long? = null,
         val mapEntryId: String? = null,           // soft link to a map entry; coordinates/name are copies
-        // How the group travels TO this point (the leg from the previous one), e.g. FOOT, BICYCLE, MOTORBIKE, CAR.
+        // How the chat travels TO this point (the leg from the previous one), e.g. FOOT, BICYCLE, MOTORBIKE, CAR.
         // null = the route default (ExtensionSettings.Route.transportMode). Free string, unknown values are kept as sent.
         val transportMode: String? = null,
         // TRANSFER only: the mode of the leg after this point ("continue with"), same values as
@@ -239,7 +239,7 @@ sealed class ExtensionItemData {
         // the path leaves this id dangling, the client deletes a path's points itself.
         val pathId: String? = null,
     ) : ExtensionItemData() {
-        override val extensionType get() = GroupExtensionType.ROUTE_PLANNER
+        override val extensionType get() = ChatExtensionType.ROUTE_PLANNER
 
         override fun prepareForSave(previous: ExtensionItemData?, requesterId: String): ExtensionItemData = copy(
             name = if (kind == RoutePointKind.WAYPOINT) name?.takeIf { it.isNotBlank() } else name,
@@ -280,9 +280,9 @@ sealed class ExtensionItemData {
         val transportMode: String? = null,        // same values as RoutePoint.transportMode, null = route default
         val fromItemId: String,
         val toItemId: String,
-        val memberIds: List<String> = emptyList(), // who takes this path, group members only
+        val memberIds: List<String> = emptyList(), // who takes this path, chat members only
     ) : ExtensionItemData() {
-        override val extensionType get() = GroupExtensionType.ROUTE_PLANNER
+        override val extensionType get() = ChatExtensionType.ROUTE_PLANNER
 
         override fun validate(): List<String> = buildList {
             if (name.isBlank() || name.length > 100) add("name: must be 1..100 chars")

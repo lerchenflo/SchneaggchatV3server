@@ -17,7 +17,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationS
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.GroupExtensionLookupService
+import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
@@ -53,7 +53,7 @@ import kotlin.time.Instant
 class ChatService(
     private val mongoTemplate: MongoTemplate,
     private val chatLookupService: ChatLookupService,
-    private val groupExtensionLookupService: GroupExtensionLookupService,
+    private val chatExtensionLookupService: ChatExtensionLookupService,
     private val eventsLookupService: EventsLookupService,
     private val userLookupService: UserLookupService,
 
@@ -675,8 +675,8 @@ class ChatService(
 
         // After the members are gone, so no send can slip in behind the purge
         messageLookupService.deleteAllChatMessages(chatId)
-        // Clients drop them as unknown ids on the next /groupextensions/sync (and on the chatchange below)
-        groupExtensionLookupService.deleteAllGroupExtensions(chatId)
+        // Clients drop them as unknown ids on the next /chatextensions/sync (and on the chatchange below)
+        chatExtensionLookupService.deleteAllChatExtensions(chatId)
 
         loggingService.log(deletedBy, LogType.GROUP_DELETED)
 

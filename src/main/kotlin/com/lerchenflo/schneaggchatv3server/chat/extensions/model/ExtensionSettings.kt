@@ -1,4 +1,4 @@
-package com.lerchenflo.schneaggchatv3server.group.groupextensions.model
+package com.lerchenflo.schneaggchatv3server.chat.extensions.model
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -6,7 +6,7 @@ import org.springframework.data.annotation.TypeAlias
 
 /**
  * Per-extension configuration, set when the extension is created and changeable on rename.
- * Which subclass a type takes is set in [GroupExtensionType.settingsType].
+ * Which subclass a type takes is set in [ChatExtensionType.settingsType].
  * Stored in Mongo through ExtensionSettingsWriteConverter/ReadConverter (MongoConfig.kt), like
  * LocationData. The discriminator names (@JsonSubTypes name = @TypeAlias) are the wire names and
  * must match the client.

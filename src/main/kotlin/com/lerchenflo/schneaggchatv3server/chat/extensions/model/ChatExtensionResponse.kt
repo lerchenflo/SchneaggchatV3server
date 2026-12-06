@@ -1,23 +1,22 @@
-package com.lerchenflo.schneaggchatv3server.group.groupextensions.model
+package com.lerchenflo.schneaggchatv3server.chat.extensions.model
 
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.ExtensionItemData
+import com.lerchenflo.schneaggchatv3server.chat.extensions.ExtensionItemData
 
 /** One extension with all its items. Used by every endpoint and the socket. */
-data class GroupExtensionResponse(
+data class ChatExtensionResponse(
     val id: String,
-    val ownerType: ExtensionOwnerType,
-    val ownerId: String,
-    val type: GroupExtensionType,
+    val chatId: String,
+    val type: ChatExtensionType,
     val title: String,
     val settings: ExtensionSettings,
-    val items: List<GroupExtensionItemResponse>,
+    val items: List<ChatExtensionItemResponse>,
     val createdBy: String,
     val createdAt: Long,
     val updatedBy: String,
     val updatedAt: Long,
 )
 
-data class GroupExtensionItemResponse(
+data class ChatExtensionItemResponse(
     val id: String,
     val data: ExtensionItemData,
     val createdBy: String,
@@ -26,8 +25,8 @@ data class GroupExtensionItemResponse(
     val updatedAt: Long,
 )
 
-data class GroupExtensionSyncResponse(
-    val updatedExtensions: List<GroupExtensionResponse>,
+data class ChatExtensionSyncResponse(
+    val updatedExtensions: List<ChatExtensionResponse>,
     val deletedExtensions: List<String>,
     val moreEntries: Boolean,
 )

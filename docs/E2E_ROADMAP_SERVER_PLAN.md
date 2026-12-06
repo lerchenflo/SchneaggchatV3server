@@ -88,7 +88,7 @@ messages
 Indexes on `messages`: `{chatId: 1, version: 1}` (sync), `{chatId: 1, createdVersion: 1}` (backfill and visibility), and `sender_client_message_idx` kept byte-identical in name and definition (a changed definition under the same name aborts the startup with an index conflict).
 
 Fixed rules:
-- GROUP chat id = old group id. Events, group pictures and group extensions keep their keys. Group extensions are not re-keyed (user, 2026-11-12): `ownerType = GROUP`, `ownerId` = chat id.
+- GROUP chat id = old group id. Events, group pictures and group extensions keep their keys. Group extensions are not re-keyed (user, 2026-11-12): `ownerType = GROUP`, `ownerId` = chat id. Superseded 2026-12-05: they became chat extensions with `chatId` (same value), also in DIRECT chats, see `docs/CHAT_EXTENSIONS_PLAN.md`.
 - DIRECT chats are created only by the server, idempotent by `pairKey`, at friendship accept and by the migration. A pair of the same user is rejected.
 - All SYSTEM messages (group and direct) get `senderId = null`; the actor stays in `systemEvent.actorId`.
 - `chatId` is an `ObjectId` everywhere in Mongo, never a hex string.
@@ -152,7 +152,7 @@ Fixed rules:
 | Recap (`S/user/recap/`) | `RecapService`, `RecapChatHabits`, `RecapLogStats`: group by `chatId` and chat type. |
 | Media (`S/util/ImageManager.kt`, `AudioManager.kt`, `S/message/MediaRetentionService.kt`) | every file named `<messageId>.<ext>`, whatever the chat type. The migration renames all existing files once (user 2026-12-04), so the code knows one name only; no fallback reads. The retention job no longer needs `groupMessage`. |
 | Pinned chats (`S/user/usermodel/PersonalUserSettings.kt:22, :43`, `UserController.kt:235`) | `PinnedChat(chatId, pinTimePoint)`; reject entries that are not chats of the user. |
-| Group extensions (`S/group/groupextensions/`) | keys unchanged; membership checks go through the chat lookup; deleting a chat deletes its extensions as today. |
+| Group extensions (`S/group/groupextensions/`, since 2026-12-05 chat extensions in `S/chat/extensions/`, `docs/CHAT_EXTENSIONS_PLAN.md`) | keys unchanged; membership checks go through the chat lookup; deleting a chat deletes its extensions as today. |
 | `S/core/MainController.kt` | remove or rewrite every startup helper that reads `Group::class` or the old `Message` shape; they cannot map documents in the new shape (none left on 2026-12-03; check again at build time). |
 | Profile privacy (`S/user/ProfileAccessService.kt`, `ProfileVisibility.kt`) | co-member lookup over GROUP chats (see Chats above). |
 | Skills and docs | `.claude/skills/*` references, `docs/domain-model.html`, `README.md`, `SECURITY_AUDIT.md` after the build. Done 2026-12-05. |
@@ -305,7 +305,7 @@ Before the release, two extended test runs; both must pass.
 - Mute per chat member, private, server skips the push (2026-10-10).
 - Group deletion deletes messages and media (2026-10-10).
 - Self-DM legacy messages are deleted as orphans (2026-10-10).
-- Group extensions keep `ownerType` + `ownerId` (2026-11-12).
+- Group extensions keep `ownerType` + `ownerId` (2026-11-12); superseded 2026-12-05 by chat extensions with `chatId` (`docs/CHAT_EXTENSIONS_PLAN.md`).
 - `groups` / `groupmembers` are renamed to `chats` / `chatmembers` with their documents kept, classes renamed to `Chat` / `ChatMember`; a direct chat is a chat with `type: DIRECT` and 2 members (2026-12-03).
 - Mute moves to the chat member row for both kinds; nickname, location, last seen and wake stay on the friendship (2026-12-03).
 - Extensions in direct chats: not now (2026-12-03).

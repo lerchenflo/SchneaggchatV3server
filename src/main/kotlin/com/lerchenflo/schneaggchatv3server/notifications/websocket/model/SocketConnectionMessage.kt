@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.GroupExtensionResponse
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ChatExtensionResponse
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageResponse
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.MapEntryResponse
 import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.FriendLocationPayload
@@ -23,7 +23,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
     JsonSubTypes.Type(value = SocketConnectionMessage.UserChange::class, name = "userchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.MessagesChange::class, name = "messageschange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.ChatChange::class, name = "chatchange"),
-    JsonSubTypes.Type(value = SocketConnectionMessage.GroupExtensionChange::class, name = "groupextensionchange"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.ChatExtensionChange::class, name = "chatextensionchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.EventChange::class, name = "eventchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.EventReminder::class, name = "eventreminder"),
     JsonSubTypes.Type(value = SocketConnectionMessage.EventUpdateAlert::class, name = "eventupdatealert"),
@@ -59,7 +59,7 @@ sealed interface SocketConnectionMessage {
     data class ChatChange(val chat: ChatResponse, val deleted: Boolean, val left: Boolean) : SocketConnectionMessage
 
     /** OUTBOUND: an extension of one of the receiver's groups changed. For [deleted] only `extension.id` matters. */
-    data class GroupExtensionChange(val extension: GroupExtensionResponse, val deleted: Boolean) : SocketConnectionMessage
+    data class ChatExtensionChange(val extension: ChatExtensionResponse, val deleted: Boolean) : SocketConnectionMessage
 
     /**
      * OUTBOUND: an event the receiver can see was created, changed or deleted. [inviterId] is set

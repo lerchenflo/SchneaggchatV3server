@@ -1,4 +1,4 @@
-package com.lerchenflo.schneaggchatv3server.group.groupextensions.model
+package com.lerchenflo.schneaggchatv3server.chat.extensions.model
 
 enum class RoutePointKind {
     STOP,

@@ -1,6 +1,6 @@
 # Chat extensions (was: group extensions)
 
-Status: planned 2026-12-05, contract confirmed by the client and the user 2026-12-05 (3.1.0 client starts from an empty database, so the message re-delivery is only a safety net). Ships with the chat-based release (3.1.0, forced update).
+Status: built 2026-12-05 (contract confirmed by the client and the user; the 3.1.0 client starts from an empty database, so the message re-delivery is only a safety net). Docker test green: unit, e2e 25/25, API 0 problems, migration test (VOLUME=0) incl. crash test. Ships with the chat-based release (3.1.0, forced update).
 
 ## Decisions (user 2026-12-05)
 

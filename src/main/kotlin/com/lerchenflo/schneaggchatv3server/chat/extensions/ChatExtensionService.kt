@@ -1,12 +1,11 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.lerchenflo.schneaggchatv3server.group.groupextensions
+package com.lerchenflo.schneaggchatv3server.chat.extensions
 
 import com.lerchenflo.schneaggchatv3server.chat.ChatError
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatRole
-import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.*
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.*
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatMember
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
@@ -26,16 +25,18 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 /**
- * Group extensions: one document per extension with its items embedded. Every write is a
- * load-modify-save on the whole document, guarded by [GroupExtension.version] and retried by
- * [withOptimisticRetry], so two members writing at the same time never lose a change.
+ * Chat extensions (DIRECT and GROUP chats): one document per extension with its items embedded.
+ * Every write is a load-modify-save on the whole document, guarded by [ChatExtension.version] and
+ * retried by [withOptimisticRetry], so two members writing at the same time never lose a change.
  *
- * Permissions: any group member creates, renames and writes items; an extension is deleted by its
- * creator or a group admin, an item by its creator, the extension creator or a group admin.
+ * Permissions: every member who may send in the chat creates, renames and writes items (a DIRECT
+ * chat after unfriend or block is read-only: `CHAT_NOT_FRIENDS`). An extension is deleted by its
+ * creator or a group admin, an item by its creator, the extension creator or a group admin. A
+ * DIRECT chat has no admins, so there only the creators delete.
  */
 @Service
-class GroupExtensionService(
-    private val groupExtensionLookupService: GroupExtensionLookupService,
+class ChatExtensionService(
+    private val chatExtensionLookupService: ChatExtensionLookupService,
     private val chatLookupService: ChatLookupService,
     private val userLookupService: UserLookupService,
     private val notificationService: NotificationService,
@@ -48,14 +49,12 @@ class GroupExtensionService(
     /** Creates the extension when [extensionId] is null, else renames it / changes its settings. */
     fun upsertExtension(
         extensionId: ObjectId?,
-        ownerType: ExtensionOwnerType,
-        ownerId: ObjectId,
-        type: GroupExtensionType,
+        chatId: ObjectId,
+        type: ChatExtensionType,
         title: String,
         settings: ExtensionSettings,
         requesterId: ObjectId,
-    ): GroupExtension {
-        require(ownerType == ExtensionOwnerType.GROUP) { "Only group extensions are supported" }
+    ): ChatExtension {
         validateSettings(type, settings)
 
         var previousTitle: String? = null
@@ -65,21 +64,20 @@ class GroupExtensionService(
             previousTitle = existing?.title
 
             if (existing != null) {
-                require(existing.ownerType == ownerType && existing.ownerId == ownerId && existing.type == type) {
-                    "Owner and type of an extension can not be changed"
+                require(existing.chatId == chatId && existing.type == type) {
+                    "Chat and type of an extension can not be changed"
                 }
             }
-            requireMember(ownerId, requesterId, action = if (existing == null) "CREATE" else "EDIT")
+            requireWriter(chatId, requesterId, action = if (existing == null) "CREATE" else "EDIT")
 
-            groupExtensionLookupService.save(
+            chatExtensionLookupService.save(
                 existing?.copy(
                     title     = title,
                     settings  = settings,
                     updatedBy = requesterId,
                     updatedAt = now,
-                ) ?: GroupExtension(
-                    ownerType = ownerType,
-                    ownerId   = ownerId,
+                ) ?: ChatExtension(
+                    chatId    = chatId,
                     type      = type,
                     title     = title,
                     settings  = settings,
@@ -91,26 +89,26 @@ class GroupExtensionService(
             )
         }
 
-        AppLogger.info("GROUP EXTENSION: $type \"$title\" ${if (extensionId == null) "created" else "updated"}", user = requesterId)
+        AppLogger.info("CHAT EXTENSION: $type \"$title\" ${if (extensionId == null) "created" else "updated"}", user = requesterId)
         loggingService.log(
             userId = requesterId,
-            logType = if (extensionId == null) LogType.GROUP_EXTENSION_CREATED else LogType.GROUP_EXTENSION_EDITED,
+            logType = if (extensionId == null) LogType.CHAT_EXTENSION_CREATED else LogType.CHAT_EXTENSION_EDITED,
         )
-        notificationService.notifyGroupExtensionUpdate(saved, deleted = false)
+        notificationService.notifyChatExtensionUpdate(saved, deleted = false)
 
         // A settings-only edit (e.g. the currency) is no news for the chat
         val oldTitle = previousTitle
         when {
-            extensionId == null -> postSystemMessage(saved, SystemEventType.GROUP_EXTENSION_CREATED, requesterId)
+            extensionId == null -> postSystemMessage(saved, SystemEventType.CHAT_EXTENSION_CREATED, requesterId)
             oldTitle != null && oldTitle != saved.title ->
-                postSystemMessage(saved, SystemEventType.GROUP_EXTENSION_RENAMED, requesterId, previousTitle = oldTitle)
+                postSystemMessage(saved, SystemEventType.CHAT_EXTENSION_RENAMED, requesterId, previousTitle = oldTitle)
         }
         return saved
     }
 
-    private fun postSystemMessage(extension: GroupExtension, eventType: SystemEventType, actorId: ObjectId, previousTitle: String? = null) {
+    private fun postSystemMessage(extension: ChatExtension, eventType: SystemEventType, actorId: ObjectId, previousTitle: String? = null) {
         systemMessageService.chatEvent(
-            chatId = extension.ownerId,
+            chatId = extension.chatId,
             eventType = eventType,
             actorId = actorId,
             text = extension.title,
@@ -124,14 +122,14 @@ class GroupExtensionService(
     fun deleteExtension(extensionId: ObjectId, requesterId: ObjectId) {
         val saved = withOptimisticRetry {
             val extension = findActive(extensionId)
-            val members = requireMember(extension.ownerId, requesterId, action = "DELETE")
+            val members = requireWriter(extension.chatId, requesterId, action = "DELETE")
             requireOrLog(
-                "delete_group_extension_not_allowed",
+                "delete_chat_extension_not_allowed",
                 extension.createdBy == requesterId || isAdmin(requesterId, members),
-                { "Unauthorized group extension action - user: ${userLookupService.getUsername(requesterId)}, action: DELETE, extension: ${extension.id}: Not creator or admin" }
+                { "Unauthorized chat extension action - user: ${userLookupService.getUsername(requesterId)}, action: DELETE, extension: ${extension.id}: Not creator or admin" }
             ) { "Only the creator or a group admin can delete this extension" }
 
-            groupExtensionLookupService.save(
+            chatExtensionLookupService.save(
                 extension.copy(
                     deleted   = true,
                     updatedBy = requesterId,
@@ -140,10 +138,10 @@ class GroupExtensionService(
             )
         }
 
-        AppLogger.info("GROUP EXTENSION: ${saved.type} \"${saved.title}\" deleted", user = requesterId)
-        loggingService.log(userId = requesterId, logType = LogType.GROUP_EXTENSION_DELETED)
-        notificationService.notifyGroupExtensionUpdate(saved, deleted = true)
-        postSystemMessage(saved, SystemEventType.GROUP_EXTENSION_DELETED, requesterId)
+        AppLogger.info("CHAT EXTENSION: ${saved.type} \"${saved.title}\" deleted", user = requesterId)
+        loggingService.log(userId = requesterId, logType = LogType.CHAT_EXTENSION_DELETED)
+        notificationService.notifyChatExtensionUpdate(saved, deleted = true)
+        postSystemMessage(saved, SystemEventType.CHAT_EXTENSION_DELETED, requesterId)
     }
 
     // ─── Items ───────────────────────────────────────────────────────────────
@@ -154,10 +152,10 @@ class GroupExtensionService(
         itemId: ObjectId?,
         data: ExtensionItemData,
         requesterId: ObjectId,
-    ): GroupExtension {
+    ): ChatExtension {
         val saved = withOptimisticRetry {
             val extension = findActive(extensionId)
-            val members = requireMember(extension.ownerId, requesterId, action = "WRITE_ITEM")
+            val members = requireWriter(extension.chatId, requesterId, action = "WRITE_ITEM")
 
             require(data.extensionType == extension.type) {
                 "A ${data.extensionType} item does not fit a ${extension.type} extension"
@@ -176,7 +174,7 @@ class GroupExtensionService(
 
             val now = Clock.System.now()
             val items = if (existing == null) {
-                extension.items + GroupExtensionItem(
+                extension.items + ChatExtensionItem(
                     data      = prepared,
                     createdBy = requesterId,
                     createdAt = now,
@@ -189,32 +187,32 @@ class GroupExtensionService(
                 }
             }
 
-            groupExtensionLookupService.save(extension.copy(items = items, updatedBy = requesterId, updatedAt = now))
+            chatExtensionLookupService.save(extension.copy(items = items, updatedBy = requesterId, updatedAt = now))
         }
 
         loggingService.log(
             userId = requesterId,
-            logType = if (itemId == null) LogType.GROUP_EXTENSION_ITEM_CREATED else LogType.GROUP_EXTENSION_ITEM_EDITED,
+            logType = if (itemId == null) LogType.CHAT_EXTENSION_ITEM_CREATED else LogType.CHAT_EXTENSION_ITEM_EDITED,
         )
-        notificationService.notifyGroupExtensionUpdate(saved, deleted = false)
+        notificationService.notifyChatExtensionUpdate(saved, deleted = false)
         return saved
     }
 
     /** Item creator, extension creator or group admin only. Returns the whole extension. */
-    fun deleteItem(extensionId: ObjectId, itemId: ObjectId, requesterId: ObjectId): GroupExtension {
+    fun deleteItem(extensionId: ObjectId, itemId: ObjectId, requesterId: ObjectId): ChatExtension {
         val saved = withOptimisticRetry {
             val extension = findActive(extensionId)
-            val members = requireMember(extension.ownerId, requesterId, action = "DELETE_ITEM")
+            val members = requireWriter(extension.chatId, requesterId, action = "DELETE_ITEM")
 
             val item = extension.items.find { it.id == itemId }
                 ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Item not found")
             requireOrLog(
-                "delete_group_extension_item_not_allowed",
+                "delete_chat_extension_item_not_allowed",
                 item.createdBy == requesterId || extension.createdBy == requesterId || isAdmin(requesterId, members),
-                { "Unauthorized group extension action - user: ${userLookupService.getUsername(requesterId)}, action: DELETE_ITEM, extension: ${extension.id}: Not creator or admin" }
+                { "Unauthorized chat extension action - user: ${userLookupService.getUsername(requesterId)}, action: DELETE_ITEM, extension: ${extension.id}: Not creator or admin" }
             ) { "Only the creator or a group admin can delete this item" }
 
-            groupExtensionLookupService.save(
+            chatExtensionLookupService.save(
                 extension.copy(
                     items     = extension.items - item,
                     updatedBy = requesterId,
@@ -223,27 +221,27 @@ class GroupExtensionService(
             )
         }
 
-        loggingService.log(userId = requesterId, logType = LogType.GROUP_EXTENSION_ITEM_DELETED)
-        notificationService.notifyGroupExtensionUpdate(saved, deleted = false)
+        loggingService.log(userId = requesterId, logType = LogType.CHAT_EXTENSION_ITEM_DELETED)
+        notificationService.notifyChatExtensionUpdate(saved, deleted = false)
         return saved
     }
 
     // ─── Sync ────────────────────────────────────────────────────────────────
 
     /**
-     * Same shape as /map/sync, limited to the requester's groups: extensions the client does not
+     * Same shape as /map/sync, limited to the requester's chats: extensions the client does not
      * have or that changed since its timestamp, and (on page 0) every id the client has that is
-     * deleted, unknown, or in a group the requester left.
+     * deleted, unknown, or in a chat the requester left.
      */
     fun extensionSync(
         clientEntries: List<UserService.IdTimeStamp>,
         page: Int,
         pageSize: Int,
         requesterId: ObjectId,
-    ): GroupExtensionSyncResponse {
+    ): ChatExtensionSyncResponse {
         val clientMap = clientEntries.associate { it.id to it.timeStamp }
-        val groupIds = chatLookupService.getAccesses(requesterId).filter { it.chat.type == ChatType.GROUP }.map { it.chat.id }
-        val allExtensions = groupExtensionLookupService.findActiveByGroups(groupIds)
+        val chatIds = chatLookupService.getChatIds(requesterId)
+        val allExtensions = chatExtensionLookupService.findActiveByChats(chatIds)
         val serverIds = allExtensions.map { it.id.toHexString() }.toSet()
 
         val changed = allExtensions.filter { extension ->
@@ -252,8 +250,8 @@ class GroupExtensionService(
         }.sortedByDescending { it.updatedAt.toEpochMilliseconds() }
 
         val start = page * pageSize
-        return GroupExtensionSyncResponse(
-            updatedExtensions = changed.drop(start).take(pageSize).map { it.toGroupExtensionResponse() },
+        return ChatExtensionSyncResponse(
+            updatedExtensions = changed.drop(start).take(pageSize).map { it.toChatExtensionResponse() },
             deletedExtensions = if (page == 0) clientMap.keys.filter { it !in serverIds } else emptyList(),
             moreEntries = (start + pageSize) < changed.size,
         )
@@ -261,33 +259,33 @@ class GroupExtensionService(
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
-    private fun findActive(extensionId: ObjectId): GroupExtension =
-        groupExtensionLookupService.findActive(extensionId)
+    private fun findActive(extensionId: ObjectId): ChatExtension =
+        chatExtensionLookupService.findActive(extensionId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Extension not found")
 
     /**
-     * Throws unless [userId] is a member of the GROUP chat [groupId], with the codes of every chat
-     * route: [ChatError.CHAT_NOT_FOUND] (unknown or deleted), [ChatError.CHAT_NOT_MEMBER], and
-     * [ChatError.CHAT_DIRECT_NOT_ALLOWED] for a DIRECT chat (extensions are GROUP only). Returns the members.
+     * Throws unless [userId] may write in the chat [chatId] (the same check as sending a message),
+     * with the codes of every chat route: [ChatError.CHAT_NOT_FOUND] (unknown or deleted),
+     * [ChatError.CHAT_NOT_MEMBER], and [ChatError.CHAT_NOT_FRIENDS] for a read-only DIRECT chat.
+     * Returns the members.
      */
-    private fun requireMember(groupId: ObjectId, userId: ObjectId, action: String): List<ChatMember> {
-        val access = try {
-            chatLookupService.requireMember(userId, groupId)
+    private fun requireWriter(chatId: ObjectId, userId: ObjectId, action: String): List<ChatMember> {
+        try {
+            chatLookupService.requireSender(userId, chatId)
         } catch (e: ResponseStatusException) {
             AppLogger.warn(
-                "Unauthorized group extension action - user: ${userLookupService.getUsername(userId)}, action: $action, group: ${chatLookupService.getChatName(groupId)}: Not in group",
-                tag = "group_extension_not_member",
+                "Unauthorized chat extension action - user: ${userLookupService.getUsername(userId)}, action: $action, chat: $chatId: ${e.reason}",
+                tag = "chat_extension_not_member",
             )
             throw e
         }
-        access.requireGroup()
-        return chatLookupService.getMembers(groupId)
+        return chatLookupService.getMembers(chatId)
     }
 
     private fun isAdmin(userId: ObjectId, members: List<ChatMember>): Boolean =
         members.any { it.userId == userId && it.role == ChatRole.ADMIN }
 
-    private fun validateSettings(type: GroupExtensionType, settings: ExtensionSettings) {
+    private fun validateSettings(type: ChatExtensionType, settings: ExtensionSettings) {
         require(type.settingsType.isInstance(settings)) {
             "${settings::class.simpleName} settings do not fit a $type extension"
         }
@@ -305,16 +303,16 @@ class GroupExtensionService(
      */
     private fun validateItem(
         data: ExtensionItemData,
-        existing: GroupExtensionItem?,
+        existing: ChatExtensionItem?,
         members: List<ChatMember>,
-        items: List<GroupExtensionItem>,
+        items: List<ChatExtensionItem>,
     ) {
         val errors = data.validate().toMutableList()
 
         val allowedIds = members.map { it.userId.toHexString() }.toSet() +
             (existing?.data?.referencedUserIds() ?: emptySet())
         val unknownIds = data.referencedUserIds() - allowedIds
-        if (unknownIds.isNotEmpty()) errors += "users not in this group: ${unknownIds.joinToString()}"
+        if (unknownIds.isNotEmpty()) errors += "users not in this chat: ${unknownIds.joinToString()}"
 
         val storedReferences = existing?.data?.referencedItems()?.map { it.field to it.itemId }?.toSet() ?: emptySet()
         data.referencedItems()

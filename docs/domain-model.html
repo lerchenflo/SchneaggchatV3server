@@ -191,7 +191,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
   "events",
   "tags",
   "schneaggmap",
-  "groupextensions",
+  "chatextensions",
   "authentication",
   "notifications",
   "feedback",
@@ -788,9 +788,9 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "EVENT_REMINDER",
     "EVENT_DETACHED",
     "EVENT_GROUP_RELINKED",
-    "GROUP_EXTENSION_CREATED",
-    "GROUP_EXTENSION_RENAMED",
-    "GROUP_EXTENSION_DELETED",
+    "CHAT_EXTENSION_CREATED",
+    "CHAT_EXTENSION_RENAMED",
+    "CHAT_EXTENSION_DELETED",
     "FRIENDSHIP_ACCEPTED",
     "WAKE_SENT"
    ],
@@ -1013,17 +1013,16 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
   },
   {
    "id": "gext",
-   "name": "GroupExtension",
-   "pkg": "groupextensions",
+   "name": "ChatExtension",
+   "pkg": "chatextensions",
    "kind": "class",
    "fields": [
     "id: ObjectId",
-    "ownerType: ExtensionOwnerType",
-    "ownerId: ObjectId",
-    "type: GroupExtensionType",
+    "chatId: ObjectId",
+    "type: ChatExtensionType",
     "title: String",
     "settings: ExtensionSettings",
-    "items: List<GroupExtensionItem>",
+    "items: List<ChatExtensionItem>",
     "createdBy: ObjectId",
     "createdAt: Instant",
     "updatedBy: ObjectId",
@@ -1033,12 +1032,12 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 560,
    "y": 2020,
-   "note": "Collection group_extensions. One extension instance of a group (a split, a quote collection, ...). A group can have any number, also several of one type. ownerId is the group id, indexed for the sync over all groups of a user. Items are embedded, so every item write bumps updatedAt, the IdTimeStamp sync key (like /map/sync). Soft delete. Every write is load-modify-save inside withOptimisticRetry on version."
+   "note": "Collection chat_extensions (group_extensions until 2026-12-05, renamed by ChatExtensionMigration, ownerType + ownerId became chatId). One extension instance of a chat, DIRECT or GROUP (a split, a quote collection, ...). A chat can have any number, also several of one type. chatId is indexed for the sync over all chats of a user. Items are embedded, so every item write bumps updatedAt, the IdTimeStamp sync key (like /map/sync). Soft delete. Every write is load-modify-save inside withOptimisticRetry on version."
   },
   {
    "id": "gextitem",
-   "name": "GroupExtensionItem",
-   "pkg": "groupextensions",
+   "name": "ChatExtensionItem",
+   "pkg": "chatextensions",
    "kind": "embedded",
    "fields": [
     "id: ObjectId",
@@ -1050,12 +1049,12 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 0,
    "y": 0,
-   "note": "One entry of an extension: an expense, a quote, a route point or the shared text. Embedded in GroupExtension.items, never a document of its own. The type's maxItems caps the list: 1 for SHARED_TEXT, 1000 for the others."
+   "note": "One entry of an extension: an expense, a quote, a route point or the shared text. Embedded in ChatExtension.items, never a document of its own. The type's maxItems caps the list: 1 for SHARED_TEXT, 1000 for the others."
   },
   {
    "id": "gextdata",
    "name": "ExtensionItemData",
-   "pkg": "groupextensions",
+   "pkg": "chatextensions",
    "kind": "embedded",
    "fields": [
     "SharedText: text, writers (length, writtenBy)",
@@ -1071,12 +1070,12 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 0,
    "y": 0,
-   "note": "Sealed class with one subclass per GroupExtensionType. Wire names: shared_text, split_expense, quote, route_point, route_path. shares maps a user id to a Share (weight, fixedCents). SharedText.writers says who wrote which characters; the server sets it. mapEntryId is a soft link, coordinates and name are copies. RoutePoint.name is null only for an unnamed WAYPOINT; continueTransportMode only on TRANSFER. pathId (a route_path item) and fromItemId/toItemId (route_point items) point to items of the same extension, checked on write, not cascaded on delete."
+   "note": "Sealed class with one subclass per ChatExtensionType. Wire names: shared_text, split_expense, quote, route_point, route_path. shares maps a user id to a Share (weight, fixedCents). SharedText.writers says who wrote which characters; the server sets it. mapEntryId is a soft link, coordinates and name are copies. RoutePoint.name is null only for an unnamed WAYPOINT; continueTransportMode only on TRANSFER. pathId (a route_path item) and fromItemId/toItemId (route_point items) point to items of the same extension, checked on write, not cascaded on delete."
   },
   {
    "id": "gextsettings",
    "name": "ExtensionSettings",
-   "pkg": "groupextensions",
+   "pkg": "chatextensions",
    "kind": "embedded",
    "fields": [
     "_class: none | split | route",
@@ -1086,12 +1085,12 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 0,
    "y": 0,
-   "note": "Sealed per-extension configuration, set on create and changeable on rename. GroupExtensionType decides which subclass a type accepts. Stored through the converters in MongoConfig.kt."
+   "note": "Sealed per-extension configuration, set on create and changeable on rename. ChatExtensionType decides which subclass a type accepts. Stored through the converters in MongoConfig.kt."
   },
   {
    "id": "gexttype",
-   "name": "GroupExtensionType",
-   "pkg": "groupextensions",
+   "name": "ChatExtensionType",
+   "pkg": "chatextensions",
    "kind": "enum",
    "fields": [
     "SHARED_TEXT",
@@ -1104,21 +1103,9 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "note": "Each type sets maxItems and its one ExtensionSettings subclass, and has one ExtensionItemData subclass."
   },
   {
-   "id": "gextowner",
-   "name": "ExtensionOwnerType",
-   "pkg": "groupextensions",
-   "kind": "enum",
-   "fields": [
-    "GROUP"
-   ],
-   "x": 0,
-   "y": 0,
-   "note": "Only groups for now. FRIENDSHIP (1:1 chats) is reserved."
-  },
-  {
    "id": "gextkind",
    "name": "RoutePointKind",
-   "pkg": "groupextensions",
+   "pkg": "chatextensions",
    "kind": "enum",
    "fields": [
     "STOP",
@@ -1250,12 +1237,12 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "MAP_ENTRY_EDITED",
     "MAP_ENTRY_DELETED",
     "MAP_ENTRY_REVERTED",
-    "GROUP_EXTENSION_CREATED",
-    "GROUP_EXTENSION_EDITED",
-    "GROUP_EXTENSION_DELETED",
-    "GROUP_EXTENSION_ITEM_CREATED",
-    "GROUP_EXTENSION_ITEM_EDITED",
-    "GROUP_EXTENSION_ITEM_DELETED",
+    "CHAT_EXTENSION_CREATED",
+    "CHAT_EXTENSION_EDITED",
+    "CHAT_EXTENSION_DELETED",
+    "CHAT_EXTENSION_ITEM_CREATED",
+    "CHAT_EXTENSION_ITEM_EDITED",
+    "CHAT_EXTENSION_ITEM_DELETED",
     "GAME_SCORE_SUBMITTED",
     "FEEDBACK_CREATED",
     "FEEDBACK_DELETED",
@@ -1927,7 +1914,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    "id": "r_gext_group",
    "from": "gext",
    "to": "group",
-   "label": "owner chat",
+   "label": "chat",
    "fromCard": "*",
    "toCard": "1",
    "kind": "assoc"

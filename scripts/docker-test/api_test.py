@@ -1825,6 +1825,22 @@ check(jon_row is None or not ({'nickName', 'nickname', 'location', 'lastOnline',
 
 # Unfriend: the DIRECT chat stays with both members, read-only; untouched; the same chat on re-accept (plan 1.2, 1.3)
 last_ij = (send_to(tj, IJ, 'Vor dem Entfreunden') or {}).get('messageId', NO_CHAT)
+# Chat extensions in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md): both partners write, only the creators delete (no admins)
+code, dx = call('POST', '/chatextensions/upsert', ti, body={'extensionId': None, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Zitate zu zweit',
+                                                            'settings': {'_class': 'none'}}, ok=200)
+dx = dx if isinstance(dx, dict) else {}
+dxid = dx.get('id', NO_CHAT)
+check(dx.get('chatId') == IJ and 'ownerId' not in dx and 'ownerType' not in dx, f'DIRECT chat extension: created with chatId: {str(dx)[:160]}')
+check(system_messages(IJ, 'CHAT_EXTENSION_CREATED', ui) == 1, 'DIRECT chat extension: CHAT_EXTENSION_CREATED system message in the chat')
+d_quote = {'_class': 'quote', 'text': 'Passt scho', 'saidByUserId': ui, 'saidByName': None, 'saidAt': None, 'context': None}
+code, dx2 = call('POST', '/chatextensions/items/upsert', tj, body={'extensionId': dxid, 'itemId': None, 'data': d_quote}, ok=200)
+check(len(dx2.get('items', [])) == 1 if isinstance(dx2, dict) else False, 'DIRECT chat extension: the partner adds an item')
+rejected_for(call('POST', '/chatextensions/items/upsert', tj, body={'extensionId': dxid, 'itemId': None, 'data': {**d_quote, 'saidByUserId': uo}}, ok=400)[1],
+             'users not in this chat', 'DIRECT chat extension: quote of an outsider')
+rejected_for(call('DELETE', '/chatextensions/delete', tj, params={'extensionid': dxid}, ok=400)[1],
+             'Only the creator or a group admin can delete this extension', 'DIRECT chat extension: the partner can not delete it')
+refused('CHAT_NOT_MEMBER', 'POST', '/chatextensions/upsert', to, 'DIRECT chat extension: an outsider creates one',
+        body={'extensionId': None, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Fremd', 'settings': {'_class': 'none'}})
 before = chat_row(ti, IJ) or {}
 clear_ws()
 call('POST', '/users/removefriend/{id}', ti, vars={'id': uj}, ok=200)
@@ -1840,11 +1856,18 @@ for tok, who in ((ti, 'ina'), (tj, 'jon')):
         'edit': ('POST', '/messages/edit', {'body': {'messageId': last_ij, 'newContent': 'x'}}),
         'delete': ('DELETE', '/messages/delete', {'params': {'messageid': last_ij}}),
         'wake': ('POST', '/wake/send', {'body': {'chatId': IJ, 'reason': 'x'}}),
+        'extension rename': ('POST', '/chatextensions/upsert', {'body': {'extensionId': dxid, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Neu',
+                                                                          'settings': {'_class': 'none'}}}),
+        'extension item': ('POST', '/chatextensions/items/upsert', {'body': {'extensionId': dxid, 'itemId': None, 'data': d_quote}}),
+        'extension delete': ('DELETE', '/chatextensions/delete', {'params': {'extensionid': dxid}}),
     }.items():
         if who == 'ina' and label in ('edit', 'delete'):
             continue  # not her message: that refusal would not prove the rule
         refused('CHAT_NOT_FRIENDS', method, path, tok, f'unfriended: {who} {label}', **kw)
 read_chat(ti, IJ, ok=200)
+code, dsync = call('POST', '/chatextensions/sync', tj, body=[], params={'page': 0, 'page_size': 100}, ok=200)
+check(dxid in {x.get('id') for x in (dsync.get('updatedExtensions', []) if isinstance(dsync, dict) else [])},
+      'unfriended: the DIRECT chat extension stays visible, read-only')
 check(last_ij in {m.get('messageId') for m in backfill_all(ti, IJ)[0]}, 'unfriended: setread and backfill still work in the read-only chat (plan 2)')
 mongo(f"db.friendships.insertOne({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}'), requesterId: ObjectId('{ui}'), status: 'BLOCKED', "
       f"createdAt: {{epochSeconds: NumberLong({NOW // 1000}), nanosecondsOfSecond: 0}}, updatedAt: {{epochSeconds: NumberLong({NOW // 1000}), nanosecondsOfSecond: 0}}}})")
@@ -2094,14 +2117,14 @@ code, me = call('POST', '/map/upsert', tc, body={'entryId': map_ids[0], 'name': 
                                                  'coordinates': {'lat': 47.41, 'long': 9.71}, 'locationData': [location_datas()[0], location_datas()[-1]]}, ok=200)
 call('POST', '/map/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
 
-# ─── Group extensions ─────────────────────────────────────────────────────────
+# ─── Chat extensions (group chat) ─────────────────────────────────────────────────────────
 ext = {}
 for etype, settings_ in [('SHARED_TEXT', {'_class': 'none'}), ('SPLIT', {'_class': 'split', 'currency': 'EUR'}),
                          ('QUOTES', {'_class': 'none'}), ('ROUTE_PLANNER', {'_class': 'route', 'transportMode': 'car', 'startDate': NOW + DAY})]:
-    code, x = call('POST', '/groupextensions/upsert', ta, body={'extensionId': None, 'ownerType': 'GROUP', 'ownerId': group, 'type': etype,
+    code, x = call('POST', '/chatextensions/upsert', ta, body={'extensionId': None, 'chatId': group, 'type': etype,
                                                                'title': etype.title(), 'settings': settings_}, ok=200)
     ext[etype] = x.get('id') if isinstance(x, dict) else None
-call('POST', '/groupextensions/upsert', ta, body={'extensionId': ext['QUOTES'], 'ownerType': 'GROUP', 'ownerId': group, 'type': 'QUOTES',
+call('POST', '/chatextensions/upsert', ta, body={'extensionId': ext['QUOTES'], 'chatId': group, 'type': 'QUOTES',
                                                  'title': 'Zitate der Woche', 'settings': {'_class': 'none'}}, ok=200)
 items = [
     (ext['SHARED_TEXT'], {'_class': 'shared_text', 'text': 'Einkaufsliste: Brot, Käse', 'writers': []}),
@@ -2118,26 +2141,26 @@ items = [
 ]
 item_ids = []
 for ext_id, data in items:
-    code, x = call('POST', '/groupextensions/items/upsert', tb, body={'extensionId': ext_id, 'itemId': None, 'data': data}, ok=200)
+    code, x = call('POST', '/chatextensions/items/upsert', tb, body={'extensionId': ext_id, 'itemId': None, 'data': data}, ok=200)
     item_ids += [(ext_id, i['id']) for i in (x.get('items', []) if isinstance(x, dict) else [])]
     if ext_id == ext['ROUTE_PLANNER'] and isinstance(x, dict):
         route_points = [i['id'] for i in x.get('items', []) if i.get('data', {}).get('_class') == 'route_point']
 
 # Edge cases: membership, rights, settings and item validation (group: alice creator, alice and bob admins, carol member; dave outside)
 def ext_upsert(tok, body, ok):
-    return call('POST', '/groupextensions/upsert', tok, body={'extensionId': None, 'ownerType': 'GROUP', 'ownerId': group, 'title': 'X',
+    return call('POST', '/chatextensions/upsert', tok, body={'extensionId': None, 'chatId': group, 'title': 'X',
                                                               'settings': {'_class': 'none'}, **body}, ok=ok)[1]
 
 
 def item_upsert(tok, ext_id, data, ok, item_id=None):
-    return call('POST', '/groupextensions/items/upsert', tok, body={'extensionId': ext_id, 'itemId': item_id, 'data': data}, ok=ok)[1]
+    return call('POST', '/chatextensions/items/upsert', tok, body={'extensionId': ext_id, 'itemId': item_id, 'data': data}, ok=ok)[1]
 
 
 rejected_for(ext_upsert(td, {'type': 'QUOTES'}, 403), 'CHAT_NOT_MEMBER', 'extension of a group dave is not in')
 rejected_for(ext_upsert(ta, {'type': 'SPLIT'}, 400), 'settings do not fit', 'extension with settings of another type')
 rejected_for(ext_upsert(ta, {'type': 'SPLIT', 'extensionId': ext['QUOTES'], 'settings': {'_class': 'split', 'currency': 'EUR'}}, 400),
              'can not be changed', 'extension type change')
-ext_upsert(ta, {'type': 'QUOTES', 'ownerId': 'nope'}, 400)
+ext_upsert(ta, {'type': 'QUOTES', 'chatId': 'nope'}, 400)
 quote = {'_class': 'quote', 'text': 'Zitat', 'saidByUserId': b, 'saidByName': None, 'saidAt': None, 'context': None}
 expense = {'_class': 'split_expense', 'title': 'Essen', 'amountCents': 1000, 'paidBy': a, 'shares': {a: {'weight': 1, 'fixedCents': 0}},
            'date': NOW, 'isSettlement': False, 'emoji': None}
@@ -2146,12 +2169,12 @@ rejected_for(item_upsert(tb, ext['SPLIT'], quote, 400), 'does not fit', 'quote i
 for change, why in [({'amountCents': -1}, 'amountCents'), ({'shares': {}}, 'needs 1..100 participants'),
                     ({'shares': {a: {'weight': 1, 'fixedCents': 2000}}}, 'fixed amounts exceed the total'),
                     ({'shares': {a: {'weight': 0, 'fixedCents': 0}}}, 'the rest has no weights'),
-                    ({'title': '  '}, 'title: required for an expense'), ({'paidBy': d}, 'users not in this group'),
+                    ({'title': '  '}, 'title: required for an expense'), ({'paidBy': d}, 'users not in this chat'),
                     ({'isSettlement': True, 'shares': {b: {'weight': 1, 'fixedCents': 0}, c: {'weight': 1, 'fixedCents': 0}}}, 'exactly one other user'),
                     ({'emoji': 'x' * 33}, 'emoji')]:
     rejected_for(item_upsert(tb, ext['SPLIT'], {**expense, **change}, 400), why, f'split expense {list(change)}')
 for change, why in [({'text': ''}, 'text: must be 1..1000'), ({'saidByUserId': None, 'saidByName': '  '}, 'saidBy: user or name required'),
-                    ({'saidByName': 'x' * 51, 'saidByUserId': None}, 'saidByName'), ({'context': 'x' * 501}, 'context'), ({'saidByUserId': d}, 'users not in this group')]:
+                    ({'saidByName': 'x' * 51, 'saidByUserId': None}, 'saidByName'), ({'context': 'x' * 501}, 'context'), ({'saidByUserId': d}, 'users not in this chat')]:
     rejected_for(item_upsert(tb, ext['QUOTES'], {**quote, **change}, 400), why, f'quote {list(change)}')
 shared_item = next((i for e_id, i in item_ids if e_id == ext['SHARED_TEXT']), None)
 rejected_for(item_upsert(tb, ext['SHARED_TEXT'], {'_class': 'shared_text', 'text': 'abc', 'writers': []}, 409), 'at most 1 items', 'a second shared text')
@@ -2167,17 +2190,17 @@ rejected_for(item_upsert(tb, ext['ROUTE_PLANNER'], {'_class': 'route_point', 'co
 rejected_for(item_upsert(tb, ext['QUOTES'], quote, 404, item_id='0' * 24), 'Item not found', 'update of an unknown item')
 quote_item = next((i for e_id, i in item_ids if e_id == ext['QUOTES']), None)
 if quote_item:
-    code, x = call('DELETE', '/groupextensions/items/delete', tc, params={'extensionid': ext['QUOTES'], 'itemid': quote_item}, ok=400)
+    code, x = call('DELETE', '/chatextensions/items/delete', tc, params={'extensionid': ext['QUOTES'], 'itemid': quote_item}, ok=400)
     rejected_for(x, 'Only the creator or a group admin can delete this item', 'item delete by another member')
-    call('DELETE', '/groupextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': '0' * 24}, ok=404)
-code, x = call('DELETE', '/groupextensions/delete', tc, params={'extensionid': ext['QUOTES']}, ok=400)
+    call('DELETE', '/chatextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': '0' * 24}, ok=404)
+code, x = call('DELETE', '/chatextensions/delete', tc, params={'extensionid': ext['QUOTES']}, ok=400)
 rejected_for(x, 'Only the creator or a group admin can delete this extension', 'extension delete by another member')
-code, x = call('DELETE', '/groupextensions/delete', ta, params={'extensionid': '0' * 24}, ok=404)
+code, x = call('DELETE', '/chatextensions/delete', ta, params={'extensionid': '0' * 24}, ok=404)
 rejected_for(x, 'Extension not found', 'delete of an unknown extension')
 
 # Route planner phase 2: unnamed drive-through, transfer, alternative path with its own point
 def route_item(tok, data, ok=200):
-    code, x = call('POST', '/groupextensions/items/upsert', tok, body={'extensionId': ext['ROUTE_PLANNER'], 'itemId': None, 'data': data}, ok=ok)
+    code, x = call('POST', '/chatextensions/items/upsert', tok, body={'extensionId': ext['ROUTE_PLANNER'], 'itemId': None, 'data': data}, ok=ok)
     return x if isinstance(x, dict) else {}
 x = route_item(tb, {'_class': 'route_point', 'coordinates': {'lat': 47.55, 'long': 9.8}, 'name': '   ', 'description': '', 'sortIndex': 2,
                     'kind': 'WAYPOINT', 'plannedAt': None, 'mapEntryId': None, 'transportMode': None, 'continueTransportMode': 'CAR', 'pathId': None})
@@ -2196,11 +2219,11 @@ route_item(tc, {'_class': 'route_point', 'coordinates': {'lat': 47.62, 'long': 9
 route_item(tc, {'_class': 'route_path', 'name': 'Falsch', 'fromItemId': path_id, 'toItemId': path_id}, ok=400)  # from/to must be route points
 route_item(tc, {'_class': 'route_point', 'coordinates': {'lat': 47.6, 'long': 9.9}, 'name': 'X', 'sortIndex': 0,
                 'pathId': route_points[0] if route_points else '0' * 24}, ok=400)  # pathId must be a route path
-call('POST', '/groupextensions/items/upsert', tc, body={'extensionId': ext['SHARED_TEXT'], 'itemId': item_ids[0][1] if item_ids else None,
+call('POST', '/chatextensions/items/upsert', tc, body={'extensionId': ext['SHARED_TEXT'], 'itemId': item_ids[0][1] if item_ids else None,
                                                        'data': {'_class': 'shared_text', 'text': 'Einkaufsliste: Brot, Käse, Bier', 'writers': []}}, ok=200)
 quote_items = [i for x, i in item_ids if x == ext['QUOTES']]
-call('DELETE', '/groupextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': quote_items[-1] if quote_items else '0' * 24}, ok=200)
-call('POST', '/groupextensions/sync', ta, body=[], params={'page': 0, 'page_size': 100}, ok=200)
+call('DELETE', '/chatextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': quote_items[-1] if quote_items else '0' * 24}, ok=200)
+call('POST', '/chatextensions/sync', ta, body=[], params={'page': 0, 'page_size': 100}, ok=200)
 
 # ─── Feedback ─────────────────────────────────────────────────────────────────
 code, fs = call('POST', '/feedback/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
@@ -3080,7 +3103,7 @@ call('POST', '/auth/confirm_delete_account', params={'confirmToken': 'not-a-toke
 
 # ─── Clean up through the API (the delete routes) ─────────────────────────────
 call('DELETE', '/messages/delete', tb, params={'messageid': m2}, ok=200)
-call('DELETE', '/groupextensions/delete', ta, params={'extensionid': ext['QUOTES']}, ok=200)
+call('DELETE', '/chatextensions/delete', ta, params={'extensionid': ext['QUOTES']}, ok=200)
 call('DELETE', '/map/delete', tb, params={'entryid': map_ids[-1]}, ok=200)
 call('DELETE', '/feedback/delete', tc, params={'entryid': fb}, ok=200)
 call('DELETE', '/announcements/admin/delete', ta, params={'id': an_id}, ok=200)
@@ -3695,41 +3718,42 @@ deny('Invalid recap year', 'GET', '/recap', tn, 'recap: a future year', params={
 deny('Invalid chat ID', 'POST', '/wake/send', tn, 'wake: chat id not an id', body={'chatId': 'nope', 'reason': 'x'})
 
 
-# ─── Refusal matrix: group extensions, feedback, events, map, tags ──────────────────────────
+# ─── Refusal matrix: chat extensions, feedback, events, map, tags ──────────────────────────
 def ext_body(**over):
-    return {'extensionId': None, 'ownerType': 'GROUP', 'ownerId': G3, 'type': 'SHARED_TEXT', 'title': 'Liste', 'settings': {'_class': 'none'}, **over}
+    return {'extensionId': None, 'chatId': G3, 'type': 'SHARED_TEXT', 'title': 'Liste', 'settings': {'_class': 'none'}, **over}
 
 
-deny('Invalid extension ID', 'POST', '/groupextensions/upsert', tm, 'extension: id not an id', body=ext_body(extensionId='nope'))
-deny('Invalid owner ID', 'POST', '/groupextensions/upsert', tm, 'extension: owner not an id', body=ext_body(ownerId='nope'))
-deny('None settings do not fit a SPLIT extension', 'POST', '/groupextensions/upsert', tm, 'extension: settings of another type', body=ext_body(type='SPLIT'))
-deny('Invalid settings: currency: must be an ISO 4217 code', 'POST', '/groupextensions/upsert', tm, 'extension: bad currency', body=ext_body(type='SPLIT', settings={'_class': 'split', 'currency': 'eur'}))
-deny('Invalid settings', 'POST', '/groupextensions/upsert', tm, 'extension: transport mode over 30', body=ext_body(type='ROUTE_PLANNER', settings={'_class': 'route', 'transportMode': 't' * 31}))
-call('POST', '/groupextensions/upsert', tm, body=ext_body(ownerType='USER'), ok=400)
-refused('CHAT_DIRECT_NOT_ALLOWED', 'POST', '/groupextensions/upsert', tm, 'extension in a DIRECT chat (plan: GROUP only)', body=ext_body(ownerId=MN))
-refused('CHAT_NOT_FOUND', 'POST', '/groupextensions/upsert', tm, 'extension of a random chat id', body=ext_body(ownerId='0' * 24))
-xs = call('POST', '/groupextensions/upsert', tm, body=ext_body(), ok=200)[1] or {}
+deny('Invalid extension ID', 'POST', '/chatextensions/upsert', tm, 'extension: id not an id', body=ext_body(extensionId='nope'))
+deny('Invalid chat ID', 'POST', '/chatextensions/upsert', tm, 'extension: chat not an id', body=ext_body(chatId='nope'))
+deny('None settings do not fit a SPLIT extension', 'POST', '/chatextensions/upsert', tm, 'extension: settings of another type', body=ext_body(type='SPLIT'))
+deny('Invalid settings: currency: must be an ISO 4217 code', 'POST', '/chatextensions/upsert', tm, 'extension: bad currency', body=ext_body(type='SPLIT', settings={'_class': 'split', 'currency': 'eur'}))
+deny('Invalid settings', 'POST', '/chatextensions/upsert', tm, 'extension: transport mode over 30', body=ext_body(type='ROUTE_PLANNER', settings={'_class': 'route', 'transportMode': 't' * 31}))
+call('POST', '/chatextensions/upsert', tm, body=ext_body(type='NOPE'), ok=400)
+check((call('POST', '/chatextensions/upsert', tm, body=ext_body(chatId=MN), ok=200)[1] or {}).get('chatId') == MN,
+      'extension in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md)')
+refused('CHAT_NOT_FOUND', 'POST', '/chatextensions/upsert', tm, 'extension of a random chat id', body=ext_body(chatId='0' * 24))
+xs = call('POST', '/chatextensions/upsert', tm, body=ext_body(), ok=200)[1] or {}
 xid = xs.get('id', NO_CHAT)
-deny('Owner and type of an extension can not be changed', 'POST', '/groupextensions/upsert', tm, 'extension: type changed', body=ext_body(extensionId=xid, type='QUOTES'))
-deny('Owner and type of an extension can not be changed', 'POST', '/groupextensions/upsert', tm, 'extension: moved to another chat', body=ext_body(extensionId=xid, ownerId=MN))
-deny('Extension not found', 'POST', '/groupextensions/upsert', tm, 'extension: unknown id', ok=404, body=ext_body(extensionId='0' * 24))
+deny('Chat and type of an extension can not be changed', 'POST', '/chatextensions/upsert', tm, 'extension: type changed', body=ext_body(extensionId=xid, type='QUOTES'))
+deny('Chat and type of an extension can not be changed', 'POST', '/chatextensions/upsert', tm, 'extension: moved to another chat', body=ext_body(extensionId=xid, chatId=MN))
+deny('Extension not found', 'POST', '/chatextensions/upsert', tm, 'extension: unknown id', ok=404, body=ext_body(extensionId='0' * 24))
 quote = {'_class': 'quote', 'text': 'Zitat', 'saidByUserId': None, 'saidByName': 'Opa', 'saidAt': None, 'context': None}
 text_item = {'_class': 'shared_text', 'text': 'Brot', 'writers': []}
-deny('A QUOTES item does not fit a SHARED_TEXT extension', 'POST', '/groupextensions/items/upsert', tn, 'item of another type', body={'extensionId': xid, 'itemId': None, 'data': quote})
-call('POST', '/groupextensions/items/upsert', tn, body={'extensionId': xid, 'itemId': None, 'data': text_item}, ok=200)
-deny('This extension can hold at most 1 items', 'POST', '/groupextensions/items/upsert', tn, 'a second shared text', ok=409, body={'extensionId': xid, 'itemId': None, 'data': text_item})
-deny('Invalid item ID', 'POST', '/groupextensions/items/upsert', tn, 'item: id not an id', body={'extensionId': xid, 'itemId': 'nope', 'data': text_item})
-deny('Invalid extension ID', 'POST', '/groupextensions/items/upsert', tn, 'item: extension id not an id', body={'extensionId': 'nope', 'itemId': None, 'data': text_item})
-deny('Item not found', 'POST', '/groupextensions/items/upsert', tn, 'item: unknown id', ok=404, body={'extensionId': xid, 'itemId': '0' * 24, 'data': text_item})
-deny('Extension not found', 'POST', '/groupextensions/items/upsert', tn, 'item of an unknown extension', ok=404, body={'extensionId': '0' * 24, 'itemId': None, 'data': text_item})
-call('POST', '/groupextensions/items/upsert', tn, body={'extensionId': xid, 'itemId': None, 'data': {'_class': 'nope'}}, ok=400)
-deny('Invalid extension ID', 'DELETE', '/groupextensions/items/delete', tn, 'item delete: extension id not an id', params={'extensionid': 'nope', 'itemid': '0' * 24})
-deny('Invalid item ID', 'DELETE', '/groupextensions/items/delete', tn, 'item delete: item id not an id', params={'extensionid': xid, 'itemid': 'nope'})
-deny("Missing request parameter 'itemid'", 'DELETE', '/groupextensions/items/delete', tn, 'item delete: no item id', params={'extensionid': xid})
-deny('Invalid extension ID', 'DELETE', '/groupextensions/delete', tm, 'extension delete: id not an id', params={'extensionid': 'nope'})
-deny('Invalid page number', 'POST', '/groupextensions/sync', tn, 'extension sync: page -1', params={'page': -1}, body=[])
-deny('Invalid page size', 'POST', '/groupextensions/sync', tn, 'extension sync: page size 0', params={'page_size': 0}, body=[])
-deny('Too many sync entries', 'POST', '/groupextensions/sync', tn, 'extension sync: 10001 entries', body=[{'id': '0' * 24, 'timeStamp': '0'}] * 10_001)
+deny('A QUOTES item does not fit a SHARED_TEXT extension', 'POST', '/chatextensions/items/upsert', tn, 'item of another type', body={'extensionId': xid, 'itemId': None, 'data': quote})
+call('POST', '/chatextensions/items/upsert', tn, body={'extensionId': xid, 'itemId': None, 'data': text_item}, ok=200)
+deny('This extension can hold at most 1 items', 'POST', '/chatextensions/items/upsert', tn, 'a second shared text', ok=409, body={'extensionId': xid, 'itemId': None, 'data': text_item})
+deny('Invalid item ID', 'POST', '/chatextensions/items/upsert', tn, 'item: id not an id', body={'extensionId': xid, 'itemId': 'nope', 'data': text_item})
+deny('Invalid extension ID', 'POST', '/chatextensions/items/upsert', tn, 'item: extension id not an id', body={'extensionId': 'nope', 'itemId': None, 'data': text_item})
+deny('Item not found', 'POST', '/chatextensions/items/upsert', tn, 'item: unknown id', ok=404, body={'extensionId': xid, 'itemId': '0' * 24, 'data': text_item})
+deny('Extension not found', 'POST', '/chatextensions/items/upsert', tn, 'item of an unknown extension', ok=404, body={'extensionId': '0' * 24, 'itemId': None, 'data': text_item})
+call('POST', '/chatextensions/items/upsert', tn, body={'extensionId': xid, 'itemId': None, 'data': {'_class': 'nope'}}, ok=400)
+deny('Invalid extension ID', 'DELETE', '/chatextensions/items/delete', tn, 'item delete: extension id not an id', params={'extensionid': 'nope', 'itemid': '0' * 24})
+deny('Invalid item ID', 'DELETE', '/chatextensions/items/delete', tn, 'item delete: item id not an id', params={'extensionid': xid, 'itemid': 'nope'})
+deny("Missing request parameter 'itemid'", 'DELETE', '/chatextensions/items/delete', tn, 'item delete: no item id', params={'extensionid': xid})
+deny('Invalid extension ID', 'DELETE', '/chatextensions/delete', tm, 'extension delete: id not an id', params={'extensionid': 'nope'})
+deny('Invalid page number', 'POST', '/chatextensions/sync', tn, 'extension sync: page -1', params={'page': -1}, body=[])
+deny('Invalid page size', 'POST', '/chatextensions/sync', tn, 'extension sync: page size 0', params={'page_size': 0}, body=[])
+deny('Too many sync entries', 'POST', '/chatextensions/sync', tn, 'extension sync: 10001 entries', body=[{'id': '0' * 24, 'timeStamp': '0'}] * 10_001)
 
 # Feedback
 fb_ok = {'type': 'FEATURE', 'title': 'Matrix-Idee', 'description': 'Text', 'tags': ['UI'], 'location': None, 'appVersion': None, 'platform': None}
@@ -3889,7 +3913,7 @@ adm('Invalid user id', 'POST', '/chefdev/api/users/{id}/logout', 'force logout: 
 # is dropped, only sent ids are ever dropped, duplicates change nothing, and a page past the end is empty.
 ID_SYNCS = [('/users/sync', 'updatedUsers', 'deletedUsers', False), ('/chats/sync', 'updatedChats', 'deletedChats', False),
             ('/events/sync', 'updatedEvents', 'deletedEvents', True), ('/feedback/sync', 'updatedEntries', 'deletedEntries', True),
-            ('/map/sync', 'updatedEntries', 'deletedEntries', True), ('/groupextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
+            ('/map/sync', 'updatedEntries', 'deletedEntries', True), ('/chatextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
 FUTURE = str(int(time.time() * 1000) + 365 * DAY)
 for route, upd, dele, paged in ID_SYNCS:
     params = {'page': 0, 'page_size': 1000} if paged else None
@@ -4525,7 +4549,7 @@ ws_ok.close()
 
 
 # ─── Every route: no token, a broken token, a forged token, admin routes as a normal user ──
-PROTECTED = {'announcements', 'chats', 'events', 'feedback', 'games', 'groupextensions', 'map', 'messages', 'recap', 'sessions', 'tags', 'users', 'wake'}
+PROTECTED = {'announcements', 'chatextensions', 'chats', 'events', 'feedback', 'games', 'map', 'messages', 'recap', 'sessions', 'tags', 'users', 'wake'}
 
 
 def first_segment(path):

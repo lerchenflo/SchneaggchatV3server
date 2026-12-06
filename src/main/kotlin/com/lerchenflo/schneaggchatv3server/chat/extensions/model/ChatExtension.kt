@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.lerchenflo.schneaggchatv3server.group.groupextensions.model
+package com.lerchenflo.schneaggchatv3server.chat.extensions.model
 
 import org.bson.types.ObjectId
 import org.springframework.data.annotation.Id
@@ -12,27 +12,27 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
- * One extension instance of a group (a split "Italien 2026", a quote collection, ...). A group can
+ * One extension instance of a chat (a split "Italien 2026", a quote collection, ...). A chat can
  * have any number of them, also several of the same [type]. The items are embedded, the same way
  * MapEntry.locationData is.
  *
  * [updatedAt] is the sync timestamp (IdTimeStamp sync like /map/sync), so every item write must
  * bump it as well.
  */
-@Document("group_extensions")
-@TypeAlias("groupextension")
-data class GroupExtension(
+@Document("chat_extensions")
+@TypeAlias("chatextension")
+data class ChatExtension(
     @Id val id: ObjectId = ObjectId(),
 
-    val ownerType: ExtensionOwnerType = ExtensionOwnerType.GROUP,
-    @Indexed //Index for the sync query over all groups of a user
-    val ownerId: ObjectId,
+    /** The DIRECT or GROUP chat it belongs to. */
+    @Indexed //Index for the sync query over all chats of a user
+    val chatId: ObjectId,
 
-    val type: GroupExtensionType,
+    val type: ChatExtensionType,
     val title: String,
     val settings: ExtensionSettings,
 
-    val items: List<GroupExtensionItem> = emptyList(),
+    val items: List<ChatExtensionItem> = emptyList(),
 
     val createdBy: ObjectId,
     val createdAt: Instant,
