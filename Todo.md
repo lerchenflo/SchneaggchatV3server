@@ -18,7 +18,7 @@ Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3
 
 - [x] Feedback seed: notification areas, tag mentions, radar by area (2ae86a4, 2026-12-06).
 - [ ] Debug server: drop the database (the tag catalog changed shape, the seed only adds missing ids), deploy `beta`, the client tests against it (plan section 3, step 4).
-- [ ] Migration test at full volume: `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000 (the default); its run time per step is the maintenance window.
+- [x] Migration test at full volume (2026-12-06, on 6e79110): `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000, 0 problems; the migration took 10 s on the dev machine for 200 049 messages (production hardware differs).
 - [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
 - [ ] Optional for this release: GitHub #92 (an email change keeps `emailVerifiedAt`), see "Account emails".
 - [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
@@ -63,7 +63,6 @@ Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the s
 
 
 ---
-- [ ] Seed new: privacy setup, a step-by-step flow (location sharing, police/radar alerts, notification areas, profile picture visibility, notifications with new public events and wake, saving received images, tags) that opens from the card at the top of the settings (until it was finished once; it comes back when new setup steps come) or from Privacy and security *(client changelog 3.1.0, 2026-12-06)*
 
 ## GitHub issues
 

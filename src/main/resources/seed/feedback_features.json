@@ -58,17 +58,17 @@
     "seedKey": "schneaggmap-places",
     "premium": true,
     "title": "Bearbeitbare Karte mit öffentlichen Orten",
-    "description": "Alle können Orte auf der Schneaggmap hinzufügen und bearbeiten (Eis, WLAN, Sportplätze und vieles mehr), nach Typ gruppiert und durchsuchbar. Polizei und mobile Radare können gemeldet werden, auf Wunsch mit Push-Warnung, von überall oder nur aus deinen eigenen Benachrichtigungsbereichen (Einstellungen → Schneaggmap → Polizei- und Radar-Warnungen, Benachrichtigungsbereiche).",
+    "description": "Alle können Orte auf der Schneaggmap hinzufügen und bearbeiten (Eis, WLAN, Sportplätze und vieles mehr), nach Typ gruppiert und durchsuchbar. Polizei und mobile Radare können gemeldet werden, auf Wunsch mit Push-Warnung, von überall oder nur aus deinen eigenen Benachrichtigungsgebieten (Einstellungen → Schneaggmap → Polizei- und Radar-Warnungen, Benachrichtigungsgebiete).",
     "tags": ["MAP"],
     "location": "Untere Navigation → Karte"
   },
   {
     "seedKey": "notification-areas",
     "premium": true,
-    "title": "Benachrichtigungsbereiche auf der Karte",
-    "description": "Zeichne bis zu 10 Bereiche auf der Karte: Polizei- und Radar-Warnungen und neue öffentliche Events kommen dann nur noch aus diesen Bereichen. Jeden Bereich kannst du ein- und ausschalten und festlegen, ob er für Polizei und Radar, für Events oder für beides gilt. Für neue öffentliche Events wählst du außerdem: aus, nur zu deinen Hobbys oder alle in der Nähe. Deine Bereiche sieht nur der Server, nie wo du gerade bist.",
+    "title": "Benachrichtigungsgebiete auf der Karte",
+    "description": "Zeichne bis zu 10 Gebiete auf der Karte: Polizei- und Radar-Warnungen und neue öffentliche Events kommen dann nur noch aus diesen Gebieten. Jedes Gebiet kannst du ein- und ausschalten und festlegen, ob es für Polizei und Radar, für Events oder für beides gilt. Für neue öffentliche Events wählst du außerdem: aus, nur zu deinen Hobbys oder alle in der Nähe. Deine Gebiete sieht nur der Server, nie wo du gerade bist.",
     "tags": ["NOTIFICATIONS", "MAP", "EVENTS"],
-    "location": "Einstellungen → Benachrichtigungen → Benachrichtigungsbereiche (auch unter Einstellungen → Schneaggmap)"
+    "location": "Einstellungen → Benachrichtigungen → Benachrichtigungsgebiete (auch unter Einstellungen → Schneaggmap)"
   },
   {
     "seedKey": "annotations",
@@ -278,7 +278,7 @@
   {
     "seedKey": "groups",
     "title": "Gruppen mit Admins, Bildern und Lösch-Countdown",
-    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen.",
+    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen. Eine Gruppe, die du verlassen hast oder aus der du entfernt wurdest, bleibt in der Chatliste und ihre Nachrichten bleiben lesbar; „Chat löschen“ im ⋮-Menü entfernt sie nur von diesem Gerät.",
     "tags": ["GROUPS"],
     "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder"
   },
@@ -331,6 +331,13 @@
     "description": "Tipp auf den Namen von jemandem, zum Beispiel bei einer @Erwähnung, beim Absender in einer Gruppe, bei „Profil anzeigen“ in der Mitgliederliste oder in der Benutzersuche, und es öffnet sich ein Popup wie bei WhatsApp: Profilbild (antippen für groß) und Name. Bei Freunden gibt es Nachricht (öffnet den Chat), Anrufen (nur mit geteilter Telefonnummer) und Info (Chatdetails), bei allen anderen den Knopf für eine Freundschaftsanfrage.",
     "tags": ["CHAT", "UI"],
     "location": "Auf einen Benutzernamen tippen"
+  },
+  {
+    "seedKey": "privacy-setup",
+    "title": "Privatsphäre-Setup",
+    "description": "Lege Schritt für Schritt fest, wer was sieht und welche Benachrichtigungen du bekommst: deine Tags, Standortfreigabe, Polizei- und Radar-Warnungen, Benachrichtigungsgebiete und wer dein Profilbild sieht, am Handy auch Benachrichtigungen (mit neuen öffentlichen Events und Aufwecken) und das Speichern empfangener Bilder. Jede Änderung wird sofort gespeichert, und du kannst jeden Schritt überspringen. Das Setup steht ganz oben in den Einstellungen, bis du es einmal abgeschlossen hast, und kommt wieder, wenn es neue Schritte gibt.",
+    "tags": ["SETTINGS", "NOTIFICATIONS"],
+    "location": "Einstellungen → Privatsphäre-Setup (ganz oben) oder Einstellungen → Datenschutz & Sicherheit"
   },
   {
     "seedKey": "settings-sync",
