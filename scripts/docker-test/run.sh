@@ -248,9 +248,21 @@ db.events.insertMany(types.map((type) => ({
 })));
 '
 
+# Friendship settings from before they were deleted with the friendship: the startup cleanup must
+# delete the two without a friendship and keep the one that has one (checked in api_test.py)
+OLD_SETTINGS_JS='
+const [u1, u2] = [new ObjectId(), new ObjectId()];
+const kept = db.friendships.insertOne({_class: "friendship", userId1: u1, userId2: u2, requesterId: u1, status: "ACCEPTED", createdAt: at(1000), updatedAt: at(1000)}).insertedId;
+const gone = new ObjectId();
+db.friendship_settings.insertMany([[kept, u1, "old-kept"], [gone, u1, "old-orphan"], [gone, u2, "old-orphan"]].map(([friendshipId, userId, nickName]) => ({
+    _class: "friendshipsetting", friendshipId, userId, nickName, shareLocation: false, shareLastSeen: false, shareSpeedHeading: false,
+    shareSnailTrail: false, muted: false, allowWake: false, createdAt: at(1000), updatedAt: at(1000),
+})));
+'
+
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_EVENTS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_EVENTS_JS$OLD_SETTINGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

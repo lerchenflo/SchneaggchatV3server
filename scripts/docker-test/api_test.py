@@ -451,6 +451,30 @@ def friendship_row(x, y):
     return mongo(f"print(JSON.stringify(db.friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}}, {{status: 1, requesterId: 1, _id: 0}})))")
 
 
+def both_set_wake(tok_x, x, tok_y, y):
+    """Gives both friends a settings row for the other. Returns the friendship id."""
+    call('POST', '/users/setwakepermission', tok_x, body={'friendId': y, 'allowWake': True}, ok=200)
+    call('POST', '/users/setwakepermission', tok_y, body={'friendId': x, 'allowWake': True}, ok=200)
+    lo_, hi_ = sorted([x, y])
+    fid = mongo(f"print(db.friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}})._id.toHexString())")
+    check(settings_rows(fid) == '2', f'both friends have a settings row: {settings_rows(fid)}')
+    return fid
+
+
+def settings_rows(friendship_id):
+    return mongo(f"print(db.friendship_settings.countDocuments({{friendshipId: ObjectId('{friendship_id}')}}))")
+
+
+# Startup cleanup: run.sh stores settings with and without a friendship before the server starts
+for _ in range(20):
+    old_settings = mongo("print(db.friendship_settings.find({nickName: /^old-/}).toArray().map(x => x.nickName).sort().join())")
+    if old_settings == 'old-kept':
+        break
+    time.sleep(.5)
+check(old_settings == 'old-kept', f'startup cleanup: only the settings without a friendship are gone: {old_settings}')
+mongo("const s = db.friendship_settings.findOne({nickName: 'old-kept'}); if (s) { db.friendships.deleteOne({_id: s.friendshipId}); db.friendship_settings.deleteOne({_id: s._id}); }")
+
+
 def row_status(x, y):
     row = friendship_row(x, y)
     return json.loads(row).get('status') if row.startswith('{') else None
@@ -2023,6 +2047,7 @@ zev_id, iev_id = (zev or {}).get('id', NO_CHAT), (iev or {}).get('id', NO_CHAT)
 zev_chat = (zev or {}).get('chatId')
 call('POST', '/events/join', ti, body={'eventId': zev_id}, ok=200)
 call('POST', '/events/join', tz, body={'eventId': iev_id}, ok=200)
+iz_friendship = both_set_wake(ti, ui, tz, uz)
 mv_before = (chat_row(ti, GS) or {}).get('membershipVersion', 0)
 ws_z = WS(tz)
 time.sleep(.4)
@@ -2034,6 +2059,7 @@ confirm = head + '.' + base64.urlsafe_b64encode(hmac.new(os.environ.get('JWT_SEC
 call('POST', '/auth/confirm_delete_account', params={'confirmToken': confirm}, ok=200)
 time.sleep(1.5)
 check(mongo(f"print(db.users.countDocuments({{_id: ObjectId('{uz}')}}))") == '0', 'account deletion ran (signed confirm link)')
+check(settings_rows(iz_friendship) == '0', f'account deletion: the friendship settings of both sides are gone: {settings_rows(iz_friendship)}')
 ina_view = synced_messages(ti)[0]
 for mid, where in ((zed_dm, 'DIRECT'), (zed_gm, 'GROUP')):
     row = ina_view.get(mid, {})
@@ -3319,9 +3345,11 @@ call('DELETE', '/chats/delete', ta, params={'chatid': group2}, ok=200)
 keep_a, keep_d = own_tags(ta, a), own_tags(td, d)
 set_tags(ta, keep_a + [{'tagId': 'married', 'partnerId': d}])
 set_tags(td, keep_d + [{'tagId': 'married', 'partnerId': a}])
+ad_friendship = both_set_wake(ta, a, td, d)
 before_a, before_d = user_updated_at(a), user_updated_at(d)
 time.sleep(1.1)
 call('POST', '/users/removefriend/{id}', ta, vars={'id': d}, ok=200)
+check(settings_rows(ad_friendship) == '0', f'unfriend: the friendship settings of both sides are gone: {settings_rows(ad_friendship)}')
 married_a = tag_of((sync_row(ta, a) or {}).get('tags'), 'married')
 married_d = tag_of((sync_row(td, d) or {}).get('tags'), 'married')
 check(isinstance(married_a, dict) and married_a.get('partnerId') is None and isinstance(married_d, dict) and married_d.get('partnerId') is None

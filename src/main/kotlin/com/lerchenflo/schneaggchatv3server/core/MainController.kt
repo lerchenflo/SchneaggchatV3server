@@ -9,8 +9,11 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
 import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.util.*
 import com.lerchenflo.schneaggchatv3server.website.faq.FaqSeedService
+import org.bson.types.ObjectId
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
@@ -134,6 +137,27 @@ class MainController(
         }
     }
 
+    /**
+     * One-shot repair: removing a friend or an account used to leave the settings of both sides
+     * (nickname, sharing, wake permission) behind. Deletes every settings row without a friendship.
+     * Idempotent. Can be removed once it ran on production.
+     */
+    fun deleteOrphanedFriendshipSettings() {
+        // Settings before friendships: the server already answers requests, and a friendship is always
+        // saved before its settings, so a new friend's row is never taken for an orphan
+        val referenced = mongoTemplate.findDistinct(Query(), "friendshipId", FriendshipSetting::class.java, ObjectId::class.java)
+        val existing = mongoTemplate.findDistinct(
+            Query(Criteria.where("_id").`in`(referenced)), "_id", Friendship::class.java, ObjectId::class.java
+        ).toSet()
+        val orphaned = referenced.filter { it !in existing }
+        if (orphaned.isEmpty()) return
+
+        val deleted = mongoTemplate.remove(
+            Query(Criteria.where("friendshipId").`in`(orphaned)), FriendshipSetting::class.java
+        ).deletedCount
+        AppLogger.info("Deleted $deleted friendship settings without a friendship")
+    }
+
     @EventListener(ApplicationReadyEvent::class)
     fun onStartup() {
         ensureRefreshTokenIndexes()
@@ -154,6 +178,8 @@ class MainController(
 
         //listMongoIndexes()
 
+        // Last. ChatBasedMigration reads these rows (mutes), it is done before this event
+        deleteOrphanedFriendshipSettings()
 
         AppLogger.success("Server started successfully")
 
