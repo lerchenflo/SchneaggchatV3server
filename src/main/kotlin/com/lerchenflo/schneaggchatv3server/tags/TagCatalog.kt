@@ -28,6 +28,21 @@ class TagCatalog(val entries: Collection<Tag>) {
     }
 
     /**
+     * Levels below the group: 0 for a group, 1 for an entry directly below one (a branch when it has
+     * entries below it, docs/TAG_BRANCHES_PLAN.md), 2 below that. Null when unknown or the chain is broken.
+     */
+    fun depthOf(id: String): Int? {
+        var entry = byId[id] ?: return null
+        repeat(MAX_DEPTH) { depth ->
+            entry = byId[entry.parentId ?: return depth] ?: return null
+        }
+        return null
+    }
+
+    /** A live entry directly below a group with entries below it: picked like a tag, matches everything below it. */
+    fun isBranch(id: String): Boolean = depthOf(id) == 1 && children(id).isNotEmpty()
+
+    /**
      * The group of a live tag (never a group itself) when that group is on the profile, i.e. a tag a
      * user may put on their profile; null otherwise (unknown, a group id, an event-only group).
      */
@@ -48,6 +63,10 @@ class TagCatalog(val entries: Collection<Tag>) {
     }
 
     companion object {
+        /** Bound of the parent walks, only against a broken (cyclic) chain; the real limit is [MAX_TAG_DEPTH]. */
         const val MAX_DEPTH = 20
+
+        /** Group -> branch -> tag: nothing deeper than [depthOf] 2 (user decision 2026-12-06). */
+        const val MAX_TAG_DEPTH = 2
     }
 }

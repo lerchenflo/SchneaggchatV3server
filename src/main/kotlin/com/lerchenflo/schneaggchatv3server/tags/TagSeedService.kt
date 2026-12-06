@@ -24,7 +24,8 @@ import kotlin.time.Clock
  * Inserts the starter catalog from `seed/tags.json` (groups with their rules, and their tags).
  *
  * Runs on every startup and inserts only the ids missing from the collection, tombstones included:
- * an entry an admin renamed, moved, merged or deleted stays that way. The entries are attributed to
+ * an entry an admin renamed, moved, merged or deleted stays that way. Entries deeper than group ->
+ * branch -> tag ([TagCatalog.MAX_TAG_DEPTH]) are skipped like other invalid seeds. The entries are attributed to
  * the first admin, or the testaccount when there is none yet, so [Tag.createdBy] is always set.
  * No socket message: clients pull the catalog at app start.
  */
@@ -71,10 +72,12 @@ class TagSeedService(
 
         // A parent must be a live entry: already stored and not deleted, or a valid seed of this run
         val seedsById = seeds.associateBy { it.id }
+        val catalog = tagLookupService.loadCatalog()
         val validSeedIds = missing.filter { it.isValidShape() }.map { it.id }.toSet()
         val valid = missing.filter { seed ->
             val parentOk = seed.parentId == null || existing[seed.parentId] == false || seed.parentId in validSeedIds
-            (seed.isValidShape() && parentOk && seed.isFlatInFixedGroup(seedsById)).also { ok ->
+            val depthOk = (seed.depth(seedsById, catalog) ?: Int.MAX_VALUE) <= TagCatalog.MAX_TAG_DEPTH
+            (seed.isValidShape() && parentOk && depthOk && seed.isFlatInFixedGroup(seedsById)).also { ok ->
                 if (!ok) AppLogger.warn("Skipping invalid tag seed '${seed.id}'", tag = "seed_tag_invalid_entry")
             }
         }
@@ -151,6 +154,20 @@ class TagSeedService(
     /** The names cleaned like every other entry's, null when they are not allowed. */
     private fun TagSeed.cleanedNames(): TagNames? =
         runCatching { tagService.cleanNames(TagNames(nameEn, nameDe, nameIt, nameDeAt)) }.getOrNull()
+
+    /**
+     * Levels below the group, like [TagCatalog.depthOf]: a stored live parent counts with its stored
+     * place, a parent of this run with its seed. Null when the chain is broken.
+     */
+    private fun TagSeed.depth(seedsById: Map<String, TagSeed>, catalog: TagCatalog): Int? {
+        var seed = this
+        repeat(TagCatalog.MAX_DEPTH) { steps ->
+            val parentId = seed.parentId ?: return steps
+            catalog.depthOf(parentId)?.let { return steps + 1 + it }
+            seed = seedsById[parentId] ?: return null
+        }
+        return null
+    }
 
     /** Below a fixed group (relationship, looking for, gender) only directly: no sub-tags there. */
     private fun TagSeed.isFlatInFixedGroup(seedsById: Map<String, TagSeed>): Boolean {

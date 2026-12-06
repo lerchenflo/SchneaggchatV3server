@@ -12,7 +12,8 @@ import kotlin.time.Instant
 
 /**
  * One entry of the tag catalog, shared by all users. A group (category) has no parent and carries the
- * [group] rules; tags hang below a group or below another tag (any depth, fixed groups: directly below).
+ * [group] rules; tags hang below a group or below a branch (an entry directly below a group), at most
+ * group -> branch -> tag (TagCatalog.MAX_TAG_DEPTH); in fixed groups directly below the group.
  * Groups double as event types (see [TagGroupRules.forEvents]).
  *
  * Never hard-deleted: a deleted or merged entry stays as a tombstone, so the version sync can hand
