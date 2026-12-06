@@ -1385,13 +1385,14 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "english: AnnouncementText?",
     "italian: AnnouncementText?",
     "expiresAt: Instant",
+    "platforms: Set<DEVICETYPE>",
     "createdBy: ObjectId",
     "createdAt: Instant",
     "updatedAt: Instant"
    ],
    "x": 40,
    "y": 2540,
-   "note": "Collection announcements. id is a Long, the newest active one is shown."
+   "note": "Collection announcements. id is a Long, the newest active one for the device's platform is shown."
   },
   {
    "id": "announcetext",
