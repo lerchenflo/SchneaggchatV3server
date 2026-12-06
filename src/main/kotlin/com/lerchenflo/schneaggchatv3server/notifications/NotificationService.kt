@@ -26,6 +26,7 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
 import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
+import com.lerchenflo.schneaggchatv3server.user.notificationareas.NotificationAreaService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
@@ -58,6 +59,7 @@ class NotificationService(
     private val chatLookupService: ChatLookupService,
     private val friendsLookupService: FriendsLookupService,
     private val profileAccessService: ProfileAccessService,
+    private val notificationAreaService: NotificationAreaService,
 ) {
 
     
@@ -550,8 +552,10 @@ class NotificationService(
     }
 
     /**
-     * Police or a mobile radar was seen. Goes to every device with a push token, also with the app
-     * open, and devices without one (desktop) only get the map update from [notifyMapUpdate].
+     * Police or a mobile radar was seen. Goes to every user with `mapSightingPush` whose RADAR areas
+     * reach the entry (no RADAR area = from everywhere), with the matching area's name. Every device
+     * with a push token gets it, also with the app open; devices without one (desktop) only get the
+     * map update from [notifyMapUpdate].
      */
     fun notifyMapSighting(entry: MapEntry, sighting: MapSightingType, excludeUserId: ObjectId) {
         val push = NotificationResponse.MapSightingNotificationResponse(
@@ -559,8 +563,12 @@ class NotificationService(
             entryName = entry.name,
             sightingType = sighting,
         )
-        val recipients = userLookupService.findMapSightingPushUserIds().filter { it != excludeUserId }
-        deliveryService.sendAll(recipients) { Delivery.PushOnly(push, PushOptions(ttlSeconds = MAP_SIGHTING_PUSH_TTL_SECONDS)) }
+        val areaNames = notificationAreaService.sightingReceivers(entry.coordinates)
+            .filter { it.userId != excludeUserId }
+            .associate { it.userId to it.areaName }
+        deliveryService.sendAll(areaNames.keys) { userId ->
+            Delivery.PushOnly(push.copy(areaName = areaNames[userId]), PushOptions(ttlSeconds = MAP_SIGHTING_PUSH_TTL_SECONDS))
+        }
     }
 
     /** Is the user currently connected via a WebSocket? Lets callers skip work for offline users. */

@@ -96,18 +96,10 @@ class UserLookupService(
     }
 
     /**
-     * Everyone who turned on police and mobile radar pushes. Off unless a user enabled it.
-     * Reads only the ids: a repository projection built a full [User] from the id-only document and
-     * failed on the missing fields.
+     * Id + notification areas of everyone with police and mobile radar pushes on (off unless a user
+     * enabled it). A projection: a repository projection built a full [User] from the partial
+     * document and failed on the missing fields.
      */
-    fun findMapSightingPushUserIds(): List<ObjectId> = mongoTemplate.findDistinct(
-        Query(Criteria.where("settings.mapSightingPush").isEqualTo(true)),
-        "_id",
-        User::class.java,
-        ObjectId::class.java,
-    )
-
-    /** Id + notification areas of everyone with police and mobile radar pushes on. */
     fun findMapSightingPushAreas(): List<UserAreas> =
         findAreas(Criteria.where("settings.mapSightingPush").isEqualTo(true))
 

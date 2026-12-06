@@ -130,5 +130,6 @@ sealed interface NotificationResponse {
         val entryId: String,
         val entryName: String,
         val sightingType: MapSightingType,
+        val areaName: String? = null, // the receiver's matching RADAR area, when it has a name
     ) : NotificationResponse
 }

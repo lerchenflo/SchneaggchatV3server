@@ -202,7 +202,7 @@ class ApnsService(
             is NotificationResponse.MapSightingNotificationResponse -> when (notification.sightingType) {
                 MapSightingType.POLICE -> "Police seen"
                 MapSightingType.RADAR -> "Mobile radar seen"
-            }
+            } + (notification.areaName?.let { " in $it" } ?: "")
             is NotificationResponse.TagEventNotificationResponse -> "New event for one of your tags"
         }
 
