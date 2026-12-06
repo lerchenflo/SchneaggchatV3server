@@ -602,8 +602,40 @@ call('POST', '/users/sync', ta, body=[], ok=200)
 call('POST', '/users/sync', ta, body=[{'id': b, 'timeStamp': '0'}, {'id': '0' * 24, 'timeStamp': '0'}], ok=200)
 for x, tx, y in [(a, ta, b), (b, tb, a), (c, tc, a)]:
     call('POST', '/users/sharelocation', tx, body={'friendId': y, 'share': True, 'shareSpeedHeading': True, 'shareSnailTrail': True}, ok=200)
-call('POST', '/users/setwakeglobal', tb, body={'enabled': True}, ok=200)
-call('POST', '/users/setwakepermission', tb, body={'friendId': a, 'allowWake': True}, ok=200)
+
+# canWakeThisFriend on a friend row: the friend's master switch AND their permission for the reader
+def wake_sync(tok, user_id, since=None):
+    """user_id's row in the token owner's /users/sync, {} without one. since: only if it changed after that timestamp."""
+    known = [] if since is None else [{'id': user_id, 'timeStamp': str(since)}]
+    code, body = call('POST', '/users/sync', tok, body=known, ok=200)
+    return next((r for r in body.get('updatedUsers', []) if r.get('id') == user_id), {})
+
+
+def wake_step(route, body, want, label):
+    """bob changes a wake setting: alice gets `want` live and in the sync after her last row, or nothing (want None)."""
+    since = wake_sync(ta, b).get('updatedAt')
+    wake_ws.messages.clear()
+    call('POST', route, tb, body=body, ok=200)
+    time.sleep(.6)
+    live = [m['user'].get('canWakeThisFriend') for m in wake_ws.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == b]
+    check(live == ([] if want is None else [want]), f'canWakeThisFriend live, {label}: {live}')
+    synced = wake_sync(ta, b, since).get('canWakeThisFriend')
+    check(synced is want, f'canWakeThisFriend in the next sync, {label}: {synced}')
+
+
+wake_ws = WS(ta)
+time.sleep(.6)
+check(wake_sync(ta, b).get('canWakeThisFriend') is False, 'canWakeThisFriend is false by default')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': True}, None, 'allowed with the master switch off')
+wake_step('/users/setwakeglobal', {'enabled': True}, True, 'master switch on')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': False}, False, 'permission taken away')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': True}, True, 'permission given')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': True}, None, 'same value again')
+wake_step('/users/setwakeglobal', {'enabled': False}, False, 'master switch off')
+wake_step('/users/setwakeglobal', {'enabled': True}, True, 'master switch on again')
+row = wake_sync(tb, a)
+check(row.get('allowWake') is True and row.get('canWakeThisFriend') is False, f'bob lets alice wake him, not the other way round: {row}')
+wake_ws.close()
 
 # Live location with every field, over the socket
 for tok in (ta, tb):
@@ -2362,7 +2394,7 @@ call('POST', '/feedback/sync', tb, body=[{'id': fe, 'timeStamp': '0'}], params={
 
 # ─── Announcements ────────────────────────────────────────────────────────────
 texts = {lang: {'title': f'Neu ({lang})', 'body': f'Text ({lang})'} for lang in ('german', 'austrian', 'english', 'italian')}
-code, an = call('POST', '/announcements/admin/create', ta, body={'id': None, **texts, 'expiresAt': NOW + 7 * DAY}, ok=200)
+code, an = call('POST', '/announcements/admin/create', ta, body={'id': None, **texts, 'expiresAt': NOW + 7 * DAY, 'platforms': ['ANDROID', 'IOS', 'DESKTOP']}, ok=200)
 an_id = an.get('id') if isinstance(an, dict) else 1
 call('POST', '/announcements/admin/update', ta, body={'id': an_id, **texts, 'german': {'title': 'Neu (geändert)', 'body': 'Mehr Text'}, 'expiresAt': NOW + 8 * DAY}, ok=200)
 code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
@@ -2370,6 +2402,45 @@ check(isinstance(listed, list) and any(x.get('creatorId') == a for x in listed),
 code, latest = call('GET', '/announcements/latest', tb, ok=200)
 shown = (latest or {}).get('announcement') if isinstance(latest, dict) else None
 check(shown is None or shown.get('creatorId', 'missing') is None, 'latest announcement hides the creator')
+
+# Per platform: dave has an Android phone, bob an iPhone, carol a Mac; a browser login has no device session
+EVERY_PLATFORM = ['ANDROID', 'IOS', 'DESKTOP']
+tweb = login('dave', 'Browser', 'WEB')['accessToken']
+
+
+def announce(expect, label, ann_id=None, **platforms):
+    """Creates (or edits) an announcement and checks the platforms of the reply."""
+    route = '/announcements/admin/create' if ann_id is None else '/announcements/admin/update'
+    code, x = call('POST', route, ta, body={'id': ann_id, **texts, 'expiresAt': NOW + 7 * DAY, **platforms}, ok=200)
+    x = x if isinstance(x, dict) else {}
+    check(x.get('platforms') == expect, f'announcement {label}: platforms {x.get("platforms")}')
+    return x.get('id')
+
+
+def sees(android, iphone, mac, browser, label):
+    got = []
+    for tok in (td, tb, tc, tweb):
+        code, x = call('GET', '/announcements/latest', tok, ok=200)
+        got.append(((x if isinstance(x, dict) else {}).get('announcement') or {}).get('id'))
+    check(got == [android, iphone, mac, browser], f'latest announcement, {label}: Android, iPhone, Mac, browser get {got}')
+
+
+an_all = announce(EVERY_PLATFORM, 'without platforms')
+sees(an_all, an_all, an_all, an_all, 'for everyone')
+an_some = announce(['ANDROID'], 'Android only, sent twice', platforms=['ANDROID', 'ANDROID'])
+sees(an_some, an_all, an_all, an_all, 'Android only, the others keep the older one')
+announce(['IOS', 'DESKTOP'], 'edited to Desktop and iOS', ann_id=an_some, platforms=['DESKTOP', 'IOS'])
+sees(an_all, an_some, an_some, an_all, 'edited to Desktop and iOS')
+# Stored before the field existed: for everyone
+mongo(f'db.announcements.updateOne({{_id: {an_some}}}, {{$unset: {{platforms: 1}}}})')
+sees(an_some, an_some, an_some, an_some, 'stored without platforms')
+code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
+check(isinstance(listed, list) and [x.get('platforms') for x in listed if x.get('id') == an_some] == [EVERY_PLATFORM], 'admin list: stored without platforms answers all three')
+# One dismissal number per account: the newer one takes the older one with it
+call('POST', '/users/settings', tb, body={'lastDismissedAnnouncementId': an_some}, ok=200)
+sees(an_some, None, an_some, an_some, 'bob dismissed it')
+for x in (an_some, an_all):
+    call('DELETE', '/announcements/admin/delete', ta, params={'id': x}, ok=200)
 
 # ─── Games ────────────────────────────────────────────────────────────────────
 games = enum_entries('games/model/Game.kt', 'Game')
@@ -4003,6 +4074,10 @@ rejected_for(body, 'A new announcement must not carry an id', 'announcement: cre
 for label, exp in (('in the past', NOW - DAY), ('more than 365 days ahead', NOW + 400 * DAY)):
     code, body = call('POST', '/announcements/admin/create', ta, body={'id': None, **ann, 'expiresAt': exp}, ok=400)
     rejected_for(body, 'Expiry must be in the future and at most 365 days ahead', f'announcement: expiry {label}')
+for why, platforms, label in (('Pick at least one platform', [], 'no platform'), ('Invalid platform', ['ANDROID', 'WEB'], 'platform WEB'), ('Invalid platform', [None], 'a null platform')):
+    code, body = call('POST', '/announcements/admin/create', ta, body={'id': None, **ann, 'expiresAt': NOW + DAY, 'platforms': platforms}, ok=400)
+    rejected_for(body, why, f'announcement: {label}')
+call('POST', '/announcements/admin/create', ta, body={'id': None, **ann, 'expiresAt': NOW + DAY, 'platforms': ['TOASTER']}, ok=400)
 call('POST', '/announcements/admin/create', tn, body={'id': None, **ann, 'expiresAt': NOW + DAY}, ok=(403, 404))
 
 # Admin panel: ids, pages, sort keys and enum strings are checked before anything runs

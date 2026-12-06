@@ -7,11 +7,13 @@ import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementRespon
 import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementText
 import com.lerchenflo.schneaggchatv3server.announcement.model.toAnnouncementResponse
 import com.lerchenflo.schneaggchatv3server.authentication.AuthController.DEVICETYPE
+import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.bson.types.ObjectId
 import org.springframework.stereotype.Service
+import kotlin.jvm.optionals.getOrNull
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -25,23 +27,32 @@ import kotlin.time.Instant
 class AnnouncementService(
     private val announcementLookupService: AnnouncementLookupService,
     private val userLookupService: UserLookupService,
+    private val refreshTokenRepository: RefreshTokenRepository,
 ) {
 
     /**
-     * The newest active announcement [userId] has not dismissed yet, or null. Compared against
-     * the stored number on the server, so a second device starting before its settings sync
-     * arrived cannot briefly show an announcement already dismissed elsewhere.
+     * The newest active announcement for the platform of [deviceId] that [userId] has not
+     * dismissed yet, or null. Compared against the stored number on the server, so a second
+     * device starting before its settings sync arrived cannot briefly show an announcement
+     * already dismissed elsewhere.
+     *
+     * @param deviceId the session of the request. Without one, or with an unknown platform, only
+     * announcements for every platform count.
      */
-    fun getLatestFor(userId: ObjectId): AnnouncementResponse? {
+    fun getLatestFor(userId: ObjectId, deviceId: ObjectId?): AnnouncementResponse? {
         val user = userLookupService.findById(userId) ?: return null
 
         //App store reviewers never see a notice meant for real users
         if (user.username == UserService.TESTACCOUNT_USERNAME) return null
 
-        return announcementLookupService.findNewestActive(
+        val platform = deviceId?.let { refreshTokenRepository.findById(it).getOrNull() }?.deviceType
+
+        return announcementLookupService.findActive(
             aboveId = user.settings.lastDismissedAnnouncementId,
             now = Clock.System.now(),
-        )?.toAnnouncementResponse(withCreator = false)
+        )
+            .firstOrNull { platform in it.platforms || it.platforms == Announcement.ALL_PLATFORMS }
+            ?.toAnnouncementResponse(withCreator = false)
     }
 
     fun listAll(): List<AnnouncementResponse> {

@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementText
 import com.lerchenflo.schneaggchatv3server.announcement.model.LatestAnnouncementResponse
 import com.lerchenflo.schneaggchatv3server.authentication.AuthController.DEVICETYPE
 import com.lerchenflo.schneaggchatv3server.core.security.AdminGuard
+import com.lerchenflo.schneaggchatv3server.core.security.currentDeviceOrNull
 import com.lerchenflo.schneaggchatv3server.core.security.requireAuth
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
@@ -58,7 +59,7 @@ class AnnouncementController(
         val requestingUserId = requireAuth()
 
         return LatestAnnouncementResponse(
-            announcement = announcementService.getLatestFor(requestingUserId)
+            announcement = announcementService.getLatestFor(requestingUserId, currentDeviceOrNull())
         )
     }
 

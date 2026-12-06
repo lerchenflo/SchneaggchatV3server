@@ -5,6 +5,6 @@ import org.springframework.data.mongodb.repository.MongoRepository
 import kotlin.time.Instant
 
 interface AnnouncementRepository : MongoRepository<Announcement, Long> {
-    fun findFirstByIdGreaterThanAndExpiresAtAfterOrderByIdDesc(id: Long, now: Instant): Announcement?
+    fun findByIdGreaterThanAndExpiresAtAfterOrderByIdDesc(id: Long, now: Instant): List<Announcement>
     fun findAllByOrderByIdDesc(): List<Announcement>
 }
