@@ -4,9 +4,24 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 ---
 
-## From the client (handovers)
+## Next up (one task at a time)
 
-Built on `beta` (2026-11-15), contracts in the client plans: "Profile picture privacy setting" (`SchneaggchatV3/plans/PROFILE_PICTURE_PRIVACY_PLAN.md`), "User names by id" (`SchneaggchatV3/plans/USER_NAMES_BY_ID_PLAN.md`) and "Feedback: edit entries and own comments" (`/feedback/edit`, `/feedback/editcomment`, `canEdit` + `editedAt` on entries and comments; contract agreed with the client session).
+Source: user 2026-12-06: never two tasks at once.
+
+- [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
+
+---
+
+## 3.1.0 release (chat-based, forced update)
+
+Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3 and 4; tag branches, chat extensions and location notifications are built on `beta`.
+
+- [x] Feedback seed: notification areas, tag mentions, radar by area (2ae86a4, 2026-12-06).
+- [ ] Debug server: drop the database (the tag catalog changed shape, the seed only adds missing ids), deploy `beta`, the client tests against it (plan section 3, step 4).
+- [ ] Migration test at full volume: `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000 (the default); its run time per step is the maintenance window.
+- [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
+- [ ] Optional for this release: GitHub #92 (an email change keeps `emailVerifiedAt`), see "Account emails".
+- [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
 
 ---
 
@@ -14,17 +29,8 @@ Built on `beta` (2026-11-15), contracts in the client plans: "Profile picture pr
 
 Source: client session 2026-11-12, plan written on the user's request.
 
-- [ ] **Plan: `docs/E2E_ROADMAP_SERVER_PLAN.md`** (client side: `SchneaggchatV3/plans/E2E_ROADMAP_PLAN.md`). Fixed order: the client first merges its inbound message handling (no server work), then chat-based addressing ships in one release with the client (`chatId` replaces `receiverId` + `groupMessage`, `groups` / `groupmembers` renamed to `chats` / `chatmembers` with their documents kept, `/chats/*` replaces `/groups/*`, data migration before serving), then E2E Phase 0 (key endpoints, share store, backup store). Section 2 of the plan is the wire contract; reply to the client with the contract as built. Nothing is approved to build yet: the user starts each stage.
+- [ ] **Plan: `docs/E2E_ROADMAP_SERVER_PLAN.md`** (client side: `SchneaggchatV3/plans/E2E_ROADMAP_PLAN.md`). Chat-based addressing (stage 2b) is built on `beta` and ships with 3.1.0 (see "3.1.0 release"). Next stage: E2E Phase 0 (key endpoints, share store, backup store), only after stage 2 is live; nothing approved to build yet, the user starts each stage.
 - [ ] `docs/UNIFIED_NOTIFICATIONS_PLAN.md` names the client plan `DEVICE_AWARE_PUSH_PLAN.md`, which was deleted on 2026-11-12 (superseded by this server plan; text in the client's git history at `ca7d0ee7`). Drop or reword the reference.
-
----
-
-## Needs client changes (next week, before the next update)
-
-Source: E2E roadmap pre-releases (`docs/E2E_ROADMAP_SERVER_PLAN.md` section 1.5), user 2026-11-16: they break the released client, so they ship together with the next client release. No compatibility code, no dual formats.
-
-- [ ] **F12: the acting user's other devices get no socket update.** `NotificationService.notifyMessageUpdate` leaves out every device of the changing user. Same as phase 6 of `docs/UNIFIED_NOTIFICATIONS_PLAN.md` (decision D2): send the change as `Live` (socket only, never a push) to every device of the actor except the acting one, via `Actor(userId, deviceId)` on `notifyMessageUpdate`, `notifyMapUpdate` and the reaction path. Needs the client first: the released app would show a notification for the user's own new messages on their other devices.
-- [ ] **F16: read receipts send one socket frame per message.** `MessageService.setMessagesRead` calls `notifyMessageUpdate` once per updated message. Send one frame per mark-read call with all changed messages (new `SocketConnectionMessage` subtype plus its `@JsonSubTypes` entry) and drop the per-message frames in the same release. Needs the client to read the new type.
 
 ---
 
@@ -56,6 +62,7 @@ Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the s
 
 
 ---
+- [ ] Seed new: privacy setup, a step-by-step flow (location sharing, police/radar alerts, notification areas, profile picture visibility, notifications with new public events and wake, saving received images, tags) that opens from the card at the top of the settings (until it was finished once; it comes back when new setup steps come) or from Privacy and security *(client changelog 3.1.0, 2026-12-06)*
 
 ## GitHub issues
 
@@ -115,7 +122,6 @@ Source: user request (2026-10-18), decided in the interview of 2026-11-05 and 20
 
 Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminders`, `EventReminderScheduler` (every 60 s), push `event_reminder` / socket `eventreminder`, change alert push `event_update` / socket `eventupdatealert` (START, LOCATION, CANCELLED), system messages `EVENT_START_CHANGED` / `EVENT_LOCATION_CHANGED` / `EVENT_CANCELLED`, participant names (removed again on 2026-11-15 by "User names by id": the client resolves the user ids).
 
-- [ ] Release order: the client release with these types must go out before this server reaches `main`. Older apps show the new pushes as a generic notification and the new system messages as "Chat updated".
 - [ ] Client: reminder picker, showing reminders and change alerts, the new system message texts, names in the participant list (client agent, see the plan).
 
 ---
