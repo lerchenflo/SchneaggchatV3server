@@ -2454,10 +2454,10 @@ entries, tombstones, v0, pages = catalog(ta, page_size=50)
 by_id = {x['id']: x for x in entries}
 cats = [x for x in entries if x.get('parentId') is None]
 seed_tags = [x['id'] for x in entries if x.get('parentId') is not None]
-check(len(cats) == 21 and len(seed_tags) == 135 and pages == 4 and not tombstones,
-      f'catalog first sync: 21 groups and 135 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
+check(len(cats) == 20 and len(seed_tags) == 135 and pages == 4 and not tombstones,
+      f'catalog first sync: 20 groups and 135 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
 check({x['id'] for x in cats if x['group'].get('forProfile') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
-FIXED_GROUPS = {'relationship', 'looking-for', 'love', 'gender'}
+FIXED_GROUPS = {'relationship', 'looking-for', 'gender'}
 PROFILE_GROUPS = [x['id'] for x in cats if x['group'].get('forProfile')]
 vis_all = lambda v: {g: v for g in PROFILE_GROUPS}
 check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in cats) and all(by_id[h].get('group') is None for h in seed_tags),
@@ -2465,13 +2465,13 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') is None,
       f'catalog: seed names, Austrian empty: {by_id.get("football")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '156', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '155', 'catalog seed: createdBy is the testaccount (no admin at startup)')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
       f'catalog sync at the newest version: nothing new: {str(body)[:120]}')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0 + 1000}, ok=200)
-check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 156 and body.get('newVersion') == v0,
+check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 155 and body.get('newVersion') == v0,
       'catalog sync ahead of the server (database reset): full resync')
 call('GET', '/tags/sync', tb, params={'since': -1}, ok=400)
 call('GET', '/tags/sync', tb, params={'page_size': 0}, ok=400)
@@ -2632,6 +2632,8 @@ check(by_id.get('relationship', {}).get('group', {}).get('defaultVisibility') ==
       and by_id.get('languages', {}).get('group', {}).get('levels') is True and by_id.get('languages', {}).get('parentId') is None
       and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female'}
       and by_id.get('looking-for', {}).get('nameDe') == 'Ich suche', 'catalog: relationship, looking for, languages and gender seeded with their rules')
+check(by_id.get('partner', {}).get('parentId') == 'looking-for' and by_id.get('date', {}).get('parentId') == 'looking-for' and 'love' not in by_id,
+      'catalog: partner and date are looking-for entries, no love group (2026-12-06)')
 
 # Every rule of /tags/mine, each on top of carol's normal tags
 base_c = saved[c]
@@ -2837,7 +2839,7 @@ for old, (category, tags) in OLD_TYPES.items():
 print('\n== Tag admin')
 call('GET', '/chefdev/api/tags', tb, ok=404)
 code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
-check(isinstance(admin_list, list) and len(admin_list) == 156 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
+check(isinstance(admin_list, list) and len(admin_list) == 155 + 21 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
       f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
 check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
 code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)
