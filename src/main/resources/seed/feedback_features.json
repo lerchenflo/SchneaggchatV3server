@@ -58,15 +58,23 @@
     "seedKey": "schneaggmap-places",
     "premium": true,
     "title": "Bearbeitbare Karte mit öffentlichen Orten",
-    "description": "Alle können Orte auf der Schneaggmap hinzufügen und bearbeiten (Eis, WLAN, Sportplätze und vieles mehr), nach Typ gruppiert und durchsuchbar. Polizei und mobile Radare können gemeldet werden, auf Wunsch mit Push-Warnung (Einstellungen → Schneaggmap → Polizei- und Radar-Warnungen).",
+    "description": "Alle können Orte auf der Schneaggmap hinzufügen und bearbeiten (Eis, WLAN, Sportplätze und vieles mehr), nach Typ gruppiert und durchsuchbar. Polizei und mobile Radare können gemeldet werden, auf Wunsch mit Push-Warnung, von überall oder nur aus deinen eigenen Benachrichtigungsbereichen (Einstellungen → Schneaggmap → Polizei- und Radar-Warnungen, Benachrichtigungsbereiche).",
     "tags": ["MAP"],
     "location": "Untere Navigation → Karte"
+  },
+  {
+    "seedKey": "notification-areas",
+    "premium": true,
+    "title": "Benachrichtigungsbereiche auf der Karte",
+    "description": "Zeichne bis zu 10 Bereiche auf der Karte: Polizei- und Radar-Warnungen und neue öffentliche Events kommen dann nur noch aus diesen Bereichen. Jeden Bereich kannst du ein- und ausschalten und festlegen, ob er für Polizei und Radar, für Events oder für beides gilt. Für neue öffentliche Events wählst du außerdem: aus, nur zu deinen Hobbys oder alle in der Nähe. Deine Bereiche sieht nur der Server, nie wo du gerade bist.",
+    "tags": ["NOTIFICATIONS", "MAP", "EVENTS"],
+    "location": "Einstellungen → Benachrichtigungen → Benachrichtigungsbereiche (auch unter Einstellungen → Schneaggmap)"
   },
   {
     "seedKey": "annotations",
     "premium": true,
     "title": "@Annotations für User, Orte, Events, Spiele, Tags und mehr",
-    "description": "Erwähne mit @ User, Orte auf der Karte, Events, Spiele, Feedback-Einträge, Einstellungsseiten und Tags in Nachrichten und Umfragen – ein Tipp darauf öffnet das verlinkte Element. Schon beim Tippen schlägt die App passende Einträge vor, Chatmitglieder zuerst. In Gruppen sind Nachrichten markiert, die dich oder einen deiner Tags erwähnen oder dir antworten, und die Chatliste zeigt ein @, solange so eine Nachricht ungelesen ist.",
+    "description": "Erwähne mit @ User, Orte auf der Karte, Events, Spiele, Feedback-Einträge, Einstellungsseiten und Tags in Nachrichten und Umfragen – ein Tipp darauf öffnet das verlinkte Element (außer bei Tags). Schon beim Tippen schlägt die App passende Einträge vor, Chatmitglieder zuerst; Tags nur, wenn jemand im Chat sie hat. Ein erwähnter Tag zählt als Erwähnung für alle im Chat, die ihn haben. In Gruppen sind Nachrichten markiert, die dich oder einen deiner Tags erwähnen oder dir antworten, und die Chatliste zeigt ein @, solange so eine Nachricht ungelesen ist.",
     "tags": ["CHAT"],
     "location": "Chat → @ im Textfeld eingeben"
   },
