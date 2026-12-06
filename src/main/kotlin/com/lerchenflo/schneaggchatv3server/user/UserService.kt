@@ -183,6 +183,7 @@ class UserService(
                 shareSpeedHeading = interactionMap[user.id]?.shareSpeedHeading ?: false,
                 shareSnailTrail = interactionMap[user.id]?.shareSnailTrail ?: false,
                 allowWake = interactionMap[user.id]?.allowWake ?: false,
+                otherUserAllowsViewerToWake = interactionMap[user.id]?.otherUserAllowsViewerToWake ?: false,
             )
         }
 
@@ -647,7 +648,7 @@ class UserService(
      * @param User the user to be serialized
      * @param requestingUserId the user which requested the serialisation
      */
-    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tags: List<UserTagResponse>, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
+    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tags: List<UserTagResponse>, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false, otherUserAllowsViewerToWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
             return user.toSelfUserResponse(
@@ -666,6 +667,7 @@ class UserService(
                 shareSpeedHeading = shareSpeedHeading,
                 shareSnailTrail = shareSnailTrail,
                 allowWake = allowWake,
+                otherUserAllowsViewerToWake = otherUserAllowsViewerToWake,
                 updatedAt = lastChangedAt,
             )
         }

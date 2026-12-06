@@ -77,6 +77,9 @@ sealed interface UserResponse {
 
         //Whether the recipient allows this friend to wake them (alarm ringtone). Opt-in.
         val allowWake: Boolean = false,
+        //The other direction: whether the recipient may wake this friend. Display only, WakeService
+        //checks again. The friend's master switch and per-friend setting are never sent on their own.
+        val canWakeThisFriend: Boolean = false,
 
         //Last time this friend's final WebSocket session disconnected. Null if never seen offline yet.
         val lastSeen: Long? = null,

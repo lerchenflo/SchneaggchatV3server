@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.user.friends
 
 import com.lerchenflo.schneaggchatv3server.repository.FriendshipRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import org.bson.types.ObjectId
 import org.springframework.dao.DuplicateKeyException
@@ -70,7 +71,8 @@ class FriendsLookupService(
         val shareLocation: Boolean = false,
         val shareSpeedHeading: Boolean = false,
         val shareSnailTrail: Boolean = false,
-        val allowWake: Boolean = false,
+        val allowWake: Boolean = false, // the viewer lets the other user wake them
+        val otherUserAllowsViewerToWake: Boolean = false, // per-friend setting only, without the master switch
     )
 
     fun getAllInteractions(userId: ObjectId): List<UserInteraction> {
@@ -103,9 +105,14 @@ class FriendsLookupService(
     private fun Friendship.toInteraction(viewerId: ObjectId): UserInteraction {
         val otherUserId = if (userId1 == viewerId) userId2 else userId1
 
+        //Both sides' settings in one query, this runs for every friend on each location update
+        val settings = mongoTemplate.find(
+            Query(Criteria.where("friendshipId").`is`(id)),
+            FriendshipSetting::class.java
+        )
         //The viewer's own setting: nickname they gave to otherUserId, and
         //whether they (the viewer) share their location with otherUserId
-        val friendshipSetting = friendshipSettingsService.getFriendshipSetting(id, viewerId)
+        val friendshipSetting = settings.find { it.userId == viewerId }
 
         return UserInteraction(
             userId = otherUserId,
@@ -123,6 +130,7 @@ class FriendsLookupService(
             shareSpeedHeading = friendshipSetting?.shareSpeedHeading ?: false,
             shareSnailTrail = friendshipSetting?.shareSnailTrail ?: false,
             allowWake = friendshipSetting?.allowWake ?: false,
+            otherUserAllowsViewerToWake = settings.find { it.userId == otherUserId }?.allowWake ?: false,
         )
     }
 

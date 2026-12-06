@@ -37,7 +37,8 @@ fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): U
  * Builds this user's [UserResponse.FriendUserResponse] for one friend. The single construction site
  * for the friend DTO, for the same reason as [toSelfUserResponse]: the client replaces the whole
  * user row with it, so a field forgotten in one hand-built copy silently resets that value.
- * The sharing / wake flags are the RECIPIENT's own settings towards this user. Accepted friends
+ * The sharing / wake flags are the RECIPIENT's own settings towards this user, except
+ * [otherUserAllowsViewerToWake]: this user's own setting towards the recipient. Accepted friends
  * always see each other's picture (every visibility value includes friends). [tags] is the friend's
  * view from ProfileAccessService.visibleTags (expired entries out, partner only when mutual).
  */
@@ -49,6 +50,7 @@ fun User.toFriendUserResponse(
     shareSpeedHeading: Boolean,
     shareSnailTrail: Boolean,
     allowWake: Boolean,
+    otherUserAllowsViewerToWake: Boolean = false,
     updatedAt: Long? = null,
 ): UserResponse.FriendUserResponse {
     return UserResponse.FriendUserResponse(
@@ -67,6 +69,7 @@ fun User.toFriendUserResponse(
         shareSpeedHeading = shareSpeedHeading,
         shareSnailTrail = shareSnailTrail,
         allowWake = allowWake,
+        canWakeThisFriend = allowWakeGlobal && otherUserAllowsViewerToWake,
         lastSeen = lastSeen.toEpochMilliseconds(),
     )
 }
@@ -120,6 +123,7 @@ fun User.toUserResponseFor(
             shareSpeedHeading = interaction.shareSpeedHeading,
             shareSnailTrail = interaction.shareSnailTrail,
             allowWake = interaction.allowWake,
+            otherUserAllowsViewerToWake = interaction.otherUserAllowsViewerToWake,
             updatedAt = lastChangedAt,
         )
     } else {

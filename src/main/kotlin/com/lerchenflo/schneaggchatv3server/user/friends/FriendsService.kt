@@ -346,9 +346,15 @@ class FriendsService(
             )
         )
 
-        //Only the changing user's own devices need to know - the friend's view is unaffected, and
-        //they have no business knowing whether someone allows them to wake them until they try.
+        //The friend sees the result as canWakeThisFriend. With the master switch off it stays false,
+        //so they get nothing; switching it on sends the row to all friends (UserService.setWakeGlobal).
+        val friendViewChanged = userLookupService.findById(userId)?.allowWakeGlobal == true
+
+        //The friend's sync only looks at their own setting row, so bump the friendship for them
+        if (friendViewChanged) friendsLookupService.touchFriendship(friendship.id)
+
         notificationService.notifyRelationChange(recipientId = userId, otherUserId = friendId)
+        if (friendViewChanged) notificationService.notifyRelationChange(recipientId = friendId, otherUserId = userId)
     }
 
     /**
