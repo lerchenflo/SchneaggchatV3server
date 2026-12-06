@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.announcement.model
 
+import com.lerchenflo.schneaggchatv3server.authentication.AuthController.DEVICETYPE
+
 /** Shapes match the app's `announcement/data/remote/dto/`. Times are epoch millis. */
 data class AnnouncementTextResponse(
     val title: String,
@@ -13,6 +15,8 @@ data class AnnouncementResponse(
     val english: AnnouncementTextResponse?,
     val italian: AnnouncementTextResponse?,
     val expiresAt: Long,
+    // Who sees it, never empty
+    val platforms: List<DEVICETYPE>,
     val createdAt: Long,
     val updatedAt: Long,
     // User id of the admin who wrote it. Only filled for the admin endpoints; the client resolves the name

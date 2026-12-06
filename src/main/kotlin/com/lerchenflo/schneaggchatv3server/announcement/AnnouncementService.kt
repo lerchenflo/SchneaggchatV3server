@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.announcement.model.Announcement
 import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementResponse
 import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementText
 import com.lerchenflo.schneaggchatv3server.announcement.model.toAnnouncementResponse
+import com.lerchenflo.schneaggchatv3server.authentication.AuthController.DEVICETYPE
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
@@ -55,6 +56,7 @@ class AnnouncementService(
         english: AnnouncementText?,
         italian: AnnouncementText?,
         expiresAt: Instant,
+        platforms: List<DEVICETYPE?>?,
     ): AnnouncementResponse {
         val now = Clock.System.now()
         require(ValidationUtils.validateAnnouncementExpiry(expiresAt, now)) { "Expiry must be in the future and at most 365 days ahead" }
@@ -63,6 +65,7 @@ class AnnouncementService(
         val validAustrian = optionalTranslation(austrian, "Vori")
         val validEnglish = optionalTranslation(english, "English")
         val validItalian = optionalTranslation(italian, "Italian")
+        val validPlatforms = validatedPlatforms(platforms)
 
         //Only take a number once everything is valid - a rejected request must not burn one
         val saved = announcementLookupService.save(
@@ -73,6 +76,7 @@ class AnnouncementService(
                 english = validEnglish,
                 italian = validItalian,
                 expiresAt = expiresAt,
+                platforms = validPlatforms,
                 createdBy = adminId,
                 createdAt = now,
                 updatedAt = now,
@@ -81,7 +85,7 @@ class AnnouncementService(
         return saved.toAnnouncementResponse(withCreator = true)
     }
 
-    /** Edits texts and expiry. Keeps the number, so users who dismissed it never see it again. */
+    /** Edits texts, expiry and platforms. Keeps the number, so users who dismissed it never see it again. */
     fun update(
         id: Long,
         german: AnnouncementText,
@@ -89,6 +93,7 @@ class AnnouncementService(
         english: AnnouncementText?,
         italian: AnnouncementText?,
         expiresAt: Instant,
+        platforms: List<DEVICETYPE?>?,
     ): AnnouncementResponse {
         val now = Clock.System.now()
         require(ValidationUtils.validateAnnouncementExpiry(expiresAt, now)) { "Expiry must be in the future and at most 365 days ahead" }
@@ -104,6 +109,7 @@ class AnnouncementService(
                 english = optionalTranslation(english, "English"),
                 italian = optionalTranslation(italian, "Italian"),
                 expiresAt = expiresAt,
+                platforms = validatedPlatforms(platforms),
                 updatedAt = now,
             )
         )
@@ -119,6 +125,16 @@ class AnnouncementService(
     private fun optionalTranslation(text: AnnouncementText?, language: String): AnnouncementText? {
         if (text == null || text.title.isBlank()) return null
         return validated(text, language)
+    }
+
+    /** Null (field not sent) means every platform. */
+    private fun validatedPlatforms(platforms: List<DEVICETYPE?>?): Set<DEVICETYPE> {
+        if (platforms == null) return Announcement.ALL_PLATFORMS
+        require(platforms.isNotEmpty()) { "Pick at least one platform" }
+        return platforms.map { platform ->
+            require(platform != null && platform in Announcement.ALL_PLATFORMS) { "Invalid platform" }
+            platform
+        }.toSet()
     }
 
     private fun validated(text: AnnouncementText, language: String): AnnouncementText {
