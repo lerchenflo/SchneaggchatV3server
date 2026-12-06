@@ -65,8 +65,8 @@
   {
     "seedKey": "annotations",
     "premium": true,
-    "title": "@Annotations für User, Orte, Events und mehr",
-    "description": "Erwähne User, Orte auf der Karte, Events und mehr in Nachrichten und Umfragen mit @ – ein Tipp darauf öffnet das verlinkte Element.",
+    "title": "@Annotations für User, Orte, Events, Spiele, Tags und mehr",
+    "description": "Erwähne mit @ User, Orte auf der Karte, Events, Spiele, Feedback-Einträge, Einstellungsseiten und Tags in Nachrichten und Umfragen – ein Tipp darauf öffnet das verlinkte Element. Schon beim Tippen schlägt die App passende Einträge vor, Chatmitglieder zuerst. In Gruppen sind Nachrichten markiert, die dich oder einen deiner Tags erwähnen oder dir antworten, und die Chatliste zeigt ein @, solange so eine Nachricht ungelesen ist.",
     "tags": ["CHAT"],
     "location": "Chat → @ im Textfeld eingeben"
   },
@@ -277,10 +277,10 @@
   {
     "seedKey": "group-extensions",
     "premium": true,
-    "title": "Chat-Erweiterungen für Gruppen",
-    "description": "Erweitere Gruppenchats um gemeinsame Werkzeuge: Hinzufügen kannst du einen gemeinsamen Texteditor, Geld aufteilen und den Tourenplaner für die Routenplanung, eine Zitatesammlung kommt bald. Im Tourenplaner plant eure Gruppe eine Tour auf der Karte, mit Motorrad, Auto, Fahrrad oder zu Fuß, mit Stopps, Durchfahrtspunkten, Unterkünften und Sehenswürdigkeiten und einer Liste pro Tag. Eine Route kann auch Alternativrouten und Abstecher haben, die an einem Punkt abzweigen und zurückführen oder später wieder einmünden; sie sind auf der Karte gestrichelt.",
-    "tags": ["GROUPS"],
-    "location": "Gruppenchat → oben auf den Namen tippen → Chat-Erweiterungen"
+    "title": "Chat-Erweiterungen",
+    "description": "Erweitere Einzel- und Gruppenchats um gemeinsame Werkzeuge: Hinzufügen kannst du einen gemeinsamen Texteditor, Geld aufteilen und den Tourenplaner für die Routenplanung, eine Zitatesammlung kommt bald. Im Tourenplaner plant ihr gemeinsam eine Tour auf der Karte, mit Motorrad, Auto, Fahrrad oder zu Fuß, mit Stopps, Durchfahrtspunkten, Unterkünften und Sehenswürdigkeiten und einer Liste pro Tag. Eine Route kann auch Alternativrouten und Abstecher haben, die an einem Punkt abzweigen und zurückführen oder später wieder einmünden; sie sind auf der Karte gestrichelt.",
+    "tags": ["CHAT", "GROUPS"],
+    "location": "Chat → oben auf den Namen tippen → Chat-Erweiterungen"
   },
   {
     "seedKey": "system-messages",
