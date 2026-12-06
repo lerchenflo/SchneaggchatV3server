@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.user.usermodel
 
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
+import org.bson.types.ObjectId
 
 /**
  * A shape the user drew on the map: pushes of the ticked [features] only come for places inside
@@ -15,6 +16,17 @@ data class NotificationArea(
     val enabled: Boolean = true,
     val features: Set<AreaFeature> = setOf(AreaFeature.RADAR, AreaFeature.EVENTS), // empty = counts for nothing
 )
+
+/**
+ * Read model of the area queries (UserLookupService): the user id and the areas only. Every field
+ * has a default, so the partial document maps (a projection into [User] failed on missing fields).
+ */
+data class UserAreas(
+    val id: ObjectId,
+    val settings: Settings = Settings(),
+) {
+    data class Settings(val notificationAreas: List<NotificationArea> = emptyList())
+}
 
 /** What an area counts for. A later feature ("I'm free now") gets its own value. */
 enum class AreaFeature { RADAR, EVENTS }

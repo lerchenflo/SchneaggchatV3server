@@ -7,7 +7,10 @@ import org.springframework.data.mongodb.core.aggregation.Aggregation
 import org.springframework.data.mongodb.core.query.Update
 import kotlin.time.Instant
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
+import com.lerchenflo.schneaggchatv3server.user.usermodel.AreaFeature
+import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
+import com.lerchenflo.schneaggchatv3server.user.usermodel.UserAreas
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRole
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
@@ -104,6 +107,26 @@ class UserLookupService(
         ObjectId::class.java,
     )
 
+    /** Id + notification areas of everyone with police and mobile radar pushes on. */
+    fun findMapSightingPushAreas(): List<UserAreas> =
+        findAreas(Criteria.where("settings.mapSightingPush").isEqualTo(true))
+
+    /**
+     * Id + notification areas of users with `publicEventPush` ALL (missing = ALL) and at least one
+     * enabled EVENTS area. The caller checks whether an area contains the place.
+     */
+    fun findPublicEventAreaUsers(): List<UserAreas> = findAreas(
+        Criteria.where("settings.publicEventPush").`in`(PublicEventPush.ALL.name, null)
+            .and("settings.notificationAreas").elemMatch(
+                Criteria.where("enabled").isEqualTo(true).and("features").isEqualTo(AreaFeature.EVENTS.name)
+            )
+    )
+
+    private fun findAreas(criteria: Criteria): List<UserAreas> {
+        val query = Query(criteria).apply { fields().include("_id", "settings.notificationAreas") }
+        return mongoTemplate.find(query, UserAreas::class.java, mongoTemplate.getCollectionName(User::class.java))
+    }
+
     /** The admin who registered first, or null when no user has the admin role. */
     /**
      * Users with at least one of [tagIds] as a tag or as a linked tag of a looking-for entry (indexes on
@@ -122,15 +145,15 @@ class UserLookupService(
 
     /**
      * Receivers of a tag push: users with one tag that is in [tagIds] AND at one of [levels] or
-     * without a level (a group without levels), both on the same tag, who did not turn tagEventPush
-     * off (documents written before that setting count as on). Looking-for links never count.
+     * without a level (a group without levels), both on the same tag, whose `publicEventPush` is not
+     * OFF (missing = ALL). Looking-for links never count. The caller applies the EVENTS areas.
      * The caller drops the creator and the event's normal audience.
      */
     fun findTagPushReceivers(tagIds: Collection<String>, levels: Collection<TagLevel>): List<User> {
         // A null in $in also matches a missing field: null levels are not written
         val criteria = Criteria.where("tags").elemMatch(
             Criteria.where("tagId").`in`(tagIds).and("level").`in`(levels.map { it.name } + null)
-        ).and("settings.tagEventPush").ne(false)
+        ).and("settings.publicEventPush").ne(PublicEventPush.OFF.name)
         return mongoTemplate.find(Query(criteria), User::class.java)
     }
 
