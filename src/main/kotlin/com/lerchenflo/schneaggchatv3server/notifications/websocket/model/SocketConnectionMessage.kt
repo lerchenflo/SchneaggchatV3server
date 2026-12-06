@@ -37,7 +37,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusChange::class, name = "friendonlinestatuschange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusSnapshot::class, name = "friendonlinestatussnapshot"),
     JsonSubTypes.Type(value = SocketConnectionMessage.TagCatalogChange::class, name = "tagcatalogchange"),
-    JsonSubTypes.Type(value = SocketConnectionMessage.TagEvent::class, name = "tagevent"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.PublicEvent::class, name = "publicevent"),
 )
 sealed interface SocketConnectionMessage {
 
@@ -90,10 +90,11 @@ sealed interface SocketConnectionMessage {
     ) : SocketConnectionMessage
 
     /**
-     * OUTBOUND: socket twin of the `tag_event` push. Carries the whole event, since the receiver
-     * is usually no friend of the creator and gets no [EventChange] for it otherwise.
+     * OUTBOUND: socket twin of the `public_event` push. Carries the whole event, since the receiver
+     * is no friend of the creator and gets no [EventChange] for it otherwise. [tagId]: hobby match,
+     * null = only near; [areaName]: the matching named EVENTS area.
      */
-    data class TagEvent(val event: EventResponse, val tagId: String) : SocketConnectionMessage
+    data class PublicEvent(val event: EventResponse, val tagId: String?, val areaName: String?) : SocketConnectionMessage
 
     /** [requestingUser] is a user id; the client resolves the name like every other user id. */
     data class FriendRequest(val requestingUser: String, val accepted: Boolean, ) : SocketConnectionMessage

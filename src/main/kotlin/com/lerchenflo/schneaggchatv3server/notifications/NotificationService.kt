@@ -26,6 +26,7 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
 import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.user.notificationareas.NotificationAreaService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
@@ -50,6 +51,9 @@ private val BIRTHDAY_PUSH_TTL_SECONDS = 1.days.inWholeSeconds
 private val MAP_SIGHTING_PUSH_TTL_SECONDS = 1.hours.inWholeSeconds
 //Rows per messageschange frame (user 2026-12-04)
 private const val MESSAGES_PER_FRAME = 200
+
+/** Why a receiver gets the push for a new public event: [tagId] hobby match (null = only near), [areaName] matching named area. */
+data class PublicEventMatch(val tagId: String?, val areaName: String?)
 
 @Service
 class NotificationService(
@@ -392,27 +396,34 @@ class NotificationService(
     }
 
     /**
-     * Tag push for a new public event: one per receiver in [tagIdByReceiver] (receiver -> their
-     * matching tag). Connected devices get the [SocketConnectionMessage.TagEvent] with the event,
-     * the others the `tag_event` push. The caller picks the receivers (tag, level, setting).
+     * Push for a new public event: one per receiver in [matches]. Connected devices get the
+     * [SocketConnectionMessage.PublicEvent] with the event, the others the `public_event` push with
+     * the names of the matching tag from [tagNames]. The caller picks the receivers (hobby, area,
+     * setting, audience).
      */
-    fun notifyTagEvent(eventResponse: EventResponse, tagIdByReceiver: Map<ObjectId, String>) {
-        if (tagIdByReceiver.isEmpty()) return
+    fun notifyPublicEvent(eventResponse: EventResponse, matches: Map<ObjectId, PublicEventMatch>, tagNames: Map<String, TagNames>) {
+        if (matches.isEmpty()) return
 
         // The push keeps a name: it is shown before the app can look anything up
         val creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId))
 
-        deliveryService.sendAll(tagIdByReceiver.keys) { receiver ->
-            val tagId = tagIdByReceiver.getValue(receiver)
+        deliveryService.sendAll(matches.keys) { receiver ->
+            val match = matches.getValue(receiver)
+            val names = match.tagId?.let { tagNames[it] }
             Delivery.Alert(
-                socket = SocketConnectionMessage.TagEvent(event = eventResponse, tagId = tagId),
-                push = NotificationResponse.TagEventNotificationResponse(
+                socket = SocketConnectionMessage.PublicEvent(event = eventResponse, tagId = match.tagId, areaName = match.areaName),
+                push = NotificationResponse.PublicEventNotificationResponse(
                     eventId = eventResponse.id,
                     eventTitle = eventResponse.title,
                     creatorId = eventResponse.creatorId,
                     creatorName = creatorName,
-                    tagId = tagId,
                     startDate = eventResponse.startDate,
+                    tagId = match.tagId,
+                    tagNameEn = names?.nameEn,
+                    tagNameDe = names?.nameDe,
+                    tagNameIt = names?.nameIt,
+                    tagNameDeAt = names?.nameDeAt,
+                    areaName = match.areaName,
                 ),
             )
         }

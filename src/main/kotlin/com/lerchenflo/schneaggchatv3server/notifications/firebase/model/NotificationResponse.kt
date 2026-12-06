@@ -22,7 +22,7 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
     JsonSubTypes.Type(value = NotificationResponse.EventReminderNotificationResponse::class, name = "event_reminder"),
     JsonSubTypes.Type(value = NotificationResponse.EventUpdateNotificationResponse::class, name = "event_update"),
     JsonSubTypes.Type(value = NotificationResponse.MapSightingNotificationResponse::class, name = "map_sighting"),
-    JsonSubTypes.Type(value = NotificationResponse.TagEventNotificationResponse::class, name = "tag_event")
+    JsonSubTypes.Type(value = NotificationResponse.PublicEventNotificationResponse::class, name = "public_event")
 )
 
 sealed interface NotificationResponse {
@@ -112,17 +112,23 @@ sealed interface NotificationResponse {
         val actorName: String,
     ) : NotificationResponse
 
-    //A public event tagged with one of this user's tags was created (tag push). [tagId] is the
-    //receiver's matching tag, a favourite first; the client shows its own localized name for it.
-    //startDate is epoch millis.
-    data class TagEventNotificationResponse(
+    //A public event was created that matches one of the receiver's hobbies and/or lies inside one of
+    //their EVENTS areas. [tagId]: the receiver's matching tag (a favourite first), null = only near;
+    //its names are for the iOS extension, which has no catalog. [areaName]: the receiver's first
+    //enabled named EVENTS area containing the event. startDate is epoch millis.
+    data class PublicEventNotificationResponse(
         val eventId: String,
         val eventTitle: String,
         val creatorId: String,
         // The push keeps a name: it is shown before the app can look anything up
         val creatorName: String,
-        val tagId: String,
         val startDate: Long,
+        val tagId: String? = null,
+        val tagNameEn: String? = null,
+        val tagNameDe: String? = null,
+        val tagNameIt: String? = null,
+        val tagNameDeAt: String? = null,
+        val areaName: String? = null,
     ) : NotificationResponse
 
     //Police or a mobile radar was seen. Never carries who reported it.

@@ -3,7 +3,13 @@
 package com.lerchenflo.schneaggchatv3server.events
 
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
+import com.lerchenflo.schneaggchatv3server.notifications.PublicEventMatch
+import com.lerchenflo.schneaggchatv3server.tags.TagLookupService
 import com.lerchenflo.schneaggchatv3server.tags.TagService
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
+import com.lerchenflo.schneaggchatv3server.user.notificationareas.NotificationAreaRules
+import com.lerchenflo.schneaggchatv3server.user.notificationareas.NotificationAreaService
+import com.lerchenflo.schneaggchatv3server.user.usermodel.AreaFeature
 import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
@@ -67,6 +73,8 @@ class EventService(
     private val notificationService: NotificationService,
     private val systemMessageService: SystemMessageService,
     private val tagService: TagService,
+    private val tagLookupService: TagLookupService,
+    private val notificationAreaService: NotificationAreaService,
 ) {
 
     fun eventIdSync(
@@ -309,47 +317,62 @@ class EventService(
             newEntry = true,
             deleted = false
         )
-        // The event is saved: a failing tag push must not fail the request (a client retry would
+        // The event is saved: a failing push must not fail the request (a client retry would
         // create the event twice)
-        runCatching { sendTagPush(saved, response) }
-            .onFailure { AppLogger.error("Tag push failed: ${it.message}", tag = "event_tag_push_failed", error = it) }
+        runCatching { sendPublicEventPush(saved, response) }
+            .onFailure { AppLogger.error("Public event push failed: ${it.message}", tag = "event_public_push_failed", error = it) }
         return response
     }
 
     /**
-     * Tag push for a newly created PUBLIC event with event tags (never on an edit): every user with
-     * a tagged tag, or one below a tagged group, at one of the event's target levels (a tag of a group
-     * without levels matches any), with the
-     * tag push on. Not the creator, nobody with a blocked row with the creator, and not the event's
-     * normal audience (invited users and the creator's friends), who already got the `event` push.
-     * No rate or distance limit.
+     * One push for a newly created PUBLIC event (never on an edit, no rate limit), to the union of:
+     * - hobby matches: users with a tagged tag, or one below a tagged group, at one of the event's
+     *   target levels (a tag of a group without levels matches any), `publicEventPush` HOBBIES or ALL,
+     *   whose EVENTS areas reach the event's location (no EVENTS area or no location = yes);
+     * - near: when the event has a location, users with `publicEventPush` ALL and an enabled EVENTS
+     *   area that contains it.
+     * Not the creator, nobody with a blocked row with the creator, and not the event's normal
+     * audience (invited users and the creator's friends), who already got the `event` push.
      */
-    private fun sendTagPush(event: Event, response: EventResponse) {
-        if (event.visibility != EventVisibility.PUBLIC || event.tagIds.isEmpty()) return
+    private fun sendPublicEventPush(event: Event, response: EventResponse) {
+        if (event.visibility != EventVisibility.PUBLIC) return
+        val audience = buildSet {
+            addAll(event.invitedUsers.toSet())
+            addAll(this@EventService.friendsLookupService.getFriends(event.creatorId))
+            add(event.creatorId)
+        }
 
-        val matchIds = tagService.expandToSubtrees(event.tagIds.toSet())
-        if (matchIds.isEmpty()) return
-
-        val audience = event.invitedUsers.toSet() + friendsLookupService.getFriends(event.creatorId)
-        val candidates = userLookupService.findTagPushReceivers(matchIds, event.targetLevels)
-            .filter { it.id != event.creatorId && it.id !in audience }
-        if (candidates.isEmpty()) return
-
-        val blocked = friendsLookupService.getRowsBetween(event.creatorId, candidates.map { it.id }.toSet())
-            .filter { it.status == FriendshipStatus.BLOCKED }
-            .map { if (it.userId1 == event.creatorId) it.userId2 else it.userId1 }
-            .toSet()
-
-        val tagIdByReceiver = candidates
-            .filter { it.id !in blocked }
+        val matchIds = if (event.tagIds.isEmpty()) emptySet() else tagService.expandToSubtrees(event.tagIds.toSet())
+        val hobby = if (matchIds.isEmpty()) emptyMap() else userLookupService.findTagPushReceivers(matchIds, event.targetLevels)
+            .filter { it.id !in audience && NotificationAreaRules.reaches(it.settings.notificationAreas, AreaFeature.EVENTS, event.location) }
             .mapNotNull { user ->
                 val matching = user.tags.filter { it.tagId in matchIds && (it.level == null || it.level in event.targetLevels) }
                 val tag = matching.firstOrNull { it.favourite } ?: matching.firstOrNull()
-                tag?.let { user.id to it.tagId }
+                tag?.let {
+                    user.id to PublicEventMatch(
+                        tagId = it.tagId,
+                        areaName = NotificationAreaRules.matchingAreaName(user.settings.notificationAreas, AreaFeature.EVENTS, event.location),
+                    )
+                }
             }
             .toMap()
+        val near = event.location?.let { notificationAreaService.nearbyEventReceivers(it) }.orEmpty()
+            .filter { it.userId !in audience && it.userId !in hobby }
+            .associate { it.userId to PublicEventMatch(tagId = null, areaName = it.areaName) }
 
-        notificationService.notifyTagEvent(response, tagIdByReceiver)
+        val candidates = hobby + near
+        if (candidates.isEmpty()) return
+        val blocked = friendsLookupService.getRowsBetween(event.creatorId, candidates.keys)
+            .filter { it.status == FriendshipStatus.BLOCKED }
+            .map { if (it.userId1 == event.creatorId) it.userId2 else it.userId1 }
+            .toSet()
+        val receivers = candidates - blocked
+
+        val catalog = tagLookupService.loadCatalog()
+        val tagNames = receivers.values.mapNotNull { it.tagId }.distinct()
+            .mapNotNull { id -> catalog[id]?.let { id to TagNames(it.nameEn, it.nameDe, it.nameIt, it.nameDeAt) } }
+            .toMap()
+        notificationService.notifyPublicEvent(response, receivers, tagNames)
     }
 
     private fun createEventGroup(creatorId: ObjectId, eventRequest: EventRequest, profilePic: MultipartFile?, groupExpiresAt: Instant?): ObjectId =
