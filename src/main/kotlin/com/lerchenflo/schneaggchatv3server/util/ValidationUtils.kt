@@ -1,5 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.util
 
+import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
+import com.lerchenflo.schneaggchatv3server.user.usermodel.AreaFeature
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import org.springframework.web.multipart.MultipartFile
 import java.time.LocalDate
 import java.time.Period
@@ -287,6 +290,49 @@ object ValidationUtils {
      */
     fun validateClientMessageId(clientMessageId: String): Boolean {
         return CLIENT_MESSAGE_ID_REGEX.matches(clientMessageId)
+    }
+
+    const val MAX_NOTIFICATION_AREAS = 10
+    const val MAX_AREA_ID_LENGTH = 36
+    const val MAX_AREA_NAME_LENGTH = 40
+    const val MIN_AREA_POINTS = 3
+    const val MAX_AREA_POINTS = 100
+    /** Smallest shape, in square degrees (about 1 m²). */
+    private const val MIN_AREA_SIZE = 1e-10
+
+    /**
+     * The first problem of a notification area list (settings request), null when it is fine:
+     * at most [MAX_NOTIFICATION_AREAS] areas (switched-off ones count), a unique non-blank id of at
+     * most [MAX_AREA_ID_LENGTH] chars, a name of at most [MAX_AREA_NAME_LENGTH] chars after trimming,
+     * [MIN_AREA_POINTS]..[MAX_AREA_POINTS] valid points with a non-zero area, no null entries.
+     * Coordinates never appear in the message (they are not logged either).
+     */
+    fun validateNotificationAreas(areas: List<NotificationArea?>): String? {
+        if (areas.size > MAX_NOTIFICATION_AREAS) return "Too many notification areas"
+        areas.forEach { area ->
+            if (area == null) return "Invalid notification area"
+            if (area.id.isBlank() || area.id.length > MAX_AREA_ID_LENGTH) return "Invalid notification area ID"
+            if ((area.name?.trim()?.length ?: 0) > MAX_AREA_NAME_LENGTH) return "Notification area name too long"
+            val points: List<LatLong?> = area.polygon
+            if (points.size !in MIN_AREA_POINTS..MAX_AREA_POINTS) return "Notification area needs $MIN_AREA_POINTS to $MAX_AREA_POINTS points"
+            if (points.any { it == null || !validateLatLong(it.lat, it.long) }) return "Invalid notification area point"
+            if (polygonArea(area.polygon) <= MIN_AREA_SIZE) return "Notification area has no area"
+            val features: Set<AreaFeature?> = area.features
+            if (null in features) return "Invalid notification area feature"
+        }
+        if (areas.map { it!!.id }.distinct().size != areas.size) return "Duplicate notification area ID"
+        return null
+    }
+
+    /** Shoelace area of a polygon closed implicitly, in square degrees (planar on lat/long). */
+    private fun polygonArea(points: List<LatLong>): Double {
+        var sum = 0.0
+        points.indices.forEach { i ->
+            val a = points[i]
+            val b = points[(i + 1) % points.size]
+            sum += a.long * b.lat - b.long * a.lat
+        }
+        return kotlin.math.abs(sum) / 2
     }
 
     /**

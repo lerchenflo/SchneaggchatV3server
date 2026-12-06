@@ -39,8 +39,13 @@ data class PersonalUserSettings(
     // defaultVisibility (catalog data).
     val tagVisibility: Map<String, ProfileVisibility> = emptyMap(),
 
-    // Push when a public event tagged with one of this user's tags is created. On by default.
-    val tagEventPush: Boolean = true,
+    // Shapes on the map that limit where pushes come from, per feature (radar, public events).
+    // At most 10, switched-off ones count. Own devices only, never part of another user's row.
+    val notificationAreas: List<NotificationArea> = emptyList(),
+
+    // Push for a new public event: OFF, HOBBIES (one of the user's tags matches) or ALL (also every
+    // public event inside one of the user's EVENTS areas). Replaced tagEventPush (beta only) in 3.1.0.
+    val publicEventPush: PublicEventPush = PublicEventPush.ALL,
 
     // Epoch millis of the last time the contribute popup was shown on any device.
     // 0 means never seeded - a fresh account gets this filled in at registration.
@@ -51,6 +56,8 @@ data class PersonalUserSettings(
     // /announcements/latest only returns announcements above it.
     val lastDismissedAnnouncementId: Long = 0L,
 )
+
+enum class PublicEventPush { OFF, HOBBIES, ALL }
 
 /** [chatId]: hex id of a chat (DIRECT or GROUP) the user is a member of. */
 data class PinnedChat(

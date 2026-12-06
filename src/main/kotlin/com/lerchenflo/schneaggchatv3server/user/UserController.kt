@@ -9,7 +9,9 @@ import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.notifications.push.PushProvider
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
+import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
@@ -271,7 +273,10 @@ class UserController(
         // Who sees the tags of a group, by group id; replaced wholesale like pinnedChats. Same values as
         // profilePicVisibility, unknown value = 400; a key that is not a live group is checked in the service
         val tagVisibility: Map<String, ProfileVisibility>? = null,
-        val tagEventPush: Boolean? = null,
+        // Whole list, replaced wholesale like pinnedChats ([] = no areas); checked in the service
+        val notificationAreas: List<NotificationArea>? = null,
+        // Unknown value: the body can't be read, so 400
+        val publicEventPush: PublicEventPush? = null,
         val lastContributePopupShown: Long? = null,
         val lastDismissedAnnouncementId: Long? = null,
     )
@@ -299,7 +304,8 @@ class UserController(
             developerSettings = request.developerSettings,
             profilePicVisibility = request.profilePicVisibility,
             tagVisibility = request.tagVisibility,
-            tagEventPush = request.tagEventPush,
+            notificationAreas = request.notificationAreas,
+            publicEventPush = request.publicEventPush,
             lastContributePopupShown = request.lastContributePopupShown,
             lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
         )

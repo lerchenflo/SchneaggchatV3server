@@ -15,7 +15,9 @@ import com.lerchenflo.schneaggchatv3server.user.friends.FriendsSettingsService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
+import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
@@ -541,7 +543,8 @@ class UserService(
         developerSettings: Boolean?,
         profilePicVisibility: ProfileVisibility?,
         tagVisibility: Map<String, ProfileVisibility>?,
-        tagEventPush: Boolean?,
+        notificationAreas: List<NotificationArea>?,
+        publicEventPush: PublicEventPush?,
         lastContributePopupShown: Long?,
         lastDismissedAnnouncementId: Long?,
     ) {
@@ -560,6 +563,10 @@ class UserService(
         }
         require(quickReactions == null || quickReactions.distinct().size == quickReactions.size) { "Duplicate quick reaction" }
         tagVisibility?.let { tagService.requireTagGroups(it.keys) }
+        val cleanAreas = notificationAreas?.let { areas ->
+            ValidationUtils.validateNotificationAreas(areas)?.let { problem -> throw IllegalArgumentException(problem) }
+            areas.map { it.copy(name = it.name?.trim()?.ifEmpty { null }) }
+        }
 
         // A pin names one of the user's chats. A pin of a chat the user left, or one that is gone,
         // is dropped instead of failing the request, so a stale pin on the client never blocks saving.
@@ -594,7 +601,8 @@ class UserService(
             developerSettings = developerSettings ?: current.developerSettings,
             profilePicVisibility = profilePicVisibility ?: current.profilePicVisibility,
             tagVisibility = tagVisibility ?: current.tagVisibility,
-            tagEventPush = tagEventPush ?: current.tagEventPush,
+            notificationAreas = cleanAreas ?: current.notificationAreas,
+            publicEventPush = publicEventPush ?: current.publicEventPush,
             lastContributePopupShown = lastContributePopupShown ?: current.lastContributePopupShown,
             // Only ever moves up: a device with an outdated number must not bring back an
             // announcement that was already dismissed elsewhere.
