@@ -1566,7 +1566,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "createdAt: Instant",
     "updatedAt: Instant"
    ],
-   "note": "Collection tags, one tree: an entry without parentId is a group (it carries the rules), everything below it a tag (any depth). id is a slug (@MongoId string). Soft delete: deleted + mergedIntoId keep a tombstone for the version-watermark sync (SyncCollection.TAGS). Seeded from seed/tags.json.",
+   "note": "Collection tags, one tree: an entry without parentId is a group (it carries the rules), everything below it a tag (at most group → branch → tag). id is a slug (@MongoId string). Soft delete: deleted + mergedIntoId keep a tombstone for the version-watermark sync (SyncCollection.TAGS). Seeded from seed/tags.json.",
    "x": 390,
    "y": 3064
   },

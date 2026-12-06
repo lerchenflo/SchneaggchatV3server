@@ -124,14 +124,15 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/tags/sync` | Catalog delta sync (version watermark, tombstones with `mergedIntoId`) | **Query**:<br>`since`: Long (default 0)<br>`page_size`: Int (default 500) |
-| `POST` | `/tags/create` | "Add X": a new tag directly below a group that allows user tags; an existing name returns that tag; 20 per day | **Body**:<br>`parentId`, `nameEn`: String<br>`nameDe`, `nameIt`, `nameDeAt`: String (Optional) |
+| `POST` | `/tags/create` | "Add X": a new tag directly below a group that allows user tags, or below a branch of one; an existing name returns that tag; 20 per day | **Body**:<br>`parentId`, `nameEn`: String<br>`nameDe`, `nameIt`, `nameDeAt`: String (Optional) |
 | `GET` | `/tags/user/{id}` | One user's tags for the user popup, as the caller may see them | **Path**:<br>`id`: String |
 | `POST` | `/tags/mine` | Replace the caller's own tags (whole list) | **Body**:<br>`tags`: List of `{ tagId, level?, note?, favourite, partnerId?, linkedTagIds, renew }` |
 
 - **Groups** are the catalog entries without a parent. Their `group` rules come with the catalog: `kind`
   (`NORMAL`, `RELATIONSHIP`, `LOOKING_FOR`, `GENDER`), `selection` (`ONE`/`MANY`), `levels`, `userCreatable`,
-  `defaultVisibility`, `forProfile`, `forEvents`. Normal groups can nest tags at any depth; the fixed kinds
-  are flat and never used for events.
+  `defaultVisibility`, `forProfile`, `forEvents`. Normal groups nest at most one level: group → branch (an entry
+  directly below a group with tags below it, e.g. Sport → Wintersport) → tag; a branch is picked like a tag and
+  matches every tag below it. The fixed kinds are flat and never used for events.
 - **Levels**: one shared scale (`PRO`, `ADVANCED`, `BEGINNER`, `WANTS_TO_LEARN`, `INTERESTED`), required in groups
   with levels and absent in the others.
 - **Relationship**: a tag may name a friend as `partnerId`; others see it only when both name each other.

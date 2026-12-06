@@ -1,6 +1,7 @@
 # Tag branches (sport tree) – plan
 
-Status: plan, decisions 2026-12-06 (user). Not built. Client proposal after the user's review.
+Status: built on beta 2026-12-06 (steps 1-3), contract confirmed by the client 2026-12-06. Decisions 2026-12-06 (user).
+Beyond the plan: an admin merge is refused with the same "Too deep" message when the source's sub-tags would end up too deep.
 Context: `docs/TAGS_SERVER_PLAN.md` (catalog, groups, rules). The catalog is not on production yet (ships with 3.1.0).
 
 ## 1. Decisions (user, 2026-12-06)

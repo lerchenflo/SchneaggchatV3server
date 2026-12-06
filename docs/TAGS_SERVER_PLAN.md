@@ -59,10 +59,11 @@ enum class TagSelection { ONE, MANY }
 
 Fixed by kind (seed + admin enforce it): RELATIONSHIP, LOOKING_FOR and GENDER are `selection` as below,
 `levels` false, `userCreatable` false, `forEvents` false, entries only directly below the group (no depth).
+Normal groups nest at most one level: group → branch → tag (2026-12-06, `docs/TAG_BRANCHES_PLAN.md`).
 
 | Group (id) | kind | selection | levels | userCreatable | defaultVisibility | forProfile | forEvents |
 |---|---|---|---|---|---|---|---|
-| 13 hobby groups today (sport … work) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
+| 12 hobby groups (sport … work; `winter-sports` is a Sport branch since 2026-12-06) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
 | party, meetup, trip (event-only) | NORMAL | MANY | on | no | PUBLIC | no | yes |
 | `languages` (new) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
 | `relationship` (new) | RELATIONSHIP | ONE | off | no | FRIENDS | yes | no |
@@ -105,6 +106,8 @@ data class DeletedTagResponse(val id: String, val mergedIntoId: String?)
   `band-members` Band members/Bandmitglieder/Membri per una band, `gaming-buddies` Gaming buddies/Mitspieler/Compagni di gioco
 - `partner` Partner/Partner*in/Partner and `date` Date/Date/Date in `looking-for` (user 2026-12-06, via the client session; first as an own group `love` with FRIENDS default on 2026-12-05, dropped again: the entries share the looking-for visibility. `TagSeedService` moves them and tombstones a stored `love` group at startup, and removes `settings.tagVisibility.love`)
 - `gender` Gender / Geschlecht / Genere: `male` Male/Männlich/Maschile, `female` Female/Weiblich/Femminile
+- `sport` gets 5 branches (2026-12-06, `docs/TAG_BRANCHES_PLAN.md`): `ball-sports`, `winter-sports` (the former group),
+  `water-sports`, `mountain-sports`, `fitness-endurance`; `outdoor` keeps the nature tags. Seed: 19 groups, 140 tags, 159 entries.
 
 ## 2. User tags
 
