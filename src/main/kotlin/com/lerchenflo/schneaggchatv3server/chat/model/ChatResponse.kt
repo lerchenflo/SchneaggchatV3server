@@ -1,7 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.chat.model
 
 /**
- * One chat as the client sees it (`/chats/create`, `/chats/sync`, socket `chatchange`). Built per
+ * One chat as the client sees it (`/chats/create`, `/chats/fork`, `/chats/sync`, socket `chatchange`). Built per
  * viewer: [ownMuted] is the viewer's own setting. GROUP-only fields are null on DIRECT chats.
  */
 data class ChatResponse(
@@ -22,6 +22,18 @@ data class ChatResponse(
     val historyVisibility: HistoryVisibility,
     val ownMuted: Boolean,
     val members: List<ChatMemberResponse>,
+    /** Null = not a fork. */
+    val forkInfo: ForkInfoResponse?,
+)
+
+/** See ForkInfo. */
+data class ForkInfoResponse(
+    val parentChatId: String,
+    val parentName: String,
+    /** Epoch millis. */
+    val forkedAt: Long,
+    /** User id. */
+    val forkedBy: String,
 )
 
 /** Only the user id: the client resolves the name (its user rows, else `/users/lookup`). */

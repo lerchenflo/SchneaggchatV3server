@@ -66,6 +66,18 @@ data class Chat(
      * Migrated groups and DIRECT chats: FULL.
      */
     val historyVisibility: HistoryVisibility,
+
+    /** Set when this GROUP chat was forked from another one (`/chats/fork`), never changed. Null = no fork. */
+    val forkInfo: ForkInfo? = null,
+)
+
+/** Where a forked GROUP chat comes from: its direct parent, which may be deleted by now. */
+data class ForkInfo(
+    val parentChatId: ObjectId,
+    /** The parent's name at fork time: not every member of the fork can see the parent. */
+    val parentName: String,
+    val forkedAt: Instant,
+    val forkedBy: ObjectId,
 )
 
 /**

@@ -43,13 +43,9 @@ class ChatController(
     ) : ChatResponse {
         val requestingUserId = requireAuth()
 
-        //Members as string that they do not steal all requestparams
-        val memberIds = members.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        memberIds.forEach { require(ValidationUtils.validateObjectId(it)) { "Invalid member ID: $it" } }
-
         val chat = chatService.createGroupChat(
             name = name,
-            members = memberIds.map { ObjectId(it) },
+            members = parseMemberList(members),
             creatorId = requestingUserId,
             profilePic = profilePic,
             description = description,
@@ -59,6 +55,41 @@ class ChatController(
         )
 
         return chatService.getChatResponse(chat.id, requestingUserId)
+    }
+
+    /** `/create` with members of the GROUP chat [parentChatId] instead of own friends. */
+    @PostMapping("/fork", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun forkChat(
+        @RequestParam("parentChatId") parentChatId: String,
+        @RequestParam("name") name: String,
+        @RequestParam("memberlist") members: String,
+        @RequestParam("description") description: String,
+        @RequestParam("profilepic") profilePic: MultipartFile,
+        @RequestParam("membersCanAdd") membersCanAdd: Boolean,
+        @RequestParam("historyVisibility", required = false) historyVisibility: HistoryVisibility?,
+    ) : ChatResponse {
+        val requestingUserId = requireAuth()
+        require(ValidationUtils.validateObjectId(parentChatId)) { "Invalid chat ID" }
+
+        val chat = chatService.forkGroupChat(
+            parentChatId = ObjectId(parentChatId),
+            name = name,
+            members = parseMemberList(members),
+            creatorId = requestingUserId,
+            description = description,
+            profilePic = profilePic,
+            membersCanAdd = membersCanAdd,
+            historyVisibility = historyVisibility ?: HistoryVisibility.SINCE_JOIN,
+        )
+
+        return chatService.getChatResponse(chat.id, requestingUserId)
+    }
+
+    /** Comma separated user ids: as a string, so the list does not take all request params. */
+    private fun parseMemberList(members: String): List<ObjectId> {
+        val memberIds = members.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        memberIds.forEach { require(ValidationUtils.validateObjectId(it)) { "Invalid member ID: $it" } }
+        return memberIds.map { ObjectId(it) }
     }
 
     @PostMapping("/sync")

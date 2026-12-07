@@ -22,6 +22,16 @@ fun Chat.toChatResponse(members: List<ChatMember>, viewerId: ObjectId): ChatResp
         historyVisibility = historyVisibility,
         ownMuted = members.firstOrNull { it.userId == viewerId }?.muted ?: false,
         members = members.map { it.toChatMemberResponse() },
+        forkInfo = forkInfo?.toForkInfoResponse(),
+    )
+}
+
+fun ForkInfo.toForkInfoResponse(): ForkInfoResponse {
+    return ForkInfoResponse(
+        parentChatId = parentChatId.toHexString(),
+        parentName = parentName,
+        forkedAt = forkedAt.toEpochMilliseconds(),
+        forkedBy = forkedBy.toHexString(),
     )
 }
 
