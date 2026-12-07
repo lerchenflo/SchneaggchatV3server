@@ -76,15 +76,15 @@ class TagCatalogTest {
     }
 
     @Test
-    fun `seed has sport with five branches and nothing deeper`() {
+    fun `seed has its branches and nothing deeper`() {
         val seeds = ClassPathResource("seed/tags.json").inputStream.use {
             Json.mapper.readValue(it, object : TypeReference<List<TagSeedService.TagSeed>>() {})
         }
         val catalog = TagCatalog(seeds.map { entry(it.id, it.parentId, it.group) })
 
-        assertEquals(159, seeds.size)
-        assertEquals(159, seeds.map { it.id }.toSet().size, "unique ids")
-        assertEquals(19, catalog.groups.size)
+        assertEquals(175, seeds.size)
+        assertEquals(175, seeds.map { it.id }.toSet().size, "unique ids")
+        assertEquals(20, catalog.groups.size)
         assertFalse(catalog.groups.any { it.id == "winter-sports" }, "Wintersport is no group any more")
 
         seeds.forEach { seed ->
@@ -94,10 +94,15 @@ class TagCatalogTest {
 
         val branches = seeds.filter { catalog.isBranch(it.id) }
         assertEquals(
-            listOf("ball-sports", "winter-sports", "water-sports", "mountain-sports", "fitness-endurance"),
-            branches.map { it.id },
+            mapOf<String?, Set<String>>(
+                "sport" to setOf("ball-sports", "winter-sports", "water-sports", "mountain-sports", "fitness-endurance", "cycling"),
+                "motor" to setOf("motorcycling"),
+                "music" to setOf("making-music"),
+                "work" to setOf("trades"),
+            ),
+            branches.groupBy({ it.parentId }, { it.id }).mapValues { it.value.toSet() },
         )
-        assertTrue(branches.all { it.parentId == "sport" && it.group == null }, "branches only in Sport, no group rules")
+        assertTrue(branches.all { it.group == null }, "branches have no group rules")
         assertEquals(
             setOf("skiing", "snowboarding", "ski-touring", "cross-country-skiing", "ice-skating", "sledding", "ice-hockey"),
             catalog.children("winter-sports").map { it.id }.toSet(),

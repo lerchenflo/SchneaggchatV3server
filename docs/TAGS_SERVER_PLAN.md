@@ -64,7 +64,7 @@ Normal groups nest at most one level: group → branch → tag (2026-12-06, `doc
 | Group (id) | kind | selection | levels | userCreatable | defaultVisibility | forProfile | forEvents |
 |---|---|---|---|---|---|---|---|
 | 12 hobby groups (sport … work; `winter-sports` is a Sport branch since 2026-12-06) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
-| party, meetup, trip (event-only) | NORMAL | MANY | on | no | PUBLIC | no | yes |
+| trip (event-only; until 2026-12-07 also party and meetup) | NORMAL | MANY | on | no | PUBLIC | no | yes |
 | `languages` (new) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
 | `relationship` (new) | RELATIONSHIP | ONE | off | no | FRIENDS | yes | no |
 | `looking-for` (new) | LOOKING_FOR | MANY | off | no | PUBLIC | yes | no |
@@ -105,9 +105,9 @@ data class DeletedTagResponse(val id: String, val mergedIntoId: String?)
   `language-exchange` Language exchange/Sprachtandem/Tandem linguistico, `study-group` Study group/Lerngruppe/Gruppo di studio,
   `band-members` Band members/Bandmitglieder/Membri per una band, `gaming-buddies` Gaming buddies/Mitspieler/Compagni di gioco
 - `partner` Partner/Partner*in/Partner and `date` Date/Date/Date in `looking-for` (user 2026-12-06, via the client session; first as an own group `love` with FRIENDS default on 2026-12-05, dropped again: the entries share the looking-for visibility. `TagSeedService` moves them and tombstones a stored `love` group at startup, and removes `settings.tagVisibility.love`)
-- `gender` Gender / Geschlecht / Genere: `male` Male/Männlich/Maschile, `female` Female/Weiblich/Femminile
+- `gender` Gender / Geschlecht / Genere: `male` Male/Männlich/Maschile, `female` Female/Weiblich/Femminile, `non-binary` Non-binary/Divers/Non binario (2026-12-07)
 - `sport` gets 5 branches (2026-12-06, `docs/TAG_BRANCHES_PLAN.md`): `ball-sports`, `winter-sports` (the former group),
-  `water-sports`, `mountain-sports`, `fitness-endurance`; `outdoor` keeps the nature tags. Seed: 19 groups, 140 tags, 159 entries.
+  `water-sports`, `mountain-sports`, `fitness-endurance`; `outdoor` keeps the nature tags. Seed: 19 groups, 140 tags, 159 entries (reworked 2026-12-07, see `docs/TAG_BRANCHES_PLAN.md`).
 
 ## 2. User tags
 
@@ -208,7 +208,7 @@ A group hidden from the viewer never matches. Sort unchanged (favourite match fi
   (stored user tags depend on them); names, `levels` (NORMAL only), `userCreatable`, `defaultVisibility`, `forProfile`,
   `forEvents` stay editable (`forEvents` stays off for fixed kinds). Levels off → every user's level in that group is
   removed; levels on → users' tags there get INTERESTED (lowest, the client may ask the user to pick); affected users
-  get updatedAt bumped so the next sync carries it, the catalog change is broadcast as usual. Gender group and its two entries: names only (no add, move, merge, delete).
+  get updatedAt bumped so the next sync carries it, the catalog change is broadcast as usual. Gender group and its entries: names only (no add, move, merge, delete).
   Relationship / looking-for: entries can be added, renamed, merged, deleted, but stay directly below their group.
   Move and merge only between groups of the same kind and levels rule (else 409 "Groups not compatible").
   Merge/delete also rewrite LOOKING_FOR `linkedTagIds` (merge → target, deduplicated; delete → dropped), like event tags.

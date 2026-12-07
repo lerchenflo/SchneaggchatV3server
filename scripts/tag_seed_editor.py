@@ -113,8 +113,8 @@ def find_problems(entries):
                 problem(f"{root['id']} is not for the profile, so it has no tags")
 
     problems += [f"{id}: used by the server code, can not be removed" for id in REQUIRED_IDS if id not in by_id]
-    if {entry["id"] for entry in entries if entry["parentId"] == "gender"} != {"male", "female"}:
-        problems.append("gender: has exactly the entries male and female")
+    if {entry["id"] for entry in entries if entry["parentId"] == "gender"} != {"male", "female", "non-binary"}:
+        problems.append("gender: has exactly the entries male, female and non-binary")
     return problems
 
 

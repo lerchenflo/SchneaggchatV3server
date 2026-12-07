@@ -2606,9 +2606,9 @@ entries, tombstones, v0, pages = catalog(ta, page_size=50)
 by_id = {x['id']: x for x in entries}
 cats = [x for x in entries if x.get('parentId') is None]
 seed_tags = [x['id'] for x in entries if x.get('parentId') is not None]
-check(len(cats) == 19 and len(seed_tags) == 140 and pages == 4 and not tombstones,
-      f'catalog first sync: 19 groups and 140 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
-check({x['id'] for x in cats if x['group'].get('forProfile') is False} == {'party', 'meetup', 'trip'}, 'catalog: party, meetup and trip are event-only')
+check(len(cats) == 20 and len(seed_tags) == 155 and pages == 4 and not tombstones,
+      f'catalog first sync: 20 groups and 155 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
+check({x['id'] for x in cats if x['group'].get('forProfile') is False} == {'trip'}, 'catalog: only trip is event-only')
 FIXED_GROUPS = {'relationship', 'looking-for', 'gender'}
 PROFILE_GROUPS = [x['id'] for x in cats if x['group'].get('forProfile')]
 vis_all = lambda v: {g: v for g in PROFILE_GROUPS}
@@ -2617,19 +2617,21 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') is None,
       f'catalog: seed names, Austrian empty: {by_id.get("football")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
-BRANCHES = ['ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance']
+SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
-check(sorted(x['id'] for x in entries if x.get('parentId') == 'sport') == sorted(BRANCHES) and all(b in with_children and by_id[b].get('group') is None for b in BRANCHES)
+branches = {h for h in seed_tags if h in with_children}
+check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCHES
+      and branches == SPORT_BRANCHES | {'motorcycling', 'making-music', 'trades'}
       and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
-      and not any(by_id.get(x.get('parentId'), {}).get('parentId') not in (None, 'sport') for x in entries if x.get('parentId')),
-      'catalog: Sport has its 5 branches, winter-sports is one, nothing deeper than group -> branch -> tag (2026-12-06)')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '159', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+      and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
+      f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '175', 'catalog seed: createdBy is the testaccount (no admin at startup)')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
       f'catalog sync at the newest version: nothing new: {str(body)[:120]}')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0 + 1000}, ok=200)
-check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 159 and body.get('newVersion') == v0,
+check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 175 and body.get('newVersion') == v0,
       'catalog sync ahead of the server (database reset): full resync')
 call('GET', '/tags/sync', tb, params={'since': -1}, ok=400)
 call('GET', '/tags/sync', tb, params={'page_size': 0}, ok=400)
@@ -2639,25 +2641,25 @@ call('GET', '/tags/sync', ok=(401, 403))
 ws_b = WS(tb)
 time.sleep(.4)
 ws_b.messages.clear()
-code, created = call('POST', '/tags/create', tc, body={'parentId': 'motor', 'nameEn': '  Supermoto ', 'nameDe': 'Supermoto',
-                                                          'nameIt': 'Supermotard', 'nameDeAt': 'Supermoto'}, ok=200)
+code, created = call('POST', '/tags/create', tc, body={'parentId': 'motor', 'nameEn': '  Sidecar ', 'nameDe': 'Beiwagen',
+                                                          'nameIt': 'Motocarrozzetta', 'nameDeAt': 'Biwaga'}, ok=200)
 sm = created.get('id', 'none') if isinstance(created, dict) else 'none'
-check(re.fullmatch(r'[0-9a-f]{24}', sm) is not None and created.get('nameEn') == 'Supermoto' and created.get('parentId') == 'motor'
-      and created.get('group') is None and created.get('nameDeAt') == 'Supermoto', f'create tag: ObjectId-hex id, trimmed names: {created}')
+check(re.fullmatch(r'[0-9a-f]{24}', sm) is not None and created.get('nameEn') == 'Sidecar' and created.get('parentId') == 'motor'
+      and created.get('group') is None and created.get('nameDeAt') == 'Biwaga', f'create tag: ObjectId-hex id, trimmed names: {created}')
 check(mongo(f"print(typeof db.tags.findOne({{_id: '{sm}'}})._id)") == 'string', 'created tag: hex id stored as a string, not an ObjectId')
 time.sleep(.6)
 changes = [m for m in ws_b.messages if m.get('_class') == 'tagcatalogchange']
 check(bool(changes) and changes[-1].get('newVersion', 0) > v0, f'create tag: tagcatalogchange to every session: {changes}')
 new, _, v1, _ = catalog(tb, since=v0)
 check([x['id'] for x in new] == [sm] and v1 > v0, f'catalog delta: only the new tag: {[x["id"] for x in new]}')
-code, again = call('POST', '/tags/create', td, body={'parentId': 'other', 'nameEn': 'SUPERMOTO'}, ok=200)
+code, again = call('POST', '/tags/create', td, body={'parentId': 'other', 'nameEn': 'SIDECAR'}, ok=200)
 check(isinstance(again, dict) and again.get('id') == sm, 'create with an existing name (other case): the existing tag comes back')
 code, again = call('POST', '/tags/create', td, body={'parentId': 'sport', 'nameEn': 'Soccer', 'nameDe': 'fußball'}, ok=200)
 check(isinstance(again, dict) and again.get('id') == 'football', 'create with the German name of a tag: that tag comes back')
 code, jump = call('POST', '/tags/create', td, body={'parentId': 'winter-sports', 'nameEn': 'Ski jumping', 'nameDe': 'Skispringen'}, ok=200)
 check(isinstance(jump, dict) and jump.get('parentId') == 'winter-sports', f'create tag below a branch (2026-12-06): {jump}')
 NOT_HERE = "Tags can't be created here"
-for body, why in [({'parentId': 'party', 'nameEn': 'Rave'}, NOT_HERE), ({'parentId': 'football', 'nameEn': 'Futsal'}, NOT_HERE),
+for body, why in [({'parentId': 'trip', 'nameEn': 'Rave'}, NOT_HERE), ({'parentId': 'football', 'nameEn': 'Futsal'}, NOT_HERE),
                   ({'parentId': 'hiking', 'nameEn': 'Klettersteig'}, NOT_HERE),
                   ({'parentId': 'nope', 'nameEn': 'Nix'}, NOT_HERE), ({'parentId': 'gender', 'nameEn': 'Divers'}, NOT_HERE),
                   ({'parentId': 'relationship', 'nameEn': 'Offen'}, NOT_HERE), ({'parentId': 'looking-for', 'nameEn': 'Babysitter'}, NOT_HERE),
@@ -2791,7 +2793,7 @@ check(isinstance(by_id.get('gender'), dict) and by_id['gender']['group'] == {'ki
 check(by_id.get('relationship', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS'
       and by_id.get('looking-for', {}).get('group', {}).get('selection') == 'MANY'
       and by_id.get('languages', {}).get('group', {}).get('levels') is True and by_id.get('languages', {}).get('parentId') is None
-      and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female'}
+      and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female', 'non-binary'}
       and by_id.get('looking-for', {}).get('nameDe') == 'Ich suche', 'catalog: relationship, looking for, languages and gender seeded with their rules')
 check(by_id.get('partner', {}).get('parentId') == 'looking-for' and by_id.get('date', {}).get('parentId') == 'looking-for' and 'love' not in by_id,
       'catalog: partner and date are looking-for entries, no love group (2026-12-06)')
@@ -2819,10 +2821,10 @@ for extra, status, why in [
     ([lf('sports-partner', ['single'])], 400, 'Invalid linked tag'),
     ([lf('sports-partner', ['new-friends'])], 400, 'Invalid linked tag'),
     ([lf('sports-partner', ['sport'])], 400, 'Invalid linked tag'),
-    ([lf('sports-partner', ['party'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['trip'])], 400, 'Invalid linked tag'),
     ([lf('sports-partner', ['nope'])], 409, 'Catalog outdated'),
     ([{'tagId': 'relationship'}], 409, 'Catalog outdated'),
-    ([{'tagId': 'party', 'level': 'PRO'}], 409, 'Catalog outdated'),
+    ([{'tagId': 'trip', 'level': 'PRO'}], 409, 'Catalog outdated'),
     ([{'tagId': 'gender'}], 409, 'Catalog outdated'),
 ]:
     set_tags(tc, base_c + extra, status, why)
@@ -2922,7 +2924,7 @@ ev_h = {'eventId': None, 'categoryId': 'motor', 'title': 'Ausfahrt', 'descriptio
         'createGroup': False, 'reminderMinutes': [], 'membersCanAdd': False, 'tagIds': ['motor'], 'targetLevels': ['PRO', 'ADVANCED', 'INTERESTED']}
 for patch, status, why in [({'categoryId': 'beer'}, 400, 'Invalid event category'), ({'categoryId': 'nope'}, 400, 'Invalid event category'),
                            ({'tagIds': seed_tags[:11]}, 400, 'Too many event tags'), ({'tagIds': ['nope']}, 409, 'Catalog outdated'),
-                           ({'tagIds': ['party']}, 409, 'Catalog outdated'), ({'categoryId': 'gender'}, 400, 'Invalid event category'),
+                           ({'tagIds': ['trip']}, 409, 'Catalog outdated'), ({'categoryId': 'gender'}, 400, 'Invalid event category'),
                            ({'categoryId': 'looking-for'}, 400, 'Invalid event category'), ({'categoryId': 'relationship'}, 400, 'Invalid event category'),
                            ({'tagIds': ['female']}, 409, 'Catalog outdated'), ({'tagIds': ['sports-partner']}, 409, 'Catalog outdated'),
                            ({'tagIds': ['single']}, 409, 'Catalog outdated'), ({'tagIds': ['gender']}, 409, 'Catalog outdated'),
@@ -2937,7 +2939,7 @@ code, ev_dup = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 
 check(isinstance(ev_dup, dict) and ev_dup.get('tagIds') == ['beer'] and ev_dup.get('targetLevels') == ['PRO'], 'event: duplicate tags and levels dropped')
 
 # Public event push, hobby part. Tags: motor, levels PRO / ADVANCED / INTERESTED, created by frank (friend: bob only).
-# alice (ADVANCED, offline, FCM token): push. erin (supermoto INTERESTED, below motor, connected): socket.
+# alice (ADVANCED, offline, FCM token): push. erin (sidecar INTERESTED, below motor, connected): socket.
 # bob (PRO, frank's friend): only the normal event. carol (PRO): push off. dave (cars BEGINNER): level.
 call('POST', '/users/settings', tc, body={'publicEventPush': 'OFF'}, ok=200)
 ws_a.close()
@@ -3056,7 +3058,7 @@ for old, (category, tags) in OLD_TYPES.items():
 print('\n== Tag admin')
 call('GET', '/chefdev/api/tags', tb, ok=404)
 code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
-check(isinstance(admin_list, list) and len(admin_list) == 159 + 22 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
+check(isinstance(admin_list, list) and len(admin_list) == 175 + 22 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
       f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
 check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
 code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)
@@ -3072,7 +3074,7 @@ code, x = admin_create({'id': 'Bad Id', 'parentId': None, 'nameEn': 'X', 'group'
 rejected_for(x, 'Invalid id', 'admin create')
 code, x = admin_create({'id': 'nothing', 'parentId': None, 'nameEn': 'Nothing', 'group': {'kind': 'NORMAL', 'forProfile': False, 'forEvents': False}}, 400)
 rejected_for(x, 'for the profile, events or both', 'admin create')
-code, x = admin_create({'id': 'rave', 'parentId': 'party', 'nameEn': 'Rave'}, 400)
+code, x = admin_create({'id': 'rave', 'parentId': 'trip', 'nameEn': 'Rave'}, 400)
 rejected_for(x, 'Parent must be in a profile group', 'admin create')
 code, x = upsert_event(tf, {**ev_h, 'categoryId': 'wellness', 'visibility': 'FRIENDS_ONLY'}, 400)
 rejected_for(x, 'Invalid event category', 'event type of a tag-only category')
@@ -3083,7 +3085,7 @@ code, x = admin_create({'id': 'chopper-custom', 'parentId': 'chopper', 'nameEn':
 rejected_for(x, TOO_DEEP, 'admin create below a tag of a branch')
 admin_create({'id': 'chopper-custom', 'parentId': 'motor', 'nameEn': 'Custom chopper'}, 200)
 admin_create({'id': 'custom-paint', 'parentId': 'chopper-custom', 'nameEn': 'Custom paint'}, 200)
-admin_create({'id': 'supermoto-racing', 'parentId': sm, 'nameEn': 'Supermoto racing'}, 200)
+admin_create({'id': 'sidecar-racing', 'parentId': sm, 'nameEn': 'Sidecar racing'}, 200)
 set_tags(td, dave_tags + [hob('chopper', 'PRO')])
 check(d in [u.get('id') for u in found_by_tag(te, ['motorcycling'])], 'tag search by a tag finds the sub-tags below it')
 
@@ -3127,7 +3129,7 @@ code, likes = admin_create({'id': 'likes', 'parentId': None, 'nameEn': 'Likes', 
 check((likes or {}).get('group', {}).get('levels') is False if isinstance(likes, dict) else False, 'admin: a new group without levels')
 admin_move = lambda tag_id, parent, ok: call('POST', '/chefdev/api/tags/{id}/move', ta, vars={'id': tag_id}, body={'parentId': parent}, ok=ok)
 for tag_id, parent, status, why in [('single', 'sport', 400, 'fixed groups can not move'), ('skiing', 'looking-for', 400, 'fixed groups can not move'),
-                                    ('beer', 'likes', 409, 'Groups not compatible'), ('english', 'party', 400, 'profile group')]:
+                                    ('beer', 'likes', 409, 'Groups not compatible'), ('english', 'trip', 400, 'profile group')]:
     code, x = admin_move(tag_id, parent, status)
     rejected_for(x, why, f'admin move {tag_id}')
 merge_x = lambda source, target, ok: call('POST', '/chefdev/api/tags/{id}/merge', ta, vars={'id': source}, body={'targetId': target}, ok=ok)
@@ -3162,7 +3164,7 @@ code, x = admin_move('motorcycling', 'chopper', 400)
 rejected_for(x, 'below itself', 'admin move')
 code, x = admin_move('sport', 'motor', 400)
 rejected_for(x, 'Categories can not be moved', 'admin move')
-code, x = admin_move('beer', 'party', 400)
+code, x = admin_move('beer', 'trip', 400)
 rejected_for(x, 'Parent must be in a profile group', 'admin move')
 for tag_id, parent, why in [('chopper-custom', 'motorcycling', 'an entry with sub-tags below a tag'), ('motorcycling', 'cars', 'a branch below a tag'),
                             ('custom-paint', 'chopper', 'below a tag of a branch')]:
@@ -3172,8 +3174,8 @@ code, x = admin_move('custom-paint', 'motorcycling', 200)
 check(isinstance(x, dict) and x.get('parentId') == 'motorcycling', 'admin move: new parent')
 admin_move('custom-paint', 'chopper-custom', 200)
 
-# Merge supermoto into motorcycling. bob had both: one entry at the earlier place, the higher level,
-# starred because one was, both notes in full (over 200). erin had supermoto only: replaced in place.
+# Merge sidecar into motorcycling. bob had both: one entry at the earlier place, the higher level,
+# starred because one was, both notes in full (over 200). erin had sidecar only: replaced in place.
 long_sm, long_moto = 'S' * 150, 'M' * 100
 set_tags(tb, [hob('beer', 'INTERESTED'), hob(sm, 'BEGINNER', long_sm, True), hob('motorcycling', 'ADVANCED', long_moto)])
 code, ev_merge = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Merge', 'tagIds': [sm, 'motorcycling', 'chopper']}, 200)
@@ -3204,7 +3206,7 @@ check(user_updated_at(b) > before_b and user_updated_at(e) > before_e, 'merge: u
 tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).tagIds))") if evm else ''
 check(tags == '["motorcycling","chopper"]', f'merge: event tags rewritten, no duplicate: {tags}')
 delta, gone_entries, v4, _ = catalog(ta, since=v3)
-check({'id': sm, 'mergedIntoId': 'motorcycling'} in gone_entries and any(x['id'] == 'supermoto-racing' and x.get('parentId') == 'motorcycling' for x in delta),
+check({'id': sm, 'mergedIntoId': 'motorcycling'} in gone_entries and any(x['id'] == 'sidecar-racing' and x.get('parentId') == 'motorcycling' for x in delta),
       f'merge in the catalog delta: tombstone with mergedIntoId, sub-tag moved: {gone_entries}')
 check(isinstance(set_tags(tb, bob_now), list), 'a merged note over 200 passes while unchanged')
 if isinstance(bob_now, list) and len(bob_now) == 2:
@@ -3228,8 +3230,8 @@ check({'id': 'chopper', 'mergedIntoId': None} in gone_entries and {'id': 'choppe
       f'delete in the catalog delta: tombstones, sub-tag moved up: {gone_entries}')
 code, x = admin_delete('motor', 409)
 rejected_for(x, 'Category not empty', 'delete a category with tags')
-code, ev_meet = upsert_event(tf, {**ev_h, 'categoryId': 'meetup', 'visibility': 'FRIENDS_ONLY', 'title': 'Treffen'}, 200)
-code, x = admin_delete('meetup', 409)
+code, ev_trip = upsert_event(tf, {**ev_h, 'categoryId': 'trip', 'visibility': 'FRIENDS_ONLY', 'title': 'Ausflug'}, 200)
+code, x = admin_delete('trip', 409)
 rejected_for(x, 'Category not empty', 'delete a category an active event uses')
 admin_delete('wellness', 200)
 admin_delete('wellness', 404)
@@ -3238,7 +3240,7 @@ check({'id': 'wellness', 'mergedIntoId': None} in gone_entries, 'deleted categor
 first, first_gone, _, _ = catalog(tf)
 check(not first_gone and sm not in [x['id'] for x in first] and 'wellness' not in [x['id'] for x in first], 'first sync after deletes: no tombstones, deleted entries gone')
 ws_b.close()
-for event in (ev_bare, ev_dup, ev_push, ev_fo, ev_blocked, ev_merge, ev_meet):
+for event in (ev_bare, ev_dup, ev_push, ev_fo, ev_blocked, ev_merge, ev_trip):
     if isinstance(event, dict) and event.get('id'):
         call('DELETE', '/events/delete', tf, params={'eventid': event['id'], 'deletegroup': 'false', 'deleteevent': 'true'}, ok=200)
 call('DELETE', '/chats/delete', tb, params={'chatid': tag_group.get('id') if isinstance(tag_group, dict) else 'x'}, ok=200)

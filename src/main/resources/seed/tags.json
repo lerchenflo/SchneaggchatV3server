@@ -172,5 +172,6 @@
   {"id": "partner", "parentId": "looking-for", "nameEn": "Partner", "nameDe": "Partner*in", "nameIt": "Partner"},
   {"id": "date", "parentId": "looking-for", "nameEn": "Date", "nameDe": "Date", "nameIt": "Date"},
   {"id": "male", "parentId": "gender", "nameEn": "Male", "nameDe": "Männlich", "nameIt": "Maschile"},
-  {"id": "female", "parentId": "gender", "nameEn": "Female", "nameDe": "Weiblich", "nameIt": "Femminile"}
+  {"id": "female", "parentId": "gender", "nameEn": "Female", "nameDe": "Weiblich", "nameIt": "Femminile"},
+  {"id": "non-binary", "parentId": "gender", "nameEn": "Non-binary", "nameDe": "Divers", "nameIt": "Non binario", "nameDeAt": "Irgendwas dazwüscha"}
 ]

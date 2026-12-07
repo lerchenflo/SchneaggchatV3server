@@ -99,7 +99,7 @@ enum class TagGroupKind(
     RELATIONSHIP(TagSelection.ONE),
     /** Looking-for entries: linked tags, expire after 30 days. */
     LOOKING_FOR(TagSelection.MANY),
-    /** Exactly the two seeded values. */
+    /** Exactly the seeded values (male, female, non-binary). */
     GENDER(TagSelection.ONE);
 
     val fixed: Boolean get() = this != NORMAL
