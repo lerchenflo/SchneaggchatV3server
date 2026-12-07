@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
 # Backup of the database and the media volumes, for right before an update. Run it on the host:
-#   bash backup.sh        (next to docker-compose.yml and .env, writes ./backup_<date>/)
+#   bash backup.sh        (next to docker-compose.yml and .env, writes ./backups/<date>/)
 #
-# Stops the app first, so nothing is written meanwhile. It stays stopped after a good backup (update
-# next) and is started again if the backup fails. Credentials: MONGODB_ROOT_* from .env.
+# The app is stopped during the backup, so nothing is written meanwhile, and started again at the end
+# (the same container, so no update), also after a failure. A failed backup leaves no folder behind.
+# Credentials: MONGODB_ROOT_* from .env.
 
 set -euo pipefail
 umask 077
@@ -21,9 +22,24 @@ DB_PASS="$(env_value MONGODB_ROOT_PASSWORD)"
 APP_ID="$(docker compose ps -aq "$APP")"
 [[ -n "$APP_ID" ]] || { echo "No container for $APP (its volumes are needed)" >&2; exit 1; }
 
-OUT="$PWD/backup_$(date +%Y-%m-%d_%H%M%S)"
+OUT="$PWD/backups/$(date +%Y-%m-%d_%H%M%S)"
+mkdir -p backups
 mkdir "$OUT"
-trap 'echo "BACKUP FAILED, starting the app again. Do not update." >&2; docker compose start "$APP"' ERR
+
+DONE=false
+finish() {
+    local status=0
+    docker compose start "$APP" || { echo "The app did not start: docker compose logs $APP" >&2; status=1; }
+    if [[ "$DONE" == true ]]; then
+        echo "BACKUP OK: $OUT"
+    else
+        rm -rf "$OUT"
+        echo "BACKUP FAILED. Do not update." >&2
+        status=1
+    fi
+    exit "$status"
+}
+trap finish EXIT
 docker compose stop "$APP"
 
 echo "Database..."
@@ -37,5 +53,4 @@ docker run --rm --volumes-from "$APP_ID:ro" redis:7-alpine \
 tar tzf "$OUT/media.tar.gz" > /dev/null
 
 ls -lh "$OUT"
-echo "BACKUP OK: $OUT"
-echo "The app is stopped. Update now, or start it again: docker compose start $APP"
+DONE=true
