@@ -2068,7 +2068,8 @@ check(set(init) == {'cursor', 'messages'} and c_before <= init.get('cursor', -1)
 check(len(gf_rows) == 100 and burst[-1] not in {m.get('messageId') for m in gf_rows} and set(burst[-101:-1]) == {m.get('messageId') for m in gf_rows},
       f'initial load: exactly the newest 100 visible messages of a long chat, no tombstone (plan 1.3): {len(gf_rows)}')
 check(all(not m.get('deleted') for m in init.get('messages', [])) and all(set(m) == MESSAGE_KEYS for m in init.get('messages', [])), 'initial load: full rows, no tombstones')
-check(set(by_chat) <= {GS, GF, IL}, f'initial load: only lea\'s chats (plan 3.3): {sorted(set(by_chat) - {GS, GF, IL})}')
+lea_chats = {GS, GF, IL, FK2, fev_chat, ev_fork.get('id', NO_CHAT)}  # the last three: fork of a fork, event chat and its fork
+check(set(by_chat) <= lea_chats, f'initial load: only lea\'s chats (plan 3.3): {sorted(set(by_chat) - lea_chats)}')
 # A message sent while the initial load runs is in it or comes through the sync from its cursor (plan 3.1)
 during, stop = [], threading.Event()
 
