@@ -20,6 +20,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
+import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRole
 import com.lerchenflo.schneaggchatv3server.util.SyncCollection
 import com.lerchenflo.schneaggchatv3server.util.VersionCounterService
 import org.bson.types.ObjectId
@@ -98,8 +99,8 @@ class TagService(
             ?.let { return it.toTagResponse() }
 
         val now = Clock.System.now()
-        val createdToday = tagLookupService.countCreatedBy(creatorId, (now - 1.days).epochSeconds)
-        if (createdToday >= MAX_CREATED_PER_DAY) {
+        val isAdmin = userLookupService.findById(creatorId)?.role == UserRole.ADMIN
+        if (!isAdmin && tagLookupService.countCreatedInApp(creatorId, (now - 1.days).epochSeconds) >= MAX_CREATED_PER_DAY) {
             throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many new tags today")
         }
 
@@ -346,7 +347,8 @@ class TagService(
         /** Ids of seed and admin entries: an English slug ("motorcycling"). */
         val SLUG = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
         const val MAX_SLUG_LENGTH = 40
-        const val MAX_CREATED_PER_DAY = 20
+        /** Tags a user may create in the app within 24 hours; admins have no limit. */
+        const val MAX_CREATED_PER_DAY = 30
         const val MAX_TAGS_PER_USER = 120
         const val MAX_FAVOURITES = 10
         const val MAX_NOTE_LENGTH = 200

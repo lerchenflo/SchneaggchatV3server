@@ -124,7 +124,7 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/tags/sync` | Catalog delta sync (version watermark, tombstones with `mergedIntoId`) | **Query**:<br>`since`: Long (default 0)<br>`page_size`: Int (default 500) |
-| `POST` | `/tags/create` | "Add X": a new tag directly below a group that allows user tags, or below a branch of one; an existing name returns that tag; 20 per day | **Body**:<br>`parentId`, `nameEn`: String<br>`nameDe`, `nameIt`, `nameDeAt`: String (Optional) |
+| `POST` | `/tags/create` | "Add X": a new tag directly below a group that allows user tags, or below a branch of one; an existing name returns that tag; 30 per day, admins without limit | **Body**:<br>`parentId`, `nameEn`: String<br>`nameDe`, `nameIt`, `nameDeAt`: String (Optional) |
 | `GET` | `/tags/user/{id}` | One user's tags for the user popup, as the caller may see them | **Path**:<br>`id`: String |
 | `POST` | `/tags/mine` | Replace the caller's own tags (whole list) | **Body**:<br>`tags`: List of `{ tagId, level?, note?, favourite, partnerId?, linkedTagIds, renew }` |
 

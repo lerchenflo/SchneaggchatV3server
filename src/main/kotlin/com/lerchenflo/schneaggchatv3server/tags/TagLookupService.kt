@@ -45,11 +45,16 @@ class TagLookupService(
     /** The live catalog as a [TagCatalog], for the tree walks of the tag rules. */
     fun loadCatalog(): TagCatalog = TagCatalog(findAllLive())
 
-    /** Entries [userId] created since [sinceEpochSeconds], deleted ones included (for the daily create limit). */
-    fun countCreatedBy(userId: ObjectId, sinceEpochSeconds: Long): Long = mongoTemplate.count(
-        Query(Criteria.where("createdBy").`is`(userId).and("createdAt.epochSeconds").gte(sinceEpochSeconds)),
-        Tag::class.java,
-    )
+    /**
+     * Tags [userId] created in the app since [sinceEpochSeconds], deleted ones included (for the daily create
+     * limit). Only those have an ObjectId as id: the slug entries of the seed (stored under the first admin or
+     * the testaccount) and of the admin page do not count.
+     */
+    fun countCreatedInApp(userId: ObjectId, sinceEpochSeconds: Long): Int {
+        val query = Query(Criteria.where("createdBy").`is`(userId).and("createdAt.epochSeconds").gte(sinceEpochSeconds))
+            .apply { fields().include("_id") }
+        return mongoTemplate.find(query, Document::class.java, COLLECTION).count { ObjectId.isValid(it.getString("_id")) }
+    }
 
     /**
      * Entries with a version in (since, watermark], oldest first, at most [limit] of them.

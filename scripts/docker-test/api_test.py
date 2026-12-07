@@ -2764,13 +2764,21 @@ for body, why in [({'parentId': 'trip', 'nameEn': 'Rave'}, NOT_HERE), ({'parentI
     code, rejected = call('POST', '/tags/create', td, body=body, ok=400)
     rejected_for(rejected, why, 'create tag')
 by_frank = []
-for i in range(20):
+for i in range(30):
     code, x = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': f'Testtag {i}'}, ok=200)
     by_frank.append(x.get('id') if isinstance(x, dict) else None)
-code, rejected = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'Testtag 20'}, ok=429)
-rejected_for(rejected, 'Too many new tags today', 'create tag: the 21st of the day')
+code, rejected = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'Testtag 30'}, ok=429)
+rejected_for(rejected, 'Too many new tags today', 'create tag: the 31st of the day')
 code, x = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'testtag 3'}, ok=200)
 check(isinstance(x, dict) and x.get('id') == by_frank[3], 'over the daily limit an existing name still comes back')
+set_role = lambda user_id, role: mongo(f"db.users.updateOne({{_id: ObjectId('{user_id}')}}, {{$set: {{role: '{role}'}}}})")
+set_role(f, 'ADMIN')
+call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'Testtag 30'}, ok=200)    # admins have no daily limit
+set_role(f, 'USER')
+# The testaccount is the creator of the 176 seed entries, created at this start: they do not count for its limit
+set_role(a, 'USER')
+call('POST', '/tags/create', ta, body={'parentId': 'other', 'nameEn': 'Seed creator tag'}, ok=200)
+set_role(a, 'ADMIN')
 
 # Own tags: stored trimmed, out over the socket, every limit, the catalog check, no-op
 ws_a = WS(ta)
@@ -3153,7 +3161,7 @@ for old, (category, tags) in OLD_TYPES.items():
 print('\n== Tag admin')
 call('GET', '/chefdev/api/tags', tb, ok=404)
 code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
-check(isinstance(admin_list, list) and len(admin_list) == 176 + 22 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
+check(isinstance(admin_list, list) and len(admin_list) == 176 + 34 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
       f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
 check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
 code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)
