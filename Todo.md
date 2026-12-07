@@ -6,9 +6,11 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 ## Next up (one task at a time)
 
-Source: user 2026-12-06: never two tasks at once.
+Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-- [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
+1. [ ] **Server update script** (#268, see "GitHub issues").
+2. [ ] **Email change** (#92, see "Account emails").
+3. [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
 
 ---
 
@@ -21,7 +23,7 @@ Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3
 - [x] Migration test at full volume (2026-12-06, on 6e79110): `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000, 0 problems; the migration took 10 s on the dev machine for 200 049 messages (production hardware differs).
 - [ ] Website privacy policy (`src/main/resources/static/privacypolicy.html`, last updated 26.08.2026): add the "Über mich" tags before 3.1.0 goes live. Missing under "Welche Daten wir verarbeiten": hobbies and other interests (level, note, favourite), languages, relationship (optional partner, shown to others only when both name each other), gender, "Ich suche" entries (linked tags, hidden from others after 30 days). Also say: all of it is optional, who sees it is set per tag group and which groups are public by default, legal basis, deleted with the account. Update the "Zuletzt aktualisiert" date. The start page card (`feature_tags_*`, de/en/Vori) is done. *(client session, user 2026-12-06)*
 - [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
-- [ ] Optional for this release: GitHub #92 (an email change keeps `emailVerifiedAt`), see "Account emails".
+- [ ] GitHub #92 (an email change keeps `emailVerifiedAt`): planned before the release (see "Next up").
 - [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
 
 ---
@@ -71,11 +73,9 @@ Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the s
 
 Source: open issues of `lerchenflo/SchneaggchatV3server`, read 2026-11-06. Close an issue on GitHub when its item here is done.
 
-- [ ] #278 Website: `static/web_images/screens/02-chat.webp` and `05-umfrage.webp` show the same poll, only scrolled differently. Replace one of them or drop it from the page.
 - [ ] #270 Pushes reach every device without a socket: phases 1-4 are built on `beta`, not on `main` yet. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
 - [ ] #268 Server update script: check the Redis key `schneaggchat:deploy:requested` every 5 minutes and run the update. `POST /server/update` in `website/admin/AdminController.kt` sets the key, but nothing in `scripts/` or `server_docker/` reads it.
 - [ ] Client repo #917: a new login syncs all messages and the server answers with rate limit errors. No cause found yet, re-check against the current server first (comment of 2026-10-17: wait for the server update).
-- [ ] #223 Delete message images older than 1.5 months. The image message stays, only without content to load. `core/DatabaseCleanupTask.kt` does not touch message images today, and clients must handle the missing image.
 
 ---
 
@@ -133,7 +133,14 @@ Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminde
 
 Source: user bug report (2026-10-21): two accounts with the same email, password reset then threw (`findByEmail` is a single-result query).
 
-- [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Later (user, 2026-11-05). Decide then which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
+- [ ] **Log in with the email address too** (user, 2026-12-07: many users forget their username). Today `POST /auth/login` only finds the username (`AuthService.login`, `findByUsername`); an email answers like a wrong password.
+  - The request stays the same: the `username` field may hold the username or the email. Usernames can't contain `@`, so an input with `@` is an email (`findByEmail`, upper/lower case does not matter).
+  - A wrong password and an unknown email answer exactly like today, so nobody can find out which addresses have an account.
+  - The limit for failed logins (`loginThrottleKey`) must count per account, not per typed text: otherwise username and email give an attacker twice the attempts.
+  - Decide when building: also for an email that is not verified (the password is needed either way)?
+  - API test: login by email, other case, wrong password, unknown email, shared limit. README row of `/auth/login`.
+  - Client: hint on the login field that the email is allowed too, only after the server part is live (sent to the client session 2026-12-07).
+- [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Second in "Next up" (user, 2026-12-07). Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
 
 ---
 
