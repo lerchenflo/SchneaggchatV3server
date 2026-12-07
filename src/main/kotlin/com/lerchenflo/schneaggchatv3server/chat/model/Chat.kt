@@ -67,7 +67,7 @@ data class Chat(
      */
     val historyVisibility: HistoryVisibility,
 
-    /** Set when this GROUP chat was forked from another one (`/chats/fork`), never changed. Null = no fork. */
+    /** Set when this GROUP chat was forked from another one (`/chats/create` with `parentChatId`), never changed. Null = no fork. */
     val forkInfo: ForkInfo? = null,
 )
 

@@ -40,8 +40,11 @@ class ChatController(
         @RequestParam("membersCanAdd") membersCanAdd: Boolean,
         /** Optional, fixed for the chat's lifetime. */
         @RequestParam("historyVisibility", required = false) historyVisibility: HistoryVisibility?,
+        /** Optional (apps before 3.1.1 never send it). Set: a fork of that GROUP chat, see ChatService.createGroupChat. */
+        @RequestParam("parentChatId", required = false) parentChatId: String?,
     ) : ChatResponse {
         val requestingUserId = requireAuth()
+        parentChatId?.let { require(ValidationUtils.validateObjectId(it)) { "Invalid chat ID" } }
 
         val chat = chatService.createGroupChat(
             name = name,
@@ -52,34 +55,7 @@ class ChatController(
             createdFromEvent = false,
             membersCanAdd = membersCanAdd,
             historyVisibility = historyVisibility ?: HistoryVisibility.SINCE_JOIN,
-        )
-
-        return chatService.getChatResponse(chat.id, requestingUserId)
-    }
-
-    /** `/create` with members of the GROUP chat [parentChatId] instead of own friends. */
-    @PostMapping("/fork", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
-    fun forkChat(
-        @RequestParam("parentChatId") parentChatId: String,
-        @RequestParam("name") name: String,
-        @RequestParam("memberlist") members: String,
-        @RequestParam("description") description: String,
-        @RequestParam("profilepic") profilePic: MultipartFile,
-        @RequestParam("membersCanAdd") membersCanAdd: Boolean,
-        @RequestParam("historyVisibility", required = false) historyVisibility: HistoryVisibility?,
-    ) : ChatResponse {
-        val requestingUserId = requireAuth()
-        require(ValidationUtils.validateObjectId(parentChatId)) { "Invalid chat ID" }
-
-        val chat = chatService.forkGroupChat(
-            parentChatId = ObjectId(parentChatId),
-            name = name,
-            members = parseMemberList(members),
-            creatorId = requestingUserId,
-            description = description,
-            profilePic = profilePic,
-            membersCanAdd = membersCanAdd,
-            historyVisibility = historyVisibility ?: HistoryVisibility.SINCE_JOIN,
+            parentChatId = parentChatId?.let { ObjectId(it) },
         )
 
         return chatService.getChatResponse(chat.id, requestingUserId)
