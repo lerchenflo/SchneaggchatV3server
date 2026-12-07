@@ -40,25 +40,32 @@ class ChatController(
         @RequestParam("membersCanAdd") membersCanAdd: Boolean,
         /** Optional, fixed for the chat's lifetime. */
         @RequestParam("historyVisibility", required = false) historyVisibility: HistoryVisibility?,
+        /** Optional (apps before 3.1.1 never send it). Set: a fork of that GROUP chat, see ChatService.createGroupChat. */
+        @RequestParam("parentChatId", required = false) parentChatId: String?,
     ) : ChatResponse {
         val requestingUserId = requireAuth()
-
-        //Members as string that they do not steal all requestparams
-        val memberIds = members.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        memberIds.forEach { require(ValidationUtils.validateObjectId(it)) { "Invalid member ID: $it" } }
+        parentChatId?.let { require(ValidationUtils.validateObjectId(it)) { "Invalid chat ID" } }
 
         val chat = chatService.createGroupChat(
             name = name,
-            members = memberIds.map { ObjectId(it) },
+            members = parseMemberList(members),
             creatorId = requestingUserId,
             profilePic = profilePic,
             description = description,
             createdFromEvent = false,
             membersCanAdd = membersCanAdd,
             historyVisibility = historyVisibility ?: HistoryVisibility.SINCE_JOIN,
+            parentChatId = parentChatId?.let { ObjectId(it) },
         )
 
         return chatService.getChatResponse(chat.id, requestingUserId)
+    }
+
+    /** Comma separated user ids: as a string, so the list does not take all request params. */
+    private fun parseMemberList(members: String): List<ObjectId> {
+        val memberIds = members.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        memberIds.forEach { require(ValidationUtils.validateObjectId(it)) { "Invalid member ID: $it" } }
+        return memberIds.map { ObjectId(it) }
     }
 
     @PostMapping("/sync")

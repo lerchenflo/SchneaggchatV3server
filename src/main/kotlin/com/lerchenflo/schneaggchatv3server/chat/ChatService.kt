@@ -9,6 +9,7 @@ import com.lerchenflo.schneaggchatv3server.chat.model.ChatResponse
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatRole
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatSettingsRequest
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
+import com.lerchenflo.schneaggchatv3server.chat.model.ForkInfo
 import com.lerchenflo.schneaggchatv3server.chat.model.HistoryVisibility
 import com.lerchenflo.schneaggchatv3server.chat.model.toChatResponse
 import com.lerchenflo.schneaggchatv3server.events.EventsLookupService
@@ -110,6 +111,29 @@ class ChatService(
 
     // ---- Create ----
 
+    /**
+     * The parent of a fork. Any member of a GROUP chat may fork it, only with people who are in it:
+     * a friend who is not in the parent is refused like a stranger ([ChatError.CHAT_NOT_FRIENDS]).
+     */
+    private fun requireForkParent(forkerId: ObjectId, parentChatId: ObjectId, members: List<ObjectId>): Chat {
+        val parent = chatLookupService.requireMember(forkerId, parentChatId).requireGroup().chat
+
+        val parentMemberIds = chatLookupService.getMembers(parentChatId).map { it.userId }.toSet()
+        if (!parentMemberIds.containsAll(members)) {
+            AppLogger.warn(
+                "Chat fork denied - user: ${userLookupService.getUsername(forkerId)} picked someone who is not in the parent chat",
+                tag = "fork_group_member_not_in_parent",
+            )
+            chatError(ChatError.CHAT_NOT_FRIENDS)
+        }
+        return parent
+    }
+
+    /**
+     * [parentChatId] set: the new chat is a fork of that GROUP chat. Being in the parent replaces the
+     * friendship ([requireForkParent]). Nothing is written or sent to the parent: people left out must
+     * not learn of the fork.
+     */
     fun createGroupChat(
         name: String,
         members: List<ObjectId>,
@@ -120,7 +144,10 @@ class ChatService(
         membersCanAdd: Boolean,
         historyVisibility: HistoryVisibility = HistoryVisibility.SINCE_JOIN,
         expiresAt: Instant? = null,
+        parentChatId: ObjectId? = null,
     ) : Chat {
+
+        val parent = parentChatId?.let { requireForkParent(creatorId, it, members) }
 
         //Try to add creator (Set prevents duplicate members)
         val memberIds: Set<ObjectId> = members.toSet() + creatorId
@@ -134,8 +161,10 @@ class ChatService(
             }
         }
 
-        //Creator needs to be friends with everyone
-        memberIds.forEach { member -> requireFriend(creatorId, member, "create_group_member_not_friend") }
+        //Creator needs to be friends with everyone (fork: everyone is in the parent)
+        if (parent == null) {
+            memberIds.forEach { member -> requireFriend(creatorId, member, "create_group_member_not_friend") }
+        }
 
         // Decoded before the chat row is written: bytes that are no picture must not leave a chat without members
         val picture = profilePic?.let { imageManager.prepareProfilePic(it) }
@@ -153,6 +182,9 @@ class ChatService(
                 createdAt = now,
                 updatedAt = now,
                 historyVisibility = historyVisibility,
+                forkInfo = parent?.let {
+                    ForkInfo(parentChatId = it.id, parentName = it.name.orEmpty(), forkedAt = now, forkedBy = creatorId)
+                },
             )
         )
 

@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.lerchenflo"
-version = "3.1.0"
+version = "3.1.1"
 description = "SchneaggchatV3 server"
 
 java {

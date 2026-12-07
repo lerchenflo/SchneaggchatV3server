@@ -1520,7 +1520,7 @@ refused('CHAT_NOT_MEMBER', 'POST', '/wake/send', td, 'wake of a chat dave is not
 # deleted at the end), out (in no chat of theirs). ina and lea each have a second device.
 print('\n== Chat-based chats (plan)')
 CHAT_KEYS = {'id', 'type', 'name', 'description', 'updatedAt', 'profilePicUpdatedAt', 'createdAt', 'creatorId', 'expiresAt', 'membersCanAdd',
-             'membershipVersion', 'historyVisibility', 'ownMuted', 'members'}
+             'membershipVersion', 'historyVisibility', 'ownMuted', 'members', 'forkInfo'}
 MEMBER_KEYS = {'userId', 'joinedAt', 'role', 'color'}
 MESSAGE_KEYS = {'messageId', 'chatId', 'senderId', 'createdVersion', 'msgType', 'content', 'pollResponse', 'systemEventResponse', 'answerId',
                 'sendDate', 'lastChanged', 'deleted', 'edited', 'version', 'readers', 'reactions', 'clientMessageId', 'mediaExpired'}
@@ -1556,6 +1556,12 @@ def create_chat(tok, name, members, history=None):
     mp = multipart(parts)
     code, body = call('POST', '/chats/create', tok, data=mp[0], ctype=mp[1], ok=200)
     return body if isinstance(body, dict) else {}
+
+
+def fork_form(parent, name, members, **changed):
+    """The multipart body of /chats/create with parentChatId (a fork) as call() arguments; changed replaces single parts."""
+    values = {'parentChatId': parent, 'name': name, 'memberlist': ','.join(members), 'description': '', 'membersCanAdd': 'false', **changed}
+    return dict(zip(('data', 'ctype'), multipart([(k, v, None, None) for k, v in values.items()] + [('profilepic', PNG, 'g.png', 'image/png')])))
 
 
 def send_to(tok, cid, content, ok=200, **fields):
@@ -1736,6 +1742,12 @@ GS, GF = GS_row.get('id', NO_CHAT), GF_row.get('id', NO_CHAT)
 check(set(GS_row) == CHAT_KEYS and GS_row.get('type') == 'GROUP' and GS_row.get('historyVisibility') == 'SINCE_JOIN' and GS_row.get('creatorId') == ui,
       f'create: GROUP chat, SINCE_JOIN by default (plan 1.2, 2): {str(GS_row)[:200]}')
 check(GF_row.get('historyVisibility') == 'FULL', f'create with historyVisibility FULL (plan 2): {GF_row.get("historyVisibility")}')
+# The 3.1.0 app sends exactly these parts and never parentChatId: they must stay enough
+mp = multipart([('name', 'App 3.1.0', None, None), ('description', '', None, None), ('memberlist', f'{uj},{uk}', None, None), ('membersCanAdd', 'false', None, None),
+                ('historyVisibility', 'SINCE_JOIN', None, None), ('profilepic', PNG, 'g.png', 'image/png')])
+code, old_app = call('POST', '/chats/create', ti, data=mp[0], ctype=mp[1], ok=200)
+check(isinstance(old_app, dict) and set(old_app) == CHAT_KEYS and old_app.get('forkInfo') is None and len(old_app.get('members', [])) == 3,
+      f'create with exactly the parts of the 3.1.0 app: a normal group, forkInfo null: {str(old_app)[:200]}')
 check({m.get('userId'): m.get('role') for m in GS_row.get('members', [])} == {ui: 'ADMIN', uj: 'MEMBER', uk: 'MEMBER'}, f'create: the creator is ADMIN: {GS_row.get("members")}')
 call('POST', '/chats/settings', ti, body={'chatId': GS, 'historyVisibility': 'FULL'}, ok=(200, 400))
 check((chat_row(ti, GS) or {}).get('historyVisibility') == 'SINCE_JOIN', 'historyVisibility can not be changed through /chats/settings (plan 2)')
@@ -1896,6 +1908,88 @@ check(not (frame_ids(ws_o) - {None}) and not frames(ws_o, 'chatchange'), 'outsid
 refused('CHAT_NOT_FRIENDS', 'POST', '/chats/changemembers', ti, 'admin adds a non-friend', body={'action': 'ADD_USER', 'chatId': GS, 'userId': uo})
 refused('CHAT_NOT_FRIENDS', 'POST', '/chats/changemembers', ti, 'admin adds an unknown user', body={'action': 'ADD_USER', 'chatId': GS, 'userId': NO_CHAT})
 check(uo not in {m.get('userId') for m in (chat_row(ti, GS) or {}).get('members', [])}, 'F5: the non-friend stays out')
+
+# Fork (client plan group-fork-plan.md): lea, no admin of GS and no friend of jon and kim, takes both along and leaves ina out
+def messages_in(cid):
+    return mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{cid}')}}))").strip()
+
+
+parent_before, parent_messages = chat_row(ti, GS) or {}, messages_in(GS)
+mp = multipart([('name', 'Ohne Parent', None, None), ('memberlist', f'{uj},{uk}', None, None), ('description', '', None, None),
+                ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/create', tl, 'create still refuses the non-friends a fork may take', data=mp[0], ctype=mp[1])
+clear_ws()
+code, fork = call('POST', '/chats/create', tl, ok=200, **fork_form(GS, 'Abspaltung', [uj, uk]))
+settle()
+fork = fork if isinstance(fork, dict) else {}
+FK, info = fork.get('id', NO_CHAT), fork.get('forkInfo') or {}
+check(set(fork) == CHAT_KEYS and fork.get('type') == 'GROUP' and fork.get('creatorId') == ul and fork.get('historyVisibility') == 'SINCE_JOIN' and FK != GS,
+      f'fork: a new GROUP chat, SINCE_JOIN by default: {str(fork)[:200]}')
+check({m.get('userId'): m.get('role') for m in fork.get('members', [])} == {ul: 'ADMIN', uj: 'MEMBER', uk: 'MEMBER'}, f'fork: the forker is the only ADMIN: {fork.get("members")}')
+check(set(info) == {'parentChatId', 'parentName', 'forkedAt', 'forkedBy'} and info.get('parentChatId') == GS and info.get('parentName') == parent_before.get('name')
+      and info.get('forkedBy') == ul and info.get('forkedAt') == fork.get('createdAt'), f'fork: forkInfo names the parent, the time and the forker: {info}')
+check((chat_row(tj, FK) or {}).get('forkInfo') == info, 'fork: /chats/sync of a member carries forkInfo')
+fork_frames = chat_frames(ws_j, FK)
+check(bool(fork_frames) and fork_frames[-1]['chat'].get('forkInfo') == info, 'fork: the chatchange carries forkInfo')
+check(system_messages(FK, 'GROUP_CREATED', ul) == 1 and messages_in(FK) == '1', 'fork: starts with GROUP_CREATED, no message is copied')
+check((chat_row(ti, GS) or {}) == parent_before and messages_in(GS) == parent_messages, 'fork: the parent is unchanged (updatedAt too), no system message in it')
+check(not any(chat_frames(w, GS) for w in ALL_WS), 'fork: no chatchange of the parent')
+check(not any(frames(w, 'chatchange') or (frame_ids(w) - {None}) for w in (ws_i, ws_i2, ws_o)) and chat_row(ti, FK) is None,
+      'fork: the member left out learns nothing of it (sockets, sync)')
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/{id}/messages', ti, 'fork: the member left out can not read it', vars={'id': FK})
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/profilepic/{id}', ti, 'fork: the member left out does not get its picture', vars={'id': FK})
+check((parent_before.get('forkInfo'), (chat_row(ti, IJ) or {}).get('forkInfo', 'missing')) == (None, None), 'a chat that is no fork: forkInfo null')
+
+# Fork of a fork: points to its direct parent, nothing of the parent's settings comes along
+call('POST', '/chats/settings', tl, body={'chatId': FK, 'description': 'Nur hier', 'expiresAt': NOW + 30 * DAY, 'membersCanAdd': True}, ok=200)
+call('POST', '/chats/changemembers', tl, body={'action': 'MAKE_ADMIN', 'chatId': FK, 'userId': uk}, ok=200)
+# request(), not call(): the wrong-value pass must not replay this one, its chat is deleted below
+code, text = request('POST', '/chatextensions/upsert', tl, body={'extensionId': None, 'chatId': FK, 'type': 'QUOTES', 'title': 'Nur im Parent', 'settings': {'_class': 'none'}})
+check(code == 200, f'fork: an extension in the parent: {code} {text[:160]}')
+code, fork2 = call('POST', '/chats/create', tj, ok=200, **fork_form(FK, 'Nochmal', [uk, ul], historyVisibility='FULL'))
+fork2 = fork2 if isinstance(fork2, dict) else {}
+FK2, info2 = fork2.get('id', NO_CHAT), fork2.get('forkInfo') or {}
+check(info2.get('parentChatId') == FK and info2.get('parentName') == 'Abspaltung' and info2.get('forkedBy') == uj, f'fork of a fork: the direct parent: {info2}')
+check(fork2.get('description') == '' and fork2.get('expiresAt') is None and fork2.get('membersCanAdd') is False and fork2.get('historyVisibility') == 'FULL'
+      and {m.get('userId'): m.get('role') for m in fork2.get('members', [])} == {uj: 'ADMIN', uk: 'MEMBER', ul: 'MEMBER'},
+      f'fork: description, delete timer, membersCanAdd and admins are not copied, historyVisibility as sent: {str(fork2)[:200]}')
+code, text = request('POST', '/chatextensions/sync', tj, body=[], params={'page': 0, 'page_size': 100})
+ext_chats = [x.get('chatId') for x in json.loads(text).get('updatedExtensions', [])] if code == 200 else None
+check(ext_chats is not None and FK in ext_chats and FK2 not in ext_chats, f'fork: chat extensions are not copied: {code} {ext_chats}')
+call('POST', '/chats/settings', tl, body={'chatId': FK, 'name': 'Umbenannt'}, ok=200)
+check((chat_row(tj, FK2) or {}).get('forkInfo') == info2 and (chat_row(tj, FK) or {}).get('forkInfo') == info, 'fork: forkInfo stays when the parent or the fork is renamed')
+
+# Refusals
+refused('CHAT_NOT_MEMBER', 'POST', '/chats/create', to, 'fork by an outsider', **fork_form(GS, 'Geklaut', [uj, uk]))
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/create', ti, 'fork with a friend who is not in the parent', **fork_form(GS, 'Geklaut', [uj, uk, uz]))
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/create', tl, 'fork with a stranger', **fork_form(GS, 'Geklaut', [uj, uk, uo]))
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/create', tl, 'fork with an unknown user', **fork_form(GS, 'Geklaut', [uj, uk, NO_CHAT]))
+refused('CHAT_DIRECT_NOT_ALLOWED', 'POST', '/chats/create', ti, 'fork of a DIRECT chat', **fork_form(IJ, 'Geklaut', [uj, uk]))
+refused('CHAT_NOT_FOUND', 'POST', '/chats/create', ti, 'fork of an unknown chat', **fork_form(random_id, 'Geklaut', [uj, uk]))
+call('POST', '/chats/changemembers', tj, body={'action': 'REMOVE_USER', 'chatId': FK, 'userId': uj}, ok=200)
+refused('CHAT_NOT_MEMBER', 'POST', '/chats/create', tj, 'fork of a chat the requester left', **fork_form(FK, 'Geklaut', [uk, ul]))
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/create', tl, 'fork with someone who left the parent', **fork_form(FK, 'Geklaut', [uj, uk]))
+call('DELETE', '/chats/delete', tl, params={'chatid': FK}, ok=200)
+refused('CHAT_NOT_FOUND', 'POST', '/chats/create', tl, 'fork of a deleted chat', **fork_form(FK, 'Geklaut', [uj, uk]))
+check((chat_row(tj, FK2) or {}).get('forkInfo') == info2, 'fork: forkInfo stays when the parent is deleted')
+check(mongo("print(db.chats.countDocuments({name: 'Geklaut'}))").strip() == '0', 'fork: a refused fork leaves no chat behind')
+
+# Fork of an event's chat: a plain group without the timer, the event keeps its chat and its people
+code, fev = upsert_event(ti, {'eventId': None, 'categoryId': 'sport', 'title': 'Inas Wanderung', 'description': 'Auf den Berg', 'location': None, 'startDate': NOW + 6 * DAY,
+                              'closeDate': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY', 'maxUsers': 10, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY',
+                              'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': True}, 200)
+fev = fev if isinstance(fev, dict) else {}
+fev_id, fev_chat = fev.get('id', NO_CHAT), fev.get('chatId') or NO_CHAT
+for tok in (tj, tl):
+    call('POST', '/events/join', tok, body={'eventId': fev_id}, ok=200)
+ev_before, ev_chat_before = event_for(ti, fev_id) or {}, chat_row(ti, fev_chat) or {}
+code, ev_fork = call('POST', '/chats/create', tj, ok=200, **fork_form(fev_chat, 'Wanderung Fork', [ui, ul]))
+ev_fork = ev_fork if isinstance(ev_fork, dict) else {}
+check(ev_chat_before.get('expiresAt') is not None and ev_fork.get('expiresAt') is None and ev_fork.get('description') == '' and ev_fork.get('membersCanAdd') is False
+      and (ev_fork.get('forkInfo') or {}).get('parentName') == 'Inas Wanderung', f'fork of an event chat: a plain group without the timer: {str(ev_fork)[:200]}')
+check((event_for(ti, fev_id) or {}) == ev_before and ev_before.get('chatId') == fev_chat and (chat_row(ti, fev_chat) or {}) == ev_chat_before,
+      'fork of an event chat: the event and its chat are unchanged')
+check(mongo(f"print(db.events.countDocuments({{chatId: ObjectId('{ev_fork.get('id', NO_CHAT)}')}}))").strip() == '0', 'fork of an event chat: no event points to the fork')
 
 # /users/sync: users who share a chat with me, in the simple shape (plan 1.3, 2): lea and jon share GS
 code, us = call('POST', '/users/sync', tl, body=[], ok=200)
@@ -3832,6 +3926,17 @@ check(re.search(r'(?i)pic|image', str(body)) is not None, f'create: a picture th
 check(mongo("print(db.chats.countDocuments({name: 'Matrix2'}))").strip() == '0', 'create: a refused picture left no chat behind')
 mp = multipart([('name', 'Matrix2', None, None), ('memberlist', f'{un},{uq}', None, None), ('description', '', None, None), ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'maybe', None, None)])
 deny("Invalid value for parameter 'membersCanAdd'", 'POST', '/chats/create', tm, 'create: membersCanAdd not a boolean', data=mp[0], ctype=mp[1])
+for why, label, form in (
+    ('Invalid chat ID', 'parent id not an id', fork_form('nope', 'Matrix3', [un, uq])),
+    ('Invalid chat ID', 'empty parent id is no normal create', fork_form('', 'Matrix3', [un, uq])),
+    ('Invalid member ID: nope', 'a member id that is no id', fork_form(G3, 'Matrix3', [un, 'nope'])),
+    ('A group must have at least 3 members', 'only two members', fork_form(G3, 'Matrix3', [un])),
+    ('A group must have at least 3 members', 'the forker in the list is no third member', fork_form(G3, 'Matrix3', [um, un])),
+    ('Group name invalid', 'brackets in the name', fork_form(G3, 'Matrix3 (Fork)', [un, uq])),
+    ('Description invalid', 'description too long', fork_form(G3, 'Matrix3', [un, uq], description='x' * 5000)),
+    ("Invalid value for parameter 'membersCanAdd'", 'membersCanAdd not a boolean', fork_form(G3, 'Matrix3', [un, uq], membersCanAdd='maybe')),
+):
+    deny(why, 'POST', '/chats/create', tm, f'fork: {label}', **form)
 mp = multipart([('chatid', G3, None, None), ('profilepic', b'no picture', 'g.png', 'image/png')])
 code, body = call('POST', '/chats/setprofilepic', tm, data=mp[0], ctype=mp[1], ok=400)
 check(re.search(r'(?i)pic|image', str(body)) is not None, f'set picture: a picture that is no picture is refused: {str(body)[:100]}')
