@@ -2711,6 +2711,12 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') == 'Fuaßball',
       f'catalog: seed names in all four languages: {by_id.get("football")}')
+# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 3
+old_tags = {x: [by_id.get(x, {}).get(k) for k in ('nameDe', 'nameIt', 'nameDeAt')] for x in ('chess', 'aquariums', 'beekeeping')}
+check(old_tags == {'chess': ['Schach', 'Scacchi', 'Schach'], 'aquariums': ['Aquarien', 'Acquariofilia', None], 'beekeeping': ['Imkern', 'Apicoltura', 'Bienla']},
+      f'startup fills the missing names of stored tags, set names and a renamed tag stay: {old_tags}')
+since_old = {x['id'] for x in catalog(ta, since=3)[0]}
+check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'the filled tags have new versions (a client that has the old ones gets them), the renamed one keeps its version')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
@@ -2720,7 +2726,7 @@ check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCH
       and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
       and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
       f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '176', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '173', 'catalog seed: createdBy is the testaccount (no admin at startup), the 3 tags stored before keep theirs')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
@@ -2775,7 +2781,7 @@ set_role = lambda user_id, role: mongo(f"db.users.updateOne({{_id: ObjectId('{us
 set_role(f, 'ADMIN')
 call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'Testtag 30'}, ok=200)    # admins have no daily limit
 set_role(f, 'USER')
-# The testaccount is the creator of the 176 seed entries, created at this start: they do not count for its limit
+# The testaccount is the creator of the seed entries, created at this start: they do not count for its limit
 set_role(a, 'USER')
 call('POST', '/tags/create', ta, body={'parentId': 'other', 'nameEn': 'Seed creator tag'}, ok=200)
 set_role(a, 'ADMIN')
