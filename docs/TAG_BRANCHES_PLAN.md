@@ -43,7 +43,7 @@ Counts: 19 groups (was 20), 140 tags (was 135: 4 new branches + `winter-sports` 
 
 ### Update 2026-12-07 (user): the seed was reworked
 
-`seed/tags.json` is the current list (edit it with `scripts/tag_seed_editor.py`); the layout above is the start of 2026-12-06. Counts now: 20 groups, 155 tags, 175 entries.
+`seed/tags.json` is the current list (edit it with `scripts/tag_seed_editor.py`); the layout above is the start of 2026-12-06. Counts now: 20 groups, 156 tags, 176 entries. Every entry has its Vori name (`nameDeAt`); a name added to the seed later is filled in on stored entries at the next start, unless an admin renamed the entry.
 
 - B2 is relaxed: a branch also where a tag is the parent of its neighbours. New branches: `cycling` (sport), `motorcycling` (motor), `making-music` (music), `trades` (work).
 - Groups: `games-tech` split into `games` and `tech`; new `media` (movies, series, anime, reading, from `culture`); `party` is a profile group with tags now, still an event type; `meetup` removed. `trip` is the only event-only group.
