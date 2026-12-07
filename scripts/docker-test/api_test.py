@@ -3037,8 +3037,8 @@ for ws in (ws_c, ws_d, ws_e):
 # EventType migration: run.sh stores one ended event per old type (and an unknown one) before the server starts
 print('\n== EventType migration')
 OLD_TYPES = {'SPORT': ('sport', []), 'FOOD': ('food', []), 'BEER': ('food', ['beer']), 'DRIVING': ('motor', []),
-             'HORSE_RIDING': ('animals', ['horse-riding']), 'PARTY': ('party', []), 'GAMING': ('games-tech', []), 'MOVIE': ('culture', ['movies']),
-             'TRIP': ('trip', []), 'MEETUP': ('meetup', []), 'OUTDOOR': ('outdoor', []), 'WORK': ('work', []), 'OTHER': ('other', []),
+             'HORSE_RIDING': ('animals', ['horse-riding']), 'PARTY': ('party', []), 'GAMING': ('games', []), 'MOVIE': ('media', ['movies']),
+             'TRIP': ('trip', []), 'MEETUP': ('other', []), 'OUTDOOR': ('outdoor', []), 'WORK': ('work', []), 'OTHER': ('other', []),
              'ZEPPELIN': ('other', [])}
 out = mongo("print(JSON.stringify(db.events.find({title: /^old-/}).toArray().map(x => ({t: x.title, c: x.categoryId, h: x.tagIds, l: x.targetLevels, "
             "type: x.type === undefined ? null : x.type, u: Number(x.updatedAt.epochSeconds)}))))")
