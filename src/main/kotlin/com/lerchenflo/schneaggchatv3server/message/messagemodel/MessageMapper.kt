@@ -2,17 +2,18 @@ package com.lerchenflo.schneaggchatv3server.message.messagemodel
 
 import org.bson.types.ObjectId
 
+/** A deleted message is a tombstone: no content, poll or reactions, whatever the document still holds. */
 fun Message.toMessageResponse(requestingUserId: ObjectId) : MessageResponse {
     return MessageResponse(
         messageId = this.id.toHexString(),
-        senderId = this.senderId.toHexString(),
-        receiverId = this.receiverId.toHexString(),
-        groupMessage = this.groupMessage,
+        chatId = this.chatId.toHexString(),
+        senderId = this.senderId?.toHexString(),
+        createdVersion = this.createdVersion,
         msgType = this.msgType,
 
-        content = this.content,
+        content = if (this.deleted) "" else this.content,
 
-        pollResponse = this.poll?.toPollMessageResponse(requestingUserId),
+        pollResponse = if (this.deleted) null else this.poll?.toPollMessageResponse(requestingUserId),
         systemEventResponse = this.systemEvent?.toSystemEventResponse(),
 
         answerId = this.answerId?.toHexString(),
@@ -20,10 +21,11 @@ fun Message.toMessageResponse(requestingUserId: ObjectId) : MessageResponse {
         lastChanged = this.lastChanged.toEpochMilliseconds(),
         deleted = this.deleted,
         edited = this.edited,
+        mediaExpired = this.mediaExpired,
         version = this.version,
         readers = this.readers.map { it.toReaderResponse() },
-        reactions = this.reactions.map { it.toReactionResponse() },
-        clientMessageId = if (this.senderId == requestingUserId) this.clientMessageId else null,
+        reactions = if (this.deleted) emptyList() else this.reactions.map { it.toReactionResponse() },
+        clientMessageId = if (this.senderId != null && this.senderId == requestingUserId) this.clientMessageId else null,
     )
 }
 

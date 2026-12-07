@@ -13,6 +13,7 @@ fun Announcement.toAnnouncementResponse(withCreator: Boolean): AnnouncementRespo
     english = english?.toAnnouncementTextResponse(),
     italian = italian?.toAnnouncementTextResponse(),
     expiresAt = expiresAt.toEpochMilliseconds(),
+    platforms = platforms.sorted(),
     createdAt = createdAt.toEpochMilliseconds(),
     updatedAt = updatedAt.toEpochMilliseconds(),
     creatorId = createdBy.toHexString().takeIf { withCreator },

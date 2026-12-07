@@ -2,15 +2,13 @@
 
 package com.lerchenflo.schneaggchatv3server.message
 
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageService.MessageContent.Image
 import com.lerchenflo.schneaggchatv3server.message.MessageService.MessageContent.Text
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.*
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType.*
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
-import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
-import com.lerchenflo.schneaggchatv3server.user.friends.FriendsService
 import com.lerchenflo.schneaggchatv3server.util.*
 import org.bson.types.ObjectId
 import org.springframework.dao.DuplicateKeyException
@@ -36,10 +34,7 @@ class MessageService(
     private val mongoTemplate: MongoTemplate,
     private val messageLookupService: MessageLookupService,
 
-    private val friendsService: FriendsService,
-    private val friendsLookupService: FriendsLookupService,
-
-    private val groupLookupService: GroupLookupService,
+    private val chatLookupService: ChatLookupService,
     private val userLookupService: UserLookupService,
     private val imageManager: ImageManager,
     private val audioManager: AudioManager,
@@ -58,6 +53,14 @@ class MessageService(
         //All options of the whole poll tree at creation / including custom answers added later
         private const val POLL_MAX_CREATE_TREE_OPTIONS = 60
         private const val POLL_MAX_TREE_OPTIONS = 150
+
+        /** Initial load: the newest messages per chat (user 2026-12-04; the client shows "100+"). */
+        const val INITIAL_MESSAGES_PER_CHAT = 100
+        const val BACKFILL_DEFAULT_LIMIT = 50
+        const val BACKFILL_MAX_LIMIT = 200
+
+        /** A bulk change retries the rows another request changed meanwhile at most this often. */
+        private const val BULK_CHANGE_ATTEMPTS = 10
     }
 
     /**
@@ -111,13 +114,9 @@ class MessageService(
         data class Poll(val poll: PollMessage) : MessageContent()
     }
 
-    fun sendMessage(sender: ObjectId, receiver: ObjectId, groupMessage: Boolean, messageType: MessageType, content: MessageContent, answerId: ObjectId?, clientMessageId: String) : Message {
+    fun sendMessage(sender: ObjectId, chatId: ObjectId, messageType: MessageType, content: MessageContent, answerId: ObjectId?, clientMessageId: String) : Message {
 
-        canUserAccessMessage(
-            sender = sender,
-            receiver = receiver,
-            groupMessage = groupMessage,
-        )
+        val access = chatLookupService.requireSender(sender, chatId)
 
         // Idempotency: a retried send (offline queue, lost response, replayed auth-refresh
         // request) carries the same clientMessageId as the original attempt. Resolve it to the
@@ -141,7 +140,8 @@ class MessageService(
                     require(ValidationUtils.validateStringMessage(content.text)) { "Invalid text message" }
                 }
 
-                require(ValidationUtils.validatePicture(content.image)) { "Invalid image" }
+                // The bytes are checked by ImageManager.checkMessageImage when stored below, before the message is saved
+                require(ValidationUtils.validateMessageImage(content.image)) { "Invalid image" }
             }
             POLL -> {
                 require(content is MessageContent.Poll) { "Pollmessage with empty poll" }
@@ -167,6 +167,15 @@ class MessageService(
             }
         }
 
+        // F4: an answer points to a message of the same chat that the sender can see. A foreign or
+        // invisible one answers like a missing one (404), so nothing tells it exists.
+        if (answerId != null) {
+            val answered = messageLookupService.findById(answerId)
+            if (answered == null || !access.canSee(answered)) {
+                throw ResponseStatusException(HttpStatus.NOT_FOUND, "Answered message not found")
+            }
+        }
+
 
 
         val savedObjectId = ObjectId()
@@ -177,7 +186,6 @@ class MessageService(
                 imageManager.saveImageMessage(
                     image = content.image,
                     messageId = savedObjectId,
-                    group = groupMessage
                 )
 
                 //Save the text as content
@@ -188,11 +196,8 @@ class MessageService(
                 audioManager.saveAudioMessage(
                     audio = content.audio,
                     messageId = savedObjectId,
-                    group = groupMessage
                 )
-
-                //Save the text as content
-                //content.text
+                ""
             }
             is Text -> {
                 content.message
@@ -213,9 +218,8 @@ class MessageService(
             versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
                 messageLookupService.saveMessage(Message(
                     id = savedObjectId,
+                    chatId = chatId,
                     senderId = sender,
-                    receiverId = receiver,
-                    groupMessage = groupMessage,
                     msgType = messageType,
                     content = storedContent,
                     poll = if (content is MessageContent.Poll) content.poll else null,
@@ -224,6 +228,8 @@ class MessageService(
                     lastChanged = sendDate,
                     deleted = false,
                     version = version,
+                    // Equal only until the first change: the client tells a new message by it.
+                    createdVersion = version,
                     readers = listOf(Reader(
                         userId = sender,
                         readAt = sendDate
@@ -232,6 +238,12 @@ class MessageService(
                 ))
             } to false
         } catch (e: DuplicateKeyException) {
+            // The loser's media file was written under an id that never became a message
+            when (content) {
+                is Image -> imageManager.deleteMessageImage(savedObjectId)
+                is MessageContent.Audio -> audioManager.deleteMessageAudio(savedObjectId)
+                else -> {}
+            }
             val existing = messageLookupService.findByClientMessageId(sender, clientMessageId) ?: throw e
             existing to true
         }
@@ -253,7 +265,7 @@ class MessageService(
 
     fun votePoll(requestingUserId: ObjectId, pollVoteRequest: PollVoteRequest) : Message {
         return withOptimisticRetry {
-            val message = canUserAccessMessage(
+            val message = requireWritable(
                 messageId = ObjectId(pollVoteRequest.messageId),
                 userId = requestingUserId
             )
@@ -274,7 +286,11 @@ class MessageService(
 
             //Resolve which poll level this request is about: the poll holding the voted option, or for a
             //new custom option the sub poll of parentOptionId (null = root poll)
-            val votedPath = pollVoteRequest.id?.let { rootPoll.optionPath(it) }
+            val votedPath = pollVoteRequest.id?.let {
+                // An unknown option is refused before anything changes: with maxAnswers the vote
+                // below would otherwise drop the voter's oldest vote for an option that is not there
+                rootPoll.optionPath(it) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Vote option not found")
+            }
             val parentPath: List<PollVoteOption> = when {
                 votedPath != null -> votedPath.dropLast(1)
                 pollVoteRequest.parentOptionId != null -> rootPoll.optionPath(pollVoteRequest.parentOptionId)
@@ -420,8 +436,7 @@ class MessageService(
 
             val query = Query(
                 Criteria.where("_id").`is`(message.id)
-                    .and("lastChanged.epochSeconds").`is`(message.lastChanged.epochSeconds)
-                    .and("lastChanged.nanosecondsOfSecond").`is`(message.lastChanged.nanosecondsOfSecond)
+                    .and("version").`is`(message.version)
             )
 
             val savedMessage = versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
@@ -454,7 +469,7 @@ class MessageService(
 
     fun deletePollOption(requestingUserId: ObjectId, request: PollOptionDeleteRequest): Message {
         return withOptimisticRetry {
-            val message = canUserAccessMessage(
+            val message = requireWritable(
                 messageId = ObjectId(request.messageId),
                 userId = requestingUserId
             )
@@ -491,8 +506,7 @@ class MessageService(
 
             val query = Query(
                 Criteria.where("_id").`is`(message.id)
-                    .and("lastChanged.epochSeconds").`is`(message.lastChanged.epochSeconds)
-                    .and("lastChanged.nanosecondsOfSecond").`is`(message.lastChanged.nanosecondsOfSecond)
+                    .and("version").`is`(message.version)
             )
 
             val savedMessage = versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
@@ -532,7 +546,7 @@ class MessageService(
      */
     fun editPoll(editingUserId: ObjectId, request: PollEditRequest): MessageResponse {
         return withOptimisticRetry {
-            val message = canUserAccessMessage(ObjectId(request.messageId), editingUserId)
+            val message = requireWritable(ObjectId(request.messageId), editingUserId)
 
             require(message.msgType == MessageType.POLL && message.poll != null) { "This is not a poll message" }
             require(!message.deleted) { "This poll was deleted" }
@@ -576,14 +590,14 @@ class MessageService(
         require(ValidationUtils.validateStringMessage(newContent)) { "Invalid new content"}
 
         return withOptimisticRetry {
-            val message = canUserAccessMessage(messageId, editingUserId)
+            val message = requireWritable(messageId, editingUserId)
 
             require(message.msgType == MessageType.TEXT || message.msgType == IMAGE) { "You can not edit a ${message.msgType} message" }
             require(!message.deleted) { "You can not edit a deleted message" }
             requireOrLog(
                 "edit_message_not_sender",
                 message.senderId == editingUserId,
-                { "Message edit denied - user: ${userLookupService.getUsername(editingUserId)}, messageId: ${messageId.toHexString()}, sender: ${userLookupService.getUsername(message.senderId)}" }
+                { "Message edit denied - user: ${userLookupService.getUsername(editingUserId)}, messageId: ${messageId.toHexString()}, sender: ${message.senderId?.let(userLookupService::getUsername) ?: "system"}" }
             ) { "Only the sender can edit a message" }
 
             val newmessage = saveIfUnchanged(message, Update().set("content", newContent).set("edited", true))
@@ -607,8 +621,7 @@ class MessageService(
     private fun saveIfUnchanged(message: Message, changes: Update): Message {
         val query = Query(
             Criteria.where("_id").`is`(message.id)
-                .and("lastChanged.epochSeconds").`is`(message.lastChanged.epochSeconds)
-                .and("lastChanged.nanosecondsOfSecond").`is`(message.lastChanged.nanosecondsOfSecond)
+                .and("version").`is`(message.version)
         )
 
         return versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
@@ -626,7 +639,7 @@ class MessageService(
         return withOptimisticRetry {
             require(ValidationUtils.validateReactionContent(content)) { "Invalid reaction content" }
 
-            val message = canUserAccessMessage(messageId, reactingUserId)
+            val message = requireWritable(messageId, reactingUserId)
             require(!message.deleted) { "Cannot react to deleted message" }
             require(message.msgType != MessageType.SYSTEM) { "Cannot react to a system message" }
 
@@ -646,8 +659,7 @@ class MessageService(
 
             val query = Query(
                 Criteria.where("_id").`is`(message.id)
-                    .and("lastChanged.epochSeconds").`is`(message.lastChanged.epochSeconds)
-                    .and("lastChanged.nanosecondsOfSecond").`is`(message.lastChanged.nanosecondsOfSecond)
+                    .and("version").`is`(message.version)
             )
 
             val savedMessage = versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
@@ -676,69 +688,77 @@ class MessageService(
         }
     }
 
-    fun getImageMessage(messageId: ObjectId, requestingUserId: ObjectId) : ByteArray {
-        val message = canUserAccessMessage(messageId, requestingUserId)
+    fun getImageMessage(messageId: ObjectId, requestingUserId: ObjectId) : StoredMessageImage {
+        val message = requireReadable(messageId, requestingUserId)
 
         require(message.msgType == MessageType.IMAGE) { "You can not access not image messages on this endpoint" }
+        if (message.mediaExpired) throw ResponseStatusException(HttpStatus.GONE, "Media expired")
 
-        return imageManager.loadMessageImageFromFile(imageManager.getImageMessageFileName(
-            messageId = messageId,
-            group = message.groupMessage
-        ))
+        return imageManager.loadMessageImage(messageId = messageId)
     }
 
     fun getAudioMessage(messageId: ObjectId, requestingUserId: ObjectId) : ByteArray {
-        val message = canUserAccessMessage(messageId, requestingUserId)
+        val message = requireReadable(messageId, requestingUserId)
 
         require(message.msgType == MessageType.AUDIO) { "You can not access not audio messages on this endpoint" }
+        if (message.mediaExpired) throw ResponseStatusException(HttpStatus.GONE, "Media expired")
 
-        return audioManager.loadMessageAudioFromFile(audioManager.getAudioMessageFileName(
-            messageId = messageId,
-            group = message.groupMessage
-        ))
+        return audioManager.loadMessageAudioFromFile(audioManager.getAudioMessageFileName(messageId))
     }
 
 
-    fun deleteMessage(messageId: ObjectId, deletingUserId: ObjectId) {
-        val message = canUserAccessMessage(messageId, deletingUserId)
+    /**
+     * Turns the message into a tombstone (user 2026-12-04): `deleted`, content, poll and reactions
+     * cleared, a new version; the media file goes after the row. A repeated delete (lost answer)
+     * answers the same tombstone.
+     */
+    fun deleteMessage(messageId: ObjectId, deletingUserId: ObjectId): MessageResponse {
+        val (message, changed) = withOptimisticRetry {
+            val message = requireWritable(messageId, deletingUserId)
+            if (message.deleted) return@withOptimisticRetry message to false
 
-        require(message.msgType != MessageType.SYSTEM) { "Cannot delete a system message" }
-        requireOrLog(
-            "delete_message_not_sender",
-            message.senderId == deletingUserId,
-            { "Message deletion denied - user: ${userLookupService.getUsername(deletingUserId)}, messageId: ${messageId.toHexString()}, sender: ${userLookupService.getUsername(message.senderId)}" }
-        ) { "Only the sender can delete a message" }
+            require(message.msgType != MessageType.SYSTEM) { "Cannot delete a system message" }
+            requireOrLog(
+                "delete_message_not_sender",
+                message.senderId == deletingUserId,
+                { "Message deletion denied - user: ${userLookupService.getUsername(deletingUserId)}, messageId: ${messageId.toHexString()}, sender: ${message.senderId?.let(userLookupService::getUsername) ?: "system"}" }
+            ) { "Only the sender can delete a message" }
 
-        when (message.msgType) {
-            MessageType.IMAGE -> imageManager.deleteMessageImage(messageId, message.groupMessage)
-            MessageType.AUDIO -> audioManager.deleteMessageAudio(messageId, message.groupMessage)
-            else -> {}
+            saveIfUnchanged(message, tombstoneUpdate()) to true
         }
 
-        loggingService.log(
-            userId = deletingUserId,
-            logType = LogType.MESSAGE_DELETED
-        )
-
-        val updatedMessage = versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
-            messageLookupService.saveMessage(message.copy(
+        if (changed) {
+            messageLookupService.deleteMedia(message)
+            loggingService.log(
+                userId = deletingUserId,
+                logType = LogType.MESSAGE_DELETED
+            )
+            notificationService.notifyMessageUpdate(
+                message = message,
+                newMessage = false,
                 deleted = true,
-                lastChanged = Clock.System.now(),
-                version = version,
-            ))
+                changingUserId = deletingUserId
+            )
         }
-
-        notificationService.notifyMessageUpdate(
-            message = updatedMessage,
-            newMessage = false,
-            deleted = true,
-            changingUserId = deletingUserId
-        )
+        return message.toMessageResponse(deletingUserId)
     }
 
+    private fun tombstoneUpdate(): Update = Update()
+        .set("deleted", true)
+        .set("content", "")
+        .set("poll", null)
+        .set("reactions", emptyList<Reaction>())
 
 
-    fun setMessagesRead(readingUser: ObjectId, chat: ObjectId, group: Boolean, timeStamp: Long) {
+    /**
+     * Marks every unread, visible, not deleted message of the chat as read by [readingUser]. The
+     * changed rows go out as `messageschange` frames to every member's devices, the reader's own
+     * included (F12, F16). Membership is enough, also in a read-only DIRECT chat after unfriend or
+     * block, so unread messages from before can always be cleared (user 2026-12-04).
+     */
+    fun setMessagesRead(readingUser: ObjectId, chatId: ObjectId, timeStamp: Long) {
+        val access = chatLookupService.requireMember(readingUser, chatId)
+
         val serverInstant = Instant.fromEpochMilliseconds(System.currentTimeMillis())
         val clientInstant = Instant.fromEpochMilliseconds(timeStamp)
 
@@ -750,114 +770,113 @@ class MessageService(
             else
                 serverInstant
 
-        val query = if (group) {
-            // For group messages: find all messages sent to this group
-            // that the user hasn't read yet
-            if (!groupLookupService.isUserInGroup(readingUser, chat)) {
-                AppLogger.warn("Not a member of group $chat", user = readingUser, tag = "mark_read_not_in_group")
-                return
-            }
-            
-            Query().addCriteria(
-                Criteria.where("receiverId").`is`(chat)
-                    .and("groupMessage").`is`(true)
-                    .and("readers.userId").ne(readingUser)
-            )
-        } else {
-            // For direct messages: find messages between the two users
-            val conversationCriteria = Criteria().orOperator(
-                Criteria().andOperator(
-                    Criteria.where("senderId").`is`(readingUser),
-                    Criteria.where("receiverId").`is`(chat)
-                ),
-                Criteria().andOperator(
-                    Criteria.where("senderId").`is`(chat),
-                    Criteria.where("receiverId").`is`(readingUser)
-                )
-            )
-            
-            Query().addCriteria(
-                conversationCriteria
-                    .and("groupMessage").`is`(false)
-                    .and("readers.userId").ne(readingUser)
-            )
-        }
+        val criteria = Criteria.where("chatId").`is`(chatId)
+            .and("deleted").`is`(false)
+            .and("readers.userId").ne(readingUser)
+        access.visibleAfter?.let { criteria.and("createdVersion").gt(it) }
 
-        val messagesToUpdate = mongoTemplate.find<Message>(query, "messages")
+        val unread = mongoTemplate.find<Message>(Query(criteria), "messages")
+        if (unread.isEmpty()) return
 
-        if (messagesToUpdate.isEmpty()) {
-            return
-        }
-
-        // Build reader object to push into the readers array
         val readerDoc = mapOf(
             "userId" to readingUser,
             "readAt" to usedInstant
         )
 
-        // A plain `updateMulti` can't hand out a distinct version per document, so this needs a
-        // bulk write - one `version` per message, reserved as a contiguous block up front. Read
-        // receipts always advance `lastChanged`/`version` now ($set, not the old $max): a stale
-        // client-supplied timestamp must still bump the sync cursor.
-        val updatedMessages = versionCounterService.withVersions(SyncCollection.MESSAGES, messagesToUpdate.size) { versions ->
-            val bulkOps = mongoTemplate.bulkOps(BulkOperations.BulkMode.UNORDERED, Message::class.java)
-
-            messagesToUpdate.forEachIndexed { index, message ->
-                val update = Update()
-                    .addToSet("readers", readerDoc)
-                    .set("lastChanged", usedInstant)
-                    .set("version", versions.first + index)
-
-                bulkOps.updateOne(Query(Criteria.where("_id").`is`(message.id)), update)
-            }
-
-            bulkOps.execute()
-
-            val updatedQuery = Query().addCriteria(
-                Criteria.where("_id").`in`(messagesToUpdate.map { it.id })
-            )
-            mongoTemplate.find<Message>(updatedQuery, "messages")
+        val updated = changeEach(unread) { message ->
+            if (message.deleted || message.readers.any { it.userId == readingUser }) null
+            else Update().addToSet("readers", readerDoc).set("lastChanged", usedInstant)
         }
 
-        updatedMessages.forEach { message ->
-            try {
-                notificationService.notifyMessageUpdate(
-                    message = message,
-                    newMessage = false,
-                    deleted = false,
-                    changingUserId = readingUser,
-                )
-            } catch (e: Exception) {
-                AppLogger.error("Failed to notify message update for ${message.id}: ${e.message}", tag = "notify_message_update_failed")
-            }
+        notificationService.notifyMessagesChanged(chatId = chatId, messages = updated, changingUserId = readingUser)
+    }
+
+
+    /**
+     * Account deletion (F8): every message of [userId] becomes a tombstone (new version, content
+     * cleared, media deleted). Online members get them as `messageschange` frames, everyone else
+     * through `/messages/sync`.
+     */
+    fun tombstoneAllOf(userId: ObjectId) {
+        val messages = messageLookupService.findUndeletedBySender(userId)
+        if (messages.isEmpty()) return
+
+        val now = Clock.System.now()
+        val tombstones = changeEach(messages) { message ->
+            if (message.deleted) null else tombstoneUpdate().set("lastChanged", now)
         }
 
-        //println("Marked read — updated ${updatedMessages.size} messages")
+        messages.forEach(messageLookupService::deleteMedia)
+        tombstones.groupBy { it.chatId }.forEach { (chatId, rows) ->
+            notificationService.notifyMessagesChanged(chatId = chatId, messages = rows, changingUserId = userId)
+        }
+    }
+
+
+    /**
+     * Applies [change] to many messages, each with its own new version, in bulk. Every write is
+     * guarded by the version the row was read with: a plain bulk write would let a concurrent
+     * change with a higher version be overwritten by a lower one, and clients holding the higher
+     * copy would never take the new state (version wins). Rows changed meanwhile are read again and
+     * retried. [change] returns null for a row that needs nothing (any more).
+     * @return the changed rows as stored
+     */
+    private fun changeEach(messages: List<Message>, change: (Message) -> Update?): List<Message> {
+        val changed = mutableListOf<Message>()
+        var pending = messages
+        repeat(BULK_CHANGE_ATTEMPTS) {
+            val work = pending.mapNotNull { message -> change(message)?.let { message to it } }
+            if (work.isEmpty()) return changed
+
+            val (assigned, stored) = versionCounterService.withVersions(SyncCollection.MESSAGES, work.size) { versions ->
+                val bulkOps = mongoTemplate.bulkOps(BulkOperations.BulkMode.UNORDERED, Message::class.java)
+                val assigned = HashMap<ObjectId, Long>()
+                work.forEachIndexed { index, (message, update) ->
+                    val version = versions.first + index
+                    assigned[message.id] = version
+                    bulkOps.updateOne(
+                        Query(Criteria.where("_id").`is`(message.id).and("version").`is`(message.version)),
+                        update.set("version", version),
+                    )
+                }
+                bulkOps.execute()
+                assigned to messageLookupService.findByIds(assigned.keys)
+            }
+
+            val (done, lost) = stored.partition { it.version == assigned[it.id] }
+            changed += done
+            pending = lost // their current state: change() decides again
+        }
+        if (pending.any { change(it) != null }) {
+            throw OptimisticLockingFailureException("Messages kept changing during a bulk change")
+        }
+        return changed
     }
 
 
 
     data class MessageSyncResponse(
+        /** Changed messages, tombstones included (`deleted = true`, no content). */
         val updatedMessages: List<MessageResponse>,
-        val deletedMessages: List<String>,
         val newVersion: Long,
         val moreMessages: Boolean,
     )
 
     /**
-     * Version-based incremental sync. The client sends the highest `version` it has already seen
-     * (`since`); this returns every message visible to [requestingUser] with a higher version, up
-     * to [pageSize] at a time, oldest-first, plus the ids of anything soft-deleted in that range.
-     * The client loops, passing back `newVersion` as the next `since`, until `moreMessages` is false.
+     * Version-based incremental sync over the chats [requestingUser] is a member of now. The
+     * client sends its cursor (`since`) and loops with `newVersion` until `moreMessages` is false.
      *
      * Bounded by [VersionCounterService.safeWatermark] rather than the live counter so an in-flight
-     * write (version already allocated, document not yet persisted) can never be skipped.
+     * write (version already allocated, document not yet persisted) can never be skipped. The
+     * watermark is read before the member list: a chat joined after that read is the backfill's.
+     * A complete answer covers everything visible up to the watermark, so the cursor moves there.
      */
     fun messageSync(since: Long, requestingUser: ObjectId, pageSize: Int): MessageSyncResponse {
         val watermark = versionCounterService.safeWatermark(SyncCollection.MESSAGES)
+        val accesses = chatLookupService.getAccesses(requestingUser)
 
         val fetched = messageLookupService.getMessagesSince(
-            userId = requestingUser,
+            accesses = accesses,
             since = since,
             watermark = watermark,
             limit = pageSize,
@@ -866,67 +885,71 @@ class MessageService(
         val page = fetched.take(pageSize)
         val moreMessages = fetched.size > pageSize
 
-        val (deleted, updated) = page.partition { it.deleted }
-
         return MessageSyncResponse(
-            updatedMessages = updated.map { it.toMessageResponse(requestingUser) },
-            deletedMessages = deleted.map { it.id.toHexString() },
-            newVersion = page.maxOfOrNull { it.version } ?: since,
+            updatedMessages = page.map { it.toMessageResponse(requestingUser) },
+            newVersion = if (moreMessages) page.last().version else maxOf(since, watermark),
             moreMessages = moreMessages,
         )
     }
 
 
+    data class InitialLoadResponse(
+        /** Where `/messages/sync` starts: the safe watermark, read before the messages. */
+        val cursor: Long,
+        val messages: List<MessageResponse>,
+    )
 
-
-    private fun canUserAccessMessage(
-        messageId: ObjectId,
-        userId: ObjectId,
-    ) : Message {
-        val message = messageLookupService.findById(messageId) ?: run {
-            AppLogger.warn("No message found for id $messageId")
-            throw ResponseStatusException(HttpStatus.NOT_FOUND)
+    /**
+     * `GET /messages/initial`, for a client with an empty database: the cursor, then the newest
+     * [INITIAL_MESSAGES_PER_CHAT] visible messages of every chat the user is a member of, one flat
+     * list. Fewer for a chat = the start of its history.
+     */
+    fun initialLoad(requestingUser: ObjectId): InitialLoadResponse {
+        val cursor = versionCounterService.safeWatermark(SyncCollection.MESSAGES)
+        val messages = chatLookupService.getAccesses(requestingUser).flatMap { access ->
+            messageLookupService.getNewestVisible(access, beforeVersion = null, limit = INITIAL_MESSAGES_PER_CHAT)
         }
-
-        if (message.groupMessage) {
-            canUserAccessMessage(userId, message.receiverId, true, messageId)
-        } else {
-            // For direct messages, user must be either sender or receiver
-            requireOrLog(
-                "access_message_not_participant",
-                message.senderId == userId || message.receiverId == userId,
-                { "Message access denied - user: ${userLookupService.getUsername(userId)}, messageId: ${messageId.toHexString()}, sender: ${userLookupService.getUsername(message.senderId)}, receiver: ${userLookupService.getUsername(message.receiverId)}" }
-            ) { "You do not have access to this message" }
-        }
-
-        return message
+        return InitialLoadResponse(cursor = cursor, messages = messages.map { it.toMessageResponse(requestingUser) })
     }
+
+    /**
+     * Backfill `GET /chats/{id}/messages`: older messages of one chat, newest first by
+     * `createdVersion`, below [beforeVersion] (exclusive) when set. Fewer than the limit = the start
+     * of the history. A former member gets `CHAT_NOT_MEMBER`.
+     */
+    fun chatMessages(requestingUser: ObjectId, chatId: ObjectId, beforeVersion: Long?, limit: Int?): List<MessageResponse> {
+        val pageSize = limit ?: BACKFILL_DEFAULT_LIMIT
+        require(pageSize in 1..BACKFILL_MAX_LIMIT) { "limit must be between 1 and $BACKFILL_MAX_LIMIT" }
+        require(beforeVersion == null || beforeVersion > 0) { "Invalid beforeVersion" }
+
+        val access = chatLookupService.requireMember(requestingUser, chatId)
+        return messageLookupService.getNewestVisible(access, beforeVersion, pageSize)
+            .map { it.toMessageResponse(requestingUser) }
+    }
+
 
 
     /**
-     * Check if a user can access a message. throws if not
-     *
-     * [messageId] is only for the log: set when an existing message is accessed, null for a send,
-     * so a "Not in group" warning tells the two apart.
+     * Read access to one message (media): member of its chat (`CHAT_*`) and visible to the member.
+     * A message the member may not see answers like an unknown one, so pre-join ids can't be probed.
      */
-    private fun canUserAccessMessage(sender: ObjectId, receiver: ObjectId, groupMessage: Boolean, messageId: ObjectId? = null) {
-        if (groupMessage) {
-            requireOrLog(
-                "access_message_not_in_group",
-                groupLookupService.isUserInGroup(sender, receiver),
-                { "Unauthorized message access - user: ${userLookupService.getUsername(sender)}, group: ${groupLookupService.getGroupName(receiver)}, ${messageId?.let { "messageId: ${it.toHexString()}" } ?: "send"}: Not in group" }
-            ) { "You are not a member of this group" }
-        } else {
-            //Single message
-            require(sender != receiver) {
-                "You can not send messages to yourself"
-            }
-            requireOrLog(
-                "access_message_not_friends",
-                friendsLookupService.areFriends(sender, receiver),
-                { "Unauthorized message access - user: ${userLookupService.getUsername(sender)} is not friends with: ${userLookupService.getUsername(receiver)}" }
-            ) { "You can not send messages to users who are not your friends" }
-        }
+    private fun requireReadable(messageId: ObjectId, userId: ObjectId): Message {
+        val message = messageLookupService.findById(messageId) ?: messageNotFound(messageId)
+        val access = chatLookupService.requireMember(userId, message.chatId)
+        if (!access.canSee(message)) messageNotFound(messageId)
+        return message
     }
 
+    /** Write access to one message (react, vote, edit, delete): [requireReadable] plus `canSend`. */
+    private fun requireWritable(messageId: ObjectId, userId: ObjectId): Message {
+        val message = messageLookupService.findById(messageId) ?: messageNotFound(messageId)
+        val access = chatLookupService.requireSender(userId, message.chatId)
+        if (!access.canSee(message)) messageNotFound(messageId)
+        return message
+    }
+
+    private fun messageNotFound(messageId: ObjectId): Nothing {
+        AppLogger.warn("No visible message for id $messageId")
+        throw ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found")
+    }
 }

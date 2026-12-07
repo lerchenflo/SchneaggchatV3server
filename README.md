@@ -27,6 +27,24 @@ There are two docker - setups included: The one in the main structure for Localh
 ## Port
 The server will run on port 8080
 
+## Tests
+`scripts/docker-test/run.sh` runs everything against throwaway containers (it never touches `mongodb_data` or the compose stack). `run.sh unit`, `run.sh e2e` and `run.sh api` run one part:
+* `unit`: `./gradlew test` (needs the Mongo container, which the script starts)
+* `e2e`: `e2e.py`, message delivery over sockets and push attempts (Firebase and APNs are not configured, so it proves the push was tried, not that it arrived)
+* `api`: `api_test.py`, calls every controller route with every field. It fails on a 5XX, an unexpected status, an unexpected `ERROR` log line and on a route it never calls, so a new endpoint must be added there.
+
+`api_test.py` is written as an attacker as much as a user. Besides the normal flows it tries to break the rules:
+* Message privacy first: outsiders read, edit, react to, delete, vote on and download media of other chats; spoofed sender ids, stolen client message ids, answers into other chats; socket frames and sync pages are checked for foreign content.
+* Group members: non-admins removing, promoting and demoting; removed members writing; leaving, last admin, last member.
+* Events: strangers and uninvited friends joining, answering and syncing; non-creators editing, detaching and deleting; full events; unfriending hides friends-only events.
+* Profiles and locations: friends and strangers changing another user's profile, email takeover, nicknames, settings and email never in another user's data; live locations only to friends they are shared with, only the shared fields.
+* Sessions and tokens: ending another user's session, refresh with wrong or logged-out tokens, password and username changes; every protected route with no, broken, forged, unsigned and refresh tokens; every admin route as a normal user.
+* Tags, friend requests and chat extensions with their edge cases. Games are only smoke-tested.
+
+Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`); every message route takes a `chatId`.
+
+`migration_test.sh` tests the startup migration to the chat model (`ChatBasedMigration`) on data the old server wrote: edge cases, 200 000 generated messages, kills during the run, a second start, the refusal without the marker, a missing media folder and the new API on the migrated data. `DUMP=<mongodump folder> MEDIA=<media folder>` runs the same checks on a kept dump of old-shape data (never production data). On a server, `server_docker/migration_check.sh` checks read-only what the migration will do (before the update) or did (after it).
+
 
 # Features
 
@@ -43,21 +61,41 @@ The server will run on port 8080
 | `POST` | `/auth/send_delete_email` | Send account deletion email | **Query**:<br>`email`: String |
 | `GET` | `/auth/delete_account` | Delete account via token | **Query**:<br>`token`: String |
 
-## Groups
+## Chats
+Every conversation is a chat: `DIRECT` (two users, one per pair, it outlives the friendship and is read-only without an ACCEPTED friendship) or `GROUP`. Members are rows in `chatmembers` (`role` `ADMIN`/`MEMBER`, `muted`, `joinedAt`, `joinedAtVersion`). `historyVisibility`: `SINCE_JOIN` (default, also every group from before the chat model) shows a member only messages created after their join; `FULL` shows the whole history (DIRECT chats, or picked at create). Refusals answer the code as body: `CHAT_NOT_FOUND` 404, `CHAT_NOT_MEMBER` 403, `CHAT_NOT_FRIENDS` 403, `CHAT_DIRECT_NOT_ALLOWED` 400, `CHAT_ADMIN_ONLY` 403.
+
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/groups/create` | Create a new group | **Multipart/Form-Data**:<br>`name`: String<br>`memberlist[]`: List<String><br>`description`: String<br>`profilepic`: File |
-| `POST` | `/groups/sync` | Sync groups for caching | **Body**:<br>List of `{ id: String, timeStamp: String }` |
-| `GET` | `/groups/profilepic/{id}` | Get group profile picture | **Path**:<br>`id`: String |
+| `POST` | `/chats/create` | Create a GROUP chat (only own friends as members) | **Multipart/Form-Data**:<br>`name`: String<br>`memberlist`: comma-separated user ids<br>`description`: String<br>`profilepic`: File<br>`membersCanAdd`: Boolean<br>`historyVisibility`: `FULL`/`SINCE_JOIN` (optional, default `SINCE_JOIN`) |
+| `POST` | `/chats/sync` | Chats of the user | **Body**:<br>List of `{ id: String, timeStamp: String }`<br>**Answer**: `updatedChats`, `leftChats` (ids), `deletedChats` (ids) |
+| `GET` | `/chats/{id}/messages` | Older messages (scroll-up backfill), newest first by `createdVersion`, tombstones left out; fewer than `limit` = start of the history | **Query**:<br>`beforeVersion`: Long (optional, exclusive)<br>`limit`: Int (default 50, max 200) |
+| `GET` | `/chats/profilepic/{id}` | Picture of a GROUP chat (members) | **Path**:<br>`id`: String |
+| `POST` | `/chats/setprofilepic` | Change the picture (any member, GROUP) | **Multipart**:<br>`chatid`: String<br>`profilepic`: File |
+| `POST` | `/chats/settings` | Change settings (partial, null = unchanged) | **Body**:<br>`chatId`: String<br>`muted`: Boolean? (own row, both types)<br>`name`, `description`: String? (every member, GROUP)<br>`expiresAt`: Long?, `clearExpiresAt`: Boolean?, `membersCanAdd`: Boolean? (admins, GROUP) |
+| `POST` | `/chats/changemembers` | Add (own friends; admins, or members with `membersCanAdd`), remove, make / revoke admin, leave (remove oneself) | **Body**:<br>`action`: `ADD_USER`/`REMOVE_USER`/`MAKE_ADMIN`/`REMOVE_ADMIN`<br>`chatId`: String<br>`userId`: String |
+| `DELETE` | `/chats/delete` | Delete a GROUP chat (admins) | **Query**:<br>`chatid`: String |
+| `POST` | `/wake` | Wake the partner (DIRECT) or the members (GROUP) | **Body**:<br>`chatId`: String<br>`reason`: String (optional) |
 
 ## Messages
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/messages/send/text` | Send a text message | **Body**:<br>`receiverId`: String<br>`groupMessage`: Boolean<br>`msgType`: String (TEXT, IMAGE)<br>`content`: String<br>`answerId`: String (Optional) |
-| `POST` | `/messages/sync` | Sync messages | **Query**:<br>`page`: Int (default 0)<br>`page_size`: Int (default 400)<br>**Body**:<br>List of `{ id: String, timeStamp: String }` |
-| `POST` | `/messages/setread` | Mark messages as read | **Query**:<br>`userid`: String<br>`group`: Boolean<br>`timestamp`: Long |
+Every write answers the full message row (`version`, `createdVersion`; a delete answers the tombstone). `createdVersion` is set once at insert (age order, visibility), `version` changes with every edit, reaction, read or delete (sync cursor). A retried send with the same `clientMessageId` answers the stored message.
+
+| Method | Endpoint | Description | Parameters |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/messages/send/text` | Send a text message | **Body**:<br>`chatId`: String<br>`msgType`: `TEXT`<br>`content`: String<br>`answerId`: String (optional, must be visible to the sender)<br>`clientMessageId`: String |
+| `POST` | `/messages/send/image` | Send an image message, stored as uploaded (full resolution, EXIF/GPS kept) | **Multipart**:<br>`image`: JPEG, PNG or GIF, at most 6 MB (else 413 "File too large") and 100 MP<br>`request`: JSON like /send/text |
+| `POST` | `/messages/send/audio` | Send a voice message | **Multipart**:<br>`audio`: m4a<br>`request`: JSON like /send/text |
+| `POST` | `/messages/send/poll` | Send a poll | **Body**: like /send/text plus `poll` |
+| `POST` | `/messages/pollvote`, `/messages/polloption/delete`, `/messages/edit/poll` | Vote / add an option, delete an option, edit a poll | **Body**: `messageId` and the poll change |
+| `POST` | `/messages/react` | Toggle an own reaction (same emoji again removes it) | **Body**:<br>`messageId`: String<br>`content`: String |
+| `GET` | `/messages/images/{id}` | Image of an image message, content type of the stored file | 410 "Media expired" once `mediaExpired` (60 days after sending) |
+| `GET` | `/messages/audios/{id}` | Audio of a voice message | 410 "Media expired" once `mediaExpired` (60 days after sending) |
+| `GET` | `/messages/initial` | Fresh install: the newest 100 visible messages of every chat, tombstones left out, plus the `cursor` for the first sync | — |
+| `GET` | `/messages/sync` | Changes since a version, tombstones as rows, only chats the user is in now; on the last page `newVersion` is the safe watermark | **Query**:<br>`since`: Long (default 0)<br>`page_size`: Int (default 400)<br>**Answer**: `updatedMessages`, `newVersion`, `moreMessages` |
+| `POST` | `/messages/setread` | Mark every visible unread message of a chat read (every member, also in a read-only DIRECT chat); members' devices get `messageschange` | **Query**:<br>`chatid`: String<br>`timestamp`: Long |
 | `POST` | `/messages/edit` | Edit a message | **Body**:<br>`messageId`: String<br>`newContent`: String |
-| `DELETE` | `/messages/delete` | Delete a message | **Query**:<br>`messageid`: String |
+| `DELETE` | `/messages/delete` | Delete an own message; answers the tombstone (content cleared, media deleted) | **Query**:<br>`messageid`: String |
 
 ## Users
 | Method | Endpoint | Description | Parameters |
@@ -70,13 +108,57 @@ The server will run on port 8080
 | `GET` | `/users/profilepic/{id}` | Get user profile picture | **Path**:<br>`id`: String |
 | `POST` | `/users/setprofilepic` | Set user profile picture | **MultiPart**:<br>`file` (implicit in body) |
 | `POST` | `/users/changeprofile` | Change user profile details | **Body**:<br>`userId`: String<br>`newDescription`: String (Optional)<br>`newStatus`: String (Optional) |
-| `GET` | `/users/availableusers` | Search or list available users | **Query**:<br>`searchterm`: String (Optional) |
+| `GET` | `/users/availableusers` | Search or list available users (everyone without a friendship row), with their visible tags | **Query**:<br>`searchterm`: String (Optional)<br>`tagids`: String, repeatable, max 20 (Optional, see [Tags](#tags-über-mich)) |
 | `GET` | `/users/addfriend/{id}` | Send friend request | **Path**:<br>`id`: String |
 | `GET` | `/users/denyfriend/{id}` | Deny friend request | **Path**:<br>`id`: String |
 | `GET` | `/users/removefriend/{id}` | Remove a friend | **Path**:<br>`id`: String |
 | `POST` | `/users/sharelocation` | Set per-friend live-location sharing (full replace) | **Body**:<br>`friendId`: String<br>`share`: Boolean<br>`shareSpeedHeading`: Boolean<br>`shareSnailTrail`: Boolean (default false) |
 
 > **Note:** The global location master switch is set via `POST /users/changeprofile` with `newLocationShared: Boolean`. Sending/receiving live locations themselves happens over the **WebSocket** — see [Live Location](#live-location) below.
+
+## Tags ("Über mich")
+
+One profile system: hobbies, languages, work, relationship, "looking for" and gender are all **tags** in one
+shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/TAGS_SERVER_PLAN.md).
+
+| Method | Endpoint | Description | Parameters |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/tags/sync` | Catalog delta sync (version watermark, tombstones with `mergedIntoId`) | **Query**:<br>`since`: Long (default 0)<br>`page_size`: Int (default 500) |
+| `POST` | `/tags/create` | "Add X": a new tag directly below a group that allows user tags, or below a branch of one; an existing name returns that tag; 20 per day | **Body**:<br>`parentId`, `nameEn`: String<br>`nameDe`, `nameIt`, `nameDeAt`: String (Optional) |
+| `GET` | `/tags/user/{id}` | One user's tags for the user popup, as the caller may see them | **Path**:<br>`id`: String |
+| `POST` | `/tags/mine` | Replace the caller's own tags (whole list) | **Body**:<br>`tags`: List of `{ tagId, level?, note?, favourite, partnerId?, linkedTagIds, renew }` |
+
+- **Groups** are the catalog entries without a parent. Their `group` rules come with the catalog: `kind`
+  (`NORMAL`, `RELATIONSHIP`, `LOOKING_FOR`, `GENDER`), `selection` (`ONE`/`MANY`), `levels`, `userCreatable`,
+  `defaultVisibility`, `forProfile`, `forEvents`. Normal groups nest at most one level: group → branch (an entry
+  directly below a group with tags below it, e.g. Sport → Wintersport) → tag; a branch is picked like a tag and
+  matches every tag below it. The fixed kinds are flat and never used for events.
+- **Levels**: one shared scale (`PRO`, `ADVANCED`, `BEGINNER`, `WANTS_TO_LEARN`, `INTERESTED`), required in groups
+  with levels and absent in the others.
+- **Relationship**: a tag may name a friend as `partnerId`; others see it only when both name each other.
+  Unfriend, block and account deletion remove the link on both sides.
+- **Looking for**: an entry links up to 5 tags of normal or gender groups and expires 30 days after it was
+  added or renewed (server time); expired entries are hidden from everyone but the owner.
+- **Privacy**: `settings.tagVisibility` holds the user's choice per group (`PUBLIC`, `FRIENDS_AND_GROUPS`,
+  `FRIENDS`); a group without a choice uses its `defaultVisibility`. Applies to sync rows, `userchange`,
+  search results and the popup.
+- **Search**: `tagids` of different groups combine with AND, of one group with OR. A user matches by their
+  own visible tags, or by one visible looking-for entry (entry + linked tags).
+- **Events** carry `categoryId` (a group with `forEvents`), up to 10 `tagIds` and `targetLevels`. Creating a public
+  event pushes users with a matching tag and, with `publicEventPush` `ALL`, users with a notification area around
+  the event (`publicevent` socket, `public_event` push, see "Location-based notifications").
+- **Admin** (`/chefdev` tab "Tags"): translate, add, move, merge, delete, group rules; every change is broadcast
+  as `tagcatalogchange`.
+- Seed: `src/main/resources/seed/tags.json`, inserted on startup for missing ids only.
+
+### Location-based notifications
+
+- `settings.notificationAreas`: up to 10 shapes the user drew (3-100 points, a name, on/off, features `RADAR`
+  / `EVENTS`). The live position is never used. Plan: `docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md`.
+- Per feature: no area ticked for it = from everywhere; ticked areas all off = nothing; else only places inside
+  an enabled ticked area. Rule: `user/notificationareas/NotificationAreaService.kt` (`NotificationAreaRules`).
+- Radar / police pushes (`mapSightingPush`) and the public event push (`publicEventPush` `OFF` / `HOBBIES` /
+  `ALL`) name the matching area (`areaName`).
 
 ## Live Location
 

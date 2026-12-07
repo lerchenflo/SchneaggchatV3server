@@ -4,9 +4,24 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 ---
 
-## From the client (handovers)
+## Next up (one task at a time)
 
-Built on `beta` (2026-11-15), contracts in the client plans: "Profile picture privacy setting" (`SchneaggchatV3/plans/PROFILE_PICTURE_PRIVACY_PLAN.md`), "User names by id" (`SchneaggchatV3/plans/USER_NAMES_BY_ID_PLAN.md`) and "Feedback: edit entries and own comments" (`/feedback/edit`, `/feedback/editcomment`, `canEdit` + `editedAt` on entries and comments; contract agreed with the client session).
+Source: user 2026-12-06: never two tasks at once.
+
+- [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
+
+---
+
+## 3.1.0 release (chat-based, forced update)
+
+Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3 and 4; tag branches, chat extensions and location notifications are built on `beta`.
+
+- [x] Feedback seed: notification areas, tag mentions, radar by area (2ae86a4, 2026-12-06).
+- [ ] Debug server: drop the database (the tag catalog changed shape, the seed only adds missing ids), deploy `beta`, the client tests against it (plan section 3, step 4).
+- [x] Migration test at full volume (2026-12-06, on 6e79110): `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000, 0 problems; the migration took 10 s on the dev machine for 200 049 messages (production hardware differs).
+- [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
+- [ ] Optional for this release: GitHub #92 (an email change keeps `emailVerifiedAt`), see "Account emails".
+- [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
 
 ---
 
@@ -14,17 +29,8 @@ Built on `beta` (2026-11-15), contracts in the client plans: "Profile picture pr
 
 Source: client session 2026-11-12, plan written on the user's request.
 
-- [ ] **Plan: `docs/E2E_ROADMAP_SERVER_PLAN.md`** (client side: `SchneaggchatV3/plans/E2E_ROADMAP_PLAN.md`). Fixed order: the client first merges its inbound message handling (no server work), then chat-based addressing ships in one release with the client (`chatId` replaces `receiverId` + `groupMessage`, new `chats` / `chatmembers` collections, `/chats/*` replaces `/groups/*`, data migration before serving), then E2E Phase 0 (key endpoints, share store, backup store). Section 2 of the plan is the wire contract; reply to the client with the contract as built. Nothing is approved to build yet: the user starts each stage.
+- [ ] **Plan: `docs/E2E_ROADMAP_SERVER_PLAN.md`** (client side: `SchneaggchatV3/plans/E2E_ROADMAP_PLAN.md`). Chat-based addressing (stage 2b) is built on `beta` and ships with 3.1.0 (see "3.1.0 release"). Next stage: E2E Phase 0 (key endpoints, share store, backup store), only after stage 2 is live; nothing approved to build yet, the user starts each stage.
 - [ ] `docs/UNIFIED_NOTIFICATIONS_PLAN.md` names the client plan `DEVICE_AWARE_PUSH_PLAN.md`, which was deleted on 2026-11-12 (superseded by this server plan; text in the client's git history at `ca7d0ee7`). Drop or reword the reference.
-
----
-
-## Needs client changes (next week, before the next update)
-
-Source: E2E roadmap pre-releases (`docs/E2E_ROADMAP_SERVER_PLAN.md` section 1.5), user 2026-11-16: they break the released client, so they ship together with the next client release. No compatibility code, no dual formats.
-
-- [ ] **F12: the acting user's other devices get no socket update.** `NotificationService.notifyMessageUpdate` leaves out every device of the changing user. Same as phase 6 of `docs/UNIFIED_NOTIFICATIONS_PLAN.md` (decision D2): send the change as `Live` (socket only, never a push) to every device of the actor except the acting one, via `Actor(userId, deviceId)` on `notifyMessageUpdate`, `notifyMapUpdate` and the reaction path. Needs the client first: the released app would show a notification for the user's own new messages on their other devices.
-- [ ] **F16: read receipts send one socket frame per message.** `MessageService.setMessagesRead` calls `notifyMessageUpdate` once per updated message. Send one frame per mark-read call with all changed messages (new `SocketConnectionMessage` subtype plus its `@JsonSubTypes` entry) and drop the per-message frames in the same release. Needs the client to read the new type.
 
 ---
 
@@ -33,6 +39,7 @@ Source: E2E roadmap pre-releases (`docs/E2E_ROADMAP_SERVER_PLAN.md` section 1.5)
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
 - [ ] `MainController.reclassifyPushFailureLogs` (2026-11-26, recap work): moves old push-failure rows from `EXCEPTION_THROWN` to the new `PUSH_FAILED` log type, so they stop counting toward the recap's beta-tester ranking. Remove once it ran on production.
+- [ ] `MainController.deleteOrphanedFriendshipSettings` (2026-12-06): deletes the friendship settings (nickname, sharing, wake permission) that removed friends and deleted accounts left behind. Last step of `onStartup`, after `ChatBasedMigration`. Remove once it ran on production, with its seed in `run.sh` (`OLD_SETTINGS_JS`) and its check in `api_test.py`.
 
 ---
 
@@ -44,6 +51,8 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Admin website (chefdev)
 
+- [ ] Content-Security-Policy for the public website too (the admin page has one since 2026-12-03, `ChefdevPageController`). The static pages and templates have inline scripts (index, reset password, delete account, stats) and load Font Awesome from cdnjs and Google Fonts, so they need script hashes (or the scripts moved to `/js`) plus those origins. No XSS sink with user data was found, so this is a second line only. *(user, 2026-12-03, XSS check)*
+
 - [ ] Show the database id of every entry on the admin website (`src/main/resources/chefdev/chefdev.html` + `chefdev.js`), so an entry can be looked up in the database: game scores and results, users and every other list there. Easy to copy (click to copy or selectable text). *(user, 2026-11-21)*
 
 ---
@@ -52,12 +61,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
-- [ ] Seed new "feature-quiz": a quiz game about Schneaggchat's features. Each round asks questions about the app's features (with a "this doesn't exist" option and a short explanation after each answer), with open feature wishes from the feedback board in between. After every card the player rates the feature with the board's vote buttons. Leaderboard with time as tiebreaker, counts in the global ranking. Find it in the games tile (Untere Navigation → Spiele → Feature-Quiz) and through a button on the feedback board. *(client changelog 3.0.19, 2026-11-16)*
-- [ ] Seed update "games": the text "Bestenlisten pro Spiel und ein Ranking über alle Spiele" does not mention the random game button. Next to the global ranking, a button starts a random solo game. Location: Untere Navigation → Spiele. *(client changelog 3.0.19, 2026-11-16)*
-- [ ] Seed update "group-extensions": the text lists four extensions (gemeinsamer Texteditor, Geld aufteilen, Zitatesammlung, Tourenplaner), but only "Geld aufteilen" can be added yet. The others show as coming soon in the add menu and cannot be added. The text should say so. *(client changelog 3.0.19, 2026-11-16)*
-- [ ] Seed update "events": the text says reminders come before the start, but does not mention that a reminder message also appears in the event's group chat. Location: Untere Navigation → Events. *(client changelog 3.0.20, 2026-11-17)*
-- [ ] Seed update "feature-tour": the text only describes a short introduction to where the main features are. Since 3.0.20 the tour also shows new steps by themselves the first time their screen opens, e.g. in the first chat (long press a message, swipe to reply, polls, chat details) and in the chat or group details (nickname, wake, group members, delete timer). Users who already took the tour only get the new steps. Location: Einstellungen → Miscellaneous → Tour zurücksetzen (shows everything again). *(client changelog 3.0.20, 2026-11-19)*
-- [ ] Seed update "group-extensions": the text names the tour planner, but it can be added now (since 3.0.20). A group plans a tour on a map by motorbike, car, bicycle or on foot, with stops, drive-through points, accommodation and sights, and a list per day. The text should say that the tour planner, splitting money and the shared text can be added, and that the tour planner is the route planning extension. Location: Gruppenchat → oben auf den Namen tippen → Chat-Erweiterungen. *(client changelog 3.0.20, 2026-11-24)*
 
 ---
 
@@ -89,6 +92,7 @@ Older app versions are not supported on any release (user, 2026-11-05): Play for
 
 Source: check of the user and group socket pushes (2026-10-17).
 
+- [ ] Friendship settings are never deleted (E2E plan F13): `FriendsService.deleteFriendship` and `UserService.deleteAccount` call `deleteFriendshipSettingById(friendship.id)`, but a setting has its own `_id` and keeps the friendship in `friendshipId`, so nothing goes. Cascade delete by `friendshipId` wherever a friendship row is deleted. *(user, 2026-12-03: after the chat-based work)*
 - [ ] Account deletion (`UserService.deleteAccount`) does not touch events: the user's participation rows and the events they created stay. A normal group leave takes the participation back (`GroupService.performUserAction`, `REMOVE_USER`).
 - [ ] `/users/sharelocation` now pushes the actor's own row when `locationShared` flips (2026-10-21), but `/users/sync` still misses it on the actor's other devices that were offline: the own row only counts as changed through `User.updatedAt`, which a friendship setting does not bump.
 
@@ -118,7 +122,6 @@ Source: user request (2026-10-18), decided in the interview of 2026-11-05 and 20
 
 Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminders`, `EventReminderScheduler` (every 60 s), push `event_reminder` / socket `eventreminder`, change alert push `event_update` / socket `eventupdatealert` (START, LOCATION, CANCELLED), system messages `EVENT_START_CHANGED` / `EVENT_LOCATION_CHANGED` / `EVENT_CANCELLED`, participant names (removed again on 2026-11-15 by "User names by id": the client resolves the user ids).
 
-- [ ] Release order: the client release with these types must go out before this server reaches `main`. Older apps show the new pushes as a generic notification and the new system messages as "Chat updated".
 - [ ] Client: reminder picker, showing reminders and change alerts, the new system message texts, names in the participant list (client agent, see the plan).
 
 ---
@@ -137,3 +140,17 @@ Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecat
 
 - [ ] Accept and store the FID (`/users/setnotificationtoken` in `user/UserController.kt:51`, `notifications/firebase/model/FirebaseToken.kt`, `ValidationUtils.validateNotificationToken` - an FID has a different format than a token) and send with `setFid` in `FirebaseService.constructMessage`. Keep `setToken` for the released clients until none of them is left. The token cleanup on FCM "unregistered" errors has to cover FIDs too. Done before the client starts sending FIDs.
 
+
+## Feedback: push to voters when their wish is done
+
+- [ ] **Push when a feature is implemented or a bug is fixed** (user, 2026-12-04, from the client session). When an admin sets a feature entry to `IMPLEMENTED` or a bug entry to `FIXED` (`FeedbackService.setStatus`), every user who voted thumbs up / "me too" (`FeedbackVote.UP`) on it, plus the entry's creator, gets a push right away. Text says it is done and comes with the next update, e.g. "Your wish „<title>“ is implemented – comes with the next update" / bugs "„<title>“ is fixed – comes with the next update". Rules: only when the status really changes to that value (setting the same status again, or the seed `FeedbackSeedService` creating implemented entries, sends nothing); never to the admin who set it; respect a per-user opt-out (new synced setting, name to agree with the client). The push needs a new `_class`; the client must handle it (decode, texts in en/de/it/Austrian on iOS too, tap opens the entry), so propose the contract (push `_class`, fields: entry id, title, entry type, new status; setting field name) and send it to the client before building. Older clients must not show an empty push. *(client session 2026-12-04)*
+
+## Tags: one tag in several categories
+
+- [ ] **Optional extra places for a tag** (user, 2026-12-07; after the tag list is final, needs the client too). A tag keeps one main place (`parentId`) and gets an optional list of extra places, e.g. `alsoBelow: ["ball-sports"]` on `table-football` (main place `games`). Other cases: horse riding (animals + sport), dancing (art + sport). Not two tags with the same name: users who picked different copies would not match.
+  - The picker shows the tag in every place; it is one tag, picked once and counted once.
+  - Level, visibility and the other group rules come from the main group only.
+  - Filters, event tags and the event push match it from every place (an event for "Ballsport" also reaches table football).
+  - Extra places only in NORMAL profile groups with the same `levels` rule as the main group, never in relationship, looking-for or gender; the depth limit (group → branch → tag) applies to each place.
+  - Admin move, merge and delete must keep the list valid (a deleted or merged place is removed or replaced).
+  - Parts: `Tag`, `TagResponse`, `TagCatalog` (subtree), `TagSeedService` + `seed/tags.json`, admin page, `scripts/tag_seed_editor.py` ("Also below" field), tests; then hand the contract to the client (picker, filters, local database). The field is optional, so clients without it keep showing the main place.

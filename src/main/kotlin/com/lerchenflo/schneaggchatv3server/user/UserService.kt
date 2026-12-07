@@ -1,9 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
-import com.lerchenflo.schneaggchatv3server.group.GroupService
-import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatService
+import com.lerchenflo.schneaggchatv3server.events.EventService
+import com.lerchenflo.schneaggchatv3server.message.MessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
@@ -12,13 +15,16 @@ import com.lerchenflo.schneaggchatv3server.user.friends.FriendsSettingsService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toFriendUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toLookedUpUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
@@ -48,15 +54,18 @@ class UserService(
     private val friendsLookupService: FriendsLookupService,
     private val friendsSettingsService: FriendsSettingsService,
 
-    private val groupService: GroupService,
+    private val chatService: ChatService,
+    private val chatLookupService: ChatLookupService,
+    private val eventService: EventService,
 
-    private val messageLookupService: MessageLookupService,
+    private val messageService: MessageService,
 
     private val hashEncoder: HashEncoder,
     private val deviceSessions: DeviceSessions,
     private val imageManager: ImageManager,
     private val notificationService: NotificationService,
-    private val profilePicAccessService: ProfilePicAccessService,
+    private val profileAccessService: ProfileAccessService,
+    private val tagService: TagService,
 
     @Value("\${defaultaccount.password}") private val defaultPassword: String,
 
@@ -123,10 +132,12 @@ class UserService(
         // Create a map for easy lookup
         val interactionMap = allFriendInteractions.associateBy { it.userId }
 
-        //Find all friend objects from interactions
-        val currentFriends = userRepository.findAllById(allFriendInteractions.map { interaction ->
-            interaction.userId
-        })
+        //Plus everyone who shares a chat with me (event groups, ex-friends in a read-only DIRECT chat):
+        //without a friendship row they get the simple shape, so the client has their name
+        val chatPartnerIds = chatLookupService.getCoMemberIds(requesterId) - interactionMap.keys
+
+        //Find all user objects; a deleted account is not found and leaves the client's list
+        val currentFriends = userRepository.findAllById(interactionMap.keys + chatPartnerIds).toList()
 
         val usersToAdd = currentFriends
             .filter { it.id.toHexString() !in clientUsers.keys }
@@ -139,13 +150,14 @@ class UserService(
                 } ?: false
             }
 
-        val currentFriendIdStrings = allFriendInteractions.map { it.userId.toHexString() }.toSet()
+        val currentFriendIdStrings = currentFriends.map { it.id.toHexString() }.toSet()
         val usersToRemove = clientUsers.keys.filter { it !in currentFriendIdStrings && it != requesterId.toHexString() } //do not remove own user
 
         val finalExistingToUpdate = usersToUpdate + usersToAdd
 
         // Loaded once, and only if a row's picture access depends on a shared group
-        val coMembers by lazy { profilePicAccessService.coMemberIds(requesterId) }
+        val coMembers by lazy { profileAccessService.coMemberIds(requesterId) }
+        val tagContext = profileAccessService.tagViewContext(finalExistingToUpdate)
 
         val addusers = finalExistingToUpdate.map { user ->
 
@@ -160,7 +172,10 @@ class UserService(
                 friendshipStatus = interactionMap[user.id]?.status,
                 requesterId = interactionMap[user.id]?.requesterId,
                 lastChangedAt = newestTimestamp,
-                profilePicVisible = profilePicAccessService.canSee(requesterId, user, interactionMap[user.id]) {
+                profilePicVisible = profileAccessService.canSee(requesterId, user, interactionMap[user.id]) {
+                    user.id in coMembers
+                },
+                tags = profileAccessService.visibleTags(requesterId, user, interactionMap[user.id], tagContext) {
                     user.id in coMembers
                 },
                 nickName = interactionMap[user.id]?.nickName,
@@ -168,6 +183,7 @@ class UserService(
                 shareSpeedHeading = interactionMap[user.id]?.shareSpeedHeading ?: false,
                 shareSnailTrail = interactionMap[user.id]?.shareSnailTrail ?: false,
                 allowWake = interactionMap[user.id]?.allowWake ?: false,
+                otherUserAllowsViewerToWake = interactionMap[user.id]?.otherUserAllowsViewerToWake ?: false,
             )
         }
 
@@ -177,64 +193,64 @@ class UserService(
         )
     }
 
+    /**
+     * New friend search (`/users/availableusers`): everyone without a friendship row with the
+     * requester (any status), optionally filtered by username ([searchTerm], already normalized) and
+     * by tags ([tagIds]: tags and/or groups, each also matching every tag below it; match rule in
+     * TagService.matchesSearch, on the tags the owner shows to the requester). Every result carries
+     * those tags; with a filter a matching starred tag first, otherwise by common friends.
+     */
     fun getAvailableUsers(
         searchTerm: String?,
+        tagIds: List<String>,
         requestingUserId: ObjectId
     ): List<NewFriendsUserResponse> {
-        if (searchTerm.isNullOrBlank()) {
-            val allUserIds = userRepository.findAll().map { it.id }
+        require(tagIds.size <= TagService.MAX_SEARCH_FILTERS) { "Too many tag filters" }
 
-            // Get users with no interaction (excludes self and any existing interactions)
-            val usersWithNoInteraction = friendsLookupService.getUsersWithNoInteraction(
-                userId = requestingUserId,
-                allUserIds = allUserIds
-            )
+        val filterGroups = if (tagIds.isEmpty()) null else tagService.searchFilterGroups(tagIds.toSet())
+        if (filterGroups != null && filterGroups.isEmpty()) return emptyList()
+        val matchIds = filterGroups?.values?.flatten()?.toSet()
 
-            // Pre-fetch requesting user's friends once to avoid N+1 queries
-            val requestingUserFriends = friendsLookupService.getFriends(requestingUserId).toSet()
-            val coMembers by lazy { profilePicAccessService.coMemberIds(requestingUserId) }
+        val term = searchTerm?.takeIf { it.isNotBlank() }
+        val candidates = when {
+            matchIds != null -> userLookupService.findWithAnyTag(matchIds, term)
+            term != null -> userRepository.findByUsernameContainingIgnoreCase(term)
+            else -> userRepository.findAll()
+        }
 
-            return userRepository.findAllById(usersWithNoInteraction)
-                .map { user ->
-                    val otherUserFriends = friendsLookupService.getFriends(user.id).toSet()
-                    val commonCount = requestingUserFriends.intersect(otherUserFriends).size
+        val interactedUserIds = friendsLookupService.getAllInteractions(requestingUserId).map { it.userId }.toSet()
+        // Loaded once, and only if a result's setting depends on a shared group. No friendship row
+        // in this pool, so only a public setting or a shared group shows the picture / the tags.
+        val coMembers by lazy { profileAccessService.coMemberIds(requestingUserId) }
 
-                    NewFriendsUserResponse(
-                        id = user.id.toHexString(),
-                        username = user.username,
-                        commonFriendCount = commonCount,
-                        profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
-                    )
-                }
-                .sortedByDescending { it.commonFriendCount }
+        val pool = candidates.filter { it.id != requestingUserId && it.id !in interactedUserIds }
+        val tagContext = profileAccessService.tagViewContext(pool)
+        val results = pool
+            .map { user -> user to profileAccessService.visibleTags(requestingUserId, user, null, tagContext) { user.id in coMembers } }
+            .filter { (_, tags) -> filterGroups == null || tagService.matchesSearch(tags, filterGroups, tagContext.catalog) }
+        if (results.isEmpty()) return emptyList()
+
+        // One query per friend of the requester, instead of one per result
+        val commonFriends = friendsLookupService.getUsersWithCommonFriends(requestingUserId)
+
+        val sorted = if (matchIds == null) {
+            results.sortedByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
         } else {
-            val searchResults = userRepository.findByUsernameContainingIgnoreCase(
-                searchTerm.trim().lowercase(getDefault())
+            results.sortedWith(
+                compareByDescending<Pair<User, List<UserTagResponse>>> { (_, tags) -> tags.any { it.favourite && it.tagId in matchIds } }
+                    .thenByDescending { (user, _) -> commonFriends[user.id] ?: 0 }
+                    .thenBy { (user, _) -> user.username }
             )
+        }
 
-            val interactedUserIds = friendsLookupService.getAllInteractions(requestingUserId)
-                .map { it.userId }
-                .toSet()
-
-            val requestingUserFriends = friendsLookupService.getFriends(requestingUserId).toSet()
-            val coMembers by lazy { profilePicAccessService.coMemberIds(requestingUserId) }
-
-            return searchResults
-                .filter { user ->
-                    user.id != requestingUserId && user.id !in interactedUserIds
-                }
-                .map { user ->
-                    val otherUserFriends = friendsLookupService.getFriends(user.id).toSet()
-                    val commonCount = requestingUserFriends.intersect(otherUserFriends).size
-
-                    NewFriendsUserResponse(
-                        id = user.id.toHexString(),
-                        username = user.username,
-                        commonFriendCount = commonCount,
-                        profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
-                    )
-                }
-                .sortedByDescending { it.commonFriendCount }
+        return sorted.map { (user, tags) ->
+            NewFriendsUserResponse(
+                id = user.id.toHexString(),
+                username = user.username,
+                commonFriendCount = commonFriends[user.id] ?: 0,
+                profilePicUpdatedAt = searchResultPicTimestamp(user) { user.id in coMembers },
+                tags = tags,
+            )
         }
     }
 
@@ -281,12 +297,12 @@ class UserService(
      * Name and picture timestamp for each of [userIds] (`/users/lookup`). In-app data carries user ids
      * instead of names; this resolves the ids a client has no user row for. Any logged-in user may
      * look up any id - names are searchable anyway - but the picture timestamp follows the owner's
-     * ProfilePicVisibility, as on `/users/profilepic/{id}`.
+     * ProfileVisibility, as on `/users/profilepic/{id}`.
      */
     fun lookupUsers(requesterId: ObjectId, userIds: Collection<ObjectId>): UserLookupResponse {
         val ids = userIds.distinct()
         val users = userRepository.findAllById(ids).toList()
-        val visible = profilePicAccessService.visibleOwnerIds(requesterId, users)
+        val visible = profileAccessService.visibleOwnerIds(requesterId, users)
         val foundIds = users.map { it.id }.toSet()
 
         return UserLookupResponse(
@@ -308,8 +324,8 @@ class UserService(
     fun getProfilePic(requestingUserId: ObjectId, userId: ObjectId): ProfilePicResult {
         val owner = userLookupService.findById(userId) ?: return ProfilePicResult.NotFound
 
-        // The owner's ProfilePicVisibility decides; a refusal is normal behaviour, not an attack
-        if (!profilePicAccessService.canSee(requestingUserId, owner)) return ProfilePicResult.Hidden
+        // The owner's ProfileVisibility decides; a refusal is normal behaviour, not an attack
+        if (!profileAccessService.canSee(requestingUserId, owner)) return ProfilePicResult.Hidden
 
         return try {
             val imageName = imageManager.getProfilePicFileName(userId.toHexString(), false)
@@ -526,7 +542,10 @@ class UserService(
         quickReactions: List<String>?,
         resetQuickReactions: Boolean?,
         developerSettings: Boolean?,
-        profilePicVisibility: ProfilePicVisibility?,
+        profilePicVisibility: ProfileVisibility?,
+        tagVisibility: Map<String, ProfileVisibility>?,
+        notificationAreas: List<NotificationArea>?,
+        publicEventPush: PublicEventPush?,
         lastContributePopupShown: Long?,
         lastDismissedAnnouncementId: Long?,
     ) {
@@ -544,6 +563,18 @@ class UserService(
             require(ValidationUtils.validateReactionContent(it)) { "Invalid quick reaction" }
         }
         require(quickReactions == null || quickReactions.distinct().size == quickReactions.size) { "Duplicate quick reaction" }
+        tagVisibility?.let { tagService.requireTagGroups(it.keys) }
+        val cleanAreas = notificationAreas?.let { areas ->
+            ValidationUtils.validateNotificationAreas(areas)?.let { problem -> throw IllegalArgumentException(problem) }
+            areas.map { it.copy(name = it.name?.trim()?.ifEmpty { null }) }
+        }
+
+        // A pin names one of the user's chats. A pin of a chat the user left, or one that is gone,
+        // is dropped instead of failing the request, so a stale pin on the client never blocks saving.
+        val ownPins = pinnedChats?.let { pins ->
+            val myChats = chatLookupService.getChatIds(userId).toSet()
+            pins.map { it.copy(chatId = ObjectId(it.chatId).toHexString()) }.filter { ObjectId(it.chatId) in myChats }
+        }
 
         val current = user.settings
 
@@ -566,10 +597,13 @@ class UserService(
             sortMapUsersByPinned = sortMapUsersByPinned ?: current.sortMapUsersByPinned,
             mapSightingPush = mapSightingPush ?: current.mapSightingPush,
             mapStyle = mapStyle ?: current.mapStyle,
-            pinnedChats = pinnedChats ?: current.pinnedChats,
+            pinnedChats = ownPins ?: current.pinnedChats,
             quickReactions = newQuickReactions,
             developerSettings = developerSettings ?: current.developerSettings,
             profilePicVisibility = profilePicVisibility ?: current.profilePicVisibility,
+            tagVisibility = tagVisibility ?: current.tagVisibility,
+            notificationAreas = cleanAreas ?: current.notificationAreas,
+            publicEventPush = publicEventPush ?: current.publicEventPush,
             lastContributePopupShown = lastContributePopupShown ?: current.lastContributePopupShown,
             // Only ever moves up: a device with an outdated number must not bring back an
             // announcement that was already dismissed elsewhere.
@@ -585,8 +619,8 @@ class UserService(
         userLookupService.save(updatedUser)
 
         //Bumping updatedAt is what gets this into the next /users/sync for the user's other devices,
-        //and for everyone with a friendship row: a changed profilePicVisibility shows or hides the
-        //picture timestamp on their row of this user.
+        //and for everyone with a friendship row: a changed profilePicVisibility / tagVisibility shows
+        //or hides the picture timestamp / the tags on their row of this user.
         notificationService.notifyUserUpdate(updatedUser, deleted = false)
     }
 
@@ -614,7 +648,7 @@ class UserService(
      * @param User the user to be serialized
      * @param requestingUserId the user which requested the serialisation
      */
-    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false): UserResponse {
+    private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tags: List<UserTagResponse>, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false, otherUserAllowsViewerToWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
             return user.toSelfUserResponse(
@@ -626,12 +660,14 @@ class UserService(
         //User requests friends data
         else if (friendshipStatus == FriendshipStatus.ACCEPTED) {
             return user.toFriendUserResponse(
+                tags = tags,
                 requesterId = requesterId,
                 nickName = nickName,
                 shareLocation = shareLocation,
                 shareSpeedHeading = shareSpeedHeading,
                 shareSnailTrail = shareSnailTrail,
                 allowWake = allowWake,
+                otherUserAllowsViewerToWake = otherUserAllowsViewerToWake,
                 updatedAt = lastChangedAt,
             )
         }
@@ -642,6 +678,7 @@ class UserService(
                 friendShipStatus = friendshipStatus,
                 requesterId = requesterId,
                 profilePicVisible = profilePicVisible,
+                tags = tags,
                 updatedAt = lastChangedAt,
             )
         }
@@ -660,20 +697,28 @@ class UserService(
         //End every device session, push targets and sockets included
         deviceSessions.endAll(userId)
 
-        //Delete all friendships
-        val frienduserids = friendsLookupService.getFriends(userId)
-        frienduserids.forEach { friendId ->
-            val friendship = friendsLookupService.findFriendship(userId, friendId)!!
+        //Own events deleted, taken off everyone else's events (F8). Before the friendships go:
+        //an event's audience is the creator's friends.
+        eventService.removeUser(userId)
 
-            friendsSettingsService.deleteFriendshipSettingById(friendship.id)
+        //Delete all friendships, pending, declined and blocked rows included
+        friendsLookupService.getAllInteractions(userId).forEach { interaction ->
+            val friendship = friendsLookupService.findFriendship(userId, interaction.userId) ?: return@forEach
+
+            friendsSettingsService.deleteFriendshipSettings(friendship.id)
             friendsLookupService.deleteFriendshipEntry(friendship)
         }
 
-        //Leave all groups - co-members' devices drop the user from the member list right away
-        groupService.leaveAllGroups(userId)
+        //Partner links of others pointing at this user go away (their rows stop naming the deleted account)
+        tagService.removePartnerLinksTo(userId)
 
-        //delete all user messages
-        messageLookupService.deleteAllUserMessages(userId)
+        //Every message of the user becomes a tombstone (no content, media gone), sent to the chats'
+        //online members. Before leaving the groups, so a group deleted on the way purges them for good.
+        messageService.tombstoneAllOf(userId)
+
+        //Leave all GROUP chats - co-members' devices drop the user from the member list right away.
+        //DIRECT chats keep both rows: the partner keeps a read-only chat.
+        chatService.leaveAllGroupChats(userId)
 
         //delete profile pic
         imageManager.deleteProfilePic(userId.toHexString(), group = false)

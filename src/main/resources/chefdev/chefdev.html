@@ -93,6 +93,9 @@
                 <button id="admin-tab-faq" class="admin-tab">
                     <i class="fa-solid fa-circle-question"></i> FAQ
                 </button>
+                <button id="admin-tab-tags" class="admin-tab">
+                    <i class="fa-solid fa-tags"></i> Tags
+                </button>
                 <button id="admin-tab-scores" class="admin-tab">
                     <i class="fa-solid fa-trophy"></i> Highscores
                 </button>
@@ -410,6 +413,52 @@
                 </div>
             </section>
 
+            <section id="admin-section-tags" class="admin-section hidden">
+                <div class="admin-section-header">
+                    <h2>Tags</h2>
+                    <div class="admin-filter-row">
+                        <input type="search" id="tags-search" class="admin-select" placeholder="Name oder Id suchen...">
+                        <select id="tags-filter" class="admin-select">
+                            <option value="all">Alle</option>
+                            <option value="missing">Fehlende Übersetzungen</option>
+                            <option value="user-created">Von Nutzern erstellt</option>
+                            <option value="deleted">Gelöschte</option>
+                        </select>
+                        <button id="tags-add-category" type="button" class="secondary-button admin-inline-button">
+                            <i class="fa-solid fa-folder-plus"></i> Neue Gruppe
+                        </button>
+                        <button id="tags-add-tag" type="button" class="primary-button admin-inline-button">
+                            <i class="fa-solid fa-plus"></i> Neues Tag
+                        </button>
+                    </div>
+                </div>
+                <p class="admin-hint">
+                    Gruppen sind zugleich die Event-Typen, ihre Regeln gehen mit dem Katalog an die App. Aufteilen: ein Unter-Tag unter dem Tag anlegen,
+                    die Nutzer behalten das alte. Zusammenführen behält bei jedem Nutzer den Eintrag (höhere Stufe,
+                    Notizen zusammengehängt). Löschen entfernt das Tag bei allen Nutzern und Events.
+                    Jede Änderung holen sich die Apps sofort.
+                </p>
+                <div class="admin-table-scroll">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Englisch</th>
+                                <th>Deutsch</th>
+                                <th>Italienisch</th>
+                                <th>Vorarlbergerisch</th>
+                                <th>Id</th>
+                                <th>Art</th>
+                                <th>Nutzer</th>
+                                <th>Events</th>
+                                <th>Erstellt von</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="tags-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+
             <!-- Connected users -->
             <section id="admin-section-connected" class="admin-section hidden">
                 <div class="admin-section-header">
@@ -644,6 +693,71 @@
             <div class="admin-modal-actions">
                 <button type="button" id="faq-form-cancel" class="secondary-button">Abbrechen</button>
                 <button type="submit" class="primary-button">Speichern</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Tag modal: create, edit, move and merge share it, the mode decides which fields show -->
+    <div id="tag-form-modal" class="admin-modal-overlay hidden">
+        <form id="tag-form" class="admin-modal-card admin-modal-card-wide">
+            <h3 id="tag-form-title">Neues Tag</h3>
+            <p id="tag-form-context" class="admin-muted"></p>
+
+            <div class="form-group" id="tag-form-id-group">
+                <label for="tag-form-id"><i class="fa-solid fa-key"></i> Id <span class="admin-muted">(englisch, klein, mit Bindestrichen, z.B. supermoto; nie mehr änderbar)</span></label>
+                <input type="text" id="tag-form-id" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*">
+            </div>
+            <div class="form-group" id="tag-form-parent-group">
+                <label for="tag-form-parent"><i class="fa-solid fa-folder-tree"></i> Darunter von</label>
+                <select id="tag-form-parent" class="admin-select admin-form-select"></select>
+            </div>
+            <div class="form-group" id="tag-form-target-group">
+                <label for="tag-form-target"><i class="fa-solid fa-code-merge"></i> Zusammenführen in</label>
+                <select id="tag-form-target" class="admin-select admin-form-select"></select>
+            </div>
+
+            <div id="tag-form-names-group">
+                <div class="form-group">
+                    <label for="tag-form-name-en"><i class="fa-solid fa-language"></i> Englisch <span class="admin-muted">(Pflicht)</span></label>
+                    <input type="text" id="tag-form-name-en" maxlength="40">
+                </div>
+                <div class="form-group">
+                    <label for="tag-form-name-de"><i class="fa-solid fa-language"></i> Deutsch</label>
+                    <input type="text" id="tag-form-name-de" maxlength="40">
+                </div>
+                <div class="form-group">
+                    <label for="tag-form-name-it"><i class="fa-solid fa-language"></i> Italienisch</label>
+                    <input type="text" id="tag-form-name-it" maxlength="40">
+                </div>
+                <div class="form-group">
+                    <label for="tag-form-name-at"><i class="fa-solid fa-language"></i> Vorarlbergerisch <span class="admin-muted">(nur mit Deutsch)</span></label>
+                    <input type="text" id="tag-form-name-at" maxlength="40">
+                </div>
+            </div>
+
+            <div class="form-group" id="tag-form-flags-group">
+                <p id="tag-form-kind" class="admin-muted"></p>
+                <label for="tag-form-selection">Auswahl pro Nutzer</label>
+                <select id="tag-form-selection" class="admin-select">
+                    <option value="MANY">Mehrere</option>
+                    <option value="ONE">Eines</option>
+                </select>
+                <label for="tag-form-visibility">Standard-Sichtbarkeit</label>
+                <select id="tag-form-visibility" class="admin-select">
+                    <option value="PUBLIC">Alle</option>
+                    <option value="FRIENDS_AND_GROUPS">Freunde und Gruppen</option>
+                    <option value="FRIENDS">Nur Freunde</option>
+                </select>
+                <label><input type="checkbox" id="tag-form-for-tags"> Im Profil (Über mich, Filter)</label>
+                <label><input type="checkbox" id="tag-form-for-events"> Als Event-Typ und Event-Tags</label>
+                <label><input type="checkbox" id="tag-form-levels"> Mit Level (Ausschalten entfernt die Level aller Nutzer)</label>
+                <label><input type="checkbox" id="tag-form-user-creatable"> Nutzer dürfen Tags anlegen</label>
+            </div>
+
+            <p id="tag-form-error" class="admin-form-error"></p>
+            <div class="admin-modal-actions">
+                <button type="button" id="tag-form-cancel" class="secondary-button">Abbrechen</button>
+                <button type="submit" id="tag-form-submit" class="primary-button">Speichern</button>
             </div>
         </form>
     </div>

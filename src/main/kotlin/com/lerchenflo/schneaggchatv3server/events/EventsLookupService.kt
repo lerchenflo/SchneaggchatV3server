@@ -91,21 +91,34 @@ class EventsLookupService(
         return findById(ObjectId(eventId))
     }
 
-    fun findByGroupId(groupId: ObjectId): Event? {
-        return eventRepository.findByGroupId(groupId)
+    fun findByChatId(chatId: ObjectId): Event? {
+        return eventRepository.findByChatId(chatId)
     }
 
-    fun findByPreviousGroupId(groupId: ObjectId): List<Event> {
-        return eventRepository.findByPreviousGroupId(groupId)
+    fun findByPreviousChatId(chatId: ObjectId): List<Event> {
+        return eventRepository.findByPreviousChatId(chatId)
     }
 
     fun save(event: Event): Event {
         return eventRepository.save(event)
     }
 
+    /** Every event tagged with [tagId], ended ones included (admin merge / delete rewrite them all). */
+    fun findWithTag(tagId: String): List<Event> =
+        mongoTemplate.find(Query(Criteria.where("tagIds").`is`(tagId)), Event::class.java)
+
+    /** Writes only the event tags and [updatedAt] (admin merge / delete), so the event sync hands the event out again. */
+    fun setTagIds(eventId: ObjectId, tagIds: List<String>, updatedAt: Instant) {
+        mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(eventId)),
+            Update().set("tagIds", tagIds).set("updatedAt", updatedAt),
+            Event::class.java,
+        )
+    }
+
     /**
      * Writes the creator-editable fields of [edited] onto the stored event. Never a whole-document
-     * save: the group link (`groupId`, `previousGroupId`) and the `participations` are left as they
+     * save: the group link (`chatId`, `previousChatId`) and the `participations` are left as they
      * are in the database, so an edit can not write back a group that was detached or deleted
      * meanwhile, nor drop a response that came in while the edit ran.
      *
@@ -115,7 +128,9 @@ class EventsLookupService(
         return mongoTemplate.findAndModify(
             Query(Criteria.where("_id").`is`(edited.id)),
             Update()
-                .set("type", edited.type)
+                .set("categoryId", edited.categoryId)
+                .set("tagIds", edited.tagIds)
+                .set("targetLevels", edited.targetLevels)
                 .set("title", edited.title)
                 .set("description", edited.description)
                 .set("location", edited.location)
@@ -124,6 +139,7 @@ class EventsLookupService(
                 .set("invitedUsers", edited.invitedUsers)
                 .set("visibility", edited.visibility)
                 .set("maxUsers", edited.maxUsers)
+                .set("entryFeeCents", edited.entryFeeCents)
                 .set("groupDeleteDelay", edited.groupDeleteDelay)
                 .set("reminderMinutes", edited.reminderMinutes)
                 .set("sentReminders", edited.sentReminders)
@@ -135,17 +151,17 @@ class EventsLookupService(
     }
 
     /**
-     * Connects [groupId] to the event, but only while the event has no group: of two saves that
-     * try to give the same event a chat at the same moment, only one wins. Clears `previousGroupId`.
+     * Connects [chatId] to the event, but only while the event has no group: of two saves that
+     * try to give the same event a chat at the same moment, only one wins. Clears `previousChatId`.
      *
      * @return the updated event, or null when the event is gone or already has a group.
      */
-    fun linkGroup(eventId: ObjectId, groupId: ObjectId, updatedBy: ObjectId): Event? {
+    fun linkChat(eventId: ObjectId, chatId: ObjectId, updatedBy: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("groupId").`is`(null)),
+            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(null)),
             Update()
-                .set("groupId", groupId)
-                .set("previousGroupId", null)
+                .set("chatId", chatId)
+                .set("previousChatId", null)
                 .set("updatedAt", Clock.System.now())
                 .set("updatedBy", updatedBy),
             FindAndModifyOptions.options().returnNew(true),
@@ -154,20 +170,20 @@ class EventsLookupService(
     }
 
     /**
-     * Takes [groupId] off the event, only while the event is still linked to it. [previousGroupId]
+     * Takes [chatId] off the event, only while the event is still linked to it. [previousChatId]
      * is what the event remembers for a later reconnect (null = nothing). [updatedBy] null keeps
      * the stored value (system deletes have no user).
      *
-     * @return the updated event, or null when the event is gone or not linked to [groupId].
+     * @return the updated event, or null when the event is gone or not linked to [chatId].
      */
-    fun detachGroup(eventId: ObjectId, groupId: ObjectId, previousGroupId: ObjectId?, updatedBy: ObjectId?): Event? {
+    fun detachChat(eventId: ObjectId, chatId: ObjectId, previousChatId: ObjectId?, updatedBy: ObjectId?): Event? {
         val update = Update()
-            .set("groupId", null)
-            .set("previousGroupId", previousGroupId)
+            .set("chatId", null)
+            .set("previousChatId", previousChatId)
             .set("updatedAt", Clock.System.now())
         updatedBy?.let { update.set("updatedBy", it) }
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("groupId").`is`(groupId)),
+            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(chatId)),
             update,
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
@@ -175,16 +191,16 @@ class EventsLookupService(
     }
 
     /**
-     * Forgets [groupId] as the chat the event can be reconnected to (that chat was deleted, or
+     * Forgets [chatId] as the chat the event can be reconnected to (that chat was deleted, or
      * the creator left it).
      *
-     * @return the updated event, or null when the event no longer remembers [groupId].
+     * @return the updated event, or null when the event no longer remembers [chatId].
      */
-    fun clearPreviousGroup(eventId: ObjectId, groupId: ObjectId): Event? {
+    fun clearPreviousChat(eventId: ObjectId, chatId: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("previousGroupId").`is`(groupId)),
+            Query(Criteria.where("_id").`is`(eventId).and("previousChatId").`is`(chatId)),
             Update()
-                .set("previousGroupId", null)
+                .set("previousChatId", null)
                 .set("updatedAt", Clock.System.now()),
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
@@ -193,6 +209,35 @@ class EventsLookupService(
 
     fun deleteEvent(event: Event) {
         eventRepository.delete(event)
+    }
+
+    /** Every event [userId] created (account deletion). */
+    fun findByCreator(userId: ObjectId): List<Event> =
+        mongoTemplate.find(Query(Criteria.where("creatorId").`is`(userId)), Event::class.java)
+
+    /**
+     * Account deletion: takes [userId] off every other event's invite list and participations.
+     * @return the changed events, for the event update to their audience.
+     */
+    fun removeUserFromEvents(userId: ObjectId): List<Event> {
+        val query = Query(
+            Criteria().orOperator(
+                Criteria.where("invitedUsers").`is`(userId),
+                Criteria.where("participations.userId").`is`(userId),
+            )
+        )
+        val ids = mongoTemplate.find(query, Event::class.java).map { it.id }
+        if (ids.isEmpty()) return emptyList()
+
+        mongoTemplate.updateMulti(
+            Query(Criteria.where("_id").`in`(ids)),
+            Update()
+                .pull("invitedUsers", userId)
+                .pull("participations", Query(Criteria.where("userId").`is`(userId)).queryObject)
+                .set("updatedAt", Clock.System.now()),
+            Event::class.java
+        )
+        return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids)), Event::class.java)
     }
 
     fun findParticipation(event: Event, userId: ObjectId): EventParticipation? {

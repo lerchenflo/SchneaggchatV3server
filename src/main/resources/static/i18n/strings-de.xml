@@ -157,6 +157,8 @@
     <string name="feature_security_text">Nachrichten sollen bald Ende-zu-Ende-verschlüsselt werden.</string>
     <string name="feature_security_badge">Bald verfügbar</string>
     <string name="feature_security_title">Sicherheit</string>
+    <string name="feature_tags_text">Zeig deine Hobbys, Sprachen und was du gerade suchst – und finde Leute und Events, die zu dir passen.</string>
+    <string name="feature_tags_title">Über mich</string>
     <string name="features_title">Was macht Schneaggchat besonders</string>
     <string name="footer_delete_account">Account löschen</string>
     <string name="footer_legal_heading">Rechtliches</string>

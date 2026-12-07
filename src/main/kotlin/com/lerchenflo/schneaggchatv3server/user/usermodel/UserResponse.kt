@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.user.usermodel
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.lerchenflo.schneaggchatv3server.tags.model.UserTagResponse
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 
 
@@ -25,9 +26,14 @@ sealed interface UserResponse {
     val username: String
     val updatedAt: Long
 
-    // Null when the requester may not see this user's picture (owner's ProfilePicVisibility).
+    // Null when the requester may not see this user's picture (owner's ProfileVisibility).
     // Never null on the own user.
     val profilePicUpdatedAt: Long?
+
+    // Tags in the owner's order, only the groups the owner's tagVisibility (or the group default) shows
+    // to the requester; expired looking-for entries and a one-sided partner left out. The own user gets
+    // everything (expired entries and own partnerId included).
+    val tags: List<UserTagResponse>
 
     //Response for a user (Not yourself and not your friend)
     data class SimpleUserResponse(
@@ -35,6 +41,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long?,
+        override val tags: List<UserTagResponse>,
 
         //Custom to simpleuserresponse:
         val friendShipStatus: FriendshipStatus?,
@@ -48,6 +55,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long?,
+        override val tags: List<UserTagResponse>,
 
         val requesterId: String?, //Who requested the friendship
 
@@ -69,6 +77,9 @@ sealed interface UserResponse {
 
         //Whether the recipient allows this friend to wake them (alarm ringtone). Opt-in.
         val allowWake: Boolean = false,
+        //The other direction: whether the recipient may wake this friend. Display only, WakeService
+        //checks again. The friend's master switch and per-friend setting are never sent on their own.
+        val canWakeThisFriend: Boolean = false,
 
         //Last time this friend's final WebSocket session disconnected. Null if never seen offline yet.
         val lastSeen: Long? = null,
@@ -81,6 +92,7 @@ sealed interface UserResponse {
         override val username: String,
         override val updatedAt: Long,
         override val profilePicUpdatedAt: Long,
+        override val tags: List<UserTagResponse>,
 
         //Custom to friend response
         val birthDate: String,
@@ -116,6 +128,8 @@ data class NewFriendsUserResponse(
     val commonFriendCount: Int,
     // Null when the requester may not see this user's picture, as on UserResponse.
     val profilePicUpdatedAt: Long? = null,
+    // This user's tags as the requester may see them, as on UserResponse
+    val tags: List<UserTagResponse>,
 )
 
 /**

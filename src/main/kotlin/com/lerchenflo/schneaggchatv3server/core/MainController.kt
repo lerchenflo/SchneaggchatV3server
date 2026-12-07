@@ -1,14 +1,19 @@
 package com.lerchenflo.schneaggchatv3server.core
 
+import kotlin.time.Clock
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
 import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
-import com.lerchenflo.schneaggchatv3server.repository.GroupRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
+import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.util.*
 import com.lerchenflo.schneaggchatv3server.website.faq.FaqSeedService
+import org.bson.types.ObjectId
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
@@ -30,18 +35,18 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 class MainController(
     private val userLookupService: UserLookupService,
-    private val groupLookupService: GroupLookupService,
 
     private val userService: UserService,
 
     private val mongoTemplate: MongoTemplate,
-    private val groupRepository: GroupRepository,
 
     private val faqSeedService: FaqSeedService,
 
     private val feedbackSeedService: FeedbackSeedService,
 
     private val mapSeedService: MapSeedService,
+
+    private val tagSeedService: TagSeedService,
 
     @Value("\${apns.debug}") private val debug: Boolean,
 
@@ -75,6 +80,84 @@ class MainController(
         }
     }
 
+    /**
+     * One-time migration of the removed EventType enum to tag catalog categories (tags feature,
+     * 2026-11-29): every event that still has `type` gets its `categoryId`, BEER / HORSE_RIDING / MOVIE
+     * also a event tag, all target levels, and a new `updatedAt` so clients pick it up with their
+     * next sync. `type` is removed. Idempotent. Can be removed once it ran on production.
+     */
+    fun migrateEventTypes() {
+        val mapping = mapOf(
+            "SPORT" to ("sport" to null),
+            "FOOD" to ("food" to null),
+            "BEER" to ("food" to "beer"),
+            "DRIVING" to ("motor" to null),
+            "HORSE_RIDING" to ("animals" to "horse-riding"),
+            "PARTY" to ("party" to null),
+            "GAMING" to ("games" to null),
+            "MOVIE" to ("media" to "movies"),
+            "TRIP" to ("trip" to null),
+            "MEETUP" to ("other" to null),
+            "OUTDOOR" to ("outdoor" to null),
+            "WORK" to ("work" to null),
+            "OTHER" to ("other" to null),
+        )
+        val now = Clock.System.now()
+        var migrated = 0L
+
+        mapping.forEach { (oldType, target) ->
+            val (categoryId, extraTag) = target
+            val result = mongoTemplate.updateMulti(
+                Query(Criteria.where("type").`is`(oldType)),
+                Update()
+                    .set("categoryId", categoryId)
+                    .set("tagIds", listOfNotNull(extraTag))
+                    .set("targetLevels", TagLevel.entries.map { it.name })
+                    .set("updatedAt", now)
+                    .unset("type"),
+                Event::class.java,
+            )
+            migrated += result.modifiedCount
+        }
+
+        // An unknown leftover would fall back to "other" when read; make it explicit and drop the field
+        val leftovers = mongoTemplate.updateMulti(
+            Query(Criteria.where("type").exists(true)),
+            Update()
+                .set("categoryId", "other")
+                .set("tagIds", emptyList<String>())
+                .set("targetLevels", TagLevel.entries.map { it.name })
+                .set("updatedAt", now)
+                .unset("type"),
+            Event::class.java,
+        ).modifiedCount
+
+        if (migrated + leftovers > 0) {
+            AppLogger.info("Migrated $migrated events from EventType to tag categories ($leftovers unknown types set to other)")
+        }
+    }
+
+    /**
+     * One-shot repair: removing a friend or an account used to leave the settings of both sides
+     * (nickname, sharing, wake permission) behind. Deletes every settings row without a friendship.
+     * Idempotent. Can be removed once it ran on production.
+     */
+    fun deleteOrphanedFriendshipSettings() {
+        // Settings before friendships: the server already answers requests, and a friendship is always
+        // saved before its settings, so a new friend's row is never taken for an orphan
+        val referenced = mongoTemplate.findDistinct(Query(), "friendshipId", FriendshipSetting::class.java, ObjectId::class.java)
+        val existing = mongoTemplate.findDistinct(
+            Query(Criteria.where("_id").`in`(referenced)), "_id", Friendship::class.java, ObjectId::class.java
+        ).toSet()
+        val orphaned = referenced.filter { it !in existing }
+        if (orphaned.isEmpty()) return
+
+        val deleted = mongoTemplate.remove(
+            Query(Criteria.where("friendshipId").`in`(orphaned)), FriendshipSetting::class.java
+        ).deletedCount
+        AppLogger.info("Deleted $deleted friendship settings without a friendship")
+    }
+
     @EventListener(ApplicationReadyEvent::class)
     fun onStartup() {
         ensureRefreshTokenIndexes()
@@ -82,6 +165,9 @@ class MainController(
         faqSeedService.seedMissingEntries()
         feedbackSeedService.seedMissingEntries()
         mapSeedService.seedMissingEntries()
+        // Before anything that reads the catalog (event categories, the EventType migration)
+        tagSeedService.seedMissingEntries()
+        migrateEventTypes()
 
         reclassifyPushFailureLogs()
 
@@ -91,8 +177,9 @@ class MainController(
         }
 
         //listMongoIndexes()
-        //printAllGroups()
 
+        // Last. ChatBasedMigration reads these rows (mutes), it is done before this event
+        deleteOrphanedFriendshipSettings()
 
         AppLogger.success("Server started successfully")
 
@@ -148,64 +235,6 @@ class MainController(
                 .unique()
                 .partial(PartialIndexFilter.of(org.bson.Document("pushToken", org.bson.Document("\$type", "string"))))
         )
-    }
-
-
-    /**
-     * Prints all groups with their members, creator, and admin status in a table format.
-     * ★ = Creator, ☆ = Admin (non-creator)
-     */
-    fun printAllGroups() {
-        val groups = groupRepository.findAll()
-
-        if (groups.isEmpty()) {
-            AppLogger.info("No groups found.")
-            return
-        }
-
-        AppLogger.info("╔════════════════════════════════════════════════════════════════════════════════╗")
-        AppLogger.info("║                              ALL GROUPS REPORT                                 ║")
-        AppLogger.info("╠════════════════════════════════════════════════════════════════════════════════╣")
-
-        groups.forEach { group ->
-            val members = groupLookupService.getGroupMembers(group.id)
-            val creatorId = group.creatorId
-
-            AppLogger.info("║                                                                                ║")
-            AppLogger.info("║  Group: ${group.name.padEnd(68)}║")
-            AppLogger.info("║  Description: ${group.description.take(60).padEnd(62)}║")
-            AppLogger.info("║  ID: ${group.id.toHexString().padEnd(71)}║")
-            AppLogger.info("╟────────────────────────────────────────────────────────────────────────────────╢")
-            AppLogger.info("║  Members:                                                                      ║")
-            AppLogger.info("║  ┌──────────────────────────────────┬──────────────┬──────────────────────────┐║")
-            AppLogger.info("║  │ Username                         │ Role         │ User ID                  │║")
-            AppLogger.info("║  ├──────────────────────────────────┼──────────────┼──────────────────────────┤║")
-
-            members.forEach { member ->
-                val username = userLookupService.getUsername(member.userid)
-                val isCreator = member.userid == creatorId
-                val isAdmin = member.admin
-
-                val roleMarker = when {
-                    isCreator -> "★ Creator"
-                    isAdmin -> "☆ Admin"
-                    else -> "  Member"
-                }
-
-                val displayName = username.take(30).padEnd(32)
-                val roleDisplay = roleMarker.padEnd(12)
-                val userIdShort = member.userid.toHexString().take(24).padEnd(24)
-
-                AppLogger.info("║  │ $displayName │ $roleDisplay │ $userIdShort │║")
-            }
-
-            AppLogger.info("║  └──────────────────────────────────┴──────────────┴──────────────────────────┘║")
-            AppLogger.info("║  Total members: ${members.size.toString().padEnd(60)}║")
-            AppLogger.info("╠════════════════════════════════════════════════════════════════════════════════╣")
-        }
-
-        AppLogger.info("║  Total groups: ${groups.size.toString().padEnd(61)}║")
-        AppLogger.info("╚════════════════════════════════════════════════════════════════════════════════╝\n")
     }
 
 

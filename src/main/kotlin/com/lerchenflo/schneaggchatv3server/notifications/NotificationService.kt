@@ -3,10 +3,14 @@ package com.lerchenflo.schneaggchatv3server.notifications
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.GroupExtension
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.toGroupExtensionResponse
-import com.lerchenflo.schneaggchatv3server.group.model.GroupResponse
+import com.lerchenflo.schneaggchatv3server.chat.ChatAccess
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.model.Chat
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatMember
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
+import com.lerchenflo.schneaggchatv3server.chat.model.toChatResponse
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ChatExtension
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.toChatExtensionResponse
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.toMessageResponse
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
@@ -19,9 +23,11 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.Frien
 import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.FriendLocationSnapshot
 import com.lerchenflo.schneaggchatv3server.schneaggmap.userlocations.model.SnailTrailPointPayload
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
-import com.lerchenflo.schneaggchatv3server.user.ProfilePicAccessService
+import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
+import com.lerchenflo.schneaggchatv3server.user.notificationareas.NotificationAreaService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
@@ -43,40 +49,58 @@ import kotlin.time.Instant
 //Late is worthless here: a birthday is over after a day, and police move on within an hour.
 private val BIRTHDAY_PUSH_TTL_SECONDS = 1.days.inWholeSeconds
 private val MAP_SIGHTING_PUSH_TTL_SECONDS = 1.hours.inWholeSeconds
+//Rows per messageschange frame (user 2026-12-04)
+private const val MESSAGES_PER_FRAME = 200
+
+/** Why a receiver gets the push for a new public event: [tagId] hobby match (null = only near), [areaName] matching named area. */
+data class PublicEventMatch(val tagId: String?, val areaName: String?)
 
 @Service
 class NotificationService(
     private val deliveryService: DeliveryService,
 
     private val userLookupService: UserLookupService,
-    private val groupLookupService: GroupLookupService,
+    private val chatLookupService: ChatLookupService,
     private val friendsLookupService: FriendsLookupService,
-    private val profilePicAccessService: ProfilePicAccessService,
+    private val profileAccessService: ProfileAccessService,
+    private val notificationAreaService: NotificationAreaService,
 ) {
 
     
     /**
-     * Tell the participants of a message about a change, except the user who made it.
+     * The members of [chat] who may see at least one of [messages] right now, each with the rows
+     * they may see. Visibility as everywhere else ([ChatAccess.canSee]): FULL, or created after the
+     * member's join. Callers pass only a chat that is not deleted (a deleted chat has no recipients).
+     */
+    private fun recipientsOf(chat: Chat, messages: List<Message>): List<Pair<ChatMember, List<Message>>> {
+        return chatLookupService.getMembers(chat.id).map { member ->
+            val access = ChatAccess(chat, member)
+            member to messages.filter { access.canSee(it) }
+        }.filter { (_, visible) -> visible.isNotEmpty() }
+    }
+
+    /**
+     * Tell every member who can see [message] about a change, the changing user's own devices
+     * included (F12: their other devices; the acting device merges its own row by version).
+     * Push only for a new message (every member but the sender who did not mute the chat) and for
+     * an added reaction (only the message's sender, unless muted). Everyone else gets the live update.
      * @param newMessage is this a new message
-     * @param deleted did this message just get deleted
-     * @param changingUserId user which made the change
-     * @param addedReaction the reaction this change added. The message sender gets a push for it,
-     * everybody else only the live update.
+     * @param deleted did this message just get deleted (the row is the tombstone)
+     * @param changingUserId user who made the change
+     * @param addedReaction the reaction this change added
      */
     fun notifyMessageUpdate(message: Message, newMessage: Boolean, deleted: Boolean, changingUserId: ObjectId, addedReaction: String? = null) {
-        val recipients = if (message.groupMessage) {
-            groupLookupService.getGroupMembers(message.receiverId).map { it.userid }.filter { it != changingUserId }
-        } else {
-            listOf(if (message.senderId == changingUserId) message.receiverId else message.senderId)
-        }
+        val chat = chatLookupService.getChat(message.chatId) ?: return
+        val recipients = recipientsOf(chat, listOf(message)).map { it.first }
 
         val push = when {
-            newMessage -> newMessageNotification(message)
-            addedReaction != null -> reactionNotification(message, changingUserId, addedReaction)
+            newMessage -> newMessageNotification(message, chat)
+            addedReaction != null -> reactionNotification(message, chat, changingUserId, addedReaction)
             else -> null
         }
+        val mutedIds = recipients.filter { it.muted }.map { it.userId }.toSet()
 
-        deliveryService.sendAll(recipients) { recipient ->
+        deliveryService.sendAll(recipients.map { it.userId }) { recipient ->
             val socket = SocketConnectionMessage.MessageChange(
                 message = message.toMessageResponse(recipient),
                 deleted = deleted,
@@ -84,62 +108,72 @@ class NotificationService(
             )
 
             when {
-                push == null -> Delivery.Live(socket)
-                newMessage -> Delivery.Alert(socket, push.copy(receiverId = recipient.toHexString()), id = message.id.toHexString(), awaitAck = true)
-                recipient == message.senderId -> Delivery.Alert(socket, push.copy(receiverId = recipient.toHexString()))
+                push == null || recipient == changingUserId || recipient in mutedIds -> Delivery.Live(socket)
+                newMessage -> Delivery.Alert(socket, push, id = message.id.toHexString(), awaitAck = true)
+                recipient == message.senderId -> Delivery.Alert(socket, push)
                 else -> Delivery.Live(socket)
             }
         }
     }
 
-    private fun newMessageNotification(message: Message) = NotificationResponse.MessageNotificationResponse(
+    /**
+     * Many changed rows of one chat at once (read receipts, account deletion tombstones): every
+     * member gets the rows they can see as `messageschange` frames of at most
+     * [MESSAGES_PER_FRAME] full rows, [changingUserId]'s own devices included like everyone's (F12, F16). Socket
+     * only: an offline device gets the rows with its next `/messages/sync`.
+     */
+    fun notifyMessagesChanged(chatId: ObjectId, messages: List<Message>, changingUserId: ObjectId) {
+        if (messages.isEmpty()) return
+        val chat = chatLookupService.getChat(chatId) ?: return
+        recipientsOf(chat, messages).forEach { (member, visible) ->
+            visible.chunked(MESSAGES_PER_FRAME).forEach { chunk ->
+                deliveryService.send(
+                    member.userId,
+                    Delivery.Live(SocketConnectionMessage.MessagesChange(chunk.map { it.toMessageResponse(member.userId) })),
+                )
+            }
+        }
+    }
+
+    private fun chatNameOf(chat: Chat): String = if (chat.type == ChatType.GROUP) chat.name.orEmpty() else ""
+
+    private fun newMessageNotification(message: Message, chat: Chat) = NotificationResponse.MessageNotificationResponse(
         msgId = message.id.toHexString(),
-        senderName = userLookupService.getUsername(message.senderId),
+        senderName = message.senderId?.let { userLookupService.getUsername(it) }.orEmpty(),
         messageType = message.msgType,
-        groupMessage = message.groupMessage,
-        groupName = groupNameOf(message),
+        chatId = chat.id.toHexString(),
+        chatType = chat.type,
+        chatName = chatNameOf(chat),
         content = message.content,
-        senderId = message.senderId.toHexString(),
-        receiverId = "", // set per recipient
-        groupId = if (message.groupMessage) message.receiverId.toHexString() else "",
+        senderId = message.senderId?.toHexString().orEmpty(),
         sendDate = message.sendDate.toEpochMilliseconds(),
         answerId = message.answerId?.toHexString() ?: "",
     )
 
-    private fun reactionNotification(message: Message, reactorId: ObjectId, reaction: String) = NotificationResponse.MessageNotificationResponse(
+    private fun reactionNotification(message: Message, chat: Chat, reactorId: ObjectId, reaction: String) = NotificationResponse.MessageNotificationResponse(
         msgId = message.id.toHexString(),
         senderName = userLookupService.getUsername(reactorId),
         messageType = message.msgType,
-        groupMessage = message.groupMessage,
-        groupName = groupNameOf(message),
+        chatId = chat.id.toHexString(),
+        chatType = chat.type,
+        chatName = chatNameOf(chat),
         content = reaction,
         senderId = reactorId.toHexString(),
-        receiverId = "", // set per recipient
         reaction = true,
-        groupId = if (message.groupMessage) message.receiverId.toHexString() else "",
     )
 
-    private fun groupNameOf(message: Message): String =
-        if (message.groupMessage) groupLookupService.getGroupById(message.receiverId)?.name ?: "Unknown Group" else ""
-
     /**
-     * Push a server-authored `MessageType.SYSTEM` message (group change, friend accepted, wake -
+     * Push a server-authored `MessageType.SYSTEM` message (chat change, friend accepted, wake -
      * see [com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService]) live over the
-     * socket. Socket-only, no FCM/APNs fallback - offline clients pick it up on their next
-     * `/messages/sync`, exactly like [notifyGroupUpdate] and [notifyMapUpdate].
-     *
-     * Unlike [notifyMessageUpdate], this fans out to **every** participant including the actor:
-     * a system message has no HTTP response body to carry it back to whoever performed the
-     * action, so their own devices only learn about it here.
+     * socket to every member, the actor included: a system message has no HTTP response body to
+     * carry it back to whoever performed the action. Socket only, no FCM/APNs fallback - offline
+     * clients pick it up on their next `/messages/sync`.
      */
     fun notifySystemMessage(message: Message) {
-        val recipients = if (message.groupMessage) {
-            groupLookupService.getGroupMembers(message.receiverId).map { it.userid }
-        } else {
-            listOf(message.senderId, message.receiverId)
-        }
+        val chat = chatLookupService.getChat(message.chatId) ?: return
+        val recipients = recipientsOf(chat, listOf(message)).map { it.first.userId }
 
-        deliveryService.sendAll(recipients.distinct()) { recipientId ->
+        deliveryService.sendAll(recipients) { recipientId ->
             Delivery.Live(
                 SocketConnectionMessage.MessageChange(
                     message = message.toMessageResponse(recipientId),
@@ -161,17 +195,21 @@ class NotificationService(
         notifyOwnUserUpdate(user, deleted)
 
         // Loaded once for all counterparts, and only if one of them needs the group check
-        val coMembers by lazy { profilePicAccessService.coMemberIds(user.id) }
+        val coMembers by lazy { profileAccessService.coMemberIds(user.id) }
+        val tagContext = profileAccessService.tagViewContext(listOf(user))
 
         friendsLookupService.getCounterpartInteractions(user.id).forEach { (counterpartId, interaction) ->
-            val profilePicVisible = profilePicAccessService.canSee(counterpartId, user, interaction) {
+            val profilePicVisible = profileAccessService.canSee(counterpartId, user, interaction) {
+                counterpartId in coMembers
+            }
+            val tags = profileAccessService.visibleTags(counterpartId, user, interaction, tagContext) {
                 counterpartId in coMembers
             }
             deliveryService.send(
                 counterpartId,
                 Delivery.Live(
                     SocketConnectionMessage.UserChange(
-                        user = user.toUserResponseFor(interaction, profilePicVisible),
+                        user = user.toUserResponseFor(interaction, profilePicVisible, tags),
                         deleted = deleted
                     )
                 ),
@@ -220,6 +258,7 @@ class NotificationService(
                     username = "",
                     updatedAt = 0,
                     profilePicUpdatedAt = null,
+                    tags = emptyList(),
                     friendShipStatus = null,
                     requesterId = recipientId.toHexString(),
                 ),
@@ -227,11 +266,18 @@ class NotificationService(
             )
         } else {
             val otherUser = userLookupService.findById(otherUserId) ?: return
+            // Loaded once for both checks, and only if one of them depends on a shared group
+            val coMembers by lazy { profileAccessService.coMemberIds(recipientId) }
             SocketConnectionMessage.UserChange(
                 user = otherUser.toUserResponseFor(
                     interaction = interaction,
-                    profilePicVisible = profilePicAccessService.canSee(recipientId, otherUser, interaction) {
-                        otherUserId in profilePicAccessService.coMemberIds(recipientId)
+                    profilePicVisible = profileAccessService.canSee(recipientId, otherUser, interaction) {
+                        otherUserId in coMembers
+                    },
+                    tags = profileAccessService.visibleTags(
+                        recipientId, otherUser, interaction, profileAccessService.tagViewContext(listOf(otherUser)),
+                    ) {
+                        otherUserId in coMembers
                     },
                 ),
                 deleted = false
@@ -271,28 +317,40 @@ class NotificationService(
     }
 
     /**
-     * @param removedMemberIds users who just left or got removed. They are no longer in
-     * [GroupResponse.members], but every device of theirs has to drop the group (and its messages),
-     * so they get the group as deleted.
+     * `chatchange` with [chat] (built per receiver, see [toChatResponse]) to every member in
+     * [members], or only to [onlyTo] (a private change like mute: only that user's devices).
+     * [deleted]: the chat is gone, [members] is the member list from before the delete.
+     * [removedMemberIds]: users who just left or got removed. They are no longer in [members], but
+     * every device of theirs has to learn it (`left = true`). Socket only - offline devices catch
+     * up with `/chats/sync`.
      */
-    fun notifyGroupUpdate(groupResponse: GroupResponse, deleted: Boolean, removedMemberIds: Collection<ObjectId> = emptyList()) {
+    fun notifyChatUpdate(
+        chat: Chat,
+        members: List<ChatMember>,
+        deleted: Boolean = false,
+        removedMemberIds: Collection<ObjectId> = emptyList(),
+        onlyTo: ObjectId? = null,
+    ) {
+        val recipients = if (onlyTo != null) listOf(onlyTo) else members.map { it.userId }
 
-        val members = groupResponse.members.map { ObjectId(it.userid) }
-
-        //Only for socket connected users
-        deliveryService.sendAll(members) { Delivery.Live(SocketConnectionMessage.GroupChange(group = groupResponse, deleted = deleted)) }
-        deliveryService.sendAll(removedMemberIds) { Delivery.Live(SocketConnectionMessage.GroupChange(group = groupResponse, deleted = true)) }
+        deliveryService.sendAll(recipients) { recipient ->
+            Delivery.Live(SocketConnectionMessage.ChatChange(chat = chat.toChatResponse(members, recipient), deleted = deleted, left = false))
+        }
+        if (onlyTo != null) return
+        deliveryService.sendAll(removedMemberIds.filter { removed -> members.none { it.userId == removed } }) { recipient ->
+            Delivery.Live(SocketConnectionMessage.ChatChange(chat = chat.toChatResponse(members, recipient), deleted = false, left = true))
+        }
     }
 
     /**
-     * Send a changed group extension to every member of its group, the writer included (a second
+     * Send a changed chat extension to every member of its chat, the writer included (a second
      * device of the writer needs it too). Socket only - offline members catch up with
-     * /groupextensions/sync.
+     * /chatextensions/sync.
      */
-    fun notifyGroupExtensionUpdate(extension: GroupExtension, deleted: Boolean) {
-        val response = extension.toGroupExtensionResponse()
-        deliveryService.sendAll(groupLookupService.getGroupMembers(extension.ownerId).map { it.userid }) {
-            Delivery.Live(SocketConnectionMessage.GroupExtensionChange(extension = response, deleted = deleted))
+    fun notifyChatExtensionUpdate(extension: ChatExtension, deleted: Boolean) {
+        val response = extension.toChatExtensionResponse()
+        deliveryService.sendAll(chatLookupService.getMembers(extension.chatId).map { it.userId }) {
+            Delivery.Live(SocketConnectionMessage.ChatExtensionChange(extension = response, deleted = deleted))
         }
     }
 
@@ -333,6 +391,78 @@ class NotificationService(
                 Delivery.Alert(socketMessage, notification)
             } else {
                 Delivery.Live(socketMessage)
+            }
+        }
+    }
+
+    /**
+     * Push for a new public event: one per receiver in [matches]. Connected devices get the
+     * [SocketConnectionMessage.PublicEvent] with the event, the others the `public_event` push with
+     * the names of the matching tag from [tagNames]. The caller picks the receivers (hobby, area,
+     * setting, audience).
+     */
+    fun notifyPublicEvent(eventResponse: EventResponse, matches: Map<ObjectId, PublicEventMatch>, tagNames: Map<String, TagNames>) {
+        if (matches.isEmpty()) return
+
+        // The push keeps a name: it is shown before the app can look anything up
+        val creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId))
+
+        deliveryService.sendAll(matches.keys) { receiver ->
+            val match = matches.getValue(receiver)
+            val names = match.tagId?.let { tagNames[it] }
+            Delivery.Alert(
+                socket = SocketConnectionMessage.PublicEvent(event = eventResponse, tagId = match.tagId, areaName = match.areaName),
+                push = NotificationResponse.PublicEventNotificationResponse(
+                    eventId = eventResponse.id,
+                    eventTitle = eventResponse.title,
+                    creatorId = eventResponse.creatorId,
+                    creatorName = creatorName,
+                    startDate = eventResponse.startDate,
+                    tagId = match.tagId,
+                    tagNameEn = names?.nameEn,
+                    tagNameDe = names?.nameDe,
+                    tagNameIt = names?.nameIt,
+                    tagNameDeAt = names?.nameDeAt,
+                    areaName = match.areaName,
+                ),
+            )
+        }
+    }
+
+    /**
+     * A group member invited [inviteeId] to an event through its group. Everyone who can see the
+     * event gets the silent update; the invitee gets it as a new entry naming [inviterId], plus -
+     * when [alert] - the visible invite push for devices the socket can not reach.
+     */
+    fun notifyEventInvite(eventResponse: EventResponse, inviteeId: ObjectId, inviterId: ObjectId, alert: Boolean) {
+        val audience = when (eventResponse.visibility) {
+            EventVisibility.INVITED_FRIENDS_ONLY -> eventResponse.invitedUsers
+            EventVisibility.FRIENDS_ONLY, EventVisibility.PUBLIC ->
+                eventResponse.invitedUsers + friendsLookupService.getFriends(ObjectId(eventResponse.creatorId)).map { it.toHexString() }
+        }
+        val toNotify = (audience + eventResponse.creatorId).map { ObjectId(it) }.toSet() + inviteeId
+
+        val update = SocketConnectionMessage.EventChange(event = eventResponse, newEntry = false, deleted = false)
+        val invite = SocketConnectionMessage.EventChange(
+            event = eventResponse,
+            newEntry = true,
+            deleted = false,
+            inviterId = inviterId.toHexString(),
+        )
+        val push = NotificationResponse.EventNotificationResponse(
+            eventId = eventResponse.id,
+            eventTitle = eventResponse.title,
+            creatorId = eventResponse.creatorId,
+            creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId)),
+            inviterId = inviterId.toHexString(),
+            inviterName = userLookupService.getUsername(inviterId),
+        )
+
+        deliveryService.sendAll(toNotify) { user ->
+            when {
+                user != inviteeId -> Delivery.Live(update)
+                alert -> Delivery.Alert(invite, push)
+                else -> Delivery.Live(invite)
             }
         }
     }
@@ -427,9 +557,16 @@ class NotificationService(
         )
     }
 
+    /** The tag catalog changed: every connected session pulls `/tags/sync`. Offline devices pull at app start. */
+    fun notifyTagCatalogChange(newVersion: Long) {
+        deliveryService.broadcast(SocketConnectionMessage.TagCatalogChange(newVersion), excludeUserId = null)
+    }
+
     /**
-     * Police or a mobile radar was seen. Goes to every device with a push token, also with the app
-     * open, and devices without one (desktop) only get the map update from [notifyMapUpdate].
+     * Police or a mobile radar was seen. Goes to every user with `mapSightingPush` whose RADAR areas
+     * reach the entry (no RADAR area = from everywhere), with the matching area's name. Every device
+     * with a push token gets it, also with the app open; devices without one (desktop) only get the
+     * map update from [notifyMapUpdate].
      */
     fun notifyMapSighting(entry: MapEntry, sighting: MapSightingType, excludeUserId: ObjectId) {
         val push = NotificationResponse.MapSightingNotificationResponse(
@@ -437,8 +574,12 @@ class NotificationService(
             entryName = entry.name,
             sightingType = sighting,
         )
-        val recipients = userLookupService.findMapSightingPushUserIds().filter { it != excludeUserId }
-        deliveryService.sendAll(recipients) { Delivery.PushOnly(push, PushOptions(ttlSeconds = MAP_SIGHTING_PUSH_TTL_SECONDS)) }
+        val areaNames = notificationAreaService.sightingReceivers(entry.coordinates)
+            .filter { it.userId != excludeUserId }
+            .associate { it.userId to it.areaName }
+        deliveryService.sendAll(areaNames.keys) { userId ->
+            Delivery.PushOnly(push.copy(areaName = areaNames[userId]), PushOptions(ttlSeconds = MAP_SIGHTING_PUSH_TTL_SECONDS))
+        }
     }
 
     /** Is the user currently connected via a WebSocket? Lets callers skip work for offline users. */

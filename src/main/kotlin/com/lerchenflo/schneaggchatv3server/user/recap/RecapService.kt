@@ -4,7 +4,10 @@ package com.lerchenflo.schneaggchatv3server.user.recap
 
 import com.lerchenflo.schneaggchatv3server.games.GamesService
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
-import com.lerchenflo.schneaggchatv3server.group.GroupLookupService
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.chat.directPartnerOf
+import com.lerchenflo.schneaggchatv3server.chat.model.Chat
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
@@ -37,7 +40,6 @@ import com.lerchenflo.schneaggchatv3server.user.recap.model.ReactionsRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.model.RecapResponse
 import com.lerchenflo.schneaggchatv3server.user.recap.model.SocialRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.model.UsageTimeRecap
-import com.lerchenflo.schneaggchatv3server.repository.GroupRepository
 import com.lerchenflo.schneaggchatv3server.repository.LogRepository
 import com.lerchenflo.schneaggchatv3server.repository.MapEntryVersionRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.MapChangeType
@@ -65,11 +67,29 @@ private const val LEADERBOARD_SIZE = 20
 private const val GAMES_LEADERBOARD_SIZE = 10
 private val RECAP_ZONE: ZoneId = ZoneId.of("Europe/Vienna")
 
+/**
+ * The recap reads every message as "from a user, to a GROUP chat or to a DIRECT partner". [forRecap]
+ * works that out once per message from its chat: the user is the sender, for a SYSTEM message the
+ * actor; the target is the GROUP chat, or the sender's partner in a DIRECT chat. It is kept in the
+ * message's old `senderId` / `receiverId` / `groupMessage` fields of this in-memory copy only and read
+ * through [recapSender], [recapTarget], [recapGroup]. Messages of chats not in [chats] are dropped.
+ * The cleanup release that removes the old fields from Message has to give the recap its own.
+ */
+internal fun Message.forRecap(chats: Map<ObjectId, Chat>): Message? {
+    val chat = chats[chatId] ?: return null
+    val sender = senderId ?: systemEvent?.actorId ?: return null
+    val target = if (chat.type == ChatType.GROUP) chat.id else runCatching { chat.directPartnerOf(sender) }.getOrNull() ?: return null
+    return copy(senderId = sender, receiverId = target, groupMessage = chat.type == ChatType.GROUP)
+}
+
+internal val Message.recapSender: ObjectId get() = checkNotNull(senderId) { "Message not prepared with forRecap" }
+internal val Message.recapTarget: ObjectId get() = checkNotNull(receiverId) { "Message not prepared with forRecap" }
+internal val Message.recapGroup: Boolean get() = checkNotNull(groupMessage) { "Message not prepared with forRecap" }
+
 @Service
 class RecapService(
     private val messageLookupService: MessageLookupService,
-    private val groupLookupService: GroupLookupService,
-    private val groupRepository: GroupRepository,
+    private val chatLookupService: ChatLookupService,
     private val userLookupService: UserLookupService,
     private val friendsLookupService: FriendsLookupService,
     private val gamesService: GamesService,
@@ -88,7 +108,8 @@ class RecapService(
         // System messages (group changes, friend accepted, wakes) are server-authored, not
         // something the user actually sent or received - exclude them from every statistic below.
         // Wakes are the one statistic that reads system messages, see buildWakeRecap.
-        val rawMessages = messageLookupService.getAllUserMessages(requesterId)
+        val chatsById = chatLookupService.getAccesses(requesterId).associate { it.chat.id to it.chat }
+        val rawMessages = messageLookupService.getAllUserMessages(requesterId).mapNotNull { it.forRecap(chatsById) }
         val allMessages = rawMessages.filter { it.msgType != MessageType.SYSTEM }
         val yearMessages = allMessages.filter { it.sendDate.epochSeconds in yearStart until yearEnd }
 
@@ -97,18 +118,18 @@ class RecapService(
         val userIds = mutableSetOf(requesterId)
         val groupIds = mutableSetOf<ObjectId>()
         allMessages.forEach { message ->
-            if (message.groupMessage) {
-                groupIds += message.receiverId
+            if (message.recapGroup) {
+                groupIds += message.recapTarget
             } else {
-                userIds += message.senderId
-                userIds += message.receiverId
+                userIds += message.recapSender
+                userIds += message.recapTarget
             }
             message.reactions.forEach { userIds += it.userId }
             message.poll?.voteOptions?.forEach { option -> option.voters.forEach { userIds += it.userId } }
         }
 
         val usernames = userLookupService.findAllById(userIds.toList()).associate { it.id to it.username }
-        val groupNames = groupRepository.findAllById(groupIds.toList()).associate { it.id to it.name }
+        val groupNames = groupIds.associateWith { chatsById[it]?.name.orEmpty() }
         val nameFor: (ObjectId) -> String = { usernames[it] ?: "Unknown" }
         val groupNameFor: (ObjectId) -> String = { groupNames[it] ?: "Unknown group" }
 
@@ -136,16 +157,17 @@ class RecapService(
                 requesterId = requesterId,
                 yearStart = yearStart,
                 yearEnd = yearEnd,
-                nameFor = ::wakeNameFor,
+                nameFor = { id, group -> wakeNameFor(id, group, chatsById) },
             ),
         )
     }
 
     // Wake targets and wakers are mostly in the names resolved above, but those come from non-system
     // messages only, so a friend who was woken and never written to would be missing - look up the
-    // (at most two) ids directly.
-    private fun wakeNameFor(id: ObjectId, group: Boolean): String =
-        if (group) groupRepository.findById(id).map { it.name }.orElse("Unknown group")
+    // (at most two) ids directly. A group only from the user's current chats: a group they left (or
+    // one deleted since) stays "Unknown group", so a later rename never reaches a former member.
+    private fun wakeNameFor(id: ObjectId, group: Boolean, chatsById: Map<ObjectId, Chat>): String =
+        if (group) chatsById[id]?.name.orEmpty().ifEmpty { "Unknown group" }
         else userLookupService.findById(id)?.username ?: "Unknown"
 
     private fun countLogs(logType: LogType, userId: ObjectId, yearStart: Long? = null, yearEnd: Long? = null): Long {
@@ -254,9 +276,9 @@ class RecapService(
                 content = it.content,
                 length = it.content.length,
                 sentAt = it.sendDate.toEpochMilliseconds(),
-                toId = it.receiverId.toHexString(),
-                toName = if (it.groupMessage) groupNameFor(it.receiverId) else nameFor(it.receiverId),
-                group = it.groupMessage,
+                toId = it.recapTarget.toHexString(),
+                toName = if (it.recapGroup) groupNameFor(it.recapTarget) else nameFor(it.recapTarget),
+                group = it.recapGroup,
             )
         }
 
@@ -382,10 +404,10 @@ class RecapService(
 
         val counts = mutableMapOf<Key, Counts>()
         for (message in yearMessages) {
-            val key = if (message.groupMessage) {
-                Key(message.receiverId, true)
+            val key = if (message.recapGroup) {
+                Key(message.recapTarget, true)
             } else {
-                Key(if (message.senderId == requesterId) message.receiverId else message.senderId, false)
+                Key(if (message.recapSender == requesterId) message.recapTarget else message.recapSender, false)
             }
             val bucket = counts.getOrPut(key) { Counts() }
             bucket.total++
@@ -446,11 +468,12 @@ class RecapService(
         yearMessages: List<Message>,
         groupNameFor: (ObjectId) -> String,
     ): GroupsRecap {
-        val memberGroupIds = groupLookupService.getUserGroupIds(requesterId)
-        val createdCount = groupRepository.findAllById(memberGroupIds).count { it.creatorId == requesterId }
+        val memberGroups = chatLookupService.getAccesses(requesterId).map { it.chat }.filter { it.type == ChatType.GROUP }
+        val memberGroupIds = memberGroups.map { it.id }
+        val createdCount = memberGroups.count { it.creatorId == requesterId }
 
-        val mostActiveGroup = yearMessages.filter { it.groupMessage }
-            .groupingBy { it.receiverId }.eachCount()
+        val mostActiveGroup = yearMessages.filter { it.recapGroup }
+            .groupingBy { it.recapTarget }.eachCount()
             .entries.maxByOrNull { it.value }
             ?.let { GroupActivity(groupId = it.key.toHexString(), groupName = groupNameFor(it.key), messageCount = it.value.toLong()) }
 

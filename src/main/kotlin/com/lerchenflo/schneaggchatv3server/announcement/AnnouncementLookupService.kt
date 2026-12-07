@@ -27,9 +27,9 @@ class AnnouncementLookupService(
 
     fun findById(id: Long): Announcement? = announcementRepository.findById(id).getOrNull()
 
-    /** The newest announcement above [aboveId] that has not expired at [now], or null. */
-    fun findNewestActive(aboveId: Long, now: Instant): Announcement? =
-        announcementRepository.findFirstByIdGreaterThanAndExpiresAtAfterOrderByIdDesc(aboveId, now)
+    /** The announcements above [aboveId] that have not expired at [now], newest first. */
+    fun findActive(aboveId: Long, now: Instant): List<Announcement> =
+        announcementRepository.findByIdGreaterThanAndExpiresAtAfterOrderByIdDesc(aboveId, now)
 
     /** All announcements including expired ones, newest first. */
     fun findAllNewestFirst(): List<Announcement> = announcementRepository.findAllByOrderByIdDesc()

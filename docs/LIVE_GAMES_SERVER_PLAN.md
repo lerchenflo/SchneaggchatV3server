@@ -1,0 +1,492 @@
+# Live games: game socket, lobbies and Schneagg.io (server)
+
+Status: planned 2026-12-06, not built. Contract **not sent to the client yet** (planning first, see "Handover"). Building starts only after the client session confirmed the wire protocol (section 4 + 7) and the user gives the go. Built in two night sessions (section 10).
+
+Source: client notes `SchneaggchatV3/plans/game-session-lobby-plan.md` and `SchneaggchatV3/plans/schneagg-io-game-plan.md` (both untracked drafts written without project context). This plan replaces their server parts; the client agent rewrites both drafts from the contract here.
+
+---
+
+## 1. Decisions (user 2026-12-06)
+
+| # | Topic | Decision |
+|---|---|---|
+| D1 | Game logic | **Server-authoritative.** The server runs Schneagg.io (movement, trails, claims, kills, zone, bots, scores). Clients send steering and draw. |
+| D2 | Map | The **server generates the map and sends it once** per round. No shared Kotlin module across the two repos; the client only gets tuning constants to predict its own snail. |
+| D3 | Code location | Own sub-package `games/live/`. Own socket endpoint `/gamews` registered by its own config class: `WebSocketConfig.kt` and the chat socket stay untouched. |
+| D4 | Dependencies | Only: the user id from the handshake (Spring Security checks the token, no import), `FriendsLookupService.getFriends`, `GamesService` (new method to write wins), `util.AppLogger` / `util.Json`. No new collection, nothing outside `games/live` imports from it. |
+| D5 | Second socket | The client opens it when the user enters the live game screen and closes it when they leave the live game area. "Online" = connected to `/gamews`. |
+| D6 | Online list | Friends on the game screen by id, plus a **total count of all users** on the game screen. |
+| D7 | Visibility | Lobby is `PUBLIC`, `FRIENDS` (host's friends) or `PRIVATE` (invite only). |
+| D8 | Invites | **Every member** may invite **their own friends** who are on the game screen. Live only, expire after 60 s, **no push**. |
+| D9 | Host leaves | Host role passes to the longest-joined member; the lobby stays. |
+| D10 | Spectators | Anyone allowed to see a lobby may join a running one as spectator. After the match, spectators take free seats. |
+| D11 | Ready | All humans ready to start, **no force start**; host kicks stragglers. Ready resets on game change and on settings marked `resetsReady`. 3 s countdown, cancelled when a player leaves, un-readies or the host cancels. |
+| D12 | Night scope | Two nights (section 10). |
+| D13 | Highscore | Board `SCHNEAGG_IO` counts **wins, summed** (like Tic Tac Toe). Written by the server only; `/games/upsert` and `/upsertbatch` refuse it. **Counts for the global ranking.** |
+| D14 | Bot farming | Wins are written only if **at least 2 humans** played and **at least one human lost** (Solo: at least 2 humans). |
+| D15 | Disconnect in a round | A bot steers the snail until the owner returns; the owner can come back any time in the round; their result counts. |
+| D16 | Drop-in | Spectators may **take over a living bot** (not a stand-in bot of a disconnected player). Lobby setting `dropIn`, **default on**. |
+| D17 | Fog of war | **No fog on the server.** Everyone gets the full state; the client zooms in or out by terrain. Cheating by reading the full state is an accepted risk. The lantern extra becomes a client zoom-out; the server only tracks its timer. |
+| D18 | Chat integration | **None for now.** No result card, no start from a chat, neither server nor client. The game first ships on its own to see whether people play it (section 14). |
+
+Decided by the plan (no user question needed, flag if wrong):
+
+- Text frames with JSON (Jackson), one `type` field per frame. Game frames carry an opaque `payload` the lobby layer does not read.
+- Tick rate 15 per second. One shared broadcast per tick (no per-player filtering, D17).
+- Lobby state is always sent **whole** with a `version` counter, never as a delta.
+- Game suggestions: members suggest, the host accepts by setting the game. Protocol is in place; with one live game in v1 the client may hide it.
+- Lobby chat: none in v1.
+- The existing single-device games (Tower Stack and the rest) stay as they are.
+- Telemetry goes into one `AppLogger.info` line per match (tag `live_game_telemetry`), no collection.
+- A user has one game connection: a new one replaces the old one (close code 4000) and keeps the lobby membership.
+- Best of 3 uses a new map seed every round.
+
+---
+
+## 2. Package layout (`com.lerchenflo.schneaggchatv3server.games.live`)
+
+```
+games/live/
+  LiveGameSocketConfig.kt     WebSocketConfigurer, registers "/gamews" (own class, own @Configuration)
+  LiveGameSocketHandler.kt    connect, hello, parse, frame limits, rate limit, route to LobbyManager
+  LiveConnections.kt          userId -> connection, send helpers, keepalive, online list + total count
+  LiveFriends.kt              the only caller of FriendsLookupService; friend set cached per connection
+  LiveResults.kt              the only caller of GamesService; writes wins on its own executor
+  LiveLimits.kt               all limits and timings as constants
+  lobby/
+    LobbyManager.kt           lobbies by id, membership by user, list per user, invites, expiry sweeps
+    Lobby.kt                  state + all mutations (guarded by the lobby's own lock)
+    LobbyRules.kt             pure checks (who may see/join/act), unit-tested
+  engine/
+    LiveGameDefinition.kt     catalog entry + settings schema + normalizeSettings + createGame
+    LiveGame.kt               running game interface (input, tick, catch-up, disconnect, results)
+    LiveGameContext.kt        what a game may call: broadcast, send, promoteToPlayer, finish
+    LiveGameScheduler.kt      tick executor
+    SettingSpec.kt
+  protocol/
+    ClientFrame.kt            sealed, @JsonTypeInfo(property = "type")
+    ServerFrame.kt            sealed
+    ErrorCode.kt
+  schneaggio/
+    SchneaggIoDefinition.kt   catalog, schema, presets (zone OFF -> Classic defaults)
+    SchneaggIoGame.kt         LiveGame implementation, round/match state machine
+    IoTuning.kt               speeds, timings, points, sizes (sent to the client in roundStart)
+    map/                      MapGenerator, SliceTemplate, Regions, MapEncoding
+    sim/                      Movement, Trails, Claim (flood fill), Zone, Respawn, Scoring, Extras
+    bot/BotBrain.kt
+    protocol/IoFrames.kt      game payloads
+```
+
+Files outside `games/live` that change: `games/model/Game.kt` (new entry + flag), `games/GamesService.kt` (refusal + `recordServerWins`), test scripts (section 9). Nothing else.
+
+Mappers go into `*Mapper.kt` files (house rule).
+
+---
+
+## 3. Connection
+
+- **Endpoint** `GET /gamews` (WebSocket). The handshake passes `JwtAuthFilter` like `/ws`: missing or dead token = 401 before the handler. The handler reads the user id from `session.principal.name` (Spring sets it from the authenticated request). If that turns out empty in step 2, a `HandshakeInterceptor` copies the id from `SecurityContextHolder` into the session attributes (still no import from `core`).
+- **Hello:** the client sends `hello` first. Wrong protocol: close 4001 ("update app"). No hello within 10 s: close 4002. Other frames before hello are ignored.
+- **One connection per user:** a new connection closes the old one with 4000 and takes over the lobby membership.
+- **Keepalive:** ping every 15 s, close when no pong for 40 s (own scheduler, same idea as `SocketConnectionHandler.keepaliveSweep`).
+- **Sends:** `ConcurrentWebSocketSessionDecorator`, send time limit 2 s, buffer 128 KB. A client that falls behind gets closed; in a round its snail gets a stand-in bot (D15).
+- **Frame limits:** text frames up to 4 KB (`session.textMessageSizeLimit`), bigger: close 1009 by the container. Rate limit per connection: 30 frames/s, burst 60; excess frames are dropped with one `error RATE_LIMITED` per second; 5 s of continuous excess: close 4003.
+- **Re-auth:** a connection older than 60 min is closed with 4004 while its user is not in a running round (client reconnects with a fresh token). Covers ended devices and logouts, since the game socket does not hear about them.
+- **Logging:** client mistakes are WARN at most (rate-limited per connection), never ERROR. The API test fails on unexpected ERROR lines.
+- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth.
+
+---
+
+## 4. Wire protocol: connection and lobby layer (protocol 1)
+
+All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch millis (`Long`) from the server clock; `welcome.serverTime` lets the client compute its offset. Any client frame may carry `ref` (string, max 32): the server echoes it in an `error` caused by that frame.
+
+### 4.1 Client -> server
+
+| type | fields | who | notes |
+|---|---|---|---|
+| `hello` | `protocol: Int` | anyone | must be first |
+| `createLobby` | `gameId`, `visibility` | not in a lobby, or leaves the old one | creator becomes host, settings = game defaults |
+| `joinLobby` | `lobbyId`, `asSpectator: Boolean = false` | see 5.2 | leaves a previous lobby first |
+| `leaveLobby` | - | member | |
+| `setVisibility` | `visibility` | host | |
+| `setGame` | `gameId` | host, phase LOBBY | settings reset to defaults, ready reset, suggestions cleared |
+| `setSettings` | `settings: {key: value}` | host, phase LOBBY | partial patch, validated by the game's schema |
+| `setTeam` | `team: Int?` | self, if `teamAssignment = PICK` | null = no preference |
+| `assignTeam` | `userId`, `team: Int?` | host | |
+| `shuffleTeams` | - | host | |
+| `setReady` | `ready: Boolean` | player | |
+| `setRole` | `role: PLAYER \| SPECTATOR` | self, phase LOBBY | PLAYER only with a free seat |
+| `invite` | `userId` | member | own friend, on the game screen, not a member |
+| `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
+| `kick` | `userId` | host | kicked user can't rejoin this lobby |
+| `suggestGame` | `gameId: String?` | member | null clears own suggestion |
+| `start` | - | host, all humans ready | -> STARTING |
+| `cancelStart` | - | host, phase STARTING | |
+| `toLobby` | - | host, phase ENDED | otherwise automatic after 60 s |
+| `game` | `payload: {...}` | member | routed to the running game (players and spectators) |
+
+### 4.2 Server -> client
+
+| type | fields | when |
+|---|---|---|
+| `welcome` | `protocol`, `userId`, `serverTime`, `games: [GameInfo]` | after hello |
+| `online` | `friendIds: [String]`, `total: Int` | after welcome, then on change (batched, max every 2 s) |
+| `lobbies` | `items: [LobbyListItem]` | after welcome, then on change (batched, max every 500 ms) |
+| `lobby` | `LobbyState` | to all members on every change; to a (re)connecting member |
+| `lobbyLeft` | `lobbyId`, `reason: LEFT \| KICKED \| CLOSED \| REPLACED` | you are no longer a member |
+| `invite` | `lobbyId`, `gameId`, `fromUserId`, `expiresAt` | you got invited |
+| `inviteGone` | `lobbyId` | invite expired, lobby closed or you joined |
+| `game` | `lobbyId`, `payload: {...}` | game frames (section 7) |
+| `error` | `code`, `message`, `ref?` | refused frame |
+
+```
+GameInfo        { gameId, minPlayers, maxPlayers, supportsTeams, settings: [SettingSpec] }
+SettingSpec     { key, kind: CHOICE | BOOL, options: [String]?, default: String|Boolean, resetsReady: Boolean }
+LobbyListItem   { lobbyId, gameId, hostId, visibility, phase, players: Int, maxPlayers: Int,
+                  spectators: Int, joinAs: PLAYER | SPECTATOR | NONE, invited: Boolean }
+LobbyState      { lobbyId, version: Long, gameId, visibility, hostId, phase, startsAt: Long?,
+                  settings: {key: value}, members: [Member], botCount: Int,
+                  invites: [Invite], suggestions: [{userId, gameId}], results: {...}? }
+Member          { userId, role: PLAYER | SPECTATOR, ready, team: Int?, connected, joinedAt }
+Invite          { userId, invitedBy, expiresAt, declined: Boolean }
+```
+
+- `phase`: `LOBBY`, `STARTING` (countdown until `startsAt`), `RUNNING`, `ENDED` (`results` set, game-defined object, Schneagg.io: the `matchEnd` payload).
+- `botCount`: bots the game would add with the current members and settings (Schneagg.io: fill rule 8.3), so the lobby can show "+2 bots".
+- Names and pictures: the client resolves user ids through the existing `/users/lookup`.
+- The client drops a `lobby` frame whose `version` is not newer than the last one it applied.
+
+### 4.3 Error codes
+
+`BAD_MESSAGE` (unparsable, unknown type, missing or wrong field), `RATE_LIMITED`, `UNKNOWN_GAME`, `LOBBY_NOT_FOUND`, `NOT_ALLOWED` (visibility, not invited), `KICKED`, `LOBBY_FULL` (members cap), `NOT_MEMBER`, `NOT_HOST`, `WRONG_PHASE`, `BAD_SETTINGS`, `NOT_ALL_READY`, `TOO_FEW_PLAYERS`, `TOO_MANY_PLAYERS`, `NO_FREE_SEAT`, `NOT_FRIENDS`, `NOT_ONLINE`, `ALREADY_MEMBER`, `ALREADY_INVITED`, `TOO_MANY_INVITES`, `INVITE_EXPIRED`, `SERVER_FULL` (lobby or running-game cap), plus game codes in section 7.4.
+
+---
+
+## 5. Lobby rules
+
+### 5.1 Lifecycle
+
+`LOBBY -> STARTING -> RUNNING -> ENDED -> LOBBY` (again and again); a lobby closes when its last member is gone.
+
+- **STARTING:** 3 s countdown (`startsAt`). Settings, teams and roles are locked. Cancelled (back to LOBBY, ready stays) when the host sends `cancelStart`, a player leaves, un-readies or loses the connection.
+- **RUNNING:** the game owns everything inside it. Members can leave; spectators can join.
+- **ENDED:** `results` are shown. After `toLobby` or 60 s: LOBBY, ready reset, spectators take free seats in join order, members still disconnected are removed.
+
+### 5.2 Visibility and joining
+
+| | sees it in `lobbies` | may join |
+|---|---|---|
+| PUBLIC | everyone on the game screen | everyone |
+| FRIENDS | friends of the **current** host | same |
+| PRIVATE | members and holders of a valid invite | holders of a valid invite |
+
+- Kicked users never see or join that lobby again.
+- Phase LOBBY with a free seat: join as PLAYER (unless `asSpectator`). No free seat or any other phase: join as SPECTATOR. Seats = the game's `maxPlayers` (8); members cap 16.
+- A valid invite allows joining whatever the visibility.
+- Joining another lobby leaves the current one.
+
+### 5.3 Host
+
+- Host-only actions are marked in 4.1. The host can't kick themselves.
+- Host leaves or is removed after the grace time: host passes to the member with the earliest `joinedAt`, preferring connected players. The running game is not affected.
+
+### 5.4 Ready
+
+- Only players have ready; spectators and bots don't. Start needs every human player ready and the game's own start check (player count, team fit).
+- Reset for everyone on `setGame` and on any changed setting with `resetsReady`. `assignTeam`, `shuffleTeams` and `setTeam` reset the ready of the moved players.
+
+### 5.5 Invites
+
+- Any member invites a friend of their own (`NOT_FRIENDS` otherwise) who is connected to `/gamews` (`NOT_ONLINE`), not a member (`ALREADY_MEMBER`), not already invited (`ALREADY_INVITED`). Max 10 pending per lobby.
+- Valid 60 s. Declined invites stay in the lobby state (`declined: true`) until they expire, so everyone sees who declined.
+
+### 5.6 Disconnects
+
+- Phase LOBBY/STARTING: the member stays 30 s with `connected: false` (a STARTING countdown is cancelled at once), then is removed.
+- Phase RUNNING: the member stays until the match ends; the game gets `onDisconnect` (Schneagg.io: stand-in bot, D15).
+- Reconnect: `welcome`, `online`, `lobbies`, then `lobby` and, when RUNNING, the game's catch-up frames.
+- Every human in a running game disconnected for 60 s: the match is aborted, no results written, lobby closed.
+
+### 5.7 Online list
+
+- On hello the friend set is loaded once (`LiveFriends`) and kept for the connection. Friend changes show after the next reconnect.
+- `online.friendIds` = the user's friends connected to `/gamews`; `total` = all users connected.
+
+### 5.8 Limits (`LiveLimits`)
+
+500 connections, 100 lobbies, 30 running games (`SERVER_FULL` beyond), 16 members, 10 pending invites, 50 items in `lobbies` (newest first, the user's own and invited lobbies always included).
+
+---
+
+## 6. Game engine interface
+
+```kotlin
+interface LiveGameDefinition {
+    val gameId: String                 // equals the Game enum name when it has a highscore board
+    val minPlayers: Int                // humans
+    val maxPlayers: Int
+    val supportsTeams: Boolean
+    val settings: List<SettingSpec>
+    fun normalize(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> // BAD_SETTINGS on invalid
+    fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int
+    fun startCheck(players: List<LobbyPlayer>, settings: Map<String, Any>): ErrorCode?
+    fun create(ctx: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame
+}
+
+interface LiveGame {
+    val tickMillis: Long?                               // null = no tick loop
+    fun onInput(userId: ObjectId, isPlayer: Boolean, payload: JsonNode)  // game errors via ctx.sendError
+    fun tick(nowMillis: Long)
+    fun onDisconnect(userId: ObjectId)
+    fun onReconnect(userId: ObjectId)                   // sends catch-up frames to that user
+    fun onSpectatorJoined(userId: ObjectId)             // sends catch-up frames
+}
+
+interface LiveGameContext {
+    fun broadcast(payload: Any)                         // serialized once, sent to all connected members
+    fun send(userId: ObjectId, payload: Any)
+    fun sendError(userId: ObjectId, code: String, ref: String?)
+    fun promoteToPlayer(userId: ObjectId)               // drop-in: SPECTATOR -> PLAYER
+    fun finish(results: GameResults)                    // -> ENDED; LiveResults writes wins
+}
+
+data class GameResults(val summary: Any, val winners: List<ObjectId>, val countsForHighscore: Boolean)
+```
+
+- **Threading:** each lobby has its own lock. Inbound frames take it on the Tomcat thread; ticks take it on `LiveGameScheduler` (2 daemon threads, fixed rate per game). Steering only stores the latest angle; the tick applies it. Friend loading runs at hello, highscore writes on `LiveResults`' own single thread, never on a tick thread. Executors stop in `@PreDestroy`.
+- **Tick cost:** one serialization per tick, sent to every member; a slow member never blocks others (send limits, section 3).
+- A game exception in `tick` or `onInput`: AppLogger.error once, match aborted, lobby back to LOBBY with no results (a broken game must not loop errors 15 times per second).
+
+---
+
+## 7. Schneagg.io: settings and wire protocol
+
+### 7.1 Settings (`gameId = "SCHNEAGG_IO"`, 1-8 humans, teams)
+
+| key | kind | options | default | resetsReady | night |
+|---|---|---|---|---|---|
+| `mode` | CHOICE | `TEAMS`, `SOLO` | `TEAMS` | yes | 1 |
+| `teamCount` | CHOICE | `AUTO`, `2`, `3`, `4` | `AUTO` | yes | 1 |
+| `teamAssignment` | CHOICE | `RANDOM`, `PICK` | `RANDOM` | yes | 1 |
+| `zone` | CHOICE | `SHRINK_AND_STOP`, `CLOSE_COMPLETELY`, `OFF` | `SHRINK_AND_STOP` | yes | 1 |
+| `roundLength` | CHOICE | `120`, `180`, `240`, `300` (seconds) | `180` | no | 1 |
+| `respawn` | CHOICE | `OFF`, `FREE` | `OFF` | no | 1 |
+| `mapSize` | CHOICE | `AUTO`, `SMALL`, `LARGE` | `AUTO` | yes | 1 |
+| `fillWithBots` | BOOL | | `true` | yes | 1 |
+| `rounds` | CHOICE | `1`, `3` (best of 3) | `1` | no | 2 |
+| `extras` | BOOL | | `true` | no | 2 |
+| `dropIn` | BOOL | | `true` | no | 2 |
+| `theme` | CHOICE | `RANDOM` (more themes later) | `RANDOM` | yes | 2 |
+
+- Night-2 settings are not in the catalog until night 2 (the client renders the catalog, so no client update is needed when they appear).
+- Preset: a patch that sets `zone` to `OFF` also sets `respawn = FREE` and `roundLength = 300` unless the same patch sets them; leaving `OFF` sets `respawn = OFF` and `roundLength = 180` the same way.
+- `mapSize`: AUTO 1.0, SMALL 0.8, LARGE 1.25 (`sizeModifier`, shown in `roundStart`).
+- `teamCount AUTO` = 2 teams. TEAMS mode caps: 2 teams up to 4 each, 3 or 4 teams up to 2 each.
+
+### 7.2 Game frames, client -> server (`game.payload`)
+
+| `t` | fields | who | notes |
+|---|---|---|---|
+| `steer` | `angle: Double` | player | target heading in radians, 0 = +x (east), pi/2 = +y (south, screen down). Send on change, max 20/s. |
+| `useExtra` | - | player | night 2: BOOST or LANTERN; EXTRA_LIFE is passive |
+| `takeOver` | `slot: Int` | spectator | night 2, drop-in (D16) |
+| `sizeVote` | `vote: TOO_SMALL \| JUST_RIGHT \| TOO_BIG` | player | night 2, phase ENDED, one per user |
+
+### 7.3 Game frames, server -> client
+
+```
+roundStart {
+  t: "roundStart", round: Int, roundsToWin: Int, startsAt: Long, protectionUntil: Long, endsAt: Long,
+  map: { size: Int, radius: Double, sizeModifier: Double, theme: String,
+         tiles: String,          // size*size chars, row-major, index = y*size + x (legend 8.1)
+         regionIds: String,      // base64, one byte per tile, 255 = none
+         regions: [{ id, type, ring: OUTER|MIDDLE|CENTER, slice: Int? }] },
+  slots: [Slot], teams: Int,
+  zone: [{ startAt, endAt, fromRadius, toRadius }],   // empty when zone OFF
+  tuning: { tickMillis, speed, turnRate, boostFactor, hillFactor, protectionMs, respawnMs }
+}
+Slot { slot: Int, userId: String?, bot: Boolean, standIn: Boolean, team: Int, shade: Int, slice: Int }
+snapshot {   // after roundStart for a (re)joining user, and for spectators joining a running round
+  t: "snapshot", tick: Long, owners: [[ownerSlot, startIndex, length]], frozenRadius: Double?,
+  trails: [[slot, idx, idx, ...]], snails: [SnailRow], scores: [[slot, points, kills]],
+  pickups: [Pickup], held: [[slot, type, expiresAt]], effects: [[slot, type, until]], dead: [[slot, respawnAt?]]
+}
+tick {
+  t: "tick", tick: Long,
+  snails: [SnailRow],                         // every living snail, every tick
+  trailAdd: [[slot, idx, ...]], trailClear: [slot],
+  own: [[ownerSlot, startIndex, length]],     // run-length ownership changes, ownerSlot -1 = neutral
+  scores: [[slot, points, kills]]?,           // only when changed
+  regionOwners: [[regionId, team]]?,          // only when changed, team -1 = none
+  pickups: [Pickup]?, held: [[slot, type, expiresAt]]?, effects: [[slot, type, until]]?,  // night 2, only when changed
+  slots: [Slot]?,                             // only when control changed (stand-in, return, drop-in)
+  feed: [FeedEvent]
+}
+SnailRow   [slot, x, y, angle, flags]          // x/y tile units (2 decimals), flags bit0 protected, bit1 boosted
+Pickup     { id, type: EXTRA_LIFE|BOOST|LANTERN, idx, expiresAt }
+FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|
+                EXTRA_SAVED|RESPAWN|DROP_IN, slot?, by?, team?, regionId?, phase? }
+roundEnd { t: "roundEnd", round, winnerTeam: Int?, reason: LAST_TEAM|TIMER|ABORTED,
+           results: [{ slot, userId?, points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }] }
+matchEnd { t: "matchEnd", winnerTeam: Int?, countsForHighscore: Boolean, results: [...], teamResults: [...] }
+```
+
+- Team colors and shades are drawn by the client from `team` and `shade`.
+- The client predicts only its own snail with `tuning`; others are interpolated between ticks.
+- `matchEnd` is also the lobby's `results` in phase ENDED.
+
+### 7.4 Game error codes
+
+`NOT_PLAYER`, `NOT_SPECTATOR`, `NOT_RUNNING`, `NO_EXTRA`, `DROP_IN_OFF`, `NOT_A_BOT` (also a stand-in), `SLOT_DEAD`, `ALREADY_VOTED`.
+
+---
+
+## 8. Schneagg.io: rules the server implements
+
+All numbers live in `IoTuning` and are starting values for playtests.
+
+### 8.1 Map
+
+- Square grid `size = 2*ceil(R)+3`, playable tiles inside the circle of radius `R = sqrt(slots * 1500 * sizeModifier / pi)`; bots count as slots.
+- Tile legend: `.` VOID, `g` GRASS, `m` MOUNTAIN (blocks), `w` WATER (blocks), `f` FOREST, `h` HILL, `e` FIELD, `H` HOUSE, `L` LANDMARK.
+- **Slices:** one per slot, plus a shared center disk (`r < 0.3R`). One slice template is generated in polar coordinates (angle within the slice, radius) from the seed; every tile reads the template at its own polar position, so all slices are rotations of one. Every second slice is mirrored. Rasterization on a square grid differs by a few tiles; that is accepted.
+- **Rings and regions** (regions are polar cells, Catan-style): outer ring `0.75R-R` = HOME region at the spawn + 1 FIELD; middle ring `0.3R-0.75R` = FOREST, VILLAGE (houses inside), HILL, MOUNTAIN, one more FIELD; center = one CENTER region with the landmark. Same count of every type per slice; two high-value regions (VILLAGE, CENTER) never touch.
+- **Path check:** from every spawn a BFS over passable tiles must reach the center; otherwise the template is regenerated with the next seed.
+- Seeded and deterministic (unit test: same seed = same map).
+- Themes: one default mix in night 1; `theme` with more values later.
+
+### 8.2 Teams, slots, spawns
+
+- Fill rule (`fillWithBots = true`): TEAMS: team size `max(2, ceil(humans / teams))`, every team filled to that size with bots; SOLO: at least 4 snails. `fillWithBots = false`: humans only, uneven teams allowed, at least 2 humans (SOLO) or every team not empty (TEAMS). Too many humans for the team caps: `TOO_MANY_PLAYERS`.
+- `RANDOM` shuffles humans into teams; `PICK` uses `setTeam`/`assignTeam`, the rest is filled in.
+- Teams get neighbouring slices. Each slot starts with a round home (radius 2.5) at `0.88R` on its slice's center line, heading to the center.
+
+### 8.3 Movement and trails
+
+- Continuous position in tile units, `speed` 5 tiles/s, heading turns toward the `steer` target by at most `turnRate` (2 pi/s). Blocking tile or VOID ahead: the snail does not move that tick.
+- Each time the head enters a new tile:
+  - own team land and trail not empty -> **claim** (8.4);
+  - outside team land -> tile joins the trail; a tile already in the own trail -> **SELF_CRASH**;
+  - an enemy trail on that tile -> that enemy dies (**TRAIL_CUT**, +1 kill). Teammate trails are harmless.
+- Mutual cuts in the same tick: both die. Snails never collide with each other.
+- First 5 s of a round: nobody can die (`protectionUntil`). Respawned snails are protected 2 s (they can still cut).
+- Death: trail removed, held extra dropped (night 2), **land stays** with its owner.
+
+### 8.4 Claim
+
+Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay (no kill by claiming).
+
+### 8.5 Zone
+
+- `SHRINK_AND_STOP` with round length L: warning 10 s before each shrink; phase 1 `0.08L-0.25L` to `0.7R`, phase 2 `0.33L-0.5L` to `0.5R`, phase 3 `0.58L-0.75L` to `0.3R`, then it stops. `CLOSE_COMPLETELY`: plus phase 4 `0.83L-1.0L` to 0. The plan goes to the client in `roundStart.zone`.
+- Head outside the zone: **ZONE_DEATH**. Any trail tile outside: the whole trail is removed (no death).
+- Land outside the zone is **frozen**: keeps its owner, can't change, still counts for points.
+- **New home:** when a shrink phase ends, a team that still has a living or respawning member but no unfrozen land inside the zone gets a 5x5 home at `zoneRadius - 4` on its first slice's center line (nearest passable spot).
+- `OFF` (Classic Territory): no zone, no frozen land.
+
+### 8.6 Respawn
+
+- `OFF`: dead until the round ends; a team is out (**TEAM_OUT**) when all its members are dead.
+- `FREE`: back after 3 s on the own team's land inside the zone, on the tile farthest from enemy heads; no such land: a new home first (Classic: at the original spawn).
+
+### 8.7 Scores and round end
+
+- Every 10 s each region pays its owning team (more than 50% of its claimable tiles): OUTER 1, MIDDLE 2, VILLAGE +1, CENTER 5. The points go to the team member who owns most tiles in that region. A kill gives +1. Team score = sum of its players.
+- End: one team left alive (zone on, respawn OFF) = **LAST_TEAM**; else at the timer: candidates are the alive teams (respawn OFF) or all teams (FREE), highest score wins, tie-break more land in the center ring, then more land; still equal = draw (`winnerTeam = null`).
+- Best of 3 (night 2): first team to 2 round wins; 5 s scoreboard between rounds; new seed per round.
+
+### 8.8 Bots
+
+- One `BotBrain` per bot slot, seeded RNG: at home pick an excursion (out 4-10 tiles, sideways, back), return early when an enemy head is within 6 tiles of its trail, the trail is longer than 30 tiles or the next zone edge is near; steer around blocking tiles by looking 3 tiles ahead.
+- **Stand-in (D15):** a disconnected player's slot gets the same brain (`standIn: true`) until the owner reconnects; then control goes back at once.
+- **Drop-in (D16, night 2):** a spectator's `takeOver` on a living pure bot gives them the slot (land, team, points stay), `promoteToPlayer`, `DROP_IN` feed event.
+
+### 8.9 Extras (night 2)
+
+As in the client draft section 4: one held at a time, expires 35 s after pickup, uncollected ones vanish after 60 s and come back 15 s later at the next spot of the slice rotation, picked up by driving over, dropped on death. EXTRA_LIFE: a cut costs the trail instead of the life. BOOST: `boostFactor` 1.6 for 5 s. LANTERN: effect for 10 s, the client zooms out (D17). Spawn spots once per slice (fields: EXTRA_LIFE, hills: BOOST, forests: LANTERN), a few on slice borders. Also night 2: HILL tiles move at `hillFactor` 0.85.
+
+### 8.10 Results and highscore
+
+- `matchEnd` -> `ctx.finish`. Winners = every human of the winning team at the end: starters (also those whose snail was stood in) and drop-ins. Bots get nothing.
+- `countsForHighscore` (D14): at least 2 humans in the match and at least one human not on the winning team (SOLO: at least 2 humans). Draws write nothing. Aborted matches write nothing.
+- `LiveResults` calls `GamesService.recordServerWins(Game.SCHNEAGG_IO, winners)`: one `GameScore` per winner, `score = 1`, `timeMillis = 0`, difficulty MEDIUM. A failing write is logged (ERROR) and does not change what players see.
+
+### 8.11 Telemetry (night 2)
+
+At the end of the vote window (60 s after `matchEnd` or `toLobby`) one `AppLogger.info` line, tag `live_game_telemetry`, JSON with the fields of the client draft's `MatchTelemetry` (slots, radius, modifier, round length, zone mode, first contact, first elimination, alive at half time, end reason, land claimed before freeze, votes).
+
+---
+
+## 9. Highscore changes in `games/`
+
+- `Game.SCHNEAGG_IO(higherScoreWins = true, lowerTimeWins = true, sumsWins = true, maxScore = 1, serverOnly = true)`; counts for the global ranking (D13).
+- New flag `serverOnly`: `submitScore` and `submitBatchScores` refuse such a game with 400 ("results of SCHNEAGG_IO are recorded by the server").
+- New `GamesService.recordServerWins(game, userIds)`: no client checks, one log entry per match.
+- The client adds `SCHNEAGG_IO` to its highscore screens (board shows wins).
+
+---
+
+## 10. Build steps
+
+Each step: `./gradlew compileKotlin`, then `scripts/docker-test/run.sh` (or the named part) green before the next. Night shift: multi-file steps in one go, no commits (user reviews in the morning).
+
+**Night 1**
+
+1. `games/`: `SCHNEAGG_IO`, `serverOnly`, refusal, `recordServerWins`; API test refusal lines. (`run.sh api`)
+2. Socket base: config, handler, connections, hello/welcome, close codes, keepalive, frame + rate limits, `LiveFriends`, `online`. Verify the principal (section 3). (`run.sh unit`)
+3. Lobby layer: `LobbyManager`, `Lobby`, `LobbyRules`, all frames of 4.1 except `game`, `lobbies`, invites, countdown, host pass, disconnect grace, limits, `LiveGameDefinition` + scheduler + `game` routing + `finish` + `LiveResults`. Unit tests for `LobbyRules` and lobby transitions.
+4. Schneagg.io map: generator, slices, rings, regions, path check, encoding; unit tests (determinism, equal type counts per slice within a small tolerance, path to center, encoding round trip).
+5. Schneagg.io core: night-1 settings, slots/teams/fill, movement, trails, cut/self-crash, claim, zone + frozen + new home, Classic, respawn, scoring, round end, single round, bots, stand-in, `roundStart`/`snapshot`/`tick`/`roundEnd`/`matchEnd`, highscore. Unit tests: claim, cut rules (team, protection, mutual), zone schedule, scoring, end conditions, D14.
+6. Tests (section 11) + run the full `run.sh`. Write the night report into this plan's status line.
+
+**Night 2**
+
+7. Extras + hill speed, best of 3, drop-in, telemetry + `sizeVote`, night-2 settings in the catalog, tests extended. Full `run.sh`.
+8. Docs: this plan's status, `Todo.md` follow-ups, `docs/domain-model.html` if it lists games, the `schneaggchatv3server` skill (architecture map) gets the `games/live` package.
+
+---
+
+## 11. Tests
+
+- **Unit** (`./gradlew test`): sections 10.3-10.5, plus frame parsing: every client frame with missing / null / wrong-type fields gives `BAD_MESSAGE`, never an exception.
+- **API test** (`api_test.py`): a `/gamews` section: hello, every inbound frame of 4.1 and 7.2 once accepted, then the wrong-value pass on socket frames (null, missing, wrong JSON type, too big, invalid id): each must answer `error BAD_MESSAGE` (or the frame limit close for too big), never an ERROR log line. Refusal matrix: every error code of 4.3 and 7.4 with the frame that triggers it, and the `/games/upsert` + `/upsertbatch` refusal for `SCHNEAGG_IO`.
+- **End-to-end** (`e2e.py`): two friends connect, `online` shows each other, A creates a FRIENDS lobby, B sees it and joins, a third non-friend does not see it, invite + decline, ready, start, `roundStart` + `snapshot` + ticks arrive, `steer` changes the heading, B disconnects and gets a stand-in, B reconnects and gets `snapshot`, round ends, `matchEnd`, lobby ENDED, `toLobby`; the highscore board matches `matchEnd` (wins only when `countsForHighscore`).
+- **Short rounds for tests:** property `schneaggchat.livegames.test-round-seconds` (unset in production), set by `run.sh` for its server container; overrides `roundLength` and scales the zone plan.
+
+---
+
+## 12. Open points
+
+- Deploy: same app and container as today; the proxy in front must allow WebSocket on `/gamews` like `/ws` (check the proxy config on the server before release).
+- Tuning numbers (`IoTuning`, map size, zone timing) come from playtests via telemetry.
+
+---
+
+## 13. Handover (not sent yet)
+
+When the user says planning is done: send the client session sections 1, 3 (close codes, hello, reconnect), 4, 5, 7, 8 (rules the client must draw or predict), 9 (board) and 11 (test property, no client impact), as a proposal to confirm before night 1. Client-side points from the decisions:
+
+- Socket open only in the live game area; reconnect with backoff, `hello` first, resend nothing (the server sends full state).
+- Names via `/users/lookup`; colors by team/shade; no fog layer, terrain-based zoom (forest in, hills/landmark out, lantern out); no `:game-core` module, the map comes in `roundStart`.
+- Generic lobby screen built from `GameInfo.settings`; game suggestion UI optional while there is one live game.
+- No chat integration (D18): no result card, no "Start match" in a group, no share button.
+- Both client drafts (`game-session-lobby-plan.md`, `schneagg-io-game-plan.md`) are rewritten by the client agent from this contract; their open questions answered here are closed.
+
+---
+
+## 14. Trial and removal
+
+The game ships on its own as a trial: if it is not played, it is removed again (user 2026-12-06).
+
+- **Removal:** delete `games/live/`, `Game.SCHNEAGG_IO` stays (its rows in `gamescores` remain readable; drop the entry only together with those rows), drop the `/gamews` parts of `api_test.py` and `e2e.py` and the test property in `run.sh`. No migration, no other code touched.
+- **Usage check:** the `live_game_telemetry` lines (one per match) plus the board entries show how many matches and players there are.
+
+## 15. Later (not built now)
+
+Only if the game is played (user 2026-12-06):
+
+- Start a lobby from a group chat: all group members are invited automatically.
+- Result message in the chat after a match.
+
+Both need the chat/message code and would end the "no chat dependency" rule of D4; plan them then.

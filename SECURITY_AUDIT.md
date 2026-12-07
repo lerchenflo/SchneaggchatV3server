@@ -58,6 +58,22 @@ deployment/network setup, which isn't visible in the repo.
 
 ## HIGH
 
+### H-2 — Migrated groups showed their whole old history to anyone added later  ✅ FIXED (2026-12-05, before release)
+> Found in the chat model review (stage 2b, see "What was checked and found OK"). The migration now
+> writes every GROUP chat as `SINCE_JOIN` and every migrated member row with `joinedAtVersion 0`: today's
+> members keep everything, anyone added later sees only what is sent after the join. `verify()` refuses a
+> GROUP chat that is not `SINCE_JOIN` and a member row above 0; `migration_test.py` adds a user to a
+> migrated group and checks that sync, initial load, backfill, media and answers show nothing older.
+
+- **Location**: `core/migration/ChatBasedMigration.kt` (`markGroupChats`, `renameMemberFields`)
+- **Confidence**: High.
+- **Issue**: The first version migrated groups as `FULL`. A user added to an old group later (also any
+  user joining an old public event's group) could read every older message, image and voice message.
+  That is the old flaw F2 (new members fetching pre-join messages by id), kept for every existing group.
+- **Fix**: Done as above. DIRECT chats stay `FULL` (only ever the same two people).
+
+---
+
 ### H-1 — Rate-limit / brute-force bypass via spoofable client IP (`RATE_LIMIT_TRUSTED_PROXIES` is dead config)  ✅ FIXED in code + deployment note (2026-09-07)
 > `ClientIpResolver` now believes `X-Real-IP` / `X-Forwarded-For` only from `rate-limit.trusted-proxies`
 > source addresses. The allowlist deliberately includes the private/Docker ranges: production sits
@@ -197,6 +213,30 @@ deployment/network setup, which isn't visible in the repo.
 
 ---
 
+### L-7 — `/chats/sync` tells whether an unknown chat id exists
+- **Location**: `chat/ChatService.kt:231-233`
+- **Confidence**: High. Found in the chat model review (2026-12-05). **Accepted** (user 2026-12-05): the server keeps no record of former members, so answering every unknown id as deleted would make a device that left a chat delete its history.
+- **Issue**: Ids the client sends that are not its chats are sorted into `leftChats` (the chat exists) or
+  `deletedChats` (it doesn't). Anyone can test whether a chat id exists; no content comes back. The
+  403 `CHAT_NOT_MEMBER` vs 404 `CHAT_NOT_FOUND` codes already tell the same, by design.
+- **Fix**: Accept, or answer every id that is not a chat of the caller as `deletedChats`.
+
+### L-8 — Ids of invisible messages reach later joiners through `answerId`
+- **Location**: `message/messagemodel/MessageMapper.kt:19` (`answerId` sent as stored), fan-out in `notifications/NotificationService.kt:99`
+- **Confidence**: High. Found in the chat model review (2026-12-05), accepted as a note.
+- **Issue**: A new reply to a message from before a member's join carries the old message's id. The member
+  learns the id only: fetching it, its media or answering it again answers 404.
+- **Fix**: Accept.
+
+### L-9 — Chat extensions ignore `SINCE_JOIN`
+- **Location**: `chat/extensions/ChatExtensionService.kt:236` (sync by chat membership; group extensions became chat extensions on 2026-12-05, also in DIRECT chats, where the history is FULL anyway)
+- **Confidence**: High. Found in the chat model review (2026-12-05). **Accepted** (user 2026-12-05): a new member sees the current state of every extension, that is what a shared tool is for.
+- **Issue**: Shared text, split, quotes and route planner show their whole content to a new member,
+  whatever the join time. They are not messages, so the history rule does not cover them.
+- **Fix**: Decide whether that is wanted; if not, filter items by creation time against the member's join.
+
+---
+
 ## Needs verification (deployment-dependent)
 
 ### NV-1 — Are host ports 8081 (mongo-express) and 27017 (Mongo) firewalled?
@@ -216,9 +256,19 @@ C-1 is critical only if the key is empty/weak. Verify the real production `.env`
 - **Refresh token rotation**: hashed at rest (SHA-256+Base64), replay-safe via atomic `findAndModify`,
   concurrent-refresh race handled (`AuthService.kt:126-237`).
 - **Password change/reset revoke sessions**: both call `refreshTokenRepository.deleteByUserId` (`UserService.kt:398,484`) — no session-fixation-after-reset issue.
-- **Message image/audio access is authorized** via `canUserAccessMessage` (`MessageService.kt:560-580`).
-- **Group mutations enforce membership/admin** (`GroupService.kt:201-285,367-461`).
-- **All feature controllers (users, messages, groups, map, events, games, recap, wake)** retrieve the caller
+- **Message image/audio access is authorized** via `requireReadable` (`MessageService.kt:936`, member + `ChatAccess.canSee`).
+- **Chat model (stage 2b, reviewed 2026-12-05)**: every message path applies the same visibility rule
+  (`ChatAccess.canSee`: same chat and, for `SINCE_JOIN`, `createdVersion` above the member's
+  `joinedAtVersion`; `createdVersion` never changes, so a reaction or read on an old message reveals
+  nothing). Covered: `/messages/sync` and `/messages/initial` (only current chats), backfill
+  `/chats/{id}/messages`, media, `answerId` (foreign or invisible answers 404), edit, delete, react, vote,
+  poll edit and delete poll option (`requireWritable`: member and, in a DIRECT chat, an ACCEPTED
+  friendship), setread (`requireMember`, visible rows only), socket frames and pushes (`NotificationService.recipientsOf`, per recipient), the year recap,
+  pins (only own chats). The Docker API test checks all of it as an attacker (section "Message privacy").
+- **Ended sessions**: a token whose device session is gone is refused (`JwtAuthFilter`), and the
+  device's open socket is closed.
+- **Chat mutations enforce membership/admin** (`ChatLookupService.requireMember` / `requireGroup` / `requireAdmin`, used across `ChatService`); adding a user needs an ACCEPTED friendship with the adder (event join is the one exception).
+- **All feature controllers (users, messages, chats, map, events, games, recap, wake)** retrieve the caller
   via `requireAuth()` and never trust a user id from the request body.
 - **NoSQL injection**: queries use typed `Criteria.where(...).is(ObjectId/…)`; inputs validated by
   `ValidationUtils` (ObjectId regex, etc.). No string-concatenated Mongo queries or `$where`.

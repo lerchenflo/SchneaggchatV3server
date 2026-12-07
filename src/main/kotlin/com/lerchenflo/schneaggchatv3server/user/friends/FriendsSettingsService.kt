@@ -21,8 +21,9 @@ class FriendsSettingsService(
         return friendshipSettingsRepository.save(friendshipSetting)
     }
 
-    fun deleteFriendshipSettingById(id: ObjectId) {
-        friendshipSettingsRepository.deleteById(id)
+    /** Deletes the settings of both sides. */
+    fun deleteFriendshipSettings(friendshipId: ObjectId) {
+        friendshipSettingsRepository.deleteByFriendshipId(friendshipId)
     }
 
 }

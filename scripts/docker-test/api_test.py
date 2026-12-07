@@ -14,9 +14,9 @@ information, not a failure: it shows where the test (or the data model) leaves f
 Firebase and APNs are not configured, so pushes are attempted, never delivered. Mail sending
 fails the same way and only logs a WARN.
 """
-import base64, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import base64, hashlib, hmac, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 
-LOG, MONGO_CONTAINER, PORT, PASSWORD, ROOT = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+LOG, MONGO_CONTAINER, PORT, PASSWORD, ROOT, SERVER_CONTAINER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 BASE = f'http://127.0.0.1:{PORT}'
 SRC = os.path.join(ROOT, 'src/main/kotlin/com/lerchenflo/schneaggchatv3server')
 NOW = int(time.time() * 1000)
@@ -51,6 +51,10 @@ def request(method, path, token=None, body=None, params=None, data=None, ctype=N
         return 0, f'{type(e).__name__}: {e}'
 
 
+class Multipart(bytes):
+    """A multipart body that remembers its parts (the wrong-value pass changes them one by one)."""
+
+
 def multipart(parts):
     """parts: list of (name, value, filename or None, content type or None)."""
     boundary = '----apitest' + uuid.uuid4().hex
@@ -63,7 +67,8 @@ def multipart(parts):
         if ctype:
             out += f'Content-Type: {ctype}\r\n'.encode()
         out += b'\r\n' + (value if isinstance(value, bytes) else str(value).encode()) + b'\r\n'
-    out += f'--{boundary}--\r\n'.encode()
+    out = Multipart(out + f'--{boundary}--\r\n'.encode())
+    out.parts = list(parts)
     return out, 'multipart/form-data; boundary=' + boundary
 
 
@@ -76,6 +81,8 @@ def norm(route):
 
 
 called, failures = set(), []
+# The first 2XX call of every route: the wrong-value pass at the end starts from it
+TEMPLATES = {}
 # Every JSON body and socket frame, scanned at the end for name fields that were replaced by user ids
 bodies, socket_frames = [], []
 NAME_KEYS = {'memberName', 'actorName', 'userName', 'invitedUserNames', 'creatorName', 'authorName', 'updatedByName', 'requestingUserName'}
@@ -96,6 +103,8 @@ def call(method, route, token=None, ok=None, vars=None, **kw):
         print(f'FAIL {label} -> {code} {text[:200]}')
     else:
         print(f'ok   {label} -> {code}')
+    if 200 <= code < 300 and (method, norm(route)) not in TEMPLATES:
+        TEMPLATES[(method, norm(route))] = {'route': route, 'token': token, 'vars': dict(vars or {}), 'kw': dict(kw)}
     if text[:1] in '{[':
         bodies.append((f'{method} {norm(route)}', text))
     try:
@@ -111,6 +120,26 @@ def check(ok, label):
     else:
         failures.append(label)
         print(f'FAIL {label}')
+
+
+def rejected_for(body, why, label):
+    """A rejection must fail for the intended reason, not for some other validation on the way.
+    A CHAT_* code (plan section 2, "Refused chat actions") must be the whole body."""
+    if why.startswith('CHAT_'):
+        check(str(body).strip() == why, f'{label}: refused with {why} (plan 2): {str(body)[:160]}')
+    else:
+        check(why in str(body), f'{label}: rejected because "{why}": {str(body)[:160]}')
+
+
+# docs/E2E_ROADMAP_SERVER_PLAN.md section 2: the status of every refused chat action
+CHAT_STATUS = {'CHAT_NOT_FOUND': 404, 'CHAT_NOT_MEMBER': 403, 'CHAT_NOT_FRIENDS': 403, 'CHAT_DIRECT_NOT_ALLOWED': 400, 'CHAT_ADMIN_ONLY': 403}
+
+
+def refused(why, method, route, tok, label, **kw):
+    """A chat action the plan refuses: the code's status, exactly the code as body."""
+    code, body = call(method, route, tok, ok=CHAT_STATUS[why], **kw)
+    rejected_for(body, why, label)
+    return body
 
 
 def pic_on_sync_row(tok, user_id):
@@ -136,6 +165,18 @@ def mongo(js):
 def jwt_claims(token):
     p = token.split('.')[1]
     return json.loads(base64.urlsafe_b64decode(p + '=' * (-len(p) % 4)))
+
+
+def forged_token():
+    """A token with a valid shape and alice's id, signed with a wrong key."""
+    enc = lambda obj: base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b'=').decode()
+    claims = {**jwt_claims(A['accessToken']), 'exp': int(time.time()) + 3600}
+    return enc({'alg': 'HS256', 'typ': 'JWT'}) + '.' + enc(claims) + '.' + base64.urlsafe_b64encode(os.urandom(32)).rstrip(b'=').decode()
+
+
+def unsigned_token():
+    enc = lambda obj: base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b'=').decode()
+    return enc({'alg': 'none', 'typ': 'JWT'}) + '.' + enc({**jwt_claims(A['accessToken']), 'exp': int(time.time()) + 3600}) + '.'
 
 
 def find_all(obj, pred):
@@ -178,10 +219,11 @@ class WS:
         s.status = b.split(b'\r\n')[0].decode()
         s.s.settimeout(None)
         s.messages = []  # JSON of every text frame the server sent
+        s.closed = False
         threading.Thread(target=s.drain, daemon=True).start()
 
     def drain(s):
-        buf = b''
+        buf, part = b'', b''
         try:
             while True:
                 chunk = s.s.recv(65536)
@@ -201,21 +243,36 @@ class WS:
                         n, i = struct.unpack('>Q', buf[2:10])[0], 10
                     if len(buf) < i + n:
                         break
-                    payload, buf = buf[i:i + n], buf[i + n:]
-                    if op == 1:
-                        try:
-                            s.messages.append(json.loads(payload))
-                            socket_frames.append(s.messages[-1])
-                        except Exception:
-                            pass
+                    fin, (payload, buf) = buf[0] & 0x80, (buf[i:i + n], buf[i + n:])
+                    # A long text message comes in fragments: opcode 1 without FIN, then continuations (opcode 0)
+                    if op in (0, 1):
+                        part = (part if op == 0 else b'') + payload
+                        if fin:
+                            try:
+                                s.messages.append(json.loads(part))
+                                socket_frames.append(s.messages[-1])
+                            except Exception:
+                                pass
+                    elif op == 8:
+                        s.closed = True
         except Exception:
             pass
+        s.closed = True
 
     def send(s, obj):
-        d = json.dumps(obj).encode()
+        s.send_raw(json.dumps(obj).encode())
+
+    def send_raw(s, d, opcode=1):
+        """One frame of any size and opcode (1 text, 2 binary), masked like a client's."""
         m = os.urandom(4)
-        h = bytes([0x81]) + (bytes([0x80 | len(d)]) if len(d) < 126 else bytes([0x80 | 126]) + struct.pack('>H', len(d))) + m
-        s.s.sendall(h + bytes(c ^ m[i % 4] for i, c in enumerate(d)))
+        if len(d) < 126:
+            size = bytes([0x80 | len(d)])
+        elif len(d) < 65536:
+            size = bytes([0x80 | 126]) + struct.pack('>H', len(d))
+        else:
+            size = bytes([0x80 | 127]) + struct.pack('>Q', len(d))
+        mask = (m * (len(d) // 4 + 1))[:len(d)]
+        s.s.sendall(bytes([0x80 | opcode]) + size + m + bytes(a ^ b for a, b in zip(d, mask)))
 
     def close(s):
         try:
@@ -325,11 +382,18 @@ call('GET', '/stats.html', ok=200)
 call('GET', '/faq.html', ok=200)
 call('GET', '/donations.html', ok=200)
 call('GET', '/chefdev.html', ok=200)
+# The admin page only runs its own inlined script: the CSP names exactly that script's hash
+with urllib.request.urlopen(BASE + '/chefdev.html') as resp:
+    csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()
+inline = re.findall(r'<script>(.*?)</script>', page_html, re.S)
+digest = base64.b64encode(__import__('hashlib').sha256(inline[0].encode()).digest()).decode() if len(inline) == 1 else ''
+check(len(inline) == 1 and f"script-src 'sha256-{digest}'" in csp and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
+      and 'unsafe-eval' not in csp and "'unsafe-inline'" not in csp.split('script-src')[1].split(';')[0], f'admin page CSP: only its own script runs: {csp[:200]}')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
 mongo("db.users.updateOne({username:'testaccount'},{$set:{role:'ADMIN'}})")
-for name in ['bob', 'carol', 'dave']:
+for name in ['bob', 'carol', 'dave', 'frank']:
     mongo(f"var u=db.users.findOne({{username:'testaccount'}}); u._id=new ObjectId(); u.username='{name}'; u.email='{name}@test.local'; u.role='USER'; db.users.insertOne(u)")
 
 
@@ -345,6 +409,19 @@ C = login('carol', 'MacBook - macAddress: c1', 'DESKTOP')
 D = login('dave', 'Galaxy S24 - androidId: d1', 'ANDROID')
 a, b, c, d = (jwt_claims(x['accessToken'])['sub'] for x in (A, B, C, D))
 ta, tb, tc, td = A['accessToken'], B['accessToken'], C['accessToken'], D['accessToken']
+NO_CHAT = '0' * 24
+
+
+def direct_chat_id(x, y):
+    """The DIRECT chat of two users (created when their friendship is accepted), NO_CHAT when there is none."""
+    key = ':'.join(sorted((x, y)))
+    out = mongo(f"var x = db.chats.findOne({{pairKey: '{key}'}}); print(x ? x._id.toString() : '{NO_CHAT}')")
+    return out.strip().splitlines()[-1] if out.strip() else NO_CHAT
+
+
+def receiver_chat(tok, receiver, group_msg):
+    """The chat id for a message to a group (its id) or to a user (the DIRECT chat of sender and receiver)."""
+    return receiver if group_msg else direct_chat_id(jwt_claims(tok)['sub'], receiver)
 
 # Registration with every field, then the new user logs in
 code, _ = call('POST', '/auth/register', ok=200, **dict(zip(('data', 'ctype'), multipart([
@@ -353,28 +430,127 @@ code, _ = call('POST', '/auth/register', ok=200, **dict(zip(('data', 'ctype'), m
     ('phoneNumber', '+43 660 1234567', None, None), ('language', 'de', None, None)]))))
 E = login('erin', 'Pixel 8 - androidId: e1', 'ANDROID')
 e, te = jwt_claims(E['accessToken'])['sub'], E['accessToken']
+F = login('frank', 'Pixel 7 - androidId: f1', 'ANDROID')
+f, tf = jwt_claims(F['accessToken'])['sub'], F['accessToken']
 
 code, refreshed = call('POST', '/auth/refresh', body={'refreshToken': A2['refreshToken'], 'deviceName': 'iPhone 16 - vendorId: a2', 'deviceType': 'IOS'}, ok=200)
 A2 = refreshed if isinstance(refreshed, dict) else A2
 
-# Friendships: alice-bob, alice-carol, bob-carol, alice-dave accepted; erin -> alice pending; carol -> dave denied
-for x, y, tx, ty in [(a, b, ta, tb), (a, c, ta, tc), (b, c, tb, tc), (a, d, ta, td)]:
+# Friendships: alice-bob, alice-carol, bob-carol, alice-dave, bob-frank accepted; erin -> alice pending; carol -> dave denied
+for x, y, tx, ty in [(a, b, ta, tb), (a, c, ta, tc), (b, c, tb, tc), (a, d, ta, td), (b, f, tb, tf)]:
     call('POST', '/users/addfriend/{id}', tx, vars={'id': y}, ok=200)
     call('POST', '/users/addfriend/{id}', ty, vars={'id': x}, ok=200)
 call('POST', '/users/addfriend/{id}', te, vars={'id': a}, ok=200)
 call('POST', '/users/addfriend/{id}', tc, vars={'id': d}, ok=200)
 call('POST', '/users/denyfriend/{id}', td, vars={'id': c}, ok=200)
 
+
+# Friend requests: every edge (dave and erin have no row; the pair is back to no row afterwards)
+def friendship_row(x, y):
+    lo_, hi_ = sorted([x, y])
+    return mongo(f"print(JSON.stringify(db.friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}}, {{status: 1, requesterId: 1, _id: 0}})))")
+
+
+def both_set_wake(tok_x, x, tok_y, y):
+    """Gives both friends a settings row for the other. Returns the friendship id."""
+    call('POST', '/users/setwakepermission', tok_x, body={'friendId': y, 'allowWake': True}, ok=200)
+    call('POST', '/users/setwakepermission', tok_y, body={'friendId': x, 'allowWake': True}, ok=200)
+    lo_, hi_ = sorted([x, y])
+    fid = mongo(f"print(db.friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}})._id.toHexString())")
+    check(settings_rows(fid) == '2', f'both friends have a settings row: {settings_rows(fid)}')
+    return fid
+
+
+def settings_rows(friendship_id):
+    return mongo(f"print(db.friendship_settings.countDocuments({{friendshipId: ObjectId('{friendship_id}')}}))")
+
+
+# Startup cleanup: run.sh stores settings with and without a friendship before the server starts
+for _ in range(20):
+    old_settings = mongo("print(db.friendship_settings.find({nickName: /^old-/}).toArray().map(x => x.nickName).sort().join())")
+    if old_settings == 'old-kept':
+        break
+    time.sleep(.5)
+check(old_settings == 'old-kept', f'startup cleanup: only the settings without a friendship are gone: {old_settings}')
+mongo("const s = db.friendship_settings.findOne({nickName: 'old-kept'}); if (s) { db.friendships.deleteOne({_id: s.friendshipId}); db.friendship_settings.deleteOne({_id: s._id}); }")
+
+
+def row_status(x, y):
+    row = friendship_row(x, y)
+    return json.loads(row).get('status') if row.startswith('{') else None
+
+
+rejected_for(call('POST', '/users/addfriend/{id}', td, vars={'id': d}, ok=400)[1], 'themselves', 'friend request to yourself')
+call('POST', '/users/addfriend/{id}', td, vars={'id': 'nope'}, ok=400)
+rejected_for(call('POST', '/users/addfriend/{id}', td, vars={'id': '0' * 24}, ok=404)[1], 'User not found', 'friend request to nobody')
+check(row_status(d, '0' * 24) is None, 'no row for a request to nobody')
+call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
+check(row_status(d, e) == 'PENDING' and d in friendship_row(d, e), f'request: a pending row, dave the requester: {friendship_row(d, e)}')
+call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
+check(row_status(d, e) == 'PENDING', 'the same request again: still pending, no second row')
+check(mongo(f"print(db.friendships.countDocuments({{$or: [{{userId1: ObjectId('{d}'), userId2: ObjectId('{e}')}}, "
+            f"{{userId1: ObjectId('{e}'), userId2: ObjectId('{d}')}}]}}))") == '1', 'one row per pair')
+rejected_for(call('POST', '/users/removefriend/{id}', td, vars={'id': f}, ok=404)[1], 'Friendship not found', 'remove without a row')
+call('POST', '/users/denyfriend/{id}', td, vars={'id': e}, ok=200)
+check(row_status(d, e) is None, 'cancel own request: the row is gone')
+call('POST', '/users/addfriend/{id}', te, vars={'id': d}, ok=200)
+call('POST', '/users/denyfriend/{id}', td, vars={'id': e}, ok=200)
+check(row_status(d, e) is None, 'deny a received request: the row is gone')
+code, x = call('POST', '/users/denyfriend/{id}', td, vars={'id': e}, ok=400)
+rejected_for(x, 'Friend request not found', 'deny without a request')
+call('POST', '/users/addfriend/{id}', te, vars={'id': d}, ok=200)
+call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
+check(row_status(d, e) == 'ACCEPTED', 'a request back to the requester accepts it')
+call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
+check(row_status(d, e) == 'ACCEPTED', 'a request between friends changes nothing')
+code, x = call('POST', '/users/denyfriend/{id}', td, vars={'id': e}, ok=400)
+rejected_for(x, 'status is ACCEPTED', 'deny between friends')
+call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=200)
+check(row_status(d, e) is None, 'remove friend: the row is gone for both')
+call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=404)
+
+# Notification areas (docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md): shapes as (lat, long) points
+def area(aid, poly, name=None, enabled=True, features=('RADAR', 'EVENTS')):
+    return {'id': aid, 'name': name, 'polygon': [{'lat': la, 'long': lo} for la, lo in poly], 'enabled': enabled, 'features': list(features)}
+
+
+def box(lat, long, half=0.1):
+    return [(lat - half, long - half), (lat - half, long + half), (lat + half, long + half), (lat + half, long - half)]
+
+
 # Every personal setting
 settings = {
     'mdFormat': True, 'highlightTodaysMessageTimestamp': True, 'theme': 'dark', 'language': 'de',
     'mergeMapLocations': True, 'mergeMapUsers': True, 'sortMapUsersByPinned': True, 'mapSightingPush': True,
-    'mapStyle': 'satellite', 'pinnedChats': [{'chatId': b, 'group': False, 'pinTimePoint': NOW}],
+    'mapStyle': 'satellite', 'pinnedChats': [{'chatId': direct_chat_id(a, b), 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
+    'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
 }
+# A pin names one of the user's own chats (plan 1.3): everyone pins a DIRECT chat they are in
+for t, pin in ((ta, direct_chat_id(a, b)), (tb, direct_chat_id(a, b)), (tc, direct_chat_id(a, c)), (td, direct_chat_id(a, d))):
+    call('POST', '/users/settings', t, body={**settings, 'pinnedChats': [{'chatId': pin, 'pinTimePoint': NOW}]}, ok=200)
+# Pins of chats that are not his (another pair's chat, a user id, an unknown id) are not stored; a malformed id fails the request
+call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': pin, 'pinTimePoint': NOW} for pin in (direct_chat_id(a, d), direct_chat_id(a, b), a, '0' * 24)]}, ok=200)
+call('POST', '/users/settings', td, body={'pinnedChats': [{'chatId': 'nope', 'pinTimePoint': NOW}]}, ok=400)
+pins_d = mongo(f"print(JSON.stringify(db.users.findOne({{_id: ObjectId('{d}')}}).settings.pinnedChats.map(p => p.chatId)))")
+check(pins_d == json.dumps([direct_chat_id(a, d)]).replace(' ', ''), f'only pins of dave\'s own chats are stored (plan 1.3): {pins_d}')
+code, own_sync = call('POST', '/users/sync', ta, body=[], ok=200)
+rows_ = own_sync.get('updatedUsers', []) if isinstance(own_sync, dict) else []
+own_s = next((r for r in rows_ if r.get('id') == a), {}).get('settings', {})
+own_areas = own_s.get('notificationAreas') or [{}]
+check(own_s.get('publicEventPush') == 'ALL' and len(own_areas) == 1 and own_areas[0].get('name') == 'Wien' and own_areas[0].get('id') == 'wien-1'
+      and own_areas[0].get('enabled') is True and set(own_areas[0].get('features', [])) == {'RADAR', 'EVENTS'} and len(own_areas[0].get('polygon', [])) == 4,
+      f'settings: notification area stored (name trimmed) and synced to the own devices: {str(own_s.get("notificationAreas"))[:200]}')
+code, b_sync = call('POST', '/users/sync', tb, body=[], ok=200)
+a_row_b = next((r for r in (b_sync.get('updatedUsers', []) if isinstance(b_sync, dict) else []) if r.get('id') == a), {})
+check('notificationAreas' not in json.dumps(a_row_b) and 'settings' not in a_row_b, 'settings: notification areas never in another user\'s row')
+call('POST', '/users/settings', ta, body={'notificationAreas': [{k: v for k, v in area('dflt-1', box(47.0, 9.0)).items() if k not in ('enabled', 'features', 'name')}]}, ok=200)
+dflt = mongo(f"print(JSON.stringify(db.users.findOne({{_id: ObjectId('{a}')}}).settings.notificationAreas.map(x => [x.enabled, x.features])))")
+check(dflt.strip() == '[[true,["RADAR","EVENTS"]]]', f'settings: an area without enabled / features is on for both features: {dflt.strip()}')
 for t in (ta, tb, tc, td):
-    call('POST', '/users/settings', t, body=settings, ok=200)
+    call('POST', '/users/settings', t, body={'notificationAreas': []}, ok=200)
+check(mongo(f"print(db.users.findOne({{_id: ObjectId('{a}')}}).settings.notificationAreas.length)").strip() == '0', 'settings: [] removes every area')
 
 call('POST', '/users/changeprofile', ta, body={'userId': a, 'newDescription': None, 'newStatus': 'Am Testen', 'newEmail': None,
                                                'newBirthDate': '1999-05-05', 'newNickName': None, 'newPhoneNumber': '+43 664 1111111'}, ok=200)
@@ -450,8 +626,40 @@ call('POST', '/users/sync', ta, body=[], ok=200)
 call('POST', '/users/sync', ta, body=[{'id': b, 'timeStamp': '0'}, {'id': '0' * 24, 'timeStamp': '0'}], ok=200)
 for x, tx, y in [(a, ta, b), (b, tb, a), (c, tc, a)]:
     call('POST', '/users/sharelocation', tx, body={'friendId': y, 'share': True, 'shareSpeedHeading': True, 'shareSnailTrail': True}, ok=200)
-call('POST', '/users/setwakeglobal', tb, body={'enabled': True}, ok=200)
-call('POST', '/users/setwakepermission', tb, body={'friendId': a, 'allowWake': True}, ok=200)
+
+# canWakeThisFriend on a friend row: the friend's master switch AND their permission for the reader
+def wake_sync(tok, user_id, since=None):
+    """user_id's row in the token owner's /users/sync, {} without one. since: only if it changed after that timestamp."""
+    known = [] if since is None else [{'id': user_id, 'timeStamp': str(since)}]
+    code, body = call('POST', '/users/sync', tok, body=known, ok=200)
+    return next((r for r in body.get('updatedUsers', []) if r.get('id') == user_id), {})
+
+
+def wake_step(route, body, want, label):
+    """bob changes a wake setting: alice gets `want` live and in the sync after her last row, or nothing (want None)."""
+    since = wake_sync(ta, b).get('updatedAt')
+    wake_ws.messages.clear()
+    call('POST', route, tb, body=body, ok=200)
+    time.sleep(.6)
+    live = [m['user'].get('canWakeThisFriend') for m in wake_ws.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == b]
+    check(live == ([] if want is None else [want]), f'canWakeThisFriend live, {label}: {live}')
+    synced = wake_sync(ta, b, since).get('canWakeThisFriend')
+    check(synced is want, f'canWakeThisFriend in the next sync, {label}: {synced}')
+
+
+wake_ws = WS(ta)
+time.sleep(.6)
+check(wake_sync(ta, b).get('canWakeThisFriend') is False, 'canWakeThisFriend is false by default')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': True}, None, 'allowed with the master switch off')
+wake_step('/users/setwakeglobal', {'enabled': True}, True, 'master switch on')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': False}, False, 'permission taken away')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': True}, True, 'permission given')
+wake_step('/users/setwakepermission', {'friendId': a, 'allowWake': True}, None, 'same value again')
+wake_step('/users/setwakeglobal', {'enabled': False}, False, 'master switch off')
+wake_step('/users/setwakeglobal', {'enabled': True}, True, 'master switch on again')
+row = wake_sync(tb, a)
+check(row.get('allowWake') is True and row.get('canWakeThisFriend') is False, f'bob lets alice wake him, not the other way round: {row}')
+wake_ws.close()
 
 # Live location with every field, over the socket
 for tok in (ta, tb):
@@ -462,27 +670,40 @@ for tok in (ta, tb):
     ws.close()
 
 # ─── Events (also make the group chat) ────────────────────────────────────────
-event_a = {'eventId': None, 'type': 'SPORT', 'title': 'Kicken am See', 'description': 'Ball mitnehmen', 'location': {'lat': 47.5, 'long': 9.7},
+event_a = {'eventId': None, 'categoryId': 'sport', 'title': 'Kicken am See', 'description': 'Ball mitnehmen', 'location': {'lat': 47.5, 'long': 9.7},
            'startDate': NOW + 2 * DAY, 'closeDate': NOW + 2 * DAY + 3 * HOUR, 'invitedUsers': [b, c, d], 'visibility': 'INVITED_FRIENDS_ONLY',
-           'maxUsers': 10, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': True, 'reminderMinutes': [60, 1440]}
+           'maxUsers': 10, 'entryFeeCents': 1250, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': True, 'reminderMinutes': [60, 1440], 'membersCanAdd': False}
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', event_a), ('profilepic', PNG, 'event.png', 'image/png')]))))
-ev_a, group = ev.get('id'), ev.get('groupId')
-event_b = {'eventId': None, 'type': 'FOOD', 'title': 'Pizza', 'description': 'Offen für alle', 'location': None, 'startDate': NOW + 3 * DAY,
-           'closeDate': None, 'invitedUsers': [], 'visibility': 'PUBLIC', 'maxUsers': None, 'groupDeleteDelay': 'NEVER', 'createGroup': True, 'reminderMinutes': []}
+ev_a, group = ev.get('id'), ev.get('chatId')
+check(ev.get('entryFeeCents') == 1250, f'event entry fee stored: {ev.get("entryFeeCents")}')
+# Both are required (hard cut): a missing one, a null one or a fee out of range is a 400 and changes nothing
+# A null required field fails while the body is read ("Cannot map `null` into type ..."), a missing one too (below)
+for why, bad in [('Invalid entry fee', {'entryFeeCents': -1}), ('Invalid entry fee', {'entryFeeCents': 1_000_001}),
+                 ('Cannot map `null` into type `long`', {'entryFeeCents': None}), ('Cannot map `null` into type `boolean`', {'membersCanAdd': None})]:
+    code, body = call('POST', '/events/upsert', ta, ok=400, **dict(zip(('data', 'ctype'), multipart([json_part('request', {**event_a, 'eventId': ev_a, **bad})]))))
+    check(why in str(body), f'event upsert {bad}: rejected because "{why}": {str(body)[:160]}')
+for why, key in [("Missing required creator property 'entryFeeCents'", 'entryFeeCents'), ("Missing required creator property 'membersCanAdd'", 'membersCanAdd')]:
+    code, body = call('POST', '/events/upsert', ta, ok=400, **dict(zip(('data', 'ctype'), multipart([json_part('request', {k: v for k, v in event_a.items() if k != key})]))))
+    check(why in str(body), f'event upsert without {key}: rejected because "{why}": {str(body)[:160]}')
+event_b = {'eventId': None, 'categoryId': 'food', 'title': 'Pizza', 'description': 'Offen für alle', 'location': None, 'startDate': NOW + 3 * DAY,
+           'closeDate': None, 'invitedUsers': [], 'visibility': 'PUBLIC', 'maxUsers': None, 'entryFeeCents': 0, 'groupDeleteDelay': 'NEVER', 'createGroup': True, 'reminderMinutes': [],
+           'membersCanAdd': True}
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', event_b)]))))
 ev_b = ev.get('id')
+check(ev.get('entryFeeCents') == 0, f'free event: {ev.get("entryFeeCents")}')
 # Its 5 minute reminder is due in about 20 s; the scheduler (every 60 s) sends it, checked at the end
-event_c = {'eventId': None, 'type': 'BEER', 'title': 'Feierabendbier', 'description': 'Gleich', 'location': {'lat': 47.45, 'long': 9.75},
+event_c = {'eventId': None, 'categoryId': 'food', 'tagIds': ['beer'], 'targetLevels': ['PRO', 'ADVANCED'], 'title': 'Feierabendbier', 'description': 'Gleich', 'location': {'lat': 47.45, 'long': 9.75},
            'startDate': int(time.time() * 1000) + 5 * MIN + 20_000, 'closeDate': None, 'invitedUsers': [b], 'visibility': 'FRIENDS_ONLY',
-           'maxUsers': None, 'groupDeleteDelay': 'ONE_HOUR', 'createGroup': False, 'reminderMinutes': [5]}
+           'maxUsers': None, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_HOUR', 'createGroup': False, 'reminderMinutes': [5], 'membersCanAdd': False}
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', event_c)]))))
 ev_c = ev.get('id')
 call('POST', '/events/participation', tb, body={'eventId': ev_c, 'status': 'ACCEPTED'}, ok=200)
 # Move start and location: change alerts and system messages
 ws_b = WS(tb)
 time.sleep(.4)
-call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', {**event_a, 'eventId': ev_a, 'startDate': NOW + 2 * DAY + HOUR,
+code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', {**event_a, 'eventId': ev_a, 'startDate': NOW + 2 * DAY + HOUR,
                                                                                                   'location': {'lat': 47.6, 'long': 9.8}, 'title': 'Kicken am Strand'})]))))
+check(ev.get('entryFeeCents') == 1250, f'edit keeps the entry fee: {ev.get("entryFeeCents")}')
 time.sleep(.6)
 alerts = [m for m in ws_b.messages if m.get('_class') == 'eventupdatealert']
 check(bool(alerts) and all(m.get('actorId') == a for m in alerts), f'socket eventupdatealert carries the actor id: {alerts}')
@@ -494,34 +715,39 @@ call('POST', '/events/sync', ta, body=[], params={'page': 0, 'page_size': 400}, 
 # Detach the chat but keep it, then turn the group on again: the same chat comes back, no second one
 event_r = {**event_b, 'title': 'Grillen', 'groupDeleteDelay': 'ONE_DAY'}
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', event_r)]))))
-ev_r, group_r = ev.get('id'), ev.get('groupId')
+ev_r, group_r = ev.get('id'), ev.get('chatId')
 call('POST', '/events/join', tb, body={'eventId': ev_r}, ok=200)
 call('DELETE', '/events/delete', ta, params={'eventid': ev_r, 'deletegroup': 'false', 'deleteevent': 'false'}, ok=200)
 code, synced = call('POST', '/events/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
 detached = next((e for e in (synced or {}).get('updatedEvents', []) if e.get('id') == ev_r), {})
-check(detached.get('groupId') is None and detached.get('previousGroupId') == group_r, f'detached event remembers its kept chat: {detached}')
+check(detached.get('chatId') is None and detached.get('previousChatId') == group_r, f'detached event remembers its kept chat: {detached}')
 # Out of the chat's reach for now, so b can say no - reconnecting the chat makes its members going again
 call('POST', '/events/participation', tb, body={'eventId': ev_r, 'status': 'DISMISSED'}, ok=200)
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', {**event_r, 'eventId': ev_r})]))))
-check(ev.get('groupId') == group_r and ev.get('previousGroupId') is None, f'createGroup reconnects the detached chat: {ev}')
+check(ev.get('chatId') == group_r and ev.get('previousChatId') is None, f'createGroup reconnects the detached chat: {ev}')
 b_status = next((p.get('status') for p in ev.get('participations', []) if p.get('userId') == b), None)
 check(b_status == 'ACCEPTED', f'reconnected chat member counts as going again: {b_status}')
 
 # ─── Groups ───────────────────────────────────────────────────────────────────
 mp = multipart([('name', 'Testgruppe', None, None), ('memberlist', f'{b},{c}', None, None), ('description', 'Alles zum Testen', None, None),
-                ('profilepic', PNG, 'group.png', 'image/png')])
-code, g2 = call('POST', '/groups/create', ta, data=mp[0], ctype=mp[1], ok=200)
+                ('profilepic', PNG, 'group.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+code, g2 = call('POST', '/chats/create', ta, data=mp[0], ctype=mp[1], ok=200)
 group2 = g2.get('id') if isinstance(g2, dict) else None
+check(isinstance(g2, dict) and g2.get('membersCanAdd') is False, f'group create: membersCanAdd in the response: {g2}')
+# membersCanAdd is a required part (hard cut)
+mp = multipart([('name', 'Ohne Schalter', None, None), ('memberlist', f'{b},{c}', None, None), ('description', '', None, None),
+                ('profilepic', PNG, 'group.png', 'image/png')])
+code, body = call('POST', '/chats/create', ta, data=mp[0], ctype=mp[1], ok=400)
+check('membersCanAdd' in str(body), f'group create without membersCanAdd: rejected for the missing part: {str(body)[:160]}')
 # Only the event's creator and people who join are in its group chat, so messages, extensions and
 # member changes go to the created group (alice, bob, carol)
 group = group2 or group
 group2 = group
-call('POST', '/groups/sync', ta, body=[], ok=200)
-call('POST', '/groups/setprofilepic', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([('groupid', group, None, None), ('profilepic', PNG, 'g.png', 'image/png')]))))
-call('GET', '/groups/profilepic/{id}', ta, vars={'id': group}, ok=200)
-call('POST', '/groups/setdescription', ta, params={'groupid': group}, text='Neue Beschreibung', ok=200)
-call('POST', '/groups/setGroupName', ta, params={'groupid': group}, text='Kicker', ok=200)
-call('POST', '/groups/setexpiry', ta, body={'groupId': group2, 'expiresAt': NOW + 30 * DAY}, ok=200)
+call('POST', '/chats/sync', ta, body=[], ok=200)
+call('POST', '/chats/setprofilepic', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([('chatid', group, None, None), ('profilepic', PNG, 'g.png', 'image/png')]))))
+call('GET', '/chats/profilepic/{id}', ta, vars={'id': group}, ok=200)
+call('POST', '/chats/settings', ta, body={'chatId': group, 'name': 'Kicker', 'description': 'Neue Beschreibung', 'expiresAt': NOW + 30 * DAY,
+                                          'clearExpiresAt': False, 'membersCanAdd': False}, ok=200)
 # Picture access through a shared group. A pending request carol -> dave: carol sent it, so dave's
 # setting (friends and groups) decides for her, and they share no group yet. Dave, the receiver,
 # always sees carol's picture. Adding dave next to carol then touches their friendship row.
@@ -553,13 +779,13 @@ row_before = carol_dave_row()
 ws_c = WS(tc)
 time.sleep(.4)
 ws_c.messages.clear()
-call('POST', '/groups/changemembers', ta, body={'action': 'ADD_USER', 'groupMemberId': d, 'groupId': group2}, ok=200)
+call('POST', '/chats/changemembers', ta, body={'action': 'ADD_USER', 'userId': d, 'chatId': group2}, ok=200)
 check(isinstance(pic_on_socket(ws_c, d), int), 'shared group joined: userchange carries the timestamp')
 call('GET', '/users/profilepic/{id}', tc, vars={'id': d}, ok=200)
 check(isinstance(pic_on_sync_row(tc, d), int), 'shared group: timestamp on the sync row')
 check(isinstance(looked_up(lookup(tc, [d]), d).get('profilePicUpdatedAt'), int), 'lookup: shared group shows the picture')
 for action, member in [('MAKE_ADMIN', b), ('REMOVE_ADMIN', b), ('MAKE_ADMIN', b), ('REMOVE_USER', d)]:
-    call('POST', '/groups/changemembers', ta, body={'action': action, 'groupMemberId': member, 'groupId': group2}, ok=200)
+    call('POST', '/chats/changemembers', ta, body={'action': action, 'userId': member, 'chatId': group2}, ok=200)
 check(pic_on_socket(ws_c, d) is None, 'shared group left: userchange carries a null timestamp')
 call('GET', '/users/profilepic/{id}', tc, vars={'id': d}, ok=403)
 check(pic_on_sync_row(tc, d) is None, 'shared group left: null timestamp on the sync row')
@@ -575,10 +801,162 @@ check((row_after.get('sec', 0), row_after.get('nanos', 0)) > (row_before.get('se
       f'shared group change moved the friendship row: {row_before} -> {row_after}')
 call('POST', '/users/denyfriend/{id}', td, vars={'id': c}, ok=200)  # back to no row, as before
 
+# ─── Group rights: settings and "members may add" ─────────────────────────────
+# Own group "Rechte": alice admin, bob and carol members. Friends: bob-frank, bob-carol, alice-dave;
+# bob-dave, frank-erin are not. Every rejected call is checked to have changed nothing.
+
+
+def group_of(tok, gid):
+    code, synced = call('POST', '/chats/sync', tok, body=[], ok=200)
+    return next((g for g in (synced or {}).get('updatedChats', []) if g.get('id') == gid), {}) if isinstance(synced, dict) else {}
+
+
+def members_of(gid):
+    return {m.get('userId'): m.get('role') == 'ADMIN' for m in group_of(ta, gid).get('members', [])}
+
+
+def add_member(tok, gid, uid, ok, why=None, action='ADD_USER'):
+    code, body = call('POST', '/chats/changemembers', tok, body={'action': action, 'userId': uid, 'chatId': gid}, ok=ok)
+    if why:
+        rejected_for(body, why, f'{action} {uid[-4:]} in {gid[-4:]}')
+
+
+def group_settings(tok, gid, ok, why=None, **fields):
+    code, body = call('POST', '/chats/settings', tok, body={'chatId': gid, **fields}, ok=ok)
+    if why:
+        rejected_for(body, why, f'settings {sorted(fields)}')
+
+
+def system_messages(gid, event_type, actor=None):
+    actor_q = f", 'systemEvent.actorId': ObjectId('{actor}')" if actor else ''
+    out = mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{gid}'), 'systemEvent.eventType': '{event_type}'{actor_q}}}))")
+    try:
+        return int(out.strip().splitlines()[-1])
+    except Exception:
+        return -1
+
+
+mp = multipart([('name', 'Rechte', None, None), ('memberlist', f'{b},{c}', None, None), ('description', 'Wer darf was', None, None),
+                ('profilepic', PNG, 'rights.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+code, gr = call('POST', '/chats/create', ta, data=mp[0], ctype=mp[1], ok=200)
+g_rights = gr.get('id') if isinstance(gr, dict) else None
+
+# Flag off: a member adds nobody, not even a friend
+add_member(tb, g_rights, f, 403, why='CHAT_ADMIN_ONLY')
+check(f not in members_of(g_rights), 'flag off: a member can not add, frank stays out')
+
+# Name and description: every member. Timer and flag: admins only, sending one rejects the whole request
+group_settings(tb, g_rights, 200, name='Rechte2', description='von bob')
+g = group_of(ta, g_rights)
+check(g.get('name') == 'Rechte2' and g.get('description') == 'von bob', f'member renames and describes: {g.get("name")}, {g.get("description")}')
+check(system_messages(g_rights, 'GROUP_NAME_CHANGED', b) == 1 and system_messages(g_rights, 'GROUP_DESCRIPTION_CHANGED', b) == 1,
+      'member rename and description: one system message each, actor bob')
+for bad in ({'name': 'Gekapert', 'membersCanAdd': True}, {'expiresAt': NOW + DAY}, {'clearExpiresAt': True}, {'membersCanAdd': False}):
+    group_settings(tb, g_rights, 403, why='CHAT_ADMIN_ONLY', **bad)
+g = group_of(ta, g_rights)
+check(g.get('name') == 'Rechte2' and g.get('membersCanAdd') is False and g.get('expiresAt') is None,
+      f'member sending admin settings: rejected, nothing changed: {g.get("name")}, {g.get("membersCanAdd")}, {g.get("expiresAt")}')
+for tok in (te, tf):  # not in the group
+    group_settings(tok, g_rights, 403, why='CHAT_NOT_MEMBER', name='Fremd')
+group_settings(ta, 'nope', 400, name='Fremd')
+for why, bad in [('Group name invalid', {'name': 'ab'}), ('Description invalid', {'description': 'x' * 201}),
+                 ('Expiry date must be in the future', {'expiresAt': NOW - DAY}),
+                 ('Set or clear the delete timer, not both', {'expiresAt': NOW + DAY, 'clearExpiresAt': True}),
+                 ('Expiry date must be in the future', {'name': 'Gueltig', 'expiresAt': NOW - DAY})]:
+    group_settings(ta, g_rights, 400, why=why, **bad)
+check(group_of(ta, g_rights).get('name') == 'Rechte2', 'invalid settings: a valid field in a rejected request is not written either')
+group_settings(ta, g_rights, 200, expiresAt=NOW + 30 * DAY)
+check(group_of(ta, g_rights).get('expiresAt') == NOW + 30 * DAY, 'admin sets the delete timer')
+# The client sends every field, the unchanged ones as explicit null: null is "unchanged", also for a member
+NULLS = {'name': None, 'description': None, 'expiresAt': None, 'clearExpiresAt': None, 'membersCanAdd': None}
+group_settings(tb, g_rights, 200, **{**NULLS, 'description': 'mit nulls'})
+g = group_of(ta, g_rights)
+check(g.get('description') == 'mit nulls' and g.get('name') == 'Rechte2' and g.get('expiresAt') == NOW + 30 * DAY and g.get('membersCanAdd') is False,
+      f'explicit nulls leave the other settings alone, also for a member: {g.get("name")}, {g.get("expiresAt")}, {g.get("membersCanAdd")}')
+group_settings(ta, g_rights, 200, **{**NULLS, 'clearExpiresAt': True})
+check(group_of(ta, g_rights).get('expiresAt') is None, 'admin clears the delete timer (clearExpiresAt true, expiresAt null)')
+group_settings(tb, g_rights, 200, **{**NULLS, 'description': 'von bob'})
+before = (system_messages(g_rights, 'GROUP_NAME_CHANGED'), system_messages(g_rights, 'GROUP_DESCRIPTION_CHANGED'))
+group_settings(ta, g_rights, 200, name='Rechte2', description='von bob')  # same values
+after = (system_messages(g_rights, 'GROUP_NAME_CHANGED'), system_messages(g_rights, 'GROUP_DESCRIPTION_CHANGED'))
+check(before == after and before[0] == 1, f'resending the same name and description: no new system message: {before} -> {after}')
+
+# Flag on: members add their own friends, nothing else
+group_settings(ta, g_rights, 200, membersCanAdd=True)
+check(group_of(tb, g_rights).get('membersCanAdd') is True, 'admin turns membersCanAdd on, members see it')
+add_member(tb, g_rights, d, 403, why='CHAT_NOT_FRIENDS')   # dave is not bob's friend
+add_member(te, g_rights, f, 403, why='CHAT_NOT_MEMBER')   # erin is not in the group
+add_member(tb, g_rights, f, 200)   # frank is bob's friend
+add_member(tb, g_rights, f, 400, why='User is already in this group')
+add_member(tf, g_rights, e, 403, why='CHAT_NOT_FRIENDS')   # frank and erin are not friends
+check(system_messages(g_rights, 'GROUP_MEMBER_ADDED', b) == 1, 'member add: GROUP_MEMBER_ADDED with bob as actor')
+for action, member in [('REMOVE_USER', c), ('MAKE_ADMIN', f), ('MAKE_ADMIN', b), ('REMOVE_ADMIN', a)]:
+    add_member(tb, g_rights, member, 403, why='CHAT_ADMIN_ONLY', action=action)
+refused('CHAT_ADMIN_ONLY', 'DELETE', '/chats/delete', tb, 'member deletes the group', params={'chatid': g_rights})
+m = members_of(g_rights)
+check(m == {a: True, b: False, c: False, f: False}, f'member add: only frank came in; remove, admin rights and delete stay admin-only: {m}')
+add_member(ta, g_rights, d, 200)   # admins unchanged
+call('DELETE', '/chats/delete', ta, params={'chatid': g_rights}, ok=200)
+
+# Event group: a member only invites (no group, no participation), the friend joins later himself
+event_p = {'eventId': None, 'categoryId': 'sport', 'title': 'Laufen', 'description': 'Mit Freunden', 'location': None, 'startDate': NOW + 4 * DAY,
+           'closeDate': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY', 'maxUsers': 3, 'entryFeeCents': 500, 'groupDeleteDelay': 'ONE_DAY',
+           'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': True}
+
+
+def upsert_event(tok, body, ok):
+    return call('POST', '/events/upsert', tok, ok=ok, **dict(zip(('data', 'ctype'), multipart([json_part('request', body)]))))
+
+
+def event_for(tok, eid):
+    code, synced = call('POST', '/events/sync', tok, body=[], params={'page': 0, 'page_size': 400}, ok=200)
+    return next((x for x in (synced or {}).get('updatedEvents', []) if x.get('id') == eid), None) if isinstance(synced, dict) else None
+
+
+code, ev = upsert_event(ta, event_p, 200)
+ev_p, group_p = ev.get('id'), ev.get('chatId')
+check(group_of(ta, group_p).get('membersCanAdd') is True, 'event create: membersCanAdd lands on its group')
+call('POST', '/events/join', tb, body={'eventId': ev_p}, ok=200)        # bob: the creator's friend
+code, body = call('POST', '/events/join', tf, body={'eventId': ev_p}, ok=400)  # frank: neither the creator's friend nor invited
+rejected_for(body, 'You can not access this event', 'stranger joins a FRIENDS_ONLY event')
+check(event_for(tf, ev_p) is None, 'FRIENDS_ONLY event: not visible to a stranger before the invite')
+ws_f = WS(tf)
+time.sleep(.4)
+add_member(tb, group_p, d, 403, why='CHAT_NOT_FRIENDS')    # dave is not bob's friend
+add_member(tb, group_p, f, 200)    # frank is: invited
+time.sleep(.6)
+invites = [x for x in ws_f.messages if x.get('_class') == 'eventchange' and x.get('event', {}).get('id') == ev_p]
+check(bool(invites) and invites[-1].get('newEntry') is True and invites[-1].get('inviterId') == b,
+      f'invitee: eventchange as new entry naming the inviting member: {invites}')
+ws_f.close()
+check(f not in members_of(group_p), 'member invite in an event group: frank is not put in the group')
+fe = event_for(tf, ev_p)
+check(fe is not None and f in fe.get('invitedUsers', []) and not any(x.get('userId') == f for x in fe.get('participations', [])),
+      f'invited friend of a member sees the FRIENDS_ONLY event, without a participation: {fe}')
+check(system_messages(group_p, 'GROUP_MEMBER_ADDED') == 0, 'member invite: no system message')
+add_member(tb, group_p, f, 200)    # already invited: no-op
+add_member(tb, group_p, a, 200)    # already in the group: no-op
+call('POST', '/events/join', tf, body={'eventId': ev_p}, ok=200)
+check(f in members_of(group_p), 'the invited friend joins himself')
+# Full now (alice, bob, frank = maxUsers 3): an admin can not go over the cap, an invite still works
+add_member(ta, group_p, c, 400, why='Event is full')
+check(c not in members_of(group_p), 'admin add in a full event group: rejected')
+add_member(tb, group_p, c, 200)
+ce = event_for(tc, ev_p)
+check(ce is not None and c in ce.get('invitedUsers', []) and c not in members_of(group_p), 'invite into a full event: only on the invite list')
+# Only the creator sets it, with the event; a member's event edit is rejected and changes nothing
+code, body = upsert_event(tb, {**event_p, 'eventId': ev_p, 'membersCanAdd': False}, 400)
+rejected_for(body, 'you are not the creator', 'member edits the event')
+check(group_of(ta, group_p).get('membersCanAdd') is True, 'member can not change the flag through the event')
+upsert_event(ta, {**event_p, 'eventId': ev_p, 'membersCanAdd': False}, 200)
+check(group_of(ta, group_p).get('membersCanAdd') is False, 'creator turns the flag off with the event')
+add_member(tb, group_p, c, 403, why='CHAT_ADMIN_ONLY')    # flag off: members invite nobody
+call('DELETE', '/events/delete', ta, params={'eventid': ev_p, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+
 # ─── Messages ─────────────────────────────────────────────────────────────────
 
 def text_message(tok, receiver, content, group_msg=False, answer=None):
-    code, m = call('POST', '/messages/send/text', tok, body={'messageId': None, 'receiverId': receiver, 'groupMessage': group_msg, 'msgType': 'TEXT',
+    code, m = call('POST', '/messages/send/text', tok, body={'messageId': None, 'chatId': receiver_chat(tok, receiver, group_msg), 'msgType': 'TEXT',
                                                             'content': content, 'answerId': answer, 'clientMessageId': str(uuid.uuid4())}, ok=200)
     return m.get('messageId') if isinstance(m, dict) else None
 
@@ -586,14 +964,437 @@ def text_message(tok, receiver, content, group_msg=False, answer=None):
 m1 = text_message(ta, b, '**Hallo** _Bob_, `code` und @Annotations')
 m2 = text_message(tb, a, 'Antwort', answer=m1)
 m3 = text_message(ta, group, 'Hallo Gruppe', group_msg=True)
-mp = multipart([('image', PNG, 'photo.png', 'image/png'), json_part('request', {'messageId': None, 'receiverId': b, 'groupMessage': False, 'msgType': 'IMAGE',
+mp = multipart([('image', PNG, 'photo.png', 'image/png'), json_part('request', {'messageId': None, 'chatId': receiver_chat(ta, b, False), 'msgType': 'IMAGE',
                                                                                'content': 'Bildtext', 'answerId': m2, 'clientMessageId': str(uuid.uuid4())})])
 code, im = call('POST', '/messages/send/image', ta, data=mp[0], ctype=mp[1], ok=200)
-mp = multipart([('audio', M4A, 'voice.m4a', 'audio/mp4'), json_part('request', {'messageId': None, 'receiverId': group, 'groupMessage': True, 'msgType': 'AUDIO',
+mp = multipart([('audio', M4A, 'voice.m4a', 'audio/mp4'), json_part('request', {'messageId': None, 'chatId': group, 'msgType': 'AUDIO',
                                                                                'answerId': m3, 'clientMessageId': str(uuid.uuid4())})])
 code, au = call('POST', '/messages/send/audio', ta, data=mp[0], ctype=mp[1], ok=200)
 call('GET', '/messages/images/{id}', tb, vars={'id': im.get('messageId') if isinstance(im, dict) else '0' * 24}, ok=200)
 call('GET', '/messages/audios/{id}', tb, vars={'id': au.get('messageId') if isinstance(au, dict) else '0' * 24}, ok=200)
+check(isinstance(im, dict) and im.get('mediaExpired') is False, f"new image message: mediaExpired false: {str(im)[:120]}")
+
+# ─── Chats: addressing (the only part that changes with chat-based chats) ────
+# Every chat has its own id (chat-based chats, stage 2b): a group chat its group id, a direct pair the
+# DIRECT chat created when the friendship was accepted. chat_id() resolves the tuples below to it.
+USER_OF = {ta: a, tb: b, tc: c, td: d}
+
+
+def dm(x, y):
+    return ('dm', x, y)
+
+
+def group_chat(gid):
+    return ('group', gid)
+
+
+def chat_id(chat):
+    """Every chat has its own id: a group its group id, a direct pair its DIRECT chat (NO_CHAT without one)."""
+    return chat[1] if chat[0] == 'group' else direct_chat_id(chat[1], chat[2])
+
+
+def message_body(tok, chat, **fields):
+    return {'messageId': None, 'chatId': chat_id(chat), 'msgType': 'TEXT',
+            'answerId': None, 'clientMessageId': str(uuid.uuid4()), **fields}
+
+
+def send_text(tok, chat, content, answer=None, cid=None, ok=200):
+    fields = {'content': content, 'answerId': answer} | ({'clientMessageId': cid} if cid else {})
+    return call('POST', '/messages/send/text', tok, body=message_body(tok, chat, **fields), ok=ok)[1]
+
+
+def mark_read(tok, chat, ok=200):
+    return call('POST', '/messages/setread', tok, params={'chatid': chat_id(chat), 'timestamp': int(time.time() * 1000)}, ok=ok)[1]
+
+
+def synced_messages(tok, page_size=400):
+    """Every message the user's sync hands out (following moreMessages): id -> message, plus the deleted ids."""
+    found, deleted, since, pages = {}, set(), 0, 0
+    while pages < 200:
+        code, body = call('GET', '/messages/sync', tok, params={'since': since, 'page_size': page_size}, ok=200)
+        if not isinstance(body, dict):
+            break
+        for m in body.get('updatedMessages', []):
+            found[m['messageId']] = m
+        deleted |= set(body.get('deletedMessages', []))
+        since, pages = body.get('newVersion', since), pages + 1
+        if not body.get('moreMessages'):
+            break
+    return found, deleted, pages
+
+
+AB, AC, BC, AD, CD, GROUP = dm(a, b), dm(a, c), dm(b, c), dm(a, d), dm(c, d), group_chat(group)
+
+# Who may write where (friends: alice-bob, alice-carol, bob-carol, alice-dave; carol-dave no row; group: alice, bob, carol)
+# carol-dave never were friends and alice-alice is no pair: neither has a chat, so their "chat" is an unknown id
+for tok, chat, content, status, why in [(tc, CD, 'Hallo', 404, 'CHAT_NOT_FOUND'), (td, GROUP, 'Hallo', 403, 'CHAT_NOT_MEMBER'),
+                                        (ta, dm(a, a), 'Selbst', 404, 'CHAT_NOT_FOUND'), (ta, AB, '', 400, 'Content must not be blank'),
+                                        (ta, AB, 'x' * 10001, 400, 'Content too long (max 10000)'), (ta, group_chat(b), 'Gruppe?', 404, 'CHAT_NOT_FOUND'),
+                                        (ta, group_chat('0' * 24), 'Gruppe?', 404, 'CHAT_NOT_FOUND')]:
+    rejected_for(send_text(tok, chat, content, ok=status), why, f'send text to {chat[0]}')
+call('POST', '/messages/send/text', ta, body=message_body(ta, AB, content='x') | {'chatId': 'nope'}, ok=400)
+rejected_for(send_text(ta, AB, 'x', cid='kein gültiger key!', ok=400), 'Invalid client message ID', 'send text')
+rejected_for(send_text(ta, AB, 'x', answer='nope', ok=400), 'Invalid answer ID', 'send text')
+longest = send_text(ta, AB, 'x' * 10000)
+check(isinstance(longest, dict) and len(longest.get('content', '')) == 10000, 'send text: 10000 characters pass')
+for tok, chat in [(ta, AB), (tb, AB), (ta, AC), (tc, AC), (tb, BC), (tc, BC), (ta, AD), (td, AD), (ta, GROUP), (tb, GROUP), (tc, GROUP)]:
+    m = send_text(tok, chat, f'{chat[0]} von {USER_OF[tok][-4:]}')
+    check(isinstance(m, dict) and m.get('senderId') == USER_OF[tok] and m.get('deleted') is False and m.get('edited') is False,
+          f'every member can write in every chat they are part of ({chat[0]}): {str(m)[:120]}')
+
+# Retries: the same clientMessageId is the same message (per sender)
+cid = str(uuid.uuid4())
+first, retry = send_text(ta, AB, 'Einmal', cid=cid), send_text(ta, AB, 'Einmal', cid=cid)
+check(isinstance(first, dict) and isinstance(retry, dict) and first.get('messageId') == retry.get('messageId'),
+      'send retry with the same clientMessageId: the same message, no duplicate')
+other = send_text(tc, AC, 'Gleiche ID, anderer Absender', cid=cid)
+check(isinstance(other, dict) and other.get('messageId') != (first or {}).get('messageId'), 'the same clientMessageId of another sender is a new message')
+mx = (first or {}).get('messageId', '0' * 24)
+
+# Delivery: each chat's messages reach exactly its members (sync)
+in_ab = send_text(ta, AB, 'Nur für Bob') or {}
+in_group = send_text(tb, GROUP, 'Nur für die Gruppe') or {}
+answer = send_text(tb, AB, 'Antwort auf Alice', answer=in_ab.get('messageId')) or {}
+check(answer.get('answerId') == in_ab.get('messageId'), 'an answer keeps its answerId')
+seen = {u: synced_messages(tok)[0] for u, tok in ((a, ta), (b, tb), (c, tc), (d, td))}
+check(in_ab.get('messageId') in seen[a] and in_ab.get('messageId') in seen[b], 'direct message: in the sync of both members')
+check(in_ab.get('messageId') not in seen[c] and in_ab.get('messageId') not in seen[d], 'direct message: never in the sync of others')
+check(all(in_group.get('messageId') in seen[u] for u in (a, b, c)) and in_group.get('messageId') not in seen[d],
+      'group message: in the sync of every member, not of an outsider')
+_, _, pages = synced_messages(tb, page_size=5)
+check(pages > 1 and synced_messages(tb, page_size=5)[0].keys() == seen[b].keys(), f'sync in small pages: the same messages as one big page ({pages} pages)')
+
+# Read receipts: setread marks the chat's messages read by the reader only
+mark_read(tb, AB)
+mark_read(tc, GROUP)
+rejected_for(mark_read(td, GROUP, ok=403), 'CHAT_NOT_MEMBER', 'setread by an outsider')
+seen_a = synced_messages(ta)[0]
+readers = lambda mid: {r.get('userId') for r in seen_a.get(mid, {}).get('readers', [])}
+check(b in readers(in_ab.get('messageId')), 'setread: the direct message is read by bob')
+check(c in readers(in_group.get('messageId')) and d not in readers(in_group.get('messageId')), 'setread: the group message is read by carol, never by an outsider')
+check(c not in readers(in_ab.get('messageId')), 'setread of another chat does not touch this one')
+mark_read(tb, AB, ok=200)
+check(len([r for r in synced_messages(ta)[0].get(in_ab.get('messageId'), {}).get('readers', []) if r.get('userId') == b]) == 1,
+      'setread twice: one reader entry')
+call('POST', '/messages/setread', tb, params={'chatid': 'nope', 'timestamp': int(time.time() * 1000)}, ok=400)
+call('POST', '/messages/setread', tb, params={'chatid': chat_id(AB), 'timestamp': -5}, ok=400)
+
+# Edit: only the sender, content limits, the edit reaches the other member
+rejected_for(call('POST', '/messages/edit', tb, body={'messageId': mx, 'newContent': 'Fremd'}, ok=400)[1], 'Only the sender can edit', 'edit')
+rejected_for(call('POST', '/messages/edit', tc, body={'messageId': mx, 'newContent': 'Fremd'}, ok=403)[1], 'CHAT_NOT_MEMBER', 'edit by an outsider')
+rejected_for(call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': 'x' * 10001}, ok=400)[1], 'Content too long (max 10000)', 'edit')
+call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': ''}, ok=400)
+call('POST', '/messages/edit', ta, body={'messageId': '0' * 24, 'newContent': 'Weg'}, ok=404)
+code, edited = call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': 'Einmal (bearbeitet)'}, ok=200)
+check(isinstance(edited, dict) and edited.get('edited') is True and edited.get('content') == 'Einmal (bearbeitet)', f'edit: content and edited flag: {str(edited)[:160]}')
+seen_b = synced_messages(tb)[0].get(mx, {})
+check(seen_b.get('content') == 'Einmal (bearbeitet)' and seen_b.get('edited') is True, 'edit: the other member gets the new content')
+code, x = call('POST', '/messages/edit', tb, body={'messageId': in_group.get('messageId', mx), 'newContent': 'Gruppe neu'}, ok=200)
+check(isinstance(x, dict) and x.get('content') == 'Gruppe neu', 'edit of an own group message')
+
+# Reactions: toggle per emoji, several emojis per user, members only
+reactions_of = lambda body: sorted((r.get('userId'), r.get('content')) for r in body.get('reactions', [])) if isinstance(body, dict) else body
+rejected_for(call('POST', '/messages/react', tc, body={'messageId': mx, 'content': '👍'}, ok=403)[1], 'CHAT_NOT_MEMBER', 'react to a chat of others')
+rejected_for(call('POST', '/messages/react', td, body={'messageId': in_group.get('messageId', mx), 'content': '👍'}, ok=403)[1],
+             'CHAT_NOT_MEMBER', 'react in a group dave is not in')
+for content in ('', 'x' * 11):
+    call('POST', '/messages/react', tb, body={'messageId': mx, 'content': content}, ok=400)
+call('POST', '/messages/react', tb, body={'messageId': '0' * 24, 'content': '👍'}, ok=404)
+code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂'}, ok=200)
+check(reactions_of(x) == [(b, '😂')], f'react: the reaction is on the message: {reactions_of(x)}')
+code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '❤️'}, ok=200)
+check(reactions_of(x) == sorted([(b, '😂'), (b, '❤️')]), f'a second emoji of the same user is added: {reactions_of(x)}')
+code, x = call('POST', '/messages/react', ta, body={'messageId': mx, 'content': '😂'}, ok=200)
+check(len(reactions_of(x)) == 3, f'the sender may react too: {reactions_of(x)}')
+code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂'}, ok=200)
+check(reactions_of(x) == sorted([(a, '😂'), (b, '❤️')]), f'the same emoji again takes it back (only that user): {reactions_of(x)}')
+code, x = call('POST', '/messages/react', tc, body={'messageId': in_group.get('messageId', mx), 'content': '🎉'}, ok=200)
+check(reactions_of(x) == [(c, '🎉')], 'a group member reacts to a group message')
+check(reactions_of(synced_messages(ta)[0].get(mx, {})) == sorted([(a, '😂'), (b, '❤️')]), 'reactions reach the other member through the sync')
+
+# Delete: only the sender, then gone for edits and reactions, and marked in every member's sync
+rejected_for(call('DELETE', '/messages/delete', tb, params={'messageid': mx}, ok=400)[1], 'Only the sender can delete', 'delete')
+rejected_for(call('DELETE', '/messages/delete', tc, params={'messageid': mx}, ok=403)[1], 'CHAT_NOT_MEMBER', 'delete by an outsider')
+call('DELETE', '/messages/delete', ta, params={'messageid': '0' * 24}, ok=404)
+code, tomb = call('DELETE', '/messages/delete', ta, params={'messageid': mx}, ok=200)
+check(isinstance(tomb, dict) and tomb.get('messageId') == mx and tomb.get('deleted') is True and tomb.get('content') == '' and tomb.get('pollResponse') is None
+      and tomb.get('reactions') == [] and tomb.get('version', 0) > (edited or {}).get('version', 0),
+      f'delete answers the tombstone: deleted, content "", no poll, no reactions, a higher version (plan 2): {str(tomb)[:200]}')
+rejected_for(call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': 'Nach dem Löschen'}, ok=400)[1], 'deleted message', 'edit deleted')
+rejected_for(call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '👍'}, ok=400)[1], 'deleted message', 'react deleted')
+found_b, deleted_b, _ = synced_messages(tb)
+check(not deleted_b and found_b.get(mx, {}).get('deleted') is True and found_b.get(mx, {}).get('content') == '',
+      f'delete: the other member gets the tombstone row in updatedMessages, no deletedMessages (plan 2): {str(found_b.get(mx))[:120]}')
+
+# Media of other chats and wrong endpoints
+for path, mid, why in (('/messages/images/{id}', im.get('messageId') if isinstance(im, dict) else '0' * 24, 'CHAT_NOT_MEMBER'),
+                       ('/messages/audios/{id}', au.get('messageId') if isinstance(au, dict) else '0' * 24, 'CHAT_NOT_MEMBER')):
+    code, x = call('GET', path, td, vars={'id': mid}, ok=403)
+    rejected_for(x, why, f'{path} of a chat dave is not in')
+code, x = call('GET', '/messages/images/{id}', tb, vars={'id': m1}, ok=400)
+rejected_for(x, 'not image messages', 'image endpoint with a text message')
+code, x = call('GET', '/messages/audios/{id}', tb, vars={'id': m1}, ok=400)
+rejected_for(x, 'not audio messages', 'audio endpoint with a text message')
+call('GET', '/messages/images/{id}', tb, vars={'id': '0' * 24}, ok=404)
+call('GET', '/messages/sync', ta, params={'since': -1, 'page_size': 10}, ok=400)
+call('GET', '/messages/sync', ta, params={'since': 0, 'page_size': 0}, ok=400)
+
+# Initial load and backfill (fresh install): the cursor plus the newest messages of every chat, older ones per chat
+code, initial = call('GET', '/messages/initial', tb, ok=200)
+init_ids = {m.get('messageId') for m in (initial or {}).get('messages', [])} if isinstance(initial, dict) else set()
+check(isinstance(initial, dict) and isinstance(initial.get('cursor'), int) and in_ab.get('messageId') in init_ids
+      and in_group.get('messageId') in init_ids, f'initial load: cursor and the newest messages of every chat: {str(initial)[:160]}')
+check(all(m.get('deleted') is False for m in (initial or {}).get('messages', [])), 'initial load: no tombstones')
+code, page = call('GET', '/chats/{id}/messages', tb, vars={'id': chat_id(AB)}, params={'limit': 2}, ok=200)
+versions = [m.get('createdVersion') for m in page] if isinstance(page, list) else []
+check(len(versions) == 2 and versions == sorted(versions, reverse=True), f'backfill: newest first by createdVersion, limit kept: {versions}')
+code, older = call('GET', '/chats/{id}/messages', tb, vars={'id': chat_id(AB)}, params={'beforeVersion': versions[-1] if versions else 0, 'limit': 200}, ok=200)
+check(isinstance(older, list) and all(m.get('createdVersion') < versions[-1] for m in older) if versions else False,
+      'backfill with beforeVersion: only older messages')
+call('GET', '/chats/{id}/messages', tb, vars={'id': chat_id(AB)}, params={'limit': 201}, ok=400)
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/{id}/messages', td, 'backfill of a chat dave is not in', vars={'id': chat_id(AB)})
+refused('CHAT_NOT_FOUND', 'GET', '/chats/{id}/messages', tb, 'backfill of an unknown chat', vars={'id': NO_CHAT})
+
+# ─── Group members: remove, leave, admins, hand-over, last member; chat access follows ──
+mp = multipart([('name', 'Mitglieder', None, None), ('memberlist', f'{b},{c}', None, None), ('description', '', None, None),
+                ('profilepic', PNG, 'm.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+code, gm_body = call('POST', '/chats/create', ta, data=mp[0], ctype=mp[1], ok=200)
+gm = gm_body.get('id') if isinstance(gm_body, dict) else '0' * 24
+GM = group_chat(gm)
+check(members_of(gm) == {a: True, b: False, c: False}, f'new group: the creator is the only admin: {members_of(gm)}')
+add_member(tb, gm, c, 403, why='CHAT_ADMIN_ONLY', action='REMOVE_USER')
+add_member(ta, gm, d, 400, why='User is not in this group', action='REMOVE_USER')
+add_member(ta, gm, d, 400, why='User is not in this group', action='MAKE_ADMIN')
+add_member(ta, gm, c, 400, why='User is not an admin', action='REMOVE_ADMIN')
+add_member(ta, gm, a, 400, why='Cannot remove the last admin', action='REMOVE_ADMIN')
+add_member(ta, gm, b, 200, action='MAKE_ADMIN')
+add_member(ta, gm, b, 400, why='User is already admin', action='MAKE_ADMIN')
+check(members_of(gm) == {a: True, b: True, c: False} and system_messages(gm, 'GROUP_ADMIN_GRANTED', a) == 1, 'make admin: bob is admin, one system message')
+add_member(ta, gm, 'nope', 400)
+call('POST', '/chats/changemembers', ta, body={'action': 'KICK', 'userId': c, 'chatId': gm}, ok=400)
+add_member(ta, '0' * 24, c, 404, why='CHAT_NOT_FOUND', action='REMOVE_USER')
+
+# Removed by an admin: out of the chat, earlier messages stay, the next ones never reach her
+before_removal = send_text(tc, GM, 'Bevor ich rausfliege') or {}
+add_member(tb, gm, c, 200, action='REMOVE_USER')
+check(members_of(gm) == {a: True, b: True} and system_messages(gm, 'GROUP_MEMBER_REMOVED', b) == 1, 'admin removes carol: one GROUP_MEMBER_REMOVED by bob')
+rejected_for(send_text(tc, GM, 'Noch da?', ok=403), 'CHAT_NOT_MEMBER', 'removed member writes')
+rejected_for(call('POST', '/messages/react', tc, body={'messageId': before_removal.get('messageId', '0' * 24), 'content': '👍'}, ok=403)[1],
+             'CHAT_NOT_MEMBER', 'removed member reacts')
+rejected_for(call('POST', '/messages/edit', tc, body={'messageId': before_removal.get('messageId', '0' * 24), 'newContent': 'x'}, ok=403)[1],
+             'CHAT_NOT_MEMBER', 'removed member edits her old message')
+rejected_for(mark_read(tc, GM, ok=403), 'CHAT_NOT_MEMBER', 'removed member marks read')
+after_removal = send_text(tb, GM, 'Jetzt ohne Carol') or {}
+seen_c = synced_messages(tc)[0]
+check(after_removal.get('messageId') not in seen_c, 'a message after the removal never reaches the removed member')
+check(before_removal.get('messageId') in synced_messages(tb)[0], 'her earlier message stays in the chat for the others')
+check(group_of(tc, gm) == {}, 'removed member: the group is no longer in her updatedChats')
+code, left_sync = call('POST', '/chats/sync', tc, body=[{'id': gm, 'timeStamp': 0}], ok=200)
+check(isinstance(left_sync, dict) and gm in left_sync.get('leftChats', []) and gm not in left_sync.get('deletedChats', []),
+      f'removed member: the chat is in leftChats (plan 2): {str(left_sync)[:160]}')
+add_member(tc, gm, a, 403, why='CHAT_NOT_MEMBER')
+group_settings(tc, gm, 403, why='CHAT_NOT_MEMBER', name='Zurück')
+
+# Added back by an admin (a friend): in again, sees new messages
+add_member(ta, gm, c, 200)
+check(members_of(gm).get(c) is False and system_messages(gm, 'GROUP_MEMBER_ADDED', a) == 1, 'admin adds carol back as a member')
+back = send_text(tb, GM, 'Willkommen zurück') or {}
+check(back.get('messageId') in synced_messages(tc)[0], 'the re-added member gets new messages again')
+check(isinstance(send_text(tc, GM, 'Danke'), dict), 'the re-added member writes again')
+
+# Leaving: a member leaves herself (no admin needed), the last admin can not drop the admin right alone
+add_member(tc, gm, c, 200, action='REMOVE_USER')
+check(c not in members_of(gm) and system_messages(gm, 'GROUP_MEMBER_LEFT', c) == 1, 'a member leaves: GROUP_MEMBER_LEFT by herself')
+add_member(tb, gm, a, 200, action='REMOVE_ADMIN')
+check(members_of(gm) == {a: False, b: True}, 'an admin takes the admin right of another admin')
+add_member(tb, gm, b, 400, why='Cannot remove the last admin', action='REMOVE_ADMIN')
+# The last admin leaves: the longest remaining member takes over
+add_member(tb, gm, b, 200, action='REMOVE_USER')
+check(members_of(gm) == {a: True}, f'last admin leaves: the longest member becomes admin: {members_of(gm)}')
+# The last member leaves: the group is gone
+add_member(ta, gm, a, 200, action='REMOVE_USER')
+check(group_of(ta, gm) == {} and mongo(f"print(db.chats.findOne({{_id: ObjectId('{gm}')}}).deleted)") == 'true'
+      and mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{gm}')}}))") == '0', 'the last member leaves: the group is deleted with its messages')
+rejected_for(send_text(ta, GM, 'Hallo?', ok=404), 'CHAT_NOT_FOUND', 'writing into a deleted group')
+refused('CHAT_NOT_FOUND', 'DELETE', '/chats/delete', ta, 'delete a deleted group', params={'chatid': gm})
+code, del_sync = call('POST', '/chats/sync', ta, body=[{'id': gm, 'timeStamp': 0}], ok=200)
+check(isinstance(del_sync, dict) and gm in del_sync.get('deletedChats', []), f'deleted chat: in deletedChats (plan 2): {str(del_sync)[:160]}')
+call('DELETE', '/chats/delete', ta, params={'chatid': 'nope'}, ok=400)
+
+# ─── Chat images: stored as uploaded, 6 MB cap, content checked ──────────────
+
+def raw_get(path, tok):
+    """Status, content type and raw bytes (call() decodes the body as text)."""
+    req = urllib.request.Request(BASE + path, headers={'Authorization': 'Bearer ' + tok})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.headers.get('Content-Type', ''), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get('Content-Type', ''), e.read()
+
+
+def jpeg(w, h, app1=b''):
+    """A flat grey baseline JPEG built by hand (standard library only): one-symbol Huffman tables,
+    every 8x8 block is "DC difference 0, end of block"."""
+    def seg(marker, data):
+        return bytes([0xFF, marker]) + struct.pack('>H', len(data) + 2) + data
+    bits = '00' * (((w + 7) // 8) * ((h + 7) // 8))
+    bits += '1' * (-len(bits) % 8)
+    scan = bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)).replace(b'\xff', b'\xff\x00')
+    one_code = b'\x01' + b'\x00' * 15 + b'\x00'  # one code of length 1 for symbol 0
+    return (b'\xff\xd8' + seg(0xE0, b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00') + app1
+            + seg(0xDB, b'\x00' + bytes([1] * 64))
+            + seg(0xC0, b'\x08' + struct.pack('>HH', h, w) + b'\x01\x01\x11\x00')
+            + seg(0xC4, b'\x00' + one_code) + seg(0xC4, b'\x10' + one_code)
+            + seg(0xDA, b'\x01\x01\x00\x00\x3f\x00') + scan + b'\xff\xd9')
+
+
+def exif_app1():
+    """APP1 with an EXIF orientation (6 = rotated) and a GPS latitude: the server must keep both."""
+    tiff = b'II*\x00' + struct.pack('<I', 8)
+    tiff += struct.pack('<H', 2) + struct.pack('<HHII', 0x0112, 3, 1, 6) + struct.pack('<HHII', 0x8825, 4, 1, 38) + struct.pack('<I', 0)
+    tiff += struct.pack('<H', 2) + struct.pack('<HHI', 0x0001, 2, 2) + b'N\x00\x00\x00' + struct.pack('<HHII', 0x0002, 5, 3, 68) + struct.pack('<I', 0)
+    tiff += struct.pack('<6I', 47, 1, 24, 1, 0, 1)
+    data = b'Exif\x00\x00' + tiff
+    return b'\xff\xe1' + struct.pack('>H', len(data) + 2) + data
+
+
+def png_chunk(kind, data):
+    c = kind + data
+    return struct.pack('>I', len(data)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+
+
+def noise_png(w, h):
+    """Random pixels barely compress, so the file is about w * h * 3 bytes."""
+    rows = b''.join(b'\x00' + os.urandom(w * 3) for _ in range(h))
+    return b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + png_chunk(b'IDAT', zlib.compress(rows, 1)) + png_chunk(b'IEND', b'')
+
+
+def send_image(tok, receiver, data, filename, ctype, ok=200, why=None, caption='Bild', group_msg=False):
+    mp = multipart([('image', data, filename, ctype), json_part('request', {'messageId': None, 'chatId': receiver_chat(tok, receiver, group_msg), 'msgType': 'IMAGE',
+                                                                         'content': caption, 'answerId': None, 'clientMessageId': str(uuid.uuid4())})])
+    code, body = call('POST', '/messages/send/image', tok, data=mp[0], ctype=mp[1], ok=ok)
+    if why:
+        rejected_for(body, why, f'image upload {filename} ({len(data)} bytes)')
+    return body.get('messageId') if isinstance(body, dict) else None
+
+
+def image_back(mid, sent, ctype, label):
+    code, got_type, got = raw_get(f'/messages/images/{mid}', tb)
+    check(code == 200 and got == sent, f'{label}: stored byte for byte ({code}, {len(got)} of {len(sent)} bytes)')
+    check(got_type.startswith(ctype), f'{label}: served as {ctype}: {got_type}')
+    return got
+
+
+MB = 1024 * 1024
+JPG_EXIF = jpeg(64, 48, exif_app1())
+got = image_back(send_image(ta, b, JPG_EXIF, 'photo.jpg', 'image/jpeg'), JPG_EXIF, 'image/jpeg', 'JPEG with EXIF')
+check(b'Exif\x00\x00' in got and b'N\x00\x00\x00' in got, 'JPEG with EXIF: EXIF orientation and GPS kept')
+image_back(im.get('messageId') if isinstance(im, dict) else '0' * 24, PNG, 'image/png', 'PNG')
+# The type comes from the bytes, not from what the upload claims
+image_back(send_image(ta, b, JPG_EXIF, 'claimed.png', 'image/png'), JPG_EXIF, 'image/jpeg', 'JPEG sent as image/png')
+BIG = noise_png(1250, 1250)
+check(3 * MB < len(BIG) < 6 * MB, f'big test image is between the old 3 MB and the new 6 MB cap: {len(BIG)} bytes')
+image_back(send_image(ta, b, BIG, 'big.png', 'image/png'), BIG, 'image/png', 'big image (no downscale)')
+# Not trusted: size, real format, pixel count and decodability are checked on the server
+send_image(ta, b, b'\x89PNG\r\n\x1a\n' + b'\x00' * (6 * MB), 'huge.png', 'image/png', ok=413, why='File too large')
+send_image(ta, b, b'this is not an image' * 50, 'fake.png', 'image/png', ok=400, why='Unsupported image format')
+send_image(ta, b, b'RIFF\x00\x00\x00\x00WEBPVP8 ' + b'\x00' * 200, 'pic.webp', 'image/webp', ok=400, why='Unsupported image format')
+send_image(ta, b, b'\xff\xd8\xff' + b'\x00' * 500, 'broken.jpg', 'image/jpeg', ok=400, why='Invalid image data')
+BOMB = (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', 12000, 10000, 8, 2, 0, 0, 0))
+        + png_chunk(b'IDAT', zlib.compress(b'\x00' * 1000)) + png_chunk(b'IEND', b''))
+send_image(ta, b, BOMB, 'bomb.png', 'image/png', ok=400, why='Image has too many pixels')
+send_image(ta, b, PNG, 'photo.bmp', 'image/png', ok=400, why='Invalid image')
+# Profile pictures keep their 3 MB cap
+code, body = call('POST', '/users/setprofilepic', ta, ok=400, **dict(zip(('data', 'ctype'), multipart([('profilepic', BIG, 'big.png', 'image/png')]))))
+rejected_for(body, 'New picture is invalid', 'profile picture over 3 MB')
+
+# ─── Media retention: files of image and voice messages go after 60 days ─────
+# run.sh starts the job every 2 seconds (MEDIA_RETENTION_CRON); sendDate is moved back in Mongo.
+
+def mongo_ids(ids):
+    return '[' + ', '.join(f"ObjectId('{i}')" for i in ids) + ']'
+
+
+def backdate(ids, days, hours=0):
+    seconds = days * 86400 + hours * 3600
+    mongo(f"db.messages.updateMany({{_id: {{$in: {mongo_ids(ids)}}}}}, {{$set: {{'sendDate.epochSeconds': {int(time.time()) - seconds}}}}})")
+
+
+def media_ids(query):
+    """Ids of the IMAGE/AUDIO messages matching an extra Mongo filter (as JS object text)."""
+    out = mongo("print(db.messages.find({msgType: {$in: ['IMAGE', 'AUDIO']}, ...%s}, {_id: 1}).toArray().map(d => d._id.toString()).join(','))" % query)
+    return set(filter(None, out.split(',')))
+
+
+def stored_field(mid, field):
+    return mongo(f"print(String(db.messages.findOne({{_id: ObjectId('{mid}')}}).{field}))")
+
+
+def server_files(folder):
+    o = subprocess.run(['docker', 'exec', SERVER_CONTAINER, 'ls', folder], capture_output=True, text=True)
+    return o.stdout
+
+
+def synced_message(tok, mid):
+    code, body = call('GET', '/messages/sync', tok, params={'since': 0, 'page_size': 400}, ok=200)
+    return next((m for m in body.get('updatedMessages', []) if m.get('messageId') == mid), {}) if isinstance(body, dict) else {}
+
+
+old_img = send_image(ta, b, JPG_EXIF, 'old.jpg', 'image/jpeg', caption='Altes Bild')
+mp = multipart([('audio', M4A, 'old.m4a', 'audio/mp4'), json_part('request', {'messageId': None, 'chatId': group, 'msgType': 'AUDIO',
+                                                                             'answerId': None, 'clientMessageId': str(uuid.uuid4())})])
+code, old_au = call('POST', '/messages/send/audio', ta, data=mp[0], ctype=mp[1], ok=200)
+old_au = old_au.get('messageId') if isinstance(old_au, dict) else None
+old_group_img = send_image(ta, group, PNG, 'old-group.png', 'image/png', caption='Altes Gruppenbild', group_msg=True)
+young_img = send_image(ta, b, PNG, 'young.png', 'image/png', caption='59 Tage')
+edge_img = send_image(ta, b, PNG, 'edge.png', 'image/png', caption='60 Tage minus 1 Stunde')
+deleted_img = send_image(ta, b, PNG, 'deleted.png', 'image/png', caption='gelöscht')
+old_txt = text_message(ta, b, 'Alter Text')
+call('DELETE', '/messages/delete', ta, params={'messageid': deleted_img}, ok=200)
+version_before = synced_message(tb, old_img).get('version', 0)
+backdate([old_img, old_au, old_group_img, deleted_img, old_txt], 61)
+backdate([young_img], 59)
+backdate([edge_img], 60, hours=-1)
+EXPECTED_EXPIRED = {old_img, old_au, old_group_img}
+for _ in range(30):
+    if all(stored_field(m, 'mediaExpired') == 'true' for m in EXPECTED_EXPIRED):
+        break
+    time.sleep(.5)
+check(stored_field(old_img, 'mediaExpired') == 'true', 'retention: 61 day old image marked mediaExpired')
+check(stored_field(old_au, 'mediaExpired') == 'true', 'retention: 61 day old voice message (group) marked mediaExpired')
+check(stored_field(old_group_img, 'mediaExpired') == 'true', 'retention: 61 day old group image marked mediaExpired')
+code, body = call('GET', '/messages/images/{id}', tb, vars={'id': old_img}, ok=410)
+rejected_for(body, 'Media expired', 'expired image download')
+code, body = call('GET', '/messages/audios/{id}', tb, vars={'id': old_au}, ok=410)
+rejected_for(body, 'Media expired', 'expired voice download')
+images_left, audios_left = server_files('/app/images_messages'), server_files('/app/audio_messages')
+check(old_img not in images_left and old_group_img not in images_left, 'retention: old direct and group image files deleted')
+check(young_img in images_left and edge_img in images_left, 'retention: 59 day and 60 days minus 1 hour old image files kept')
+check(old_au not in audios_left, 'retention: old voice file deleted')
+image_back(young_img, PNG, 'image/png', '59 day old image')
+image_back(edge_img, PNG, 'image/png', '60 days minus 1 hour old image')
+check(stored_field(young_img, 'mediaExpired') in ('false', 'undefined'), 'retention: 59 day old image not marked')
+check(stored_field(edge_img, 'mediaExpired') in ('false', 'undefined'), 'retention: 60 days minus 1 hour old image not marked')
+check(stored_field(deleted_img, 'mediaExpired') in ('false', 'undefined'), 'retention: deleted message not touched')
+check(stored_field(old_txt, 'mediaExpired') in ('false', 'undefined'), 'retention: text message not touched')
+expired = synced_message(tb, old_img)
+check(expired.get('mediaExpired') is True and expired.get('version', 0) > version_before,
+      f"retention: sync delivers mediaExpired with a new version ({version_before} -> {expired.get('version')})")
+check(expired.get('content') == 'Altes Bild' and expired.get('deleted') is False, 'retention: caption kept, message not deleted')
+call('POST', '/messages/react', tb, body={'messageId': old_img, 'content': '👍'}, ok=200)
+call('POST', '/messages/edit', ta, body={'messageId': old_img, 'newContent': 'Altes Bild (bearbeitet)'}, ok=200)
+version_after = stored_field(old_img, 'version')
+time.sleep(2.5)
+check(stored_field(old_img, 'version') == version_after, 'retention: a marked message is not written again by the next run')
+# Database-wide, after many more runs: only the backdated messages lost their file, every other image
+# and voice message still has its file. Guards against a query that matches too much.
+marked = media_ids("{mediaExpired: true}")
+check(marked == EXPECTED_EXPIRED, f'retention: exactly the {len(EXPECTED_EXPIRED)} backdated messages are marked, nothing else: {len(marked)} marked')
+kept = media_ids("{deleted: false, mediaExpired: {$ne: true}}")
+images_left, audios_left = server_files('/app/images_messages'), server_files('/app/audio_messages')
+missing = [m for m in kept if m not in images_left and m not in audios_left]
+check(len(kept) >= 7 and {young_img, edge_img} <= kept and not missing, f'retention: all {len(kept)} other image and voice messages still have their file (missing: {missing})')
 
 
 def poll(title, visibility, sub=True):
@@ -608,7 +1409,7 @@ def poll(title, visibility, sub=True):
 
 polls = {}
 for vis in ('PUBLIC', 'PRIVATE', 'ANONYMOUS'):
-    code, pm = call('POST', '/messages/send/poll', ta, body={'receiverId': group, 'groupMessage': True, 'msgType': 'POLL', 'answerId': None,
+    code, pm = call('POST', '/messages/send/poll', ta, body={'chatId': group, 'msgType': 'POLL', 'answerId': None,
                                                              'poll': poll(f'Umfrage {vis}', vis), 'clientMessageId': str(uuid.uuid4())}, ok=200)
     polls[vis] = pm if isinstance(pm, dict) else {}
 pmsg = polls['PUBLIC']
@@ -627,11 +1428,766 @@ call('POST', '/messages/edit/poll', ta, body={'messageId': pid, 'poll': edited, 
 call('POST', '/messages/edit', ta, body={'messageId': m1, 'newContent': 'Hallo Bob (bearbeitet)'}, ok=200)
 call('POST', '/messages/react', tb, body={'messageId': m1, 'content': '👍'}, ok=200)
 call('POST', '/messages/react', tc, body={'messageId': m3, 'content': 'super'}, ok=200)
-call('POST', '/messages/setread', tb, params={'userid': a, 'group': 'false', 'timestamp': int(time.time() * 1000)}, ok=200)
-call('POST', '/messages/setread', tb, params={'userid': group, 'group': 'true', 'timestamp': int(time.time() * 1000)}, ok=200)
+call('POST', '/messages/setread', tb, params={'chatid': direct_chat_id(a, b), 'timestamp': int(time.time() * 1000)}, ok=200)
+call('POST', '/messages/setread', tb, params={'chatid': group, 'timestamp': int(time.time() * 1000)}, ok=200)
 call('GET', '/messages/sync', ta, params={'since': 0, 'page_size': 400}, ok=200)
-call('POST', '/wake/send', ta, body={'targetId': b, 'isGroup': False, 'reason': 'Aufstehen!'})
-call('POST', '/wake/send', ta, body={'targetId': group, 'isGroup': True, 'reason': 'Alle aufstehen'})
+
+# ─── Message privacy: nobody reaches a message of a chat they are not in ─────
+# Top priority. Every way to a message is attacked by an outsider: sync, socket, media, edit, react,
+# delete, polls, read receipts, a spoofed sender, a reused id. Chats: AB (alice-bob), GROUP (alice,
+# bob, carol); carol is outside AB, dave outside both.
+secret_dm, secret_group = f'GEHEIM-DM-{uuid.uuid4().hex}', f'GEHEIM-GRUPPE-{uuid.uuid4().hex}'
+ws_spy = {u: WS(tok) for u, tok in ((b, tb), (c, tc), (d, td))}
+time.sleep(.5)
+for w in ws_spy.values():
+    w.messages.clear()
+cid_secret = str(uuid.uuid4())
+dm_secret = send_text(ta, AB, secret_dm, cid=cid_secret) or {}
+group_secret = send_text(ta, GROUP, secret_group) or {}
+time.sleep(1)
+frames = {u: json.dumps(w.messages) for u, w in ws_spy.items()}
+check(secret_dm in frames[b] and secret_dm not in frames[c] and secret_dm not in frames[d], 'socket: a direct message reaches the other member only')
+check(secret_group in frames[b] and secret_group in frames[c] and secret_group not in frames[d], 'socket: a group message reaches members only')
+for w in ws_spy.values():
+    w.close()
+sync_text = {u: json.dumps(synced_messages(tok), default=list) for u, tok in ((a, ta), (b, tb), (c, tc), (d, td))}
+check(secret_dm in sync_text[a] and secret_dm in sync_text[b] and secret_dm not in sync_text[c] and secret_dm not in sync_text[d],
+      'sync: a direct message only in the sync of its two members')
+check(all(secret_group in sync_text[u] for u in (a, b, c)) and secret_group not in sync_text[d], 'sync: a group message never in an outsider\'s sync')
+dm_id, group_id_msg = dm_secret.get('messageId', '0' * 24), group_secret.get('messageId', '0' * 24)
+for tok, mid in [(tc, dm_id), (td, dm_id), (td, group_id_msg)]:
+    for label, (method, path, kw) in {
+        'edit': ('POST', '/messages/edit', {'body': {'messageId': mid, 'newContent': 'gekapert'}}),
+        'edit through send': ('POST', '/messages/send/text', {'body': {**message_body(ta, AB, content='gekapert'), 'messageId': mid}}),
+        'react': ('POST', '/messages/react', {'body': {'messageId': mid, 'content': '👀'}}),
+        'delete': ('DELETE', '/messages/delete', {'params': {'messageid': mid}}),
+        'image': ('GET', '/messages/images/{id}', {'vars': {'id': mid}}),
+        'audio': ('GET', '/messages/audios/{id}', {'vars': {'id': mid}}),
+        'poll vote': ('POST', '/messages/pollvote', {'body': {'messageId': mid, 'id': None, 'text': 'x', 'maxAllowedAnswers': 1, 'selected': True}}),
+        'poll option delete': ('POST', '/messages/polloption/delete', {'body': {'messageId': mid, 'optionId': '0' * 24}}),
+    }.items():
+        code, x = call(method, path, tok, ok=403, **kw)
+        check(secret_dm not in str(x) and secret_group not in str(x), f'outsider {label}: refused without the content: {code} {str(x)[:100]}')
+        rejected_for(x, 'CHAT_NOT_MEMBER', f'outsider {label}')
+after = {u: json.dumps(synced_messages(tok), default=list) for u, tok in ((a, ta), (b, tb))}
+check(secret_dm in after[a] and 'gekapert' not in after[a] and 'gekapert' not in after[b] and '👀' not in after[a],
+      'after every attack: the messages are unchanged for their members')
+# A spoofed sender, a body full of foreign ids, a reused clientMessageId: the token decides who sends
+spoof = call('POST', '/messages/send/text', tc, body={**message_body(tc, BC, content='Ich bin Alice'), 'senderId': a, 'userId': a}, ok=200)[1]
+check(isinstance(spoof, dict) and spoof.get('senderId') == c, f'a senderId in the body is ignored: {str(spoof)[:120]}')
+stolen = send_text(tc, BC, 'Klau', cid=cid_secret) or {}
+check(isinstance(stolen, dict) and stolen.get('messageId') != dm_id and secret_dm not in str(stolen), 'another sender\'s clientMessageId never returns her message')
+# Answering a message of another chat: refused (plan 1.3: answerId must be a visible message of the same chat)
+code, cross = call('POST', '/messages/send/text', tc, body=message_body(tc, BC, content='Antwort auf fremd', answerId=dm_id), ok=(403, 404))
+check(secret_dm not in json.dumps(cross) and not any(m.get('content') == 'Antwort auf fremd' for m in synced_messages(tb)[0].values()),
+      f'an answer to a message of another chat is refused, without its content: {str(cross)[:120]}')
+# Read receipts of an outsider never land on the chat
+rejected_for(mark_read(td, GROUP, ok=403), 'CHAT_NOT_MEMBER', 'setread of a group dave is not in')
+call('POST', '/messages/setread', td, params={'chatid': direct_chat_id(a, d), 'timestamp': int(time.time() * 1000)}, ok=200)  # dave-alice chat, not AB
+seen_a = synced_messages(ta)[0]
+dm_readers = {r.get('userId') for r in seen_a.get(dm_id, {}).get('readers', [])}
+group_readers = {r.get('userId') for r in seen_a.get(group_id_msg, {}).get('readers', [])}
+check(d not in dm_readers | group_readers and c not in dm_readers, f'outsiders never show up as readers: {dm_readers}, {group_readers}')
+# Polls: outsiders can not vote, edit or delete options; anonymous and private voters stay hidden
+anon, priv = polls.get('ANONYMOUS', {}), polls.get('PRIVATE', {})
+anon_opt = next(iter(o['id'] for o in find_all(anon, lambda x: x.get('text') == 'Ja' and 'id' in x)), None)
+priv_opt = next(iter(o['id'] for o in find_all(priv, lambda x: x.get('text') == 'Ja' and 'id' in x)), None)
+for poll_msg, opt in ((anon, anon_opt), (priv, priv_opt)):
+    call('POST', '/messages/pollvote', tb, body={'messageId': poll_msg.get('messageId'), 'id': opt, 'text': None, 'maxAllowedAnswers': None, 'selected': True}, ok=200)
+seen_by_c = synced_messages(tc)[0]
+check(b not in json.dumps(seen_by_c.get(anon.get('messageId'), {}).get('pollResponse')), 'anonymous poll: no voter id for another member')
+check(b not in json.dumps(seen_by_c.get(priv.get('messageId'), {}).get('pollResponse')), 'private poll: no voter id for another member')
+check(b in json.dumps(synced_messages(ta)[0].get(priv.get('messageId'), {}).get('pollResponse')), 'private poll: the creator sees who voted')
+check(b not in json.dumps(synced_messages(ta)[0].get(anon.get('messageId'), {}).get('pollResponse')), 'anonymous poll: not even the creator sees voter ids')
+for label, body in [('vote', {'messageId': pid, 'id': options.get('Nein'), 'text': None, 'maxAllowedAnswers': None, 'selected': True}),
+                    ('custom answer', {'messageId': pid, 'id': None, 'text': 'Fremd', 'maxAllowedAnswers': 1, 'selected': True})]:
+    rejected_for(call('POST', '/messages/pollvote', td, body=body, ok=403)[1], 'CHAT_NOT_MEMBER', f'outsider poll {label}')
+rejected_for(call('POST', '/messages/polloption/delete', td, body={'messageId': pid, 'optionId': options.get('Nein') or '0' * 24}, ok=403)[1],
+             'CHAT_NOT_MEMBER', 'outsider deletes a poll option')
+rejected_for(call('POST', '/messages/edit/poll', td, body={'messageId': pid, 'poll': edited, 'deletedOptionIds': []}, ok=403)[1],
+             'CHAT_NOT_MEMBER', 'outsider edits a poll')
+code, x = call('POST', '/messages/edit/poll', tb, body={'messageId': pid, 'poll': edited, 'deletedOptionIds': []}, ok=400)
+check(code == 400, 'a member who did not create the poll can not edit it')
+rejected_for(call('POST', '/messages/pollvote', tb, body={'messageId': group_id_msg, 'id': None, 'text': 'x', 'maxAllowedAnswers': 1, 'selected': True}, ok=400)[1],
+             'not a poll message', 'vote on a text message')
+call('POST', '/wake/send', ta, body={'chatId': chat_id(AB), 'reason': 'Aufstehen!'}, ok=200)
+call('POST', '/wake/send', ta, body={'chatId': group, 'reason': 'Alle aufstehen'}, ok=200)
+refused('CHAT_NOT_MEMBER', 'POST', '/wake/send', td, 'wake of a chat dave is not in', body={'chatId': group, 'reason': 'x'})
+
+# ─── Chat-based chats: the plan's rules (docs/E2E_ROADMAP_SERVER_PLAN.md 1.3, 2, 3.1, 3.3) ──
+# Every expectation here is taken from the plan, not from the code: a failure is a deviation of the
+# server. Own users: ina, jon, kim (friends of each other), lea (ina's friend only), zed (ina's friend,
+# deleted at the end), out (in no chat of theirs). ina and lea each have a second device.
+print('\n== Chat-based chats (plan)')
+CHAT_KEYS = {'id', 'type', 'name', 'description', 'updatedAt', 'profilePicUpdatedAt', 'createdAt', 'creatorId', 'expiresAt', 'membersCanAdd',
+             'membershipVersion', 'historyVisibility', 'ownMuted', 'members'}
+MEMBER_KEYS = {'userId', 'joinedAt', 'role', 'color'}
+MESSAGE_KEYS = {'messageId', 'chatId', 'senderId', 'createdVersion', 'msgType', 'content', 'pollResponse', 'systemEventResponse', 'answerId',
+                'sendDate', 'lastChanged', 'deleted', 'edited', 'version', 'readers', 'reactions', 'clientMessageId', 'mediaExpired'}
+GROUP_ONLY = ('name', 'description', 'creatorId', 'expiresAt', 'membersCanAdd', 'profilePicUpdatedAt')
+
+
+def make_user(name):
+    """A fresh account: a copy of bob's user document under a new id, name and email, logged in."""
+    mongo(f"var u = db.users.findOne({{username: 'bob'}}); u._id = new ObjectId(); u.username = '{name}'; u.email = '{name}@test.local'; db.users.insertOne(u)")
+    x = login(name, f'{name} phone - androidId: {name}1', 'ANDROID')
+    return jwt_claims(x['accessToken'])['sub'], x['accessToken']
+
+
+def befriend(x, tx, y, ty):
+    call('POST', '/users/addfriend/{id}', tx, vars={'id': y}, ok=200)
+    call('POST', '/users/addfriend/{id}', ty, vars={'id': x}, ok=200)
+
+
+def chats_of(tok, known=()):
+    code, body = call('POST', '/chats/sync', tok, body=[{'id': k, 'timeStamp': 0} for k in known], ok=200)
+    return body if isinstance(body, dict) else {}
+
+
+def chat_row(tok, cid):
+    return next((x for x in chats_of(tok).get('updatedChats', []) if x.get('id') == cid), None)
+
+
+def create_chat(tok, name, members, history=None):
+    parts = [('name', name, None, None), ('memberlist', ','.join(members), None, None), ('description', '', None, None),
+             ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)]
+    if history:
+        parts.append(('historyVisibility', history, None, None))
+    mp = multipart(parts)
+    code, body = call('POST', '/chats/create', tok, data=mp[0], ctype=mp[1], ok=200)
+    return body if isinstance(body, dict) else {}
+
+
+def send_to(tok, cid, content, ok=200, **fields):
+    body = {'messageId': None, 'chatId': cid, 'msgType': 'TEXT', 'content': content, 'answerId': None, 'clientMessageId': str(uuid.uuid4()), **fields}
+    return call('POST', '/messages/send/text', tok, body=body, ok=ok)[1]
+
+
+def image_to(tok, cid, ok=200):
+    mp = multipart([('image', PNG, 'p.png', 'image/png'), json_part('request', {'messageId': None, 'chatId': cid, 'msgType': 'IMAGE', 'content': 'Bild',
+                                                                              'answerId': None, 'clientMessageId': str(uuid.uuid4())})])
+    return call('POST', '/messages/send/image', tok, data=mp[0], ctype=mp[1], ok=ok)[1]
+
+
+def audio_to(tok, cid, ok=200):
+    mp = multipart([('audio', M4A, 'v.m4a', 'audio/mp4'), json_part('request', {'messageId': None, 'chatId': cid, 'msgType': 'AUDIO', 'answerId': None,
+                                                                              'clientMessageId': str(uuid.uuid4())})])
+    return call('POST', '/messages/send/audio', tok, data=mp[0], ctype=mp[1], ok=ok)[1]
+
+
+def poll_to(tok, cid, title):
+    body = {'chatId': cid, 'msgType': 'POLL', 'answerId': None, 'poll': poll(title, 'PUBLIC', sub=False), 'clientMessageId': str(uuid.uuid4())}
+    return call('POST', '/messages/send/poll', tok, body=body, ok=200)[1]
+
+
+def read_chat(tok, cid, ok=200):
+    return call('POST', '/messages/setread', tok, params={'chatid': cid, 'timestamp': int(time.time() * 1000)}, ok=ok)[1]
+
+
+def initial(tok):
+    code, body = call('GET', '/messages/initial', tok, ok=200)
+    return body if isinstance(body, dict) else {}
+
+
+def backfill_all(tok, cid, limit=50):
+    """Every page of the backfill, newest first: (rows, pages, the size of the last page)."""
+    rows, before, pages, last = [], None, 0, 0
+    while pages < 100:
+        params = {'limit': limit} | ({'beforeVersion': before} if before is not None else {})
+        code, page = call('GET', '/chats/{id}/messages', tok, vars={'id': cid}, params=params, ok=200)
+        page = page if isinstance(page, list) else []
+        rows += page
+        pages, last = pages + 1, len(page)
+        if len(page) < limit:
+            break
+        before = page[-1].get('createdVersion')
+    return rows, pages, last
+
+
+def counter():
+    out = mongo("print(Number(db.counters.findOne({_id: 'messages'}).seq))")
+    try:
+        return int(out.strip().splitlines()[-1])
+    except Exception:
+        return -1
+
+
+def frames(ws, cls):
+    return [m for m in ws.messages if m.get('_class') == cls]
+
+
+def frame_ids(ws):
+    """Every message id that reached this socket (messagechange and messageschange)."""
+    ids = {(m.get('message') or {}).get('messageId') for m in frames(ws, 'messagechange')}
+    return ids | {r.get('messageId') for m in frames(ws, 'messageschange') for r in m.get('messages', [])}
+
+
+def chat_frames(ws, cid):
+    return [m for m in frames(ws, 'chatchange') if (m.get('chat') or {}).get('id') == cid]
+
+
+def sysmsg_id(cid, event_type, target=None):
+    target_q = f", 'systemEvent.targets.userId': ObjectId('{target}')" if target else ''
+    out = mongo(f"var x = db.messages.find({{chatId: ObjectId('{cid}'), 'systemEvent.eventType': '{event_type}'{target_q}}}).sort({{createdVersion: -1}}).limit(1).toArray()[0]; print(x ? x._id.toString() : '')")
+    return out.strip().splitlines()[-1] if out.strip() else ''
+
+
+ui, ti = make_user('ina')
+uj, tj = make_user('jon')
+uk, tk = make_user('kim')
+ul, tl = make_user('lea')
+uz, tz = make_user('zed')
+uo, to = make_user('out')
+ti2 = login('ina', 'ina desktop - macAddress: i2', 'DESKTOP')['accessToken']
+tl2 = login('lea', 'lea desktop - macAddress: l2', 'DESKTOP')['accessToken']
+ws_i, ws_i2, ws_j, ws_k, ws_l, ws_l2, ws_o = WS(ti), WS(ti2), WS(tj), WS(tk), WS(tl), WS(tl2), WS(to)
+ALL_WS = (ws_i, ws_i2, ws_j, ws_k, ws_l, ws_l2, ws_o)
+
+
+def settle():
+    time.sleep(.8)
+
+
+def clear_ws():
+    for w in ALL_WS:
+        w.messages.clear()
+
+
+time.sleep(.4)
+
+# 1.3 Friendship accept: the DIRECT chat first, to both sides, then the system message in it
+clear_ws()
+befriend(ui, ti, uj, tj)
+settle()
+IJ = direct_chat_id(ui, uj)
+check(IJ != NO_CHAT, f'accept: a DIRECT chat with pairKey "<smallerHex>:<largerHex>" exists (plan 1.2): {IJ}')
+row = chat_row(ti, IJ) or {}
+check(set(row) == CHAT_KEYS, f'chat response: exactly the plan fields (plan 2): extra {sorted(set(row) - CHAT_KEYS)}, missing {sorted(CHAT_KEYS - set(row))}')
+check(row.get('type') == 'DIRECT' and row.get('historyVisibility') == 'FULL' and all(row.get(k) is None for k in GROUP_ONLY),
+      f'DIRECT chat: FULL, GROUP-only fields null (plan 1.2, 2): {row}')
+check(sorted(m.get('userId') for m in row.get('members', [])) == sorted([ui, uj])
+      and all(set(m) == MEMBER_KEYS and m.get('role') == 'MEMBER' and isinstance(m.get('joinedAt'), int) for m in row.get('members', [])),
+      f'DIRECT chat: two MEMBER rows {{userId, joinedAt (number), role, color}} (plan 1.2, 2): {row.get("members")}')
+for w, who in ((ws_i, 'ina'), (ws_i2, 'ina 2nd device'), (ws_j, 'jon')):
+    kinds = [m.get('_class') for m in w.messages if m.get('_class') in ('chatchange', 'messagechange')]
+    check('chatchange' in kinds and 'messagechange' in kinds and kinds.index('chatchange') < kinds.index('messagechange'),
+          f'accept: {who} gets the chatchange before the system message (plan 1.3): {kinds}')
+check(not chat_frames(ws_k, IJ) and not chat_frames(ws_o, IJ), 'accept: nobody else gets the chatchange')
+accepted = sysmsg_id(IJ, 'FRIENDSHIP_ACCEPTED')
+first_sync = {m['messageId']: m for m in synced_messages(ti)[0].values() if m.get('chatId') == IJ}
+check(accepted in first_sync and first_sync[accepted].get('senderId') is None, f'the accept system message is in the DIRECT chat, senderId null (plan 1.2): {first_sync.get(accepted)}')
+for x, tx, y, ty in ((ui, ti, uk, tk), (uj, tj, uk, tk), (ui, ti, ul, tl), (ui, ti, uz, tz)):
+    befriend(x, tx, y, ty)
+IK, IL, IZ = direct_chat_id(ui, uk), direct_chat_id(ui, ul), direct_chat_id(ui, uz)
+
+# 2 Write answers: the full row; createdVersion == version on insert, every later change higher
+clear_ws()
+m0 = send_to(ti, IJ, 'Hallo Jon') or {}
+check(set(m0) == MESSAGE_KEYS, f'message response: exactly the plan fields (plan 2): extra {sorted(set(m0) - MESSAGE_KEYS)}, missing {sorted(MESSAGE_KEYS - set(m0))}')
+check(m0.get('chatId') == IJ and m0.get('senderId') == ui and isinstance(m0.get('version'), int) and m0.get('createdVersion') == m0.get('version'),
+      f'send: chatId, sender from the token, createdVersion == version (plan 1.3): {str(m0)[:200]}')
+mid0, versions = m0.get('messageId', NO_CHAT), [m0.get('version', 0)]
+code, x = call('POST', '/messages/edit', ti, body={'messageId': mid0, 'newContent': 'Hallo Jon!'}, ok=200)
+versions.append((x or {}).get('version', 0) if isinstance(x, dict) else 0)
+check(isinstance(x, dict) and set(x) == MESSAGE_KEYS and x.get('createdVersion') == m0.get('createdVersion'), f'edit answers the full row, createdVersion kept: {str(x)[:160]}')
+code, x = call('POST', '/messages/react', tj, body={'messageId': mid0, 'content': '👍'}, ok=200)
+versions.append((x or {}).get('version', 0) if isinstance(x, dict) else 0)
+check(isinstance(x, dict) and set(x) == MESSAGE_KEYS and x.get('createdVersion') == m0.get('createdVersion'), f'react answers the full row, createdVersion kept: {str(x)[:160]}')
+read_chat(tj, IJ)
+versions.append(synced_messages(ti)[0].get(mid0, {}).get('version', 0))
+code, x = call('DELETE', '/messages/delete', ti, params={'messageid': mid0}, ok=200)
+versions.append((x or {}).get('version', 0) if isinstance(x, dict) else 0)
+check(isinstance(x, dict) and x.get('deleted') is True and x.get('content') == '' and x.get('pollResponse') is None and x.get('reactions') == []
+      and x.get('createdVersion') == m0.get('createdVersion'), f'delete answers the tombstone, createdVersion kept (plan 1.2, 2): {str(x)[:200]}')
+check(all(v2 > v1 for v1, v2 in zip(versions, versions[1:])), f'send, edit, react, read, delete: every change a higher version (plan 1.3): {versions}')
+settle()
+tomb_frames = [m for m in frames(ws_i2, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0]
+check(bool(tomb_frames) and tomb_frames[-1]['message'].get('deleted') is True and tomb_frames[-1]['message'].get('content') == '',
+      'F12: the changer\'s other device gets every change, the delete as the tombstone row (plan 1.3, 2)')
+check(mid0 not in frame_ids(ws_k) | frame_ids(ws_o) | frame_ids(ws_l), 'live: no change of the DIRECT chat reaches a non-member')
+au0 = audio_to(ti, IJ) or {}
+check(au0.get('content') == '' and au0.get('msgType') == 'AUDIO', f'AUDIO content is "" (plan 1.3): {str(au0)[:160]}')
+# Parallel changes to one message: version-guarded writes never lose one
+emojis = ['😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '🙃', '😉', '😊']
+target = (send_to(tj, IJ, 'Viele Reaktionen') or {}).get('messageId', NO_CHAT)
+threads = [threading.Thread(target=call, args=('POST', '/messages/react', ti), kwargs={'body': {'messageId': target, 'content': em}, 'ok': 200}) for em in emojis]
+threads += [threading.Thread(target=read_chat, args=(ti, IJ)), threading.Thread(target=call, args=('POST', '/messages/edit', tj),
+                                                                               kwargs={'body': {'messageId': target, 'newContent': 'Viele Reaktionen!'}, 'ok': 200})]
+for t_ in threads:
+    t_.start()
+for t_ in threads:
+    t_.join()
+final = synced_messages(tj)[0].get(target, {})
+check(sorted(r.get('content') for r in final.get('reactions', [])) == sorted(emojis) and final.get('content') == 'Viele Reaktionen!'
+      and ui in {r.get('userId') for r in final.get('readers', [])}, f'12 reactions, an edit and a read at once: none is lost (plan 1.3): {str(final)[:200]}')
+
+# 2 /chats/sync answers three lists; /messages/sync has no deletedMessages
+check(set(chats_of(ti)) == {'updatedChats', 'leftChats', 'deletedChats'}, f'/chats/sync: updatedChats, leftChats, deletedChats (plan 2): {sorted(chats_of(ti))}')
+code, body = call('GET', '/messages/sync', ti, params={'since': 0, 'page_size': 400}, ok=200)
+check(isinstance(body, dict) and set(body) == {'updatedMessages', 'newVersion', 'moreMessages'}, f'/messages/sync: updatedMessages, newVersion, moreMessages (plan 2): {sorted(body) if isinstance(body, dict) else body}')
+code, body = call('GET', '/messages/sync', to, params={'since': 0, 'page_size': 400}, ok=200)
+check(isinstance(body, dict) and body.get('updatedMessages') == [] and body.get('moreMessages') is False and body.get('newVersion', -1) >= versions[-1],
+      f'sync of a user in no chat: nothing, but the cursor passes the changes he can not see (plan 2): {str(body)[:160]}')
+
+# 1.2, 2 GROUP chats: SINCE_JOIN by default, FULL when picked, fixed for good
+GS_row = create_chat(ti, 'Seit Beitritt', [uj, uk])
+GF_row = create_chat(ti, 'Alles sichtbar', [uj, uk], history='FULL')
+GS, GF = GS_row.get('id', NO_CHAT), GF_row.get('id', NO_CHAT)
+check(set(GS_row) == CHAT_KEYS and GS_row.get('type') == 'GROUP' and GS_row.get('historyVisibility') == 'SINCE_JOIN' and GS_row.get('creatorId') == ui,
+      f'create: GROUP chat, SINCE_JOIN by default (plan 1.2, 2): {str(GS_row)[:200]}')
+check(GF_row.get('historyVisibility') == 'FULL', f'create with historyVisibility FULL (plan 2): {GF_row.get("historyVisibility")}')
+check({m.get('userId'): m.get('role') for m in GS_row.get('members', [])} == {ui: 'ADMIN', uj: 'MEMBER', uk: 'MEMBER'}, f'create: the creator is ADMIN: {GS_row.get("members")}')
+call('POST', '/chats/settings', ti, body={'chatId': GS, 'historyVisibility': 'FULL'}, ok=(200, 400))
+check((chat_row(ti, GS) or {}).get('historyVisibility') == 'SINCE_JOIN', 'historyVisibility can not be changed through /chats/settings (plan 2)')
+
+# Before lea joins: a text, an image, a poll in both groups
+pre = {g: send_to(tj, g, f'Vor Lea in {g[-4:]}') or {} for g in (GS, GF)}
+pre_img = {g: image_to(tj, g) or {} for g in (GS, GF)}
+pre_poll = poll_to(ti, GS, 'Vor Lea') or {}
+pre_ids = {GS: {pre[GS].get('messageId'), pre_img[GS].get('messageId'), pre_poll.get('messageId')}, GF: {pre[GF].get('messageId'), pre_img[GF].get('messageId')}}
+mv0 = (chat_row(ti, GS) or {}).get('membershipVersion', 0)
+clear_ws()
+call('POST', '/chats/changemembers', ti, body={'action': 'ADD_USER', 'chatId': GS, 'userId': ul}, ok=200)
+call('POST', '/chats/changemembers', ti, body={'action': 'ADD_USER', 'chatId': GF, 'userId': ul}, ok=200)
+settle()
+lea_row = chat_row(tl, GS) or {}
+check(lea_row.get('membershipVersion') == mv0 + 1, f'a join: membershipVersion +1 (plan 1.2): {mv0} -> {lea_row.get("membershipVersion")}')
+check(bool(chat_frames(ws_l, GS)) and bool(chat_frames(ws_l2, GS)) and bool(chat_frames(ws_j, GS)) and not chat_frames(ws_o, GS),
+      'a join: chatchange to the members and the joiner, nobody else')
+joined = sysmsg_id(GS, 'GROUP_MEMBER_ADDED', ul)
+lea_sync = synced_messages(tl)[0]
+lea_init = {m.get('messageId'): m for m in initial(tl).get('messages', [])}
+lea_back = {m.get('messageId') for m in backfill_all(tl, GS)[0]}
+check(joined and joined in lea_sync and joined in lea_init and joined in lea_back, f'SINCE_JOIN: the join system message is visible to the joiner (plan 1.3): {joined}')
+for where, ids in (('sync', set(lea_sync)), ('initial load', set(lea_init)), ('backfill', lea_back)):
+    check(not (pre_ids[GS] & ids), f'SINCE_JOIN: no pre-join message in the {where} (plan 3.3)')
+check(pre_ids[GF] <= set(lea_sync) and pre_ids[GF] <= {m.get('messageId') for m in backfill_all(tl, GF)[0]}, 'FULL: the joiner gets the older messages')
+code, x = call('GET', '/messages/images/{id}', tl, vars={'id': pre_img[GS].get('messageId', NO_CHAT)}, ok=(403, 404))
+check(code in (403, 404) and not str(x).startswith('\x89PNG'), f'SINCE_JOIN: the image of a pre-join message is refused (plan 3.3): {code}')
+call('GET', '/messages/images/{id}', tl, vars={'id': pre_img[GF].get('messageId', NO_CHAT)}, ok=200)
+# Every write on an invisible message: refused, nothing of it in the answer (plan 3.3)
+secret_pre = pre[GS].get('content', 'Vor Lea')
+pre_id, poll_id = pre[GS].get('messageId', NO_CHAT), pre_poll.get('messageId', NO_CHAT)
+poll_opt = next(iter(o['id'] for o in find_all(pre_poll, lambda o: 'id' in o and 'text' in o and isinstance(o.get('text'), str))), NO_CHAT)
+for label, (method, path, kw) in {
+    'react': ('POST', '/messages/react', {'body': {'messageId': pre_id, 'content': '👀'}}),
+    'edit': ('POST', '/messages/edit', {'body': {'messageId': pre_id, 'newContent': 'x'}}),
+    'delete': ('DELETE', '/messages/delete', {'params': {'messageid': pre_id}}),
+    'vote': ('POST', '/messages/pollvote', {'body': {'messageId': poll_id, 'id': poll_opt, 'text': None, 'maxAllowedAnswers': None, 'selected': True}}),
+    'poll edit': ('POST', '/messages/edit/poll', {'body': {'messageId': poll_id, 'poll': poll('x', 'PUBLIC', sub=False), 'deletedOptionIds': []}}),
+    'poll option delete': ('POST', '/messages/polloption/delete', {'body': {'messageId': poll_id, 'optionId': poll_opt}}),
+    'answer': ('POST', '/messages/send/text', {'body': {'messageId': None, 'chatId': GS, 'msgType': 'TEXT', 'content': 'Antwort', 'answerId': pre_id,
+                                                        'clientMessageId': str(uuid.uuid4())}}),
+}.items():
+    code, x = call(method, path, tl, ok=(403, 404), **kw)
+    check(secret_pre not in str(x) and 'Vor Lea' not in str(x), f'SINCE_JOIN {label} of a pre-join message: refused without content (plan 3.3): {code} {str(x)[:100]}')
+# Later changes to the old messages do not make them visible (createdVersion decides, plan 1.3)
+call('POST', '/messages/react', tk, body={'messageId': pre_id, 'content': '🎉'}, ok=200)
+call('POST', '/messages/edit', tj, body={'messageId': pre_id, 'newContent': 'Vor Lea (neu)'}, ok=200)
+call('POST', '/messages/pollvote', tk, body={'messageId': poll_id, 'id': poll_opt, 'text': None, 'maxAllowedAnswers': None, 'selected': True}, ok=200)
+read_chat(tk, GS)
+call('DELETE', '/messages/delete', tj, params={'messageid': pre_img[GS].get('messageId', NO_CHAT)}, ok=200)
+settle()
+check(not (pre_ids[GS] & set(synced_messages(tl)[0])) and not (pre_ids[GS] & frame_ids(ws_l)) and not (pre_ids[GS] & frame_ids(ws_l2)),
+      'SINCE_JOIN: reactions, edit, vote, read and delete of pre-join messages never reach the joiner (sync, sockets)')
+
+# Rejoin: a new joinedAt, nothing from the time away (plan 1.3, 3.3)
+first_join = next((m.get('joinedAt') for m in lea_row.get('members', []) if m.get('userId') == ul), None)
+seen_by_lea = (send_to(tj, GS, 'Lea ist da') or {}).get('messageId')
+lea_img = (image_to(tj, GS) or {}).get('messageId', NO_CHAT)
+clear_ws()
+call('POST', '/chats/changemembers', ti, body={'action': 'REMOVE_USER', 'chatId': GS, 'userId': ul}, ok=200)
+settle()
+left = chat_frames(ws_l, GS) + chat_frames(ws_l2, GS)
+check(len(left) >= 2 and all(m.get('left') is True and m.get('deleted') is False for m in left), f'removed: chatchange left=true on both of her devices (plan 2): {left}')
+check(all(m.get('left') is False for m in chat_frames(ws_j, GS)) and bool(chat_frames(ws_j, GS)), 'removed: the others get chatchange left=false')
+check(GS in chats_of(tl, [GS]).get('leftChats', []), 'removed: the chat is in her leftChats (plan 2)')
+while_out = (send_to(tj, GS, 'Lea ist weg') or {}).get('messageId')
+settle()
+check(while_out not in frame_ids(ws_l) | frame_ids(ws_l2), 'removed: no live frame of the chat any more (plan 3.3)')
+check(while_out not in synced_messages(tl)[0] and while_out not in {m.get('messageId') for m in initial(tl).get('messages', [])},
+      'removed: the chat\'s new messages are in neither her sync nor her initial load (plan 1.3)')
+for label, (method, path, kw) in {
+    'backfill': ('GET', '/chats/{id}/messages', {'vars': {'id': GS}}),
+    'image of a message she saw': ('GET', '/messages/images/{id}', {'vars': {'id': lea_img}}),
+    'send': ('POST', '/messages/send/text', {'body': {'messageId': None, 'chatId': GS, 'msgType': 'TEXT', 'content': 'x', 'answerId': None,
+                                                      'clientMessageId': str(uuid.uuid4())}}),
+    'react to a message she saw': ('POST', '/messages/react', {'body': {'messageId': seen_by_lea or NO_CHAT, 'content': '👀'}}),
+    'setread': ('POST', '/messages/setread', {'params': {'chatid': GS, 'timestamp': int(time.time() * 1000)}}),
+    'settings': ('POST', '/chats/settings', {'body': {'chatId': GS, 'muted': True}}),
+    'wake': ('POST', '/wake/send', {'body': {'chatId': GS, 'reason': 'x'}}),
+}.items():
+    refused('CHAT_NOT_MEMBER', method, path, tl, f'removed member: {label}', **kw)
+call('POST', '/chats/changemembers', ti, body={'action': 'ADD_USER', 'chatId': GS, 'userId': ul}, ok=200)
+rejoined = chat_row(tl, GS) or {}
+second_join = next((m.get('joinedAt') for m in rejoined.get('members', []) if m.get('userId') == ul), None)
+check(isinstance(second_join, int) and second_join != first_join, f'rejoin: a new joinedAt (plan 1.3): {first_join} -> {second_join}')
+after_back = (send_to(tj, GS, 'Lea ist zurück') or {}).get('messageId')
+lea_now = set(synced_messages(tl)[0]) | {m.get('messageId') for m in backfill_all(tl, GS)[0]} | {m.get('messageId') for m in initial(tl).get('messages', [])}
+check(while_out not in lea_now and after_back in lea_now, 'rejoin (SINCE_JOIN): nothing from the time away, the new messages again (plan 3.3)')
+
+# Mute: private, both types; chatchange only to the muting user's devices (plan 1.3, 2, 3.1)
+before = chat_row(ti, IJ) or {}
+clear_ws()
+call('POST', '/chats/settings', ti, body={'chatId': IJ, 'muted': True}, ok=200)
+settle()
+muted_row = chat_row(ti, IJ) or {}
+check(muted_row.get('ownMuted') is True and (chat_row(tj, IJ) or {}).get('ownMuted') is False, 'mute: ownMuted for the muting user only')
+check(muted_row.get('membershipVersion') == before.get('membershipVersion') and muted_row.get('updatedAt', 0) > before.get('updatedAt', 0),
+      f'mute: updatedAt moves, membershipVersion does not (plan 1.2, 1.3): {before.get("updatedAt")} -> {muted_row.get("updatedAt")}')
+check(bool(chat_frames(ws_i, IJ)) and bool(chat_frames(ws_i2, IJ)) and not chat_frames(ws_j, IJ), 'mute: chatchange only to the muting user\'s devices (plan 3.1)')
+check('muted' not in json.dumps(muted_row.get('members')), 'mute stays private: no muted flag on member rows')
+call('POST', '/chats/settings', tj, body={'chatId': GS, 'muted': True}, ok=200)
+call('POST', '/chats/settings', ti, body={'chatId': IJ, 'muted': False}, ok=200)
+
+# GROUP-only routes and fields on a DIRECT chat: CHAT_DIRECT_NOT_ALLOWED; nobody enters a DIRECT chat (plan 2, 3.3)
+for label, (method, path, kw) in {
+    'settings name': ('POST', '/chats/settings', {'body': {'chatId': IJ, 'name': 'Umbenannt'}}),
+    'settings description': ('POST', '/chats/settings', {'body': {'chatId': IJ, 'description': 'x'}}),
+    'settings expiresAt': ('POST', '/chats/settings', {'body': {'chatId': IJ, 'expiresAt': NOW + DAY}}),
+    'settings membersCanAdd': ('POST', '/chats/settings', {'body': {'chatId': IJ, 'membersCanAdd': True}}),
+    'setprofilepic': ('POST', '/chats/setprofilepic', dict(zip(('data', 'ctype'), multipart([('chatid', IJ, None, None), ('profilepic', PNG, 'g.png', 'image/png')])))),
+    'add a third user': ('POST', '/chats/changemembers', {'body': {'action': 'ADD_USER', 'chatId': IJ, 'userId': uk}}),
+    'remove the partner': ('POST', '/chats/changemembers', {'body': {'action': 'REMOVE_USER', 'chatId': IJ, 'userId': uj}}),
+    'leave': ('POST', '/chats/changemembers', {'body': {'action': 'REMOVE_USER', 'chatId': IJ, 'userId': ui}}),
+    'make admin': ('POST', '/chats/changemembers', {'body': {'action': 'MAKE_ADMIN', 'chatId': IJ, 'userId': uj}}),
+    'delete': ('DELETE', '/chats/delete', {'params': {'chatid': IJ}}),
+}.items():
+    refused('CHAT_DIRECT_NOT_ALLOWED', method, path, ti, f'DIRECT chat: {label}', **kw)
+code, _ = call('GET', '/chats/profilepic/{id}', ti, vars={'id': IJ}, ok=(200, 404))
+check(code != 400, 'DIRECT chat: /chats/profilepic/{id} is allowed (plan 2)')
+row = chat_row(tj, IJ) or {}
+check(sorted(m.get('userId') for m in row.get('members', [])) == sorted([ui, uj]) and row.get('name') is None, 'DIRECT chat unchanged after every refused call')
+
+# Outsider: no way into anyone's chats; unknown ids answer CHAT_NOT_FOUND (plan 2, 3.3)
+for cid in (IJ, GS):
+    for label, (method, path, kw) in {
+        'backfill': ('GET', '/chats/{id}/messages', {'vars': {'id': cid}}),
+        'send': ('POST', '/messages/send/text', {'body': {'messageId': None, 'chatId': cid, 'msgType': 'TEXT', 'content': 'x', 'answerId': None,
+                                                          'clientMessageId': str(uuid.uuid4())}}),
+        'setread': ('POST', '/messages/setread', {'params': {'chatid': cid, 'timestamp': int(time.time() * 1000)}}),
+        'mute': ('POST', '/chats/settings', {'body': {'chatId': cid, 'muted': True}}),
+        'wake': ('POST', '/wake/send', {'body': {'chatId': cid, 'reason': 'x'}}),
+    }.items():
+        refused('CHAT_NOT_MEMBER', method, path, to, f'outsider {label} in {cid[-4:]}', **kw)
+refused('CHAT_NOT_MEMBER', 'POST', '/chats/settings', to, 'outsider renames a group', body={'chatId': GS, 'name': 'Gekapert'})
+refused('CHAT_NOT_MEMBER', 'POST', '/chats/changemembers', to, 'outsider adds himself', body={'action': 'ADD_USER', 'chatId': GS, 'userId': uo})
+refused('CHAT_NOT_MEMBER', 'DELETE', '/chats/delete', to, 'outsider deletes a group', params={'chatid': GS})
+random_id = uuid.uuid4().hex[:24]
+for label, (method, path, kw) in {
+    'backfill': ('GET', '/chats/{id}/messages', {'vars': {'id': random_id}}),
+    'send': ('POST', '/messages/send/text', {'body': {'messageId': None, 'chatId': random_id, 'msgType': 'TEXT', 'content': 'x', 'answerId': None,
+                                                      'clientMessageId': str(uuid.uuid4())}}),
+    'setread': ('POST', '/messages/setread', {'params': {'chatid': random_id, 'timestamp': int(time.time() * 1000)}}),
+    'settings': ('POST', '/chats/settings', {'body': {'chatId': random_id, 'muted': True}}),
+    'changemembers': ('POST', '/chats/changemembers', {'body': {'action': 'ADD_USER', 'chatId': random_id, 'userId': uj}}),
+    'delete': ('DELETE', '/chats/delete', {'params': {'chatid': random_id}}),
+    'wake': ('POST', '/wake/send', {'body': {'chatId': random_id, 'reason': 'x'}}),
+    'a user id as chat id': ('GET', '/chats/{id}/messages', {'vars': {'id': uj}}),
+}.items():
+    refused('CHAT_NOT_FOUND', method, path, ti, f'random chat id: {label}', **kw)
+out_chats = chats_of(to, [IJ, GS, GF])
+everything_out = json.dumps([synced_messages(to)[0], initial(to), out_chats])
+check(not any(x in everything_out for x in ('Hallo Jon', 'Vor Lea', 'Lea ist', 'Viele Reaktionen', 'Seit Beitritt', 'Alles sichtbar'))
+      and out_chats.get('updatedChats') == [], f'outsider: sync, initial load and chat sync carry nothing of the others (plan 3.3): {str(out_chats)[:200]}')
+check(not (frame_ids(ws_o) - {None}) and not frames(ws_o, 'chatchange'), 'outsider: not one message or chat frame reached his socket (plan 3.3)')
+
+# F5: admins too add only their own friends; an unknown user is no friend (plan 1.3)
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/changemembers', ti, 'admin adds a non-friend', body={'action': 'ADD_USER', 'chatId': GS, 'userId': uo})
+refused('CHAT_NOT_FRIENDS', 'POST', '/chats/changemembers', ti, 'admin adds an unknown user', body={'action': 'ADD_USER', 'chatId': GS, 'userId': NO_CHAT})
+check(uo not in {m.get('userId') for m in (chat_row(ti, GS) or {}).get('members', [])}, 'F5: the non-friend stays out')
+
+# /users/sync: users who share a chat with me, in the simple shape (plan 1.3, 2): lea and jon share GS
+code, us = call('POST', '/users/sync', tl, body=[], ok=200)
+jon_row = next((r for r in (us or {}).get('updatedUsers', []) if r.get('id') == uj), None) if isinstance(us, dict) else None
+check(jon_row is not None, f'/users/sync of lea carries jon (co-member, no friend) (plan 1.3): {sorted(r.get("id", "")[-4:] for r in (us or {}).get("updatedUsers", []))}')
+check(jon_row is None or not ({'nickName', 'nickname', 'location', 'lastOnline', 'lastSeen', 'wakeAllowed'} & set(jon_row)),
+      f'co-member row: no friend-only fields (plan 2): {sorted(jon_row or {})}')
+
+# Unfriend: the DIRECT chat stays with both members, read-only; untouched; the same chat on re-accept (plan 1.2, 1.3)
+last_ij = (send_to(tj, IJ, 'Vor dem Entfreunden') or {}).get('messageId', NO_CHAT)
+# Chat extensions in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md): both partners write, only the creators delete (no admins)
+code, dx = call('POST', '/chatextensions/upsert', ti, body={'extensionId': None, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Zitate zu zweit',
+                                                            'settings': {'_class': 'none'}}, ok=200)
+dx = dx if isinstance(dx, dict) else {}
+dxid = dx.get('id', NO_CHAT)
+check(dx.get('chatId') == IJ and 'ownerId' not in dx and 'ownerType' not in dx, f'DIRECT chat extension: created with chatId: {str(dx)[:160]}')
+check(system_messages(IJ, 'CHAT_EXTENSION_CREATED', ui) == 1, 'DIRECT chat extension: CHAT_EXTENSION_CREATED system message in the chat')
+d_quote = {'_class': 'quote', 'text': 'Passt scho', 'saidByUserId': ui, 'saidByName': None, 'saidAt': None, 'context': None}
+code, dx2 = call('POST', '/chatextensions/items/upsert', tj, body={'extensionId': dxid, 'itemId': None, 'data': d_quote}, ok=200)
+check(len(dx2.get('items', [])) == 1 if isinstance(dx2, dict) else False, 'DIRECT chat extension: the partner adds an item')
+rejected_for(call('POST', '/chatextensions/items/upsert', tj, body={'extensionId': dxid, 'itemId': None, 'data': {**d_quote, 'saidByUserId': uo}}, ok=400)[1],
+             'users not in this chat', 'DIRECT chat extension: quote of an outsider')
+rejected_for(call('DELETE', '/chatextensions/delete', tj, params={'extensionid': dxid}, ok=400)[1],
+             'Only the creator or a group admin can delete this extension', 'DIRECT chat extension: the partner can not delete it')
+refused('CHAT_NOT_MEMBER', 'POST', '/chatextensions/upsert', to, 'DIRECT chat extension: an outsider creates one',
+        body={'extensionId': None, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Fremd', 'settings': {'_class': 'none'}})
+before = chat_row(ti, IJ) or {}
+clear_ws()
+call('POST', '/users/removefriend/{id}', ti, vars={'id': uj}, ok=200)
+settle()
+after_rm = chat_row(ti, IJ) or {}
+check(sorted(m.get('userId') for m in after_rm.get('members', [])) == sorted([ui, uj]) and after_rm.get('membershipVersion') == before.get('membershipVersion')
+      and after_rm.get('updatedAt') == before.get('updatedAt'), f'unfriend: chat untouched, both members stay (plan 1.2): {after_rm}')
+check(not chat_frames(ws_i, IJ) and not chat_frames(ws_j, IJ), 'unfriend: no chatchange (plan 1.2)')
+for tok, who in ((ti, 'ina'), (tj, 'jon')):
+    rejected_for(send_to(tok, IJ, 'Noch da?', ok=403), 'CHAT_NOT_FRIENDS', f'unfriended: {who} sends')
+    for label, (method, path, kw) in {
+        'react': ('POST', '/messages/react', {'body': {'messageId': last_ij, 'content': '👀'}}),
+        'edit': ('POST', '/messages/edit', {'body': {'messageId': last_ij, 'newContent': 'x'}}),
+        'delete': ('DELETE', '/messages/delete', {'params': {'messageid': last_ij}}),
+        'wake': ('POST', '/wake/send', {'body': {'chatId': IJ, 'reason': 'x'}}),
+        'extension rename': ('POST', '/chatextensions/upsert', {'body': {'extensionId': dxid, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Neu',
+                                                                          'settings': {'_class': 'none'}}}),
+        'extension item': ('POST', '/chatextensions/items/upsert', {'body': {'extensionId': dxid, 'itemId': None, 'data': d_quote}}),
+        'extension delete': ('DELETE', '/chatextensions/delete', {'params': {'extensionid': dxid}}),
+    }.items():
+        if who == 'ina' and label in ('edit', 'delete'):
+            continue  # not her message: that refusal would not prove the rule
+        refused('CHAT_NOT_FRIENDS', method, path, tok, f'unfriended: {who} {label}', **kw)
+read_chat(ti, IJ, ok=200)
+code, dsync = call('POST', '/chatextensions/sync', tj, body=[], params={'page': 0, 'page_size': 100}, ok=200)
+check(dxid in {x.get('id') for x in (dsync.get('updatedExtensions', []) if isinstance(dsync, dict) else [])},
+      'unfriended: the DIRECT chat extension stays visible, read-only')
+check(last_ij in {m.get('messageId') for m in backfill_all(ti, IJ)[0]}, 'unfriended: setread and backfill still work in the read-only chat (plan 2)')
+mongo(f"db.friendships.insertOne({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}'), requesterId: ObjectId('{ui}'), status: 'BLOCKED', "
+      f"createdAt: {{epochSeconds: NumberLong({NOW // 1000}), nanosecondsOfSecond: 0}}, updatedAt: {{epochSeconds: NumberLong({NOW // 1000}), nanosecondsOfSecond: 0}}}})")
+rejected_for(send_to(tj, IJ, 'Blockiert?', ok=403), 'CHAT_NOT_FRIENDS', 'blocked: jon sends')
+mongo(f"db.friendships.deleteMany({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}')}})")
+befriend(ui, ti, uj, tj)
+check(direct_chat_id(ui, uj) == IJ and isinstance(send_to(tj, IJ, 'Wieder Freunde'), dict), 're-accept: the same DIRECT chat, writable again (plan 1.2)')
+check(mongo(f"print(db.chats.countDocuments({{pairKey: '{':'.join(sorted((ui, uj)))}'}}))") == '1', 're-accept: still one DIRECT chat for the pair')
+
+# Initial load: the newest 100 visible per chat, tombstones out, cursor = watermark (plan 1.3, 2, 3.1)
+burst = []
+for i in range(210):
+    burst.append((send_to(tk, GF, f'Burst {i}') or {}).get('messageId'))
+call('DELETE', '/messages/delete', tk, params={'messageid': burst[-1]}, ok=200)
+c_before = counter()
+init = initial(tl)
+c_after = counter()
+by_chat = {}
+for m in init.get('messages', []):
+    by_chat.setdefault(m.get('chatId'), []).append(m)
+gf_rows = by_chat.get(GF, [])
+check(set(init) == {'cursor', 'messages'} and c_before <= init.get('cursor', -1) <= c_after, f'initial load: {{cursor, messages}}, cursor = the watermark (plan 2): {c_before} <= {init.get("cursor")} <= {c_after}')
+check(len(gf_rows) == 100 and burst[-1] not in {m.get('messageId') for m in gf_rows} and set(burst[-101:-1]) == {m.get('messageId') for m in gf_rows},
+      f'initial load: exactly the newest 100 visible messages of a long chat, no tombstone (plan 1.3): {len(gf_rows)}')
+check(all(not m.get('deleted') for m in init.get('messages', [])) and all(set(m) == MESSAGE_KEYS for m in init.get('messages', [])), 'initial load: full rows, no tombstones')
+check(set(by_chat) <= {GS, GF, IL}, f'initial load: only lea\'s chats (plan 3.3): {sorted(set(by_chat) - {GS, GF, IL})}')
+# A message sent while the initial load runs is in it or comes through the sync from its cursor (plan 3.1)
+during, stop = [], threading.Event()
+
+
+def keep_sending():
+    while not stop.is_set() and len(during) < 40:
+        during.append((send_to(tj, IJ, f'Während {len(during)}') or {}).get('messageId'))
+
+
+sender = threading.Thread(target=keep_sending)
+sender.start()
+time.sleep(.05)
+init_i = initial(ti)
+stop.set()
+sender.join()
+got = {m.get('messageId') for m in init_i.get('messages', [])}
+since = init_i.get('cursor', 0)
+for _ in range(50):
+    code, page = call('GET', '/messages/sync', ti, params={'since': since, 'page_size': 50}, ok=200)
+    got |= {m.get('messageId') for m in (page or {}).get('updatedMessages', [])}
+    since = (page or {}).get('newVersion', since)
+    if not (page or {}).get('moreMessages'):
+        break
+check(len(during) > 0 and set(during) <= got, f'initial load during sends: every message is in it or in the sync from its cursor (plan 1.3): {len(set(during) - got)} of {len(during)} missing')
+
+# Backfill: newest first by createdVersion, beforeVersion exclusive, limit 1..200 (default 50), tombstones out (plan 2, 3.1)
+rows, pages, last = backfill_all(tl, GF, limit=40)
+cv = [m.get('createdVersion') for m in rows]
+check(cv == sorted(cv, reverse=True) and len(cv) == len(set(cv)) and last < 40, f'backfill paging: strictly newest first, no duplicates, short last page ({pages} pages, last {last})')
+expected = int(mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{GF}'), deleted: false}}))").strip().splitlines()[-1] or -1)
+check(len(rows) == expected and burst[-1] not in {m.get('messageId') for m in rows}, f'backfill (FULL): every visible non-deleted message, no tombstone: {len(rows)} of {expected}')
+code, page = call('GET', '/chats/{id}/messages', tl, vars={'id': GF}, ok=200)
+check(isinstance(page, list) and len(page) == 50, f'backfill: limit 50 by default (plan 2): {len(page) if isinstance(page, list) else page}')
+code, page = call('GET', '/chats/{id}/messages', tl, vars={'id': GF}, params={'limit': 200}, ok=200)
+check(isinstance(page, list) and len(page) == 200, 'backfill: limit 200 is allowed')
+for bad in (0, -1, 201):
+    call('GET', '/chats/{id}/messages', tl, vars={'id': GF}, params={'limit': bad}, ok=400)
+top = rows[10].get('createdVersion') if len(rows) > 10 else 0
+code, page = call('GET', '/chats/{id}/messages', tl, vars={'id': GF}, params={'beforeVersion': top, 'limit': 5}, ok=200)
+check(isinstance(page, list) and [m.get('createdVersion') for m in page] == cv[11:16], 'backfill: beforeVersion is exclusive, compared to createdVersion')
+
+# Sync: paging through many changes gives the same rows as one page; tombstones are rows (plan 3.1)
+small, _, small_pages = synced_messages(tl, page_size=7)
+big = synced_messages(tl, page_size=400)[0]
+check(small_pages > 30 and small.keys() == big.keys() and big.get(burst[-1], {}).get('deleted') is True,
+      f'sync: {small_pages} small pages = one big page, the tombstone is a row in it')
+
+# setread: messageschange frames of at most 200 rows to every member, the reader's other device included (plan 1.3, 3.1)
+clear_ws()
+read_chat(tl, GF)
+time.sleep(1.5)
+for w, who in ((ws_l2, 'the reader\'s other device'), (ws_i, 'another member'), (ws_j, 'another member')):
+    fs = frames(w, 'messageschange')
+    rows_ = {r.get('messageId') for f_ in fs for r in f_.get('messages', [])}
+    check(len(fs) >= 2 and all(len(f_.get('messages', [])) <= 200 for f_ in fs) and set(burst[:-1]) <= rows_,
+          f'setread of 209 messages: {who} gets messageschange frames of at most 200 rows with all of them ({[len(f_.get("messages", [])) for f_ in fs]})')
+check(not frames(ws_o, 'messageschange') and not frames(ws_l, 'messagechange'), 'setread: no frame to an outsider, no single frame per message (F16)')
+
+# F8 Account deletion: tombstones, DIRECT rows kept, GROUP left, own events deleted, removed from others' events, token dead (plan 1.3, 3.3)
+call('POST', '/chats/changemembers', ti, body={'action': 'ADD_USER', 'chatId': GS, 'userId': uz}, ok=200)
+zed_dm = (send_to(tz, IZ, 'Zed privat') or {}).get('messageId', NO_CHAT)
+zed_gm = (send_to(tz, GS, 'Zed in der Gruppe') or {}).get('messageId', NO_CHAT)
+zed_ev = {'eventId': None, 'categoryId': 'sport', 'title': 'Zeds Lauf', 'description': '', 'location': None, 'startDate': NOW + 5 * DAY, 'closeDate': None,
+          'invitedUsers': [ui], 'visibility': 'FRIENDS_ONLY', 'maxUsers': 10, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': True,
+          'reminderMinutes': [], 'membersCanAdd': False}
+code, zev = upsert_event(tz, zed_ev, 200)
+ina_ev = {**zed_ev, 'title': 'Inas Lauf', 'invitedUsers': [uz]}
+code, iev = upsert_event(ti, ina_ev, 200)
+zev_id, iev_id = (zev or {}).get('id', NO_CHAT), (iev or {}).get('id', NO_CHAT)
+zev_chat = (zev or {}).get('chatId')
+call('POST', '/events/join', ti, body={'eventId': zev_id}, ok=200)
+call('POST', '/events/join', tz, body={'eventId': iev_id}, ok=200)
+iz_friendship = both_set_wake(ti, ui, tz, uz)
+mv_before = (chat_row(ti, GS) or {}).get('membershipVersion', 0)
+ws_z = WS(tz)
+time.sleep(.4)
+clear_ws()
+now_s = int(time.time())
+enc = lambda obj: base64.urlsafe_b64encode(json.dumps(obj, separators=(',', ':')).encode()).rstrip(b'=').decode()
+head = enc({'alg': 'HS256'}) + '.' + enc({'sub': uz, 'type': 'accountdeletionconfirm', 'email': 'zed@test.local', 'iat': now_s, 'exp': now_s + 600})
+confirm = head + '.' + base64.urlsafe_b64encode(hmac.new(os.environ.get('JWT_SECRET', '').encode(), head.encode(), hashlib.sha256).digest()).rstrip(b'=').decode()
+call('POST', '/auth/confirm_delete_account', params={'confirmToken': confirm}, ok=200)
+time.sleep(1.5)
+check(mongo(f"print(db.users.countDocuments({{_id: ObjectId('{uz}')}}))") == '0', 'account deletion ran (signed confirm link)')
+check(settings_rows(iz_friendship) == '0', f'account deletion: the friendship settings of both sides are gone: {settings_rows(iz_friendship)}')
+ina_view = synced_messages(ti)[0]
+for mid, where in ((zed_dm, 'DIRECT'), (zed_gm, 'GROUP')):
+    row = ina_view.get(mid, {})
+    check(row.get('deleted') is True and row.get('content') == '' and row.get('reactions') == [], f'F8: the deleted user\'s {where} message is a tombstone without content: {str(row)[:160]}')
+check({mid for f_ in frames(ws_i, 'messageschange') for mid in [r.get('messageId') for r in f_.get('messages', [])]} >= {zed_dm, zed_gm},
+      'F8: the tombstones reach online members as messageschange (plan 1.3)')
+check(not ({zed_dm, zed_gm} & frame_ids(ws_o)), 'F8: no tombstone frame to an outsider')
+iz_row = chat_row(ti, IZ) or {}
+check(sorted(m.get('userId') for m in iz_row.get('members', [])) == sorted([ui, uz]), f'F8: the DIRECT chat keeps both member rows (plan 1.2): {iz_row.get("members")}')
+rejected_for(send_to(ti, IZ, 'Bist du da?', ok=403), 'CHAT_NOT_FRIENDS', 'F8: the partner\'s DIRECT chat is read-only')
+gs_row = chat_row(ti, GS) or {}
+check(uz not in {m.get('userId') for m in gs_row.get('members', [])} and gs_row.get('membershipVersion') == mv_before + 1,
+      f'F8: the user left the GROUP chat, membershipVersion +1 (plan 1.2): {mv_before} -> {gs_row.get("membershipVersion")}')
+check(event_for(ti, zev_id) is None and (not zev_chat or chat_row(ti, zev_chat) is not None), 'F8: his own event is gone, its chat stays a GROUP chat')
+ie = event_for(ti, iev_id) or {}
+check(uz not in ie.get('invitedUsers', []) and uz not in {p.get('userId') for p in ie.get('participations', [])}, f'F8: removed from the invite and participant lists of other events: {str(ie)[:160]}')
+code, _ = call('POST', '/chats/sync', tz, body=[], ok=(200, 401, 403))
+check(code == 401, f'F8: the deleted account\'s token stops working at once (plan 3.3): {code}')
+
+# Group delete: deletedChats, chatchange deleted=true to members only, nothing delivered afterwards (plan 2, 3.3)
+clear_ws()
+call('DELETE', '/chats/delete', ti, params={'chatid': GF}, ok=200)
+settle()
+gone = chat_frames(ws_j, GF) + chat_frames(ws_l, GF)
+check(len(gone) >= 2 and all(m.get('deleted') is True for m in gone) and not chat_frames(ws_o, GF), 'group delete: chatchange deleted=true to the members only')
+check(GF in chats_of(tj, [GF]).get('deletedChats', []), 'group delete: in deletedChats (plan 2)')
+rejected_for(send_to(tj, GF, 'Hallo?', ok=404), 'CHAT_NOT_FOUND', 'deleted chat: send')
+refused('CHAT_NOT_FOUND', 'GET', '/chats/{id}/messages', tj, 'deleted chat: backfill', vars={'id': GF})
+check(GF not in {m.get('chatId') for m in initial(tl).get('messages', [])} and GF not in {m.get('chatId') for m in synced_messages(tl)[0].values()},
+      'deleted chat: nothing in the initial load or the sync (plan 3.3)')
+
+# gzip for JSON answers when asked (plan 1.3)
+req = urllib.request.Request(BASE + '/messages/initial', headers={'Authorization': 'Bearer ' + ti, 'Accept-Encoding': 'gzip'})
+called.add(('GET', norm('/messages/initial')))
+try:
+    with urllib.request.urlopen(req, timeout=20) as r:
+        enc_, raw = r.headers.get('Content-Encoding'), r.read()
+    check(enc_ == 'gzip' and json.loads(zlib.decompress(raw, 16 + zlib.MAX_WBITS)).get('messages') is not None, f'gzip: the initial load comes compressed when asked: {enc_}')
+except Exception as ex:
+    check(False, f'gzip request failed: {ex}')
+for w in ALL_WS + (ws_z,):
+    w.close()
+
+# ─── Token invalidation: an access token dies with its session, at once (plan 3.3) ──────────
+# Every way to end a session: one device, logout, logout of all devices, password change,
+# password reset, admin logout, account deletion. Each time the ended tokens get 401 on HTTP and
+# at the socket handshake, the refresh token is refused, and a session that was not ended keeps working.
+def sign(claims):
+    """A token signed with the server's key, like the server's own."""
+    enc = lambda obj: base64.urlsafe_b64encode(json.dumps(obj, separators=(',', ':')).encode()).rstrip(b'=').decode()
+    head = enc({'alg': 'HS256'}) + '.' + enc(claims)
+    return head + '.' + base64.urlsafe_b64encode(hmac.new(os.environ.get('JWT_SECRET', '').encode(), head.encode(), hashlib.sha256).digest()).rstrip(b'=').decode()
+
+
+def token_status(tok):
+    """Status codes of everyday routes and the socket handshake: {200, 101} alive, {401} dead."""
+    codes = {call('POST', '/users/sync', tok, body=[], ok=(200, 401))[0],
+             call('POST', '/chats/sync', tok, body=[], ok=(200, 401))[0],
+             call('GET', '/messages/initial', tok, ok=(200, 401))[0],
+             call('GET', '/messages/sync', tok, params={'since': 0, 'page_size': 10}, ok=(200, 401))[0]}
+    w = WS(tok)
+    codes.add(int(w.status.split(' ')[1]))
+    w.close()
+    return codes
+
+
+def refresh_code(rt):
+    return call('POST', '/auth/refresh', body={'refreshToken': rt, 'deviceName': 'Test', 'deviceType': 'ANDROID'}, ok=(200, 401))[0]
+
+
+ALIVE, DEAD = {200, 101}, {401}
+ut, _ = make_user('tia')
+T1, T2, T3 = (login('tia', f'tia {n} - androidId: t{n}', 'ANDROID') for n in (1, 2, 3))
+for n, x in enumerate((T1, T2, T3), 1):
+    check(token_status(x['accessToken']) == ALIVE, f'tokens: device {n} works before anything ends')
+
+# One device ended in the session list: only that device dies
+call('DELETE', '/sessions/{sessionId}', T1['accessToken'], vars={'sessionId': jwt_claims(T3['accessToken'])['sid']}, ok=200)
+check(token_status(T3['accessToken']) == DEAD, 'tokens: an ended device gets 401 at once, HTTP and socket')
+check(refresh_code(T3['refreshToken']) == 401, 'tokens: an ended device can not refresh')
+check(token_status(T1['accessToken']) == ALIVE and token_status(T2['accessToken']) == ALIVE, 'tokens: the other devices keep working')
+
+# Logout of this device only
+call('POST', '/auth/logout', T2['accessToken'], body={'refreshToken': T2['refreshToken'], 'allDevices': False}, ok=200)
+check(token_status(T2['accessToken']) == DEAD, 'tokens: after logout the device\'s access token gets 401 at once')
+check(token_status(T1['accessToken']) == ALIVE, 'tokens: logout of one device leaves the others alive')
+
+# Logout of all devices
+T4 = login('tia', 'tia 4 - androidId: t4', 'ANDROID')
+call('POST', '/auth/logout', T1['accessToken'], body={'refreshToken': T1['refreshToken'], 'allDevices': True}, ok=200)
+check(token_status(T1['accessToken']) == DEAD and token_status(T4['accessToken']) == DEAD, 'tokens: logout of all devices kills every token at once')
+check(refresh_code(T4['refreshToken']) == 401, 'tokens: no device can refresh after logout of all devices')
+
+# Password change: every device dies, the changing one too; the new password logs in again
+T5, T6 = (login('tia', f'tia {n} - androidId: t{n}', 'ANDROID') for n in (5, 6))
+call('POST', '/users/changepassword', T5['accessToken'], body={'oldPassword': PASSWORD, 'newPassword': 'TiaNeu1234!'}, ok=200)
+check(token_status(T5['accessToken']) == DEAD and token_status(T6['accessToken']) == DEAD, 'tokens: a password change kills every token, the changing device too')
+check(refresh_code(T6['refreshToken']) == 401, 'tokens: no refresh after a password change')
+T7 = login('tia', 'tia 7 - androidId: t7', 'ANDROID', password='TiaNeu1234!')
+check(token_status(T7['accessToken']) == ALIVE, 'tokens: login with the new password works')
+
+# Password reset by the email link: every device dies
+now_s = int(time.time())
+reset = sign({'sub': ut, 'type': 'passwordreset', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600})
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': reset, 'newPassword': 'TiaReset1234!'}, ok=200)
+check(str(body).strip().lower() == 'true', f'tokens: the signed reset link changes the password: {body}')
+check(token_status(T7['accessToken']) == DEAD, 'tokens: a password reset kills every token at once')
+T8 = login('tia', 'tia 8 - androidId: t8', 'ANDROID', password='TiaReset1234!')
+
+# Admin logout: every device dies
+call('POST', '/chefdev/api/users/{id}/logout', ta, vars={'id': ut}, ok=200)
+check(token_status(T8['accessToken']) == DEAD, 'tokens: an admin logout kills every token at once')
+
+# Signed tokens the server never handed out for a live session: unknown session, no session, deleted user
+T9 = login('tia', 'tia 9 - androidId: t9', 'ANDROID', password='TiaReset1234!')
+live = jwt_claims(T9['accessToken'])
+check(token_status(sign({**live, 'sid': '0' * 24})) == DEAD, 'tokens: a signed token of an unknown session gets 401')
+no_sid = {k: v for k, v in live.items() if k != 'sid'}
+check(token_status(sign({**no_sid, 'sub': '0' * 24})) == DEAD, 'tokens: a signed token without a session (admin-panel style) of a user who does not exist gets 401')
+
+# Account deletion: every token dies
+now_s = int(time.time())
+confirm = sign({'sub': ut, 'type': 'accountdeletionconfirm', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600})
+call('POST', '/auth/confirm_delete_account', params={'confirmToken': confirm}, ok=200)
+time.sleep(1)
+check(token_status(T9['accessToken']) == DEAD, 'tokens: account deletion kills every token at once')
+check(refresh_code(T9['refreshToken']) == 401, 'tokens: no refresh after account deletion')
+check(token_status(ta) == ALIVE, 'tokens: nothing of this touched another user\'s session')
 
 # ─── Map: one entry per location type, every attribute filled ────────────────
 map_ids = []
@@ -644,14 +2200,44 @@ code, me = call('POST', '/map/upsert', tc, body={'entryId': map_ids[0], 'name': 
                                                  'coordinates': {'lat': 47.41, 'long': 9.71}, 'locationData': [location_datas()[0], location_datas()[-1]]}, ok=200)
 call('POST', '/map/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
 
-# ─── Group extensions ─────────────────────────────────────────────────────────
+
+# Radar / police push by area: testaccount has mapSightingPush and an FCM token (attempts are logged with her name)
+def fcm_of(username):
+    pattern = re.compile(r'\s' + re.escape(username) + r'\s+\|.*send_fcm_unexpected')
+    return sum(1 for line in open(LOG, errors='ignore') if pattern.search(line))
+
+
+police = next(x for x in location_datas() if x['_class'] == 'police')
+
+
+def sighting(lat, long, name):
+    fresh = {k: ({'_class': 'long', 'value': int(time.time() * 1000) - 60000} if isinstance(v, dict) and v.get('_class') == 'long' else v) for k, v in police.items()}
+    before = fcm_of('testaccount')
+    call('POST', '/map/upsert', tb, body={'entryId': None, 'name': name, 'description': '', 'coordinates': {'lat': lat, 'long': long}, 'locationData': [fresh]}, ok=200)
+    time.sleep(1.5)
+    return fcm_of('testaccount') - before
+
+
+call('POST', '/users/settings', ta, body={'notificationAreas': [area('radar-1', box(47.0, 9.0), name='Testtal', features=['RADAR'])]}, ok=200)
+check(sighting(47.0, 9.0, 'Polizei drin') > 0, 'radar push: a sighting inside a RADAR area reaches the owner')
+check(sighting(46.0, 8.0, 'Polizei draussen') == 0, 'radar push: outside every RADAR area, nothing')
+check(sighting(47.1, 9.1, 'Polizei am Rand') > 0, 'radar push: a sighting on the area\'s corner counts as inside')
+call('POST', '/users/settings', ta, body={'notificationAreas': [area('radar-1', box(47.0, 9.0), features=['EVENTS'])]}, ok=200)
+check(sighting(46.0, 8.1, 'Polizei ohne Radargebiet') > 0, 'radar push: an EVENTS-only area never limits radar')
+call('POST', '/users/settings', ta, body={'notificationAreas': [area('radar-1', box(47.0, 9.0), enabled=False, features=['RADAR'])]}, ok=200)
+check(sighting(47.0, 9.05, 'Polizei in der Pause') == 0, 'radar push: every RADAR area off, nothing (pause)')
+call('POST', '/users/settings', ta, body={'notificationAreas': [], 'mapSightingPush': False}, ok=200)
+check(sighting(47.0, 9.0, 'Polizei ohne Push') == 0, 'radar push: mapSightingPush off, nothing')
+call('POST', '/users/settings', ta, body={'mapSightingPush': True}, ok=200)
+
+# ─── Chat extensions (group chat) ─────────────────────────────────────────────────────────
 ext = {}
 for etype, settings_ in [('SHARED_TEXT', {'_class': 'none'}), ('SPLIT', {'_class': 'split', 'currency': 'EUR'}),
                          ('QUOTES', {'_class': 'none'}), ('ROUTE_PLANNER', {'_class': 'route', 'transportMode': 'car', 'startDate': NOW + DAY})]:
-    code, x = call('POST', '/groupextensions/upsert', ta, body={'extensionId': None, 'ownerType': 'GROUP', 'ownerId': group, 'type': etype,
+    code, x = call('POST', '/chatextensions/upsert', ta, body={'extensionId': None, 'chatId': group, 'type': etype,
                                                                'title': etype.title(), 'settings': settings_}, ok=200)
     ext[etype] = x.get('id') if isinstance(x, dict) else None
-call('POST', '/groupextensions/upsert', ta, body={'extensionId': ext['QUOTES'], 'ownerType': 'GROUP', 'ownerId': group, 'type': 'QUOTES',
+call('POST', '/chatextensions/upsert', ta, body={'extensionId': ext['QUOTES'], 'chatId': group, 'type': 'QUOTES',
                                                  'title': 'Zitate der Woche', 'settings': {'_class': 'none'}}, ok=200)
 items = [
     (ext['SHARED_TEXT'], {'_class': 'shared_text', 'text': 'Einkaufsliste: Brot, Käse', 'writers': []}),
@@ -668,14 +2254,66 @@ items = [
 ]
 item_ids = []
 for ext_id, data in items:
-    code, x = call('POST', '/groupextensions/items/upsert', tb, body={'extensionId': ext_id, 'itemId': None, 'data': data}, ok=200)
+    code, x = call('POST', '/chatextensions/items/upsert', tb, body={'extensionId': ext_id, 'itemId': None, 'data': data}, ok=200)
     item_ids += [(ext_id, i['id']) for i in (x.get('items', []) if isinstance(x, dict) else [])]
     if ext_id == ext['ROUTE_PLANNER'] and isinstance(x, dict):
         route_points = [i['id'] for i in x.get('items', []) if i.get('data', {}).get('_class') == 'route_point']
 
+# Edge cases: membership, rights, settings and item validation (group: alice creator, alice and bob admins, carol member; dave outside)
+def ext_upsert(tok, body, ok):
+    return call('POST', '/chatextensions/upsert', tok, body={'extensionId': None, 'chatId': group, 'title': 'X',
+                                                              'settings': {'_class': 'none'}, **body}, ok=ok)[1]
+
+
+def item_upsert(tok, ext_id, data, ok, item_id=None):
+    return call('POST', '/chatextensions/items/upsert', tok, body={'extensionId': ext_id, 'itemId': item_id, 'data': data}, ok=ok)[1]
+
+
+rejected_for(ext_upsert(td, {'type': 'QUOTES'}, 403), 'CHAT_NOT_MEMBER', 'extension of a group dave is not in')
+rejected_for(ext_upsert(ta, {'type': 'SPLIT'}, 400), 'settings do not fit', 'extension with settings of another type')
+rejected_for(ext_upsert(ta, {'type': 'SPLIT', 'extensionId': ext['QUOTES'], 'settings': {'_class': 'split', 'currency': 'EUR'}}, 400),
+             'can not be changed', 'extension type change')
+ext_upsert(ta, {'type': 'QUOTES', 'chatId': 'nope'}, 400)
+quote = {'_class': 'quote', 'text': 'Zitat', 'saidByUserId': b, 'saidByName': None, 'saidAt': None, 'context': None}
+expense = {'_class': 'split_expense', 'title': 'Essen', 'amountCents': 1000, 'paidBy': a, 'shares': {a: {'weight': 1, 'fixedCents': 0}},
+           'date': NOW, 'isSettlement': False, 'emoji': None}
+rejected_for(item_upsert(td, ext['QUOTES'], quote, 403), 'CHAT_NOT_MEMBER', 'item of a group dave is not in')
+rejected_for(item_upsert(tb, ext['SPLIT'], quote, 400), 'does not fit', 'quote in a split extension')
+for change, why in [({'amountCents': -1}, 'amountCents'), ({'shares': {}}, 'needs 1..100 participants'),
+                    ({'shares': {a: {'weight': 1, 'fixedCents': 2000}}}, 'fixed amounts exceed the total'),
+                    ({'shares': {a: {'weight': 0, 'fixedCents': 0}}}, 'the rest has no weights'),
+                    ({'title': '  '}, 'title: required for an expense'), ({'paidBy': d}, 'users not in this chat'),
+                    ({'isSettlement': True, 'shares': {b: {'weight': 1, 'fixedCents': 0}, c: {'weight': 1, 'fixedCents': 0}}}, 'exactly one other user'),
+                    ({'emoji': 'x' * 33}, 'emoji')]:
+    rejected_for(item_upsert(tb, ext['SPLIT'], {**expense, **change}, 400), why, f'split expense {list(change)}')
+for change, why in [({'text': ''}, 'text: must be 1..1000'), ({'saidByUserId': None, 'saidByName': '  '}, 'saidBy: user or name required'),
+                    ({'saidByName': 'x' * 51, 'saidByUserId': None}, 'saidByName'), ({'context': 'x' * 501}, 'context'), ({'saidByUserId': d}, 'users not in this chat')]:
+    rejected_for(item_upsert(tb, ext['QUOTES'], {**quote, **change}, 400), why, f'quote {list(change)}')
+shared_item = next((i for e_id, i in item_ids if e_id == ext['SHARED_TEXT']), None)
+rejected_for(item_upsert(tb, ext['SHARED_TEXT'], {'_class': 'shared_text', 'text': 'abc', 'writers': []}, 409), 'at most 1 items', 'a second shared text')
+rejected_for(item_upsert(tb, ext['SHARED_TEXT'], {'_class': 'shared_text', 'text': 'x' * 20001, 'writers': []}, 400, item_id=shared_item),
+             'exceeds maximum 20000', 'shared text too long')
+x = item_upsert(tc, ext['SHARED_TEXT'], {'_class': 'shared_text', 'text': 'Einkaufsliste: Brot, Käse, Milch', 'writers': []}, 200, item_id=shared_item)
+runs = next((i.get('data', {}).get('writers') for i in (x.get('items', []) if isinstance(x, dict) else []) if i.get('id') == shared_item), None)
+check(isinstance(runs, list) and sum(r.get('length', 0) for r in runs) == len('Einkaufsliste: Brot, Käse, Milch') and any(r.get('writtenBy') == c for r in runs)
+      and any(r.get('writtenBy') == b for r in runs), f'shared text: the server sets the writers, the kept start stays bob\'s, the new end is carol\'s: {runs}')
+rejected_for(item_upsert(tb, ext['ROUTE_PLANNER'], {'_class': 'route_point', 'coordinates': {'lat': 100, 'long': 9.7}, 'name': 'X', 'description': '',
+                                                     'sortIndex': 0, 'kind': 'STOP', 'plannedAt': None, 'mapEntryId': None, 'transportMode': None},
+                         400), 'coordinates: invalid', 'route point coordinates')
+rejected_for(item_upsert(tb, ext['QUOTES'], quote, 404, item_id='0' * 24), 'Item not found', 'update of an unknown item')
+quote_item = next((i for e_id, i in item_ids if e_id == ext['QUOTES']), None)
+if quote_item:
+    code, x = call('DELETE', '/chatextensions/items/delete', tc, params={'extensionid': ext['QUOTES'], 'itemid': quote_item}, ok=400)
+    rejected_for(x, 'Only the creator or a group admin can delete this item', 'item delete by another member')
+    call('DELETE', '/chatextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': '0' * 24}, ok=404)
+code, x = call('DELETE', '/chatextensions/delete', tc, params={'extensionid': ext['QUOTES']}, ok=400)
+rejected_for(x, 'Only the creator or a group admin can delete this extension', 'extension delete by another member')
+code, x = call('DELETE', '/chatextensions/delete', ta, params={'extensionid': '0' * 24}, ok=404)
+rejected_for(x, 'Extension not found', 'delete of an unknown extension')
+
 # Route planner phase 2: unnamed drive-through, transfer, alternative path with its own point
 def route_item(tok, data, ok=200):
-    code, x = call('POST', '/groupextensions/items/upsert', tok, body={'extensionId': ext['ROUTE_PLANNER'], 'itemId': None, 'data': data}, ok=ok)
+    code, x = call('POST', '/chatextensions/items/upsert', tok, body={'extensionId': ext['ROUTE_PLANNER'], 'itemId': None, 'data': data}, ok=ok)
     return x if isinstance(x, dict) else {}
 x = route_item(tb, {'_class': 'route_point', 'coordinates': {'lat': 47.55, 'long': 9.8}, 'name': '   ', 'description': '', 'sortIndex': 2,
                     'kind': 'WAYPOINT', 'plannedAt': None, 'mapEntryId': None, 'transportMode': None, 'continueTransportMode': 'CAR', 'pathId': None})
@@ -694,11 +2332,11 @@ route_item(tc, {'_class': 'route_point', 'coordinates': {'lat': 47.62, 'long': 9
 route_item(tc, {'_class': 'route_path', 'name': 'Falsch', 'fromItemId': path_id, 'toItemId': path_id}, ok=400)  # from/to must be route points
 route_item(tc, {'_class': 'route_point', 'coordinates': {'lat': 47.6, 'long': 9.9}, 'name': 'X', 'sortIndex': 0,
                 'pathId': route_points[0] if route_points else '0' * 24}, ok=400)  # pathId must be a route path
-call('POST', '/groupextensions/items/upsert', tc, body={'extensionId': ext['SHARED_TEXT'], 'itemId': item_ids[0][1] if item_ids else None,
+call('POST', '/chatextensions/items/upsert', tc, body={'extensionId': ext['SHARED_TEXT'], 'itemId': item_ids[0][1] if item_ids else None,
                                                        'data': {'_class': 'shared_text', 'text': 'Einkaufsliste: Brot, Käse, Bier', 'writers': []}}, ok=200)
 quote_items = [i for x, i in item_ids if x == ext['QUOTES']]
-call('DELETE', '/groupextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': quote_items[-1] if quote_items else '0' * 24}, ok=200)
-call('POST', '/groupextensions/sync', ta, body=[], params={'page': 0, 'page_size': 100}, ok=200)
+call('DELETE', '/chatextensions/items/delete', ta, params={'extensionid': ext['QUOTES'], 'itemid': quote_items[-1] if quote_items else '0' * 24}, ok=200)
+call('POST', '/chatextensions/sync', ta, body=[], params={'page': 0, 'page_size': 100}, ok=200)
 
 # ─── Feedback ─────────────────────────────────────────────────────────────────
 code, fs = call('POST', '/feedback/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
@@ -710,6 +2348,10 @@ code, fe = call('POST', '/feedback/create', tb, body={'type': 'FEATURE', 'title'
 code, fb = call('POST', '/feedback/create', tc, body={'type': 'BUG', 'title': 'Chat lädt nicht', 'description': 'Nach dem Start leer',
                                                       'tags': ['CHAT', 'PERFORMANCE'], 'location': None, 'premium': False, 'appVersion': '3.0.18', 'platform': 'Desktop'}, ok=200)
 check(isinstance(fe, dict) and 'seedKey' in fe and fe['seedKey'] is None, 'user-created feedback entry has seedKey null')
+code, fn = call('POST', '/feedback/create', td, body={'type': 'FEATURE', 'title': 'Ohne Beschreibung', 'description': '   ', 'tags': ['UI']}, ok=200)
+check(isinstance(fn, dict) and fn.get('description') == '', 'feedback entry without description: blank stored and sent back as ""')
+code, fn2 = call('POST', '/feedback/create', td, body={'type': 'BUG', 'title': 'Auch ohne', 'tags': ['CHAT']}, ok=200)
+check(isinstance(fn2, dict) and fn2.get('description') == '', 'feedback entry with missing description sent back as ""')
 fe, fb = (x.get('id') if isinstance(x, dict) else None for x in (fe, fb))
 for tok, vote in [(ta, 'UP'), (tc, 'DOWN'), (td, 'NOT_NEEDED'), (te, 'UP'), (te, 'NONE')]:
     call('POST', '/feedback/vote', tok, body={'entryId': fe, 'vote': vote}, ok=200)
@@ -734,19 +2376,37 @@ code, edited = call('POST', '/feedback/edit', tb, body=edit_body, ok=200)
 edited = edited if isinstance(edited, dict) else {}
 check(edited.get('editedAt') and edited.get('updatedAt', 0) > before.get('updatedAt', 0) and edited.get('activityAt') == before.get('activityAt'),
       'feedback edit sets editedAt and moves updatedAt, not activityAt')
+check(edited.get('isPremium') is True, 'feedback edit without premium keeps the stored premium')
 code, again = call('POST', '/feedback/edit', tb, body=edit_body, ok=200)
 check(isinstance(again, dict) and again.get('editedAt') == edited.get('editedAt') and again.get('updatedAt') == edited.get('updatedAt'),
       'feedback edit without a change writes nothing')
+code, unprem = call('POST', '/feedback/edit', tb, body={**edit_body, 'premium': False}, ok=200)
+unprem = unprem if isinstance(unprem, dict) else {}
+check(unprem.get('isPremium') is False and unprem.get('updatedAt', 0) > edited.get('updatedAt', 0)
+      and unprem.get('editedAt', 0) > edited.get('editedAt', 0) and unprem.get('activityAt') == before.get('activityAt'),
+      'feedback premium change alone is an edit: moves updatedAt and editedAt, not activityAt')
+code, unprem2 = call('POST', '/feedback/edit', tb, body={**edit_body, 'premium': False}, ok=200)
+check(isinstance(unprem2, dict) and unprem2.get('editedAt') == unprem.get('editedAt'), 'feedback edit with the stored premium writes nothing')
 call('POST', '/feedback/edit', tc, body=edit_body, ok=404)
 call('POST', '/feedback/edit', tb, body={**edit_body, 'title': 'ab'}, ok=400)
 call('POST', '/feedback/edit', tb, body={**edit_body, 'entryId': 'nope'}, ok=400)
 if seeded:
     call('POST', '/feedback/edit', ta, body={**edit_body, 'entryId': seeded[0]}, ok=403)
-code, as_bug = call('POST', '/feedback/edit', ta, body={**edit_body, 'type': 'BUG'}, ok=200)
+code, as_bug = call('POST', '/feedback/edit', ta, body={**edit_body, 'type': 'BUG', 'premium': True}, ok=200)
 as_bug = as_bug if isinstance(as_bug, dict) else {}
 check(as_bug.get('status') == 'OPEN' and as_bug.get('isPremium') is False and as_bug.get('notNeededCount') == 0
       and as_bug.get('upvotes') == edited.get('upvotes') and as_bug.get('downvotes') == edited.get('downvotes'),
       'feedback type change by an admin: start status, no premium, up/down votes kept')
+code, as_feat = call('POST', '/feedback/edit', ta, body={**edit_body, 'premium': True}, ok=200)
+check(isinstance(as_feat, dict) and as_feat.get('type') == 'FEATURE' and as_feat.get('isPremium') is True, 'feedback switch back to a feature sets premium again when sent')
+as_feat = as_feat if isinstance(as_feat, dict) else {}
+code, nodesc = call('POST', '/feedback/edit', ta, body={**edit_body, 'description': ''}, ok=200)
+nodesc = nodesc if isinstance(nodesc, dict) else {}
+check(nodesc.get('description') == '' and nodesc.get('editedAt', 0) > as_feat.get('editedAt', 0) and nodesc.get('activityAt') == as_feat.get('activityAt'),
+      'feedback edit to an empty description is an edit: moves editedAt, not activityAt')
+code, nodesc2 = call('POST', '/feedback/edit', ta, body={**edit_body, 'description': None}, ok=200)
+check(isinstance(nodesc2, dict) and nodesc2.get('description') == '' and nodesc2.get('editedAt') == nodesc.get('editedAt'),
+      'feedback edit from empty to missing description writes nothing')
 code, ce = call('POST', '/feedback/editcomment', tc, body={'commentId': cm.get('id') if isinstance(cm, dict) else '0' * 24, 'text': ' Ja bitte, gern '}, ok=200)
 check(isinstance(ce, dict) and ce.get('text') == 'Ja bitte, gern' and ce.get('editedAt') and ce.get('canEdit') is True, 'feedback comment edit by the author')
 call('POST', '/feedback/editcomment', ta, body={'commentId': cm.get('id') if isinstance(cm, dict) else '0' * 24, 'text': 'Admin'}, ok=404)
@@ -760,7 +2420,7 @@ call('POST', '/feedback/sync', tb, body=[{'id': fe, 'timeStamp': '0'}], params={
 
 # ─── Announcements ────────────────────────────────────────────────────────────
 texts = {lang: {'title': f'Neu ({lang})', 'body': f'Text ({lang})'} for lang in ('german', 'austrian', 'english', 'italian')}
-code, an = call('POST', '/announcements/admin/create', ta, body={'id': None, **texts, 'expiresAt': NOW + 7 * DAY}, ok=200)
+code, an = call('POST', '/announcements/admin/create', ta, body={'id': None, **texts, 'expiresAt': NOW + 7 * DAY, 'platforms': ['ANDROID', 'IOS', 'DESKTOP']}, ok=200)
 an_id = an.get('id') if isinstance(an, dict) else 1
 call('POST', '/announcements/admin/update', ta, body={'id': an_id, **texts, 'german': {'title': 'Neu (geändert)', 'body': 'Mehr Text'}, 'expiresAt': NOW + 8 * DAY}, ok=200)
 code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
@@ -768,6 +2428,45 @@ check(isinstance(listed, list) and any(x.get('creatorId') == a for x in listed),
 code, latest = call('GET', '/announcements/latest', tb, ok=200)
 shown = (latest or {}).get('announcement') if isinstance(latest, dict) else None
 check(shown is None or shown.get('creatorId', 'missing') is None, 'latest announcement hides the creator')
+
+# Per platform: dave has an Android phone, bob an iPhone, carol a Mac; a browser login has no device session
+EVERY_PLATFORM = ['ANDROID', 'IOS', 'DESKTOP']
+tweb = login('dave', 'Browser', 'WEB')['accessToken']
+
+
+def announce(expect, label, ann_id=None, **platforms):
+    """Creates (or edits) an announcement and checks the platforms of the reply."""
+    route = '/announcements/admin/create' if ann_id is None else '/announcements/admin/update'
+    code, x = call('POST', route, ta, body={'id': ann_id, **texts, 'expiresAt': NOW + 7 * DAY, **platforms}, ok=200)
+    x = x if isinstance(x, dict) else {}
+    check(x.get('platforms') == expect, f'announcement {label}: platforms {x.get("platforms")}')
+    return x.get('id')
+
+
+def sees(android, iphone, mac, browser, label):
+    got = []
+    for tok in (td, tb, tc, tweb):
+        code, x = call('GET', '/announcements/latest', tok, ok=200)
+        got.append(((x if isinstance(x, dict) else {}).get('announcement') or {}).get('id'))
+    check(got == [android, iphone, mac, browser], f'latest announcement, {label}: Android, iPhone, Mac, browser get {got}')
+
+
+an_all = announce(EVERY_PLATFORM, 'without platforms')
+sees(an_all, an_all, an_all, an_all, 'for everyone')
+an_some = announce(['ANDROID'], 'Android only, sent twice', platforms=['ANDROID', 'ANDROID'])
+sees(an_some, an_all, an_all, an_all, 'Android only, the others keep the older one')
+announce(['IOS', 'DESKTOP'], 'edited to Desktop and iOS', ann_id=an_some, platforms=['DESKTOP', 'IOS'])
+sees(an_all, an_some, an_some, an_all, 'edited to Desktop and iOS')
+# Stored before the field existed: for everyone
+mongo(f'db.announcements.updateOne({{_id: {an_some}}}, {{$unset: {{platforms: 1}}}})')
+sees(an_some, an_some, an_some, an_some, 'stored without platforms')
+code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
+check(isinstance(listed, list) and [x.get('platforms') for x in listed if x.get('id') == an_some] == [EVERY_PLATFORM], 'admin list: stored without platforms answers all three')
+# One dismissal number per account: the newer one takes the older one with it
+call('POST', '/users/settings', tb, body={'lastDismissedAnnouncementId': an_some}, ok=200)
+sees(an_some, None, an_some, an_some, 'bob dismissed it')
+for x in (an_some, an_all):
+    call('DELETE', '/announcements/admin/delete', ta, params={'id': x}, ok=200)
 
 # ─── Games ────────────────────────────────────────────────────────────────────
 games = enum_entries('games/model/Game.kt', 'Game')
@@ -780,8 +2479,771 @@ for game in games:
         call('GET', '/games/highscores', ta, params={'gameid': game, 'difficulty': difficulties[0], 'period': period}, ok=200)
 for period in periods:
     call('GET', '/games/globalranking', ta, params={'period': period}, ok=200)
+# Edge cases: unknown ids, every score bound, batch rules, ascending boards, summed wins
+def score(tok, game, value, millis=60_000, difficulty='LOW', ok=200):
+    return call('POST', '/games/upsert', tok, body={'gameId': game, 'difficulty': difficulty, 'score': value, 'timeMillis': millis}, ok=ok)[1]
+
+
+def batch(tok, game, scores, difficulty='LOW', ok=200):
+    return call('POST', '/games/upsertbatch', tok, body={'gameId': game, 'difficulty': difficulty, 'scores': scores}, ok=ok)[1]
+
+
+def board(game, difficulty='LOW', period='ALL_TIME'):
+    code, x = call('GET', '/games/highscores', ta, params={'gameid': game, 'difficulty': difficulty, 'period': period}, ok=200)
+    return [(e.get('userId'), e.get('score')) for e in x.get('entries', [])] if isinstance(x, dict) else x
+
+
+rejected_for(score(ta, 'PACMAN', 1, ok=400), 'Unknown game id', 'score of an unknown game')
+rejected_for(score(ta, 'TETRIS', 1, difficulty='NIGHTMARE', ok=400), 'Unknown difficulty', 'score with an unknown difficulty')
+rejected_for(score(ta, 'TETRIS', -1, ok=400), 'Score must not be negative', 'negative score')
+score(ta, 'TETRIS', 1, millis=-1, ok=400)
+for game, value, millis, why in [('WORDLE', 4, 1000, 'cannot be below 5'), ('WORDLE', 31, 1000, 'cannot exceed 30'),
+                                 ('SCHNEAGG_RODEO', 201, 3000, 'points per second'), ('SCHNEAGG_RODEO', 500_001, 10**9, 'cannot exceed 500000'),
+                                 ('UNDERCOVER', 0, 1000, 'positive number of wins'), ('UNDERCOVER', 2, 1000, 'cannot exceed 1'),
+                                 ('YATZI', 1001, 1000, 'cannot exceed 1000')]:
+    rejected_for(score(ta, game, value, millis, ok=400), why, f'{game} score {value}')
+check(isinstance(score(ta, 'SCHNEAGG_RODEO', 200, 3000), dict), 'rodeo: exactly the points per second of the run (plus a second of grace) pass')
+call('GET', '/games/highscores', ta, params={'gameid': 'TETRIS', 'difficulty': 'LOW', 'period': 'FOREVER'}, ok=400)
+call('GET', '/games/globalranking', ta, params={'period': 'FOREVER'}, ok=400)
+# WORDLE ranks ascending: fewer letters win, the floor and the ceiling are enforced above
+score(ta, 'WORDLE', 9, 50_000)
+score(tb, 'WORDLE', 5, 90_000)
+wordle = board('WORDLE')
+check(wordle[:2] == [(b, 5), (a, 9)] if isinstance(wordle, list) else False, f'WORDLE board: fewer letters first: {wordle}')
+# Win-counting games sum the wins of every submission
+for _ in range(3):
+    score(tc, 'TIC_TAC_TOE', 2, 10_000)
+ttt = dict(board('TIC_TAC_TOE')) if isinstance(board('TIC_TAC_TOE'), list) else {}
+check(ttt.get(c) == 6, f'TIC_TAC_TOE: wins are summed per user: {ttt}')
+rejected_for(batch(ta, 'TETRIS', [{'userId': a, 'score': 1, 'timeMillis': 0}], ok=400), 'Batch submission is not allowed', 'batch for a ranked game')
+rejected_for(batch(ta, 'YATZI', [{'userId': a, 'score': 1, 'timeMillis': 0}, {'userId': a, 'score': 2, 'timeMillis': 0}], ok=400),
+             'only appear once', 'batch with a player twice')
+rejected_for(batch(ta, 'YATZI', [{'userId': f, 'score': 1, 'timeMillis': 0}], ok=403), 'yourself and your friends', 'batch for a stranger')
+rejected_for(batch(ta, 'YATZI', [{'userId': e, 'score': 1, 'timeMillis': 0}], ok=403), 'yourself and your friends', 'batch for a pending requester')
+batch(ta, 'YATZI', [], ok=400)
+batch(ta, 'YATZI', [{'userId': 'nope', 'score': 1, 'timeMillis': 0}], ok=400)
+rejected_for(batch(ta, 'YATZI', [{'userId': b, 'score': 1001, 'timeMillis': 0}], ok=400), 'cannot exceed 1000', 'batch score over the ceiling')
+saved_batch = batch(ta, 'SCHNEAGG_RODEO', [{'userId': a, 'score': 100, 'timeMillis': 5000}, {'userId': b, 'score': 100, 'timeMillis': 5000}])
+check(isinstance(saved_batch, list) and len(saved_batch) == 2, 'rodeo batch: a friend riding along gets the score too')
 call('GET', '/recap', ta)
 call('GET', '/recap', ta, params={'year': 2026})
+
+# ─── Tags ──────────────────────────────────────────────────────────────────
+# Catalog sync and create, own tags, privacy on every way to them, the tag filter of the
+# friend search, event tags, the tag push, the EventType migration and the admin cleanup.
+print('\n== Tags')
+
+
+def catalog(tok, since=0, page_size=500):
+    """Every entry of /tags/sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
+    updated, deleted, version, pages = [], [], since, 0
+    while pages < 50:
+        code, body = call('GET', '/tags/sync', tok, params={'since': version, 'page_size': page_size}, ok=200)
+        if not isinstance(body, dict):
+            break
+        updated += body.get('updatedEntries', [])
+        deleted += body.get('deletedEntries', [])
+        version = body.get('newVersion', version)
+        pages += 1
+        if not body.get('moreEntries'):
+            break
+    return updated, deleted, version, pages
+
+
+def fcm_attempts():
+    return len(re.findall(r'send_fcm_unexpected', open(LOG, errors='ignore').read()))
+
+
+def hob(tag_id, level, note=None, fav=False):
+    return {'tagId': tag_id, 'level': level, 'note': note, 'favourite': fav}
+
+
+def set_tags(tok, tags, ok=200, why=None):
+    code, body = call('POST', '/tags/mine', tok, body={'tags': tags}, ok=ok)
+    if why:
+        rejected_for(body, why, 'own tags')
+    return body
+
+
+def core(tags):
+    """Only the fields hob() sets, for comparing rows that also carry partnerId / linkedTagIds / expiresAt."""
+    keep = ('tagId', 'level', 'note', 'favourite')
+    return [{k: t.get(k) for k in keep} for t in tags] if isinstance(tags, list) else tags
+
+
+def ids_of(tags):
+    return [h.get('tagId') for h in tags] if isinstance(tags, list) else tags
+
+
+def popup(tok, user_id):
+    code, body = call('GET', '/tags/user/{id}', tok, vars={'id': user_id}, ok=200)
+    return ids_of(body.get('tags')) if isinstance(body, dict) else 'error'
+
+
+def sync_row(tok, user_id):
+    code, body = call('POST', '/users/sync', tok, body=[], ok=200)
+    rows = body.get('updatedUsers', []) if isinstance(body, dict) else []
+    return next((r for r in rows if r.get('id') == user_id), None)
+
+
+def sync_tags(tok, user_id):
+    row = sync_row(tok, user_id)
+    return ids_of(row.get('tags', 'missing')) if row else 'no row'
+
+
+def found_by_tag(tok, tag_ids, term=None, ok=200):
+    params = [('tagids', x) for x in tag_ids] + ([('searchterm', term)] if term else [])
+    code, body = call('GET', '/users/availableusers', tok, params=params, ok=ok)
+    return body if isinstance(body, list) else []
+
+
+def user_updated_at(user_id):
+    return mongo(f"print(Number(db.users.findOne({{_id: ObjectId('{user_id}')}}).updatedAt.epochSeconds))")
+
+
+# Catalog: the seed, its flags and its creator; paging, the watermark and a client ahead of the server
+entries, tombstones, v0, pages = catalog(ta, page_size=50)
+by_id = {x['id']: x for x in entries}
+cats = [x for x in entries if x.get('parentId') is None]
+seed_tags = [x['id'] for x in entries if x.get('parentId') is not None]
+check(len(cats) == 20 and len(seed_tags) == 155 and pages == 4 and not tombstones,
+      f'catalog first sync: 20 groups and 155 tags in 4 pages of 50, no tombstones: {len(cats)}, {len(seed_tags)}, {pages}, {len(tombstones)}')
+check({x['id'] for x in cats if x['group'].get('forProfile') is False} == {'trip'}, 'catalog: only trip is event-only')
+FIXED_GROUPS = {'relationship', 'looking-for', 'gender'}
+PROFILE_GROUPS = [x['id'] for x in cats if x['group'].get('forProfile')]
+vis_all = lambda v: {g: v for g in PROFILE_GROUPS}
+check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in cats) and all(by_id[h].get('group') is None for h in seed_tags),
+      'catalog: the flags sit on categories only')
+check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') is None,
+      f'catalog: seed names, Austrian empty: {by_id.get("football")}')
+check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
+SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
+with_children = {x.get('parentId') for x in entries}
+branches = {h for h in seed_tags if h in with_children}
+check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCHES
+      and branches == SPORT_BRANCHES | {'motorcycling', 'making-music', 'trades'}
+      and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
+      and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
+      f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '175', 'catalog seed: createdBy is the testaccount (no admin at startup)')
+check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
+code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
+check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
+      f'catalog sync at the newest version: nothing new: {str(body)[:120]}')
+code, body = call('GET', '/tags/sync', tb, params={'since': v0 + 1000}, ok=200)
+check(isinstance(body, dict) and len(body.get('updatedEntries', [])) == 175 and body.get('newVersion') == v0,
+      'catalog sync ahead of the server (database reset): full resync')
+call('GET', '/tags/sync', tb, params={'since': -1}, ok=400)
+call('GET', '/tags/sync', tb, params={'page_size': 0}, ok=400)
+call('GET', '/tags/sync', ok=(401, 403))
+
+# Create: an ObjectId-hex id, the broadcast, the delta, an existing name, every rejection, the daily limit
+ws_b = WS(tb)
+time.sleep(.4)
+ws_b.messages.clear()
+code, created = call('POST', '/tags/create', tc, body={'parentId': 'motor', 'nameEn': '  Sidecar ', 'nameDe': 'Beiwagen',
+                                                          'nameIt': 'Motocarrozzetta', 'nameDeAt': 'Biwaga'}, ok=200)
+sm = created.get('id', 'none') if isinstance(created, dict) else 'none'
+check(re.fullmatch(r'[0-9a-f]{24}', sm) is not None and created.get('nameEn') == 'Sidecar' and created.get('parentId') == 'motor'
+      and created.get('group') is None and created.get('nameDeAt') == 'Biwaga', f'create tag: ObjectId-hex id, trimmed names: {created}')
+check(mongo(f"print(typeof db.tags.findOne({{_id: '{sm}'}})._id)") == 'string', 'created tag: hex id stored as a string, not an ObjectId')
+time.sleep(.6)
+changes = [m for m in ws_b.messages if m.get('_class') == 'tagcatalogchange']
+check(bool(changes) and changes[-1].get('newVersion', 0) > v0, f'create tag: tagcatalogchange to every session: {changes}')
+new, _, v1, _ = catalog(tb, since=v0)
+check([x['id'] for x in new] == [sm] and v1 > v0, f'catalog delta: only the new tag: {[x["id"] for x in new]}')
+code, again = call('POST', '/tags/create', td, body={'parentId': 'other', 'nameEn': 'SIDECAR'}, ok=200)
+check(isinstance(again, dict) and again.get('id') == sm, 'create with an existing name (other case): the existing tag comes back')
+code, again = call('POST', '/tags/create', td, body={'parentId': 'sport', 'nameEn': 'Soccer', 'nameDe': 'fußball'}, ok=200)
+check(isinstance(again, dict) and again.get('id') == 'football', 'create with the German name of a tag: that tag comes back')
+code, jump = call('POST', '/tags/create', td, body={'parentId': 'winter-sports', 'nameEn': 'Ski jumping', 'nameDe': 'Skispringen'}, ok=200)
+check(isinstance(jump, dict) and jump.get('parentId') == 'winter-sports', f'create tag below a branch (2026-12-06): {jump}')
+NOT_HERE = "Tags can't be created here"
+for body, why in [({'parentId': 'trip', 'nameEn': 'Rave'}, NOT_HERE), ({'parentId': 'football', 'nameEn': 'Futsal'}, NOT_HERE),
+                  ({'parentId': 'hiking', 'nameEn': 'Klettersteig'}, NOT_HERE),
+                  ({'parentId': 'nope', 'nameEn': 'Nix'}, NOT_HERE), ({'parentId': 'gender', 'nameEn': 'Divers'}, NOT_HERE),
+                  ({'parentId': 'relationship', 'nameEn': 'Offen'}, NOT_HERE), ({'parentId': 'looking-for', 'nameEn': 'Babysitter'}, NOT_HERE),
+                  ({'parentId': 'single', 'nameEn': 'Frisch getrennt'}, NOT_HERE), ({'parentId': 'other', 'nameEn': '   '}, 'Name required'),
+                  ({'parentId': 'other', 'nameEn': 'x' * 41}, 'Name too long'), ({'parentId': 'other', 'nameEn': 'Zwei\nZeilen'}, 'Name must be one line'),
+                  ({'parentId': 'other', 'nameEn': 'Yodeling', 'nameDeAt': 'Jodla'}, 'Austrian name needs a German name')]:
+    code, rejected = call('POST', '/tags/create', td, body=body, ok=400)
+    rejected_for(rejected, why, 'create tag')
+by_frank = []
+for i in range(20):
+    code, x = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': f'Testtag {i}'}, ok=200)
+    by_frank.append(x.get('id') if isinstance(x, dict) else None)
+code, rejected = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'Testtag 20'}, ok=429)
+rejected_for(rejected, 'Too many new tags today', 'create tag: the 21st of the day')
+code, x = call('POST', '/tags/create', tf, body={'parentId': 'other', 'nameEn': 'testtag 3'}, ok=200)
+check(isinstance(x, dict) and x.get('id') == by_frank[3], 'over the daily limit an existing name still comes back')
+
+# Own tags: stored trimmed, out over the socket, every limit, the catalog check, no-op
+ws_a = WS(ta)
+time.sleep(.4)
+ws_a.messages.clear()
+stored = set_tags(tc, [hob('motorcycling', 'PRO', '  nur Supermoto, keine Harleys  ', True), hob('beer', 'BEGINNER', '   ')])
+check(core(stored) == [hob('motorcycling', 'PRO', 'nur Supermoto, keine Harleys', True), hob('beer', 'BEGINNER')], f'own tags: trimmed note, blank note null: {stored}')
+time.sleep(.6)
+rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == c]
+check(bool(rows) and ids_of(rows[-1].get('tags')) == ['motorcycling', 'beer'], 'own tags: the friend gets them with userchange')
+own = sync_row(tc, c) or {}
+check(own.get('tags') == stored and isinstance(own.get('settings', {}).get('tagVisibility'), dict) and own.get('settings', {}).get('publicEventPush') == 'ALL',
+      f'own row: tags and both tag settings: {str(own)[:200]}')
+def tag_group_of(tag_id):
+    entry = by_id.get(tag_id)
+    while entry and entry.get('parentId'):
+        entry = by_id.get(entry['parentId'])
+    return entry
+
+
+# Only tags of normal groups with levels (fixed groups allow one tag / no level)
+choice = [t for t in seed_tags if (tag_group_of(t) or {}).get('group', {}).get('kind') == 'NORMAL'] + by_frank
+set_tags(td, [hob(h, 'INTERESTED') for h in choice[:121]], 400, 'Too many tags')
+set_tags(td, [hob(h, 'INTERESTED', fav=True) for h in choice[:11]], 400, 'Too many favourites')
+set_tags(td, [hob('cars', 'PRO'), hob('cars', 'BEGINNER')], 400, 'Duplicate tag')
+set_tags(td, [hob('cars', 'PRO', 'x' * 201)], 400, 'Invalid note')
+set_tags(td, [hob('sport', 'PRO')], 409, 'Catalog outdated')
+set_tags(td, [hob('nope', 'PRO')], 409, 'Catalog outdated')
+call('POST', '/tags/mine', td, body={'tags': [{'tagId': 'cars', 'level': 'GURU', 'note': None, 'favourite': False}]}, ok=400)
+full = set_tags(td, [hob(h, 'INTERESTED', fav=i < 10) for i, h in enumerate(choice[:120])])
+check(isinstance(full, list) and len(full) == 120, '120 tags with 10 favourites pass')
+dave_tags = [hob('cars', 'BEGINNER'), hob('hiking', 'ADVANCED', 'Gerne Gipfel')]
+set_tags(td, dave_tags)
+before = user_updated_at(d)
+time.sleep(1.1)
+set_tags(td, dave_tags)
+check(user_updated_at(d) == before, 'own tags sent unchanged: no new updatedAt')
+set_tags(ta, [hob('motorcycling', 'ADVANCED')])
+set_tags(tb, [hob('motorcycling', 'PRO')])
+set_tags(te, [hob(sm, 'INTERESTED')])
+call('POST', '/users/settings', tc, body={'tagVisibility': {'sport': 'EVERYONE'}}, ok=400)
+
+# Privacy of carol's tags: alice is a friend, frank shares a group with her (made here), erin shares nothing
+mp = multipart([('name', 'Tag-Gruppe', None, None), ('memberlist', f'{c},{f}', None, None), ('description', '', None, None),
+                ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+code, tag_group = call('POST', '/chats/create', tb, data=mp[0], ctype=mp[1], ok=200)
+carol = ['motorcycling', 'beer']
+for vis, group_sees, stranger_sees in [('PUBLIC', True, True), ('FRIENDS_AND_GROUPS', True, False), ('FRIENDS', False, False)]:
+    call('POST', '/users/settings', tc, body={'tagVisibility': vis_all(vis)}, ok=200)
+    check(popup(tf, c) == (carol if group_sees else []), f'{vis}: popup of a group co-member')
+    check(popup(te, c) == (carol if stranger_sees else []), f'{vis}: popup of a stranger')
+    check(popup(ta, c) == carol and sync_tags(ta, c) == carol, f'{vis}: a friend always sees them (popup, sync row)')
+    check((c in [u.get('id') for u in found_by_tag(tf, ['motor'])]) == group_sees, f'{vis}: tag search of a group co-member')
+    check((c in [u.get('id') for u in found_by_tag(te, ['motor'])]) == stranger_sees, f'{vis}: tag search of a stranger')
+    plain = next((u for u in found_by_tag(te, []) if u.get('id') == c), {})
+    check(ids_of(plain.get('tags')) == (carol if stranger_sees else []), f'{vis}: unfiltered search of a stranger: {plain}')
+call('POST', '/users/settings', tc, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
+# Pending erin -> alice: the receiver always sees the sender's, the sender only what the receiver allows
+call('POST', '/users/settings', ta, body={'tagVisibility': vis_all('FRIENDS')}, ok=200)
+check(sync_tags(te, a) == [], 'pending sender: receiver hides them with FRIENDS')
+ws_a.messages.clear()
+call('POST', '/users/settings', te, body={'tagVisibility': vis_all('FRIENDS')}, ok=200)
+time.sleep(.6)
+rows = [m['user'] for m in ws_a.messages if m.get('_class') == 'userchange' and (m.get('user') or {}).get('id') == e]
+check(sync_tags(ta, e) == [sm] and bool(rows) and ids_of(rows[-1].get('tags')) == [sm],
+      'pending receiver sees the sender\'s tags with FRIENDS (sync row and userchange)')
+call('POST', '/users/settings', ta, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
+check(sync_tags(te, a) == ['motorcycling'], 'pending sender: receiver shows them with PUBLIC')
+call('POST', '/users/settings', te, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
+call('GET', '/tags/user/{id}', ta, vars={'id': 'nope'}, ok=400)
+call('GET', '/tags/user/{id}', ta, vars={'id': '0' * 24}, ok=404)
+
+# Tag filter of the friend search (frank's pool: everyone but bob)
+res = found_by_tag(tf, ['motor'])
+ids = [u.get('id') for u in res]
+check(c in ids and d in ids and e in ids and a in ids and ids[0] == c,
+      f'tag search: a category finds every tag below it, the starred match first: {ids}')
+row = next((u for u in res if u.get('id') == c), {})
+check(ids_of(row.get('tags')) == carol and 'commonFriendCount' in row and 'profilePicUpdatedAt' in row, f'tag search result fields: {row}')
+check(b not in ids and f not in ids, 'tag search: never yourself or someone with a friendship row')
+check([u.get('id') for u in found_by_tag(tf, ['motor'], term='car')] == [c], 'tag filter and username term together')
+check([u.get('id') for u in found_by_tag(tf, ['beer'])] == [c], 'tag search by one tag')
+check(found_by_tag(tf, ['nope']) == [], 'tag search with unknown ids only: empty')
+found_by_tag(tf, [f'x{i}' for i in range(21)], ok=400)
+check(all('tags' in u for u in found_by_tag(tf, [])), 'search without a tag filter: every result carries tags')
+
+# Group rules: relationship (partner), looking for (linked tags, 30-day expiry, renew), gender, levels,
+# visibility per group and the AND search across groups. alice and carol are friends, frank shares a
+# group with carol, erin shares nothing with her. Tags and settings of everyone are restored at the end.
+def own_tags(tok, user_id):
+    row = sync_row(tok, user_id) or {}
+    return [{k: v for k, v in t.items() if k != 'expiresAt'} for t in row.get('tags') or []]
+
+
+def tag_of(tags, tag_id):
+    return next((t for t in tags if t.get('tagId') == tag_id), None) if isinstance(tags, list) else None
+
+
+def popup_tags(tok, user_id):
+    code, body = call('GET', '/tags/user/{id}', tok, vars={'id': user_id}, ok=200)
+    return body.get('tags') if isinstance(body, dict) else []
+
+
+def expire(user_id, tag_id):
+    mongo(f"db.users.updateOne({{_id: ObjectId('{user_id}'), 'tags.tagId': '{tag_id}'}}, "
+          f"{{$set: {{'tags.$.expiresAt': {{epochSeconds: NumberLong(1000), nanosecondsOfSecond: 0}}}}}})")
+
+
+lf = lambda tag_id, links=(), renew=False: {'tagId': tag_id, 'linkedTagIds': list(links), 'renew': renew}
+saved = {u: own_tags(tok, u) for u, tok in ((a, ta), (c, tc), (e, te), (f, tf))}
+for tok in (ta, tc, te):
+    call('POST', '/users/settings', tok, body={'tagVisibility': {}}, ok=200)
+check(isinstance(by_id.get('gender'), dict) and by_id['gender']['group'] == {'kind': 'GENDER', 'selection': 'ONE', 'levels': False, 'userCreatable': False,
+      'defaultVisibility': 'PUBLIC', 'forProfile': True, 'forEvents': False}, f'catalog: gender group rules: {by_id.get("gender")}')
+check(by_id.get('relationship', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS'
+      and by_id.get('looking-for', {}).get('group', {}).get('selection') == 'MANY'
+      and by_id.get('languages', {}).get('group', {}).get('levels') is True and by_id.get('languages', {}).get('parentId') is None
+      and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female', 'non-binary'}
+      and by_id.get('looking-for', {}).get('nameDe') == 'Ich suche', 'catalog: relationship, looking for, languages and gender seeded with their rules')
+check(by_id.get('partner', {}).get('parentId') == 'looking-for' and by_id.get('date', {}).get('parentId') == 'looking-for' and 'love' not in by_id,
+      'catalog: partner and date are looking-for entries, no love group (2026-12-06)')
+
+# Every rule of /tags/mine, each on top of carol's normal tags
+base_c = saved[c]
+for extra, status, why in [
+    ([{'tagId': 'single'}, {'tagId': 'married'}], 400, 'Only one tag allowed in group'),
+    ([{'tagId': 'male'}, {'tagId': 'female'}], 400, 'Only one tag allowed in group'),
+    ([{'tagId': 'single', 'level': 'PRO'}], 400, 'Invalid level'),
+    ([{'tagId': 'english'}], 400, 'Invalid level'),
+    ([{'tagId': 'single', 'favourite': True}], 400, 'Invalid favourite'),
+    ([{'tagId': 'sports-partner', 'favourite': True}], 400, 'Invalid favourite'),
+    ([{'tagId': 'female', 'note': 'x'}], 400, 'Invalid note'),
+    ([{'tagId': 'single', 'note': 'n' * 201}], 400, 'Invalid note'),
+    ([{'tagId': 'english', 'level': 'PRO', 'partnerId': a}], 400, 'Invalid partner'),
+    ([{'tagId': 'single', 'partnerId': c}], 400, 'Invalid partner'),
+    ([{'tagId': 'single', 'partnerId': 'nope'}], 400, 'Invalid partner'),
+    ([{'tagId': 'single', 'partnerId': f}], 409, 'Partner must be a friend'),
+    ([{'tagId': 'single', 'partnerId': e}], 409, 'Partner must be a friend'),
+    ([{'tagId': 'single', 'partnerId': '0' * 24}], 409, 'Partner must be a friend'),
+    ([{'tagId': 'english', 'level': 'PRO', 'linkedTagIds': ['skiing']}], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['skiing', 'hiking', 'climbing', 'cars', 'beer', 'female'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['skiing', 'skiing'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['single'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['new-friends'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['sport'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['trip'])], 400, 'Invalid linked tag'),
+    ([lf('sports-partner', ['nope'])], 409, 'Catalog outdated'),
+    ([{'tagId': 'relationship'}], 409, 'Catalog outdated'),
+    ([{'tagId': 'trip', 'level': 'PRO'}], 409, 'Catalog outdated'),
+    ([{'tagId': 'gender'}], 409, 'Catalog outdated'),
+]:
+    set_tags(tc, base_c + extra, status, why)
+check(core((sync_row(tc, c) or {}).get('tags')) == core(base_c), 'rejected saves change nothing')
+
+# A valid save of every kind: partner (one-sided first), looking-for entry with links, gender, a language
+before_a = user_updated_at(a)
+full_c = base_c + [{'tagId': 'in-relationship', 'partnerId': a, 'note': 'seit 2020'}, lf('sports-partner', ['skiing', 'female']),
+                   {'tagId': 'female'}, {'tagId': 'english', 'level': 'ADVANCED'}]
+mine = set_tags(tc, full_c)
+sp, rel = tag_of(mine, 'sports-partner'), tag_of(mine, 'in-relationship')
+in_30_days = (time.time() + 30 * 86400) * 1000
+check(isinstance(sp, dict) and abs((sp.get('expiresAt') or 0) - in_30_days) < 300000 and sp.get('linkedTagIds') == ['skiing', 'female']
+      and sp.get('level') is None, f'looking-for entry: expires in 30 days, linked tags kept, no level: {sp}')
+check(isinstance(rel, dict) and rel.get('partnerId') == a and rel.get('level') is None and rel.get('expiresAt') is None and rel.get('note') == 'seit 2020',
+      f'own view: own partner, no level, no expiry: {rel}')
+check(tag_of(mine, 'female') == {'tagId': 'female', 'level': None, 'note': None, 'favourite': False, 'partnerId': None, 'linkedTagIds': [], 'expiresAt': None},
+      f'gender tag: every field in the reply: {tag_of(mine, "female")}')
+check(user_updated_at(a) == before_a, 'a one-sided link does not touch the partner')
+
+# Visibility per group: relationship FRIENDS, the rest PUBLIC by default
+visible_c = set(carol + ['sports-partner', 'female', 'english'])
+check(set(ids_of(popup_tags(tf, c))) == visible_c and set(ids_of(popup_tags(te, c))) == visible_c,
+      'group defaults: a co-member and a stranger see everything but the relationship')
+check(set(sync_tags(ta, c)) == visible_c | {'in-relationship'}, 'a friend also sees the relationship (sync row)')
+rel_a = tag_of(popup_tags(ta, c), 'in-relationship')
+check(isinstance(rel_a, dict) and rel_a.get('partnerId') is None and rel_a.get('note') == 'seit 2020',
+      f'one-sided link: the friend sees the status, never the partner id: {rel_a}')
+check(set(ids_of(next((u for u in found_by_tag(te, []) if u.get('id') == c), {}).get('tags'))) == visible_c, 'search result: same view as the popup')
+before_c = user_updated_at(c)
+time.sleep(1.1)
+set_tags(ta, saved[a] + [{'tagId': 'married', 'partnerId': c}])
+time.sleep(.6)
+rel_a = tag_of(popup_tags(ta, c), 'in-relationship')
+check(isinstance(rel_a, dict) and rel_a.get('partnerId') == a, f'mutual link: the partner id shows: {rel_a}')
+check((tag_of((sync_row(ta, c) or {}).get('tags'), 'in-relationship') or {}).get('partnerId') == a, 'mutual link on the sync row')
+check(user_updated_at(c) > before_c, 'linking back bumps the partner, so cached rows of her get the partner')
+call('POST', '/users/settings', tc, body={'tagVisibility': {'relationship': 'PUBLIC', 'gender': 'FRIENDS'}}, ok=200)
+seen_by_f = popup_tags(tf, c)
+check(tag_of(seen_by_f, 'in-relationship') is not None and tag_of(seen_by_f, 'in-relationship').get('partnerId') == a and tag_of(seen_by_f, 'female') is None,
+      f'own choices per group: relationship shown with the mutual partner, gender hidden: {ids_of(seen_by_f)}')
+check((sync_row(tc, c) or {}).get('settings', {}).get('tagVisibility') == {'relationship': 'PUBLIC', 'gender': 'FRIENDS'}, 'own row: only own choices in tagVisibility')
+for bad in ({'nope': 'PUBLIC'}, {'football': 'PUBLIC'}, {'relationship': 'EVERYONE'}):
+    code, x = call('POST', '/users/settings', tc, body={'tagVisibility': bad}, ok=400)
+    if 'EVERYONE' not in str(bad):
+        rejected_for(x, 'Invalid tag group', 'tagVisibility key')
+set_tags(ta, saved[a])
+time.sleep(.3)
+check(isinstance(tag_of(popup_tags(tf, c), 'in-relationship'), dict) and tag_of(popup_tags(tf, c), 'in-relationship').get('partnerId') is None,
+      'the partner unlinks: one-sided again, the id disappears')
+
+# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool)
+set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female'])])
+ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
+check(c in ids and e not in ids, f'AND: one looking-for entry covers both groups; a skier with an unrelated entry does not match: {ids}')
+ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'snowboarding'])]
+check(c in ids and e in ids, f'OR inside one group: own skiing or a linked one: {ids}')
+ids = [u.get('id') for u in found_by_tag(tf, ['winter-sports', 'sports-partner'])]
+check(c in ids and e not in ids, f'a branch filter and a looking-for filter: the entry with a linked winter sport: {ids}')
+ids = [u.get('id') for u in found_by_tag(tf, ['new-friends'])]
+check(e in ids and c not in ids, f'filter on a looking-for entry itself: {ids}')
+set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female']), {'tagId': 'female'}])
+ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
+check(c in ids and e in ids, f'AND by the own profile: a skier who is female: {ids}')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['female'], term='zzz')], 'tag filter with a username term that matches nobody')
+check(c in [u.get('id') for u in found_by_tag(tf, ['english'])], 'search by a language')
+call('POST', '/users/settings', tc, body={'tagVisibility': {'languages': 'FRIENDS', 'gender': 'FRIENDS'}}, ok=200)
+check(c not in [u.get('id') for u in found_by_tag(tf, ['english'])], 'a group hidden from the requester never matches')
+check(c in [u.get('id') for u in found_by_tag(tf, ['female'])], 'a hidden gender is still found through her looking-for entry (what she looks for)')
+expire(c, 'sports-partner')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])], 'an expired looking-for entry never matches')
+check(tag_of(popup_tags(tf, c), 'sports-partner') is None and tag_of((sync_row(ta, c) or {}).get('tags'), 'sports-partner') is None,
+      'expired entry hidden from others (popup, friend row)')
+own_sp = tag_of((sync_row(tc, c) or {}).get('tags'), 'sports-partner')
+check(isinstance(own_sp, dict) and own_sp.get('expiresAt') == 1000000, f'the owner still sees the expired entry: {own_sp}')
+again = set_tags(tc, own_tags(tc, c))
+check(tag_of(again, 'sports-partner').get('expiresAt') == 1000000 if tag_of(again, 'sports-partner') else False,
+      'an old list sent back (offline phone) never revives an expired entry')
+renewed = set_tags(tc, [{**t, 'renew': t.get('tagId') == 'sports-partner'} for t in own_tags(tc, c)])
+check(abs((tag_of(renewed, 'sports-partner') or {}).get('expiresAt', 0) - in_30_days) < 300000, 'renew: a new 30 days')
+removed = set_tags(tc, [t for t in own_tags(tc, c) if t.get('tagId') != 'sports-partner'])
+expire_back = set_tags(tc, removed + [lf('sports-partner', ['skiing'])]) if isinstance(removed, list) else None
+check(abs((tag_of(expire_back, 'sports-partner') or {}).get('expiresAt', 0) - in_30_days) < 300000, 'remove + add: a new entry, a new 30 days')
+for u, tok in ((a, ta), (c, tc), (e, te), (f, tf)):
+    set_tags(tok, saved[u])
+for tok in (ta, tc, te):
+    call('POST', '/users/settings', tok, body={'tagVisibility': vis_all('PUBLIC')}, ok=200)
+# A branch is picked like a tag and matches the tags below it, never the other way round (2026-12-06)
+set_tags(te, saved[e] + [hob('winter-sports', 'BEGINNER')])
+check(e in [u.get('id') for u in found_by_tag(tf, ['winter-sports'])], 'branch on a profile: found by the branch')
+check(e not in [u.get('id') for u in found_by_tag(tf, ['skiing'])], 'branch on a profile: a tag below it does not find it')
+set_tags(te, saved[e])
+
+# Event type and event tags
+ev_h = {'eventId': None, 'categoryId': 'motor', 'title': 'Ausfahrt', 'description': 'Kurven', 'location': None, 'startDate': NOW + 5 * DAY,
+        'closeDate': None, 'invitedUsers': [], 'visibility': 'PUBLIC', 'maxUsers': None, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY',
+        'createGroup': False, 'reminderMinutes': [], 'membersCanAdd': False, 'tagIds': ['motor'], 'targetLevels': ['PRO', 'ADVANCED', 'INTERESTED']}
+for patch, status, why in [({'categoryId': 'beer'}, 400, 'Invalid event category'), ({'categoryId': 'nope'}, 400, 'Invalid event category'),
+                           ({'tagIds': seed_tags[:11]}, 400, 'Too many event tags'), ({'tagIds': ['nope']}, 409, 'Catalog outdated'),
+                           ({'tagIds': ['trip']}, 409, 'Catalog outdated'), ({'categoryId': 'gender'}, 400, 'Invalid event category'),
+                           ({'categoryId': 'looking-for'}, 400, 'Invalid event category'), ({'categoryId': 'relationship'}, 400, 'Invalid event category'),
+                           ({'tagIds': ['female']}, 409, 'Catalog outdated'), ({'tagIds': ['sports-partner']}, 409, 'Catalog outdated'),
+                           ({'tagIds': ['single']}, 409, 'Catalog outdated'), ({'tagIds': ['gender']}, 409, 'Catalog outdated'),
+                           ({'categoryId': 'skiing'}, 400, 'Invalid event category'), ({'categoryId': 'winter-sports'}, 400, 'Invalid event category')]:
+    code, rejected = upsert_event(tf, {**ev_h, **patch, 'visibility': 'FRIENDS_ONLY'}, status)
+    rejected_for(rejected, why, 'event tags')
+bare = {k: v for k, v in ev_h.items() if k not in ('tagIds', 'targetLevels')}
+code, ev_bare = upsert_event(tf, {**bare, 'visibility': 'FRIENDS_ONLY', 'title': 'Ohne Tags'}, 200)
+check(isinstance(ev_bare, dict) and ev_bare.get('categoryId') == 'motor' and ev_bare.get('tagIds') == [] and len(ev_bare.get('targetLevels', [])) == 5
+      and 'type' not in ev_bare, f'event without tags and levels: no tags, all five levels: {str(ev_bare)[:200]}')
+code, ev_dup = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Doppelt', 'tagIds': ['beer', 'beer'], 'targetLevels': ['PRO', 'PRO']}, 200)
+check(isinstance(ev_dup, dict) and ev_dup.get('tagIds') == ['beer'] and ev_dup.get('targetLevels') == ['PRO'], 'event: duplicate tags and levels dropped')
+
+# Public event push, hobby part. Tags: motor, levels PRO / ADVANCED / INTERESTED, created by frank (friend: bob only).
+# alice (ADVANCED, offline, FCM token): push. erin (sidecar INTERESTED, below motor, connected): socket.
+# bob (PRO, frank's friend): only the normal event. carol (PRO): push off. dave (cars BEGINNER): level.
+call('POST', '/users/settings', tc, body={'publicEventPush': 'OFF'}, ok=200)
+ws_a.close()
+ws_e, ws_c, ws_d = WS(te), WS(tc), WS(td)
+time.sleep(.5)
+for ws in (ws_b, ws_c, ws_d, ws_e):
+    ws.messages.clear()
+fcm0 = fcm_attempts()
+code, ev_push = upsert_event(tf, ev_h, 200)
+evp = ev_push.get('id') if isinstance(ev_push, dict) else None
+time.sleep(1.5)
+
+
+def tag_frames(ws, event_id):
+    return [m for m in ws.messages if m.get('_class') == 'publicevent' and (m.get('event') or {}).get('id') == event_id]
+
+
+frames = tag_frames(ws_e, evp)
+check(len(frames) == 1 and frames[0].get('tagId') == sm and frames[0].get('areaName') is None and frames[0]['event'].get('tagIds') == ['motor'],
+      f'tag push: connected receiver gets one publicevent with the event, naming her tag below the tag: {str(frames)[:200]}')
+check(not tag_frames(ws_b, evp) and any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == evp for m in ws_b.messages),
+      'tag push: the creator\'s friend only gets the normal event')
+check(not tag_frames(ws_c, evp), 'tag push: setting off, nothing')
+check(not tag_frames(ws_d, evp), 'tag push: level not targeted, nothing')
+check(fcm_attempts() > fcm0, 'tag push: offline receiver with an FCM token, push attempted')
+ws_e.messages.clear()
+upsert_event(tf, {**ev_h, 'eventId': evp, 'title': 'Ausfahrt neu', 'tagIds': ['motor', 'motorcycling']}, 200)
+code, ev_fo = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Nur Freunde'}, 200)
+time.sleep(1)
+check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: never on an edit, never for a FRIENDS_ONLY event')
+lo, hi = sorted([e, f])
+instant = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
+mongo(f"db.friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
+code, ev_blocked = upsert_event(tf, {**ev_h, 'title': 'Geblockt'}, 200)
+for tok, other in ((te, f), (tf, e)):
+    code, x = call('POST', '/users/addfriend/{id}', tok, vars={'id': other}, ok=403)
+    rejected_for(x, 'user is blocked', 'friend request over a blocked row (both sides)')
+check(row_status(e, f) == 'BLOCKED', 'a request never turns a blocked row into a request')
+time.sleep(1)
+check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: nothing over a blocked row')
+mongo(f"db.friendships.deleteOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), status: 'BLOCKED'}})")
+call('POST', '/users/settings', tc, body={'publicEventPush': 'ALL'}, ok=200)
+
+# Public event push by area: EVENTS areas limit hobby matches, ALL adds every public event inside an
+# area, one push per receiver, areaName names the matching area. erin: HOBBIES + EVENTS area,
+# dave: ALL + area (no hobby match), carol: RADAR-only area, bob: frank's friend with an area.
+inside, outside = {'lat': 47.5, 'long': 9.75}, {'lat': 46.0, 'long': 8.0}
+
+
+def new_public(title, base=None, **over):
+    for ws in (ws_b, ws_c, ws_d, ws_e):
+        ws.messages.clear()
+    code, ev = upsert_event(tf, {**(base or ev_h), 'title': title, **over}, 200)
+    time.sleep(1.5)
+    return ev.get('id') if isinstance(ev, dict) else None
+
+
+call('POST', '/users/settings', te, body={'publicEventPush': 'HOBBIES', 'notificationAreas': [area('e-1', box(47.5, 9.75), name='Bregenz', features=['EVENTS'])]}, ok=200)
+call('POST', '/users/settings', td, body={'notificationAreas': [area('d-0', box(40.0, 5.0), name='Anderswo'), area('d-1', box(47.5, 9.75)),
+                                                                  area('d-2', box(47.5, 9.75, 0.2), name='Bodensee')]}, ok=200)
+call('POST', '/users/settings', tc, body={'notificationAreas': [area('c-1', box(46.0, 8.0), name='Radarland', features=['RADAR'])]}, ok=200)
+call('POST', '/users/settings', tb, body={'notificationAreas': [area('b-1', box(47.5, 9.75), name='Bregenz')]}, ok=200)
+evi = new_public('Ausfahrt Bregenz', location=inside)
+pe_e, pe_d, pe_c = tag_frames(ws_e, evi), tag_frames(ws_d, evi), tag_frames(ws_c, evi)
+check(len(pe_e) == 1 and pe_e[0].get('tagId') == sm and pe_e[0].get('areaName') == 'Bregenz',
+      f'public event push: hobby match inside her EVENTS area, once, with tag and area name: {str(pe_e)[:200]}')
+check(len(pe_d) == 1 and pe_d[0].get('tagId') is None and pe_d[0].get('areaName') == 'Bodensee' and (pe_d[0].get('event') or {}).get('location') == inside,
+      f'public event push: ALL reaches an area owner without a hobby match, naming the first named matching area: {str(pe_d)[:200]}')
+check(len(pe_c) == 1 and pe_c[0].get('tagId') == 'motorcycling' and pe_c[0].get('areaName') is None,
+      f'public event push: a RADAR-only area never limits events: {str(pe_c)[:200]}')
+check(not tag_frames(ws_b, evi), 'public event push: the creator\'s friend never gets it, also inside his area')
+evo = new_public('Ausfahrt weit weg', location=outside)
+check(not tag_frames(ws_e, evo) and not tag_frames(ws_d, evo), 'public event push: outside every EVENTS area, nothing (hobby match too)')
+check(len(tag_frames(ws_c, evo)) == 1, 'public event push: no EVENTS area, hobby match from everywhere')
+evn = new_public('Treffen ohne Tags', base=bare, location=inside)
+check([f.get('tagId') for f in tag_frames(ws_d, evn)] == [None] and not tag_frames(ws_e, evn) and not tag_frames(ws_c, evn),
+      'public event push: an event without tags reaches ALL area owners only (not HOBBIES, not users without an EVENTS area)')
+evl = new_public('Ausfahrt ohne Ort', location=None)
+check(len(tag_frames(ws_e, evl)) == 1 and not tag_frames(ws_d, evl), 'public event push: no location, hobby matches only')
+call('POST', '/users/settings', te, body={'notificationAreas': [area('e-1', box(47.5, 9.75), name='Bregenz', enabled=False, features=['EVENTS'])]}, ok=200)
+call('POST', '/users/settings', td, body={'publicEventPush': 'OFF'}, ok=200)
+evq = new_public('Ausfahrt in der Pause', location=inside)
+check(not tag_frames(ws_e, evq), 'public event push: her EVENTS areas all off, nothing (pause)')
+check(not tag_frames(ws_d, evq), 'public event push: OFF, nothing inside the area either')
+evf = new_public('Ausfahrt nur Freunde', location=inside, visibility='FRIENDS_ONLY')
+check(not any(tag_frames(w, evf) for w in (ws_b, ws_c, ws_d, ws_e)), 'public event push: never for a FRIENDS_ONLY event inside an area')
+for t in (tb, tc, td, te):
+    call('POST', '/users/settings', t, body={'notificationAreas': [], 'publicEventPush': 'ALL'}, ok=200)
+# An event tag on a branch reaches users with a tag below it, Sport as category (Wintersport is none any more)
+set_tags(te, saved[e] + [hob('skiing', 'ADVANCED')])
+evw = new_public('Skitour', categoryId='sport', tagIds=['winter-sports'], location=None)
+check([x.get('tagId') for x in tag_frames(ws_e, evw)] == ['skiing'], f'public event push: a branch event tag matches a tag below it (2026-12-06): {tag_frames(ws_e, evw)}')
+set_tags(te, saved[e])
+for ws in (ws_c, ws_d, ws_e):
+    ws.close()
+
+# EventType migration: run.sh stores one ended event per old type (and an unknown one) before the server starts
+print('\n== EventType migration')
+OLD_TYPES = {'SPORT': ('sport', []), 'FOOD': ('food', []), 'BEER': ('food', ['beer']), 'DRIVING': ('motor', []),
+             'HORSE_RIDING': ('animals', ['horse-riding']), 'PARTY': ('party', []), 'GAMING': ('games', []), 'MOVIE': ('media', ['movies']),
+             'TRIP': ('trip', []), 'MEETUP': ('other', []), 'OUTDOOR': ('outdoor', []), 'WORK': ('work', []), 'OTHER': ('other', []),
+             'ZEPPELIN': ('other', [])}
+out = mongo("print(JSON.stringify(db.events.find({title: /^old-/}).toArray().map(x => ({t: x.title, c: x.categoryId, h: x.tagIds, l: x.targetLevels, "
+            "type: x.type === undefined ? null : x.type, u: Number(x.updatedAt.epochSeconds)}))))")
+try:
+    migrated = {x['t'][4:]: x for x in json.loads(out.splitlines()[-1])}
+except Exception:
+    migrated = {}
+check(sorted(migrated) == sorted(OLD_TYPES), f'migration: every seeded old event is there: {out[:200]}')
+for old, (category, tags) in OLD_TYPES.items():
+    x = migrated.get(old, {})
+    check(x.get('c') == category and x.get('h') == tags and len(x.get('l') or []) == 5 and x.get('type') is None and x.get('u', 0) > 1000,
+          f'migration {old}: category {category}, tags {tags}, all levels, type removed, updatedAt bumped: {x}')
+
+# Admin cleanup: list, usage, create (category, sub-tag), translate, move, merge, delete
+print('\n== Tag admin')
+call('GET', '/chefdev/api/tags', tb, ok=404)
+code, admin_list = call('GET', '/chefdev/api/tags', ta, ok=200)
+check(isinstance(admin_list, list) and len(admin_list) == 175 + 22 and all('createdByUsername' in x and 'deleted' in x for x in admin_list),
+      f'admin list: the whole catalog with creator names: {len(admin_list) if isinstance(admin_list, list) else admin_list}')
+check(next((x for x in admin_list if x.get('id') == sm), {}).get('createdByUsername') == 'carol', 'admin list: name of the creating user')
+code, usage = call('GET', '/chefdev/api/tags/usage', ta, ok=200)
+check(isinstance(usage, dict) and usage.get('motorcycling', {}).get('users') == 3 and usage.get('motor', {}).get('events', 0) >= 4,
+      f'admin usage: users per tag, active events per type and tag: {usage.get("motorcycling") if isinstance(usage, dict) else usage}, {usage.get("motor") if isinstance(usage, dict) else ""}')
+admin_create = lambda body, ok: call('POST', '/chefdev/api/tags', ta, body=body, ok=ok)
+code, wellness = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Wellness', 'nameDe': 'Wellness', 'nameIt': 'Benessere',
+                               'nameDeAt': 'Wellness', 'group': {'kind': 'NORMAL', 'forProfile': True, 'forEvents': False}}, 200)
+check(isinstance(wellness, dict) and (wellness.get('group') or {}).get('forProfile') is True and (wellness.get('group') or {}).get('forEvents') is False, 'admin: new tag-only category')
+code, x = admin_create({'id': 'wellness', 'parentId': None, 'nameEn': 'Again', 'group': {'kind': 'NORMAL', 'forProfile': True, 'forEvents': True}}, 409)
+rejected_for(x, 'Id already used', 'admin create')
+code, x = admin_create({'id': 'Bad Id', 'parentId': None, 'nameEn': 'X', 'group': {'kind': 'NORMAL', 'forProfile': True, 'forEvents': True}}, 400)
+rejected_for(x, 'Invalid id', 'admin create')
+code, x = admin_create({'id': 'nothing', 'parentId': None, 'nameEn': 'Nothing', 'group': {'kind': 'NORMAL', 'forProfile': False, 'forEvents': False}}, 400)
+rejected_for(x, 'for the profile, events or both', 'admin create')
+code, x = admin_create({'id': 'rave', 'parentId': 'trip', 'nameEn': 'Rave'}, 400)
+rejected_for(x, 'Parent must be in a profile group', 'admin create')
+code, x = upsert_event(tf, {**ev_h, 'categoryId': 'wellness', 'visibility': 'FRIENDS_ONLY'}, 400)
+rejected_for(x, 'Invalid event category', 'event type of a tag-only category')
+code, x = admin_create({'id': 'chopper', 'parentId': 'motorcycling', 'nameEn': 'Chopper', 'nameDe': 'Chopper'}, 200)
+check(isinstance(x, dict) and x.get('parentId') == 'motorcycling' and x.get('group') is None, 'admin: sub-tag below a tag (split)')
+TOO_DEEP = 'Too deep: one sub-level at most'
+code, x = admin_create({'id': 'chopper-custom', 'parentId': 'chopper', 'nameEn': 'Custom chopper'}, 400)
+rejected_for(x, TOO_DEEP, 'admin create below a tag of a branch')
+admin_create({'id': 'chopper-custom', 'parentId': 'motor', 'nameEn': 'Custom chopper'}, 200)
+admin_create({'id': 'custom-paint', 'parentId': 'chopper-custom', 'nameEn': 'Custom paint'}, 200)
+admin_create({'id': 'sidecar-racing', 'parentId': sm, 'nameEn': 'Sidecar racing'}, 200)
+set_tags(td, dave_tags + [hob('chopper', 'PRO')])
+check(d in [u.get('id') for u in found_by_tag(te, ['motorcycling'])], 'tag search by a tag finds the sub-tags below it')
+
+admin_put = lambda tag_id, body, ok: call('PUT', '/chefdev/api/tags/{id}', ta, vars={'id': tag_id}, body=body, ok=ok)
+_, _, v2, _ = catalog(ta, since=v1)
+admin_put('football', {'nameEn': 'Football', 'nameDe': 'Fußball', 'nameIt': 'Calcio', 'nameDeAt': 'Tschutta'}, 200)
+delta, _, v3, _ = catalog(ta, since=v2)
+check([(x['id'], x.get('nameDeAt')) for x in delta] == [('football', 'Tschutta')], f'admin translate: the entry comes in the delta: {delta}')
+code, x = admin_put('football', {'nameEn': 'Football', 'nameDeAt': 'Tschutta'}, 400)
+rejected_for(x, 'Austrian name needs a German name', 'admin translate')
+code, x = admin_put('sport', {'nameEn': 'Sport', 'nameDe': 'Sport', 'group': {'kind': 'NORMAL', 'forProfile': False, 'forEvents': True}}, 400)
+rejected_for(x, 'Category still has tags', 'admin flags')
+admin_put('0' * 24, {'nameEn': 'X'}, 404)
+
+# Group rules on the admin page: kind / selection fixed, fixed shapes, gender lock, flat fixed groups,
+# compatible moves and merges, the levels switch rewriting the users' levels
+rules_of = lambda gid: dict(by_id[gid]['group'])
+names_of = lambda gid: {k: by_id[gid].get(k) for k in ('nameEn', 'nameDe', 'nameIt', 'nameDeAt')}
+for gid, change, status, why in [('languages', {'kind': 'GENDER'}, 400, 'keeps its kind and selection'),
+                                 ('languages', {'selection': 'ONE'}, 400, 'keeps its kind and selection'),
+                                 ('relationship', {'forEvents': True}, 400, 'is fixed'),
+                                 ('relationship', {'levels': True}, 400, 'is fixed'),
+                                 ('gender', {'userCreatable': True}, 400, 'is fixed')]:
+    code, x = admin_put(gid, {**names_of(gid), 'group': {**rules_of(gid), **change}}, status)
+    rejected_for(x, why, f'admin rules {gid} {change}')
+code, x = admin_put('gender', {**names_of('gender'), 'group': {**rules_of('gender'), 'defaultVisibility': 'FRIENDS_AND_GROUPS'}}, 200)
+check(isinstance(x, dict) and x.get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', 'admin: a fixed group keeps its default visibility editable')
+admin_put('gender', {**names_of('gender'), 'group': rules_of('gender')}, 200)
+admin_put('male', names_of('male'), 200)
+for body, status, why in [({'id': 'diverse', 'parentId': 'gender', 'nameEn': 'Diverse'}, 400, 'gender group is fixed'),
+                          ({'id': 'single-again', 'parentId': 'single', 'nameEn': 'Single again'}, 400, 'directly below it'),
+                          ({'id': 'fixed-new', 'parentId': None, 'nameEn': 'Fixed', 'group': {'kind': 'RELATIONSHIP', 'selection': 'ONE', 'levels': False,
+                            'userCreatable': False, 'forEvents': False}}, 400, 'NORMAL'),
+                          ({'id': 'no-rules', 'parentId': None, 'nameEn': 'No rules'}, 400, 'NORMAL')]:
+    code, x = admin_create(body, status)
+    rejected_for(x, why, f'admin create {body["id"]}')
+code, x = admin_create({'id': 'hiking-buddies', 'parentId': 'looking-for', 'nameEn': 'Hiking buddies', 'nameDe': 'Wanderbegleitung'}, 200)
+check(isinstance(x, dict) and x.get('parentId') == 'looking-for', 'admin: a new looking-for entry directly below the group')
+code, likes = admin_create({'id': 'likes', 'parentId': None, 'nameEn': 'Likes', 'nameDe': 'Mag ich',
+                            'group': {'kind': 'NORMAL', 'levels': False, 'defaultVisibility': 'FRIENDS'}}, 200)
+check((likes or {}).get('group', {}).get('levels') is False if isinstance(likes, dict) else False, 'admin: a new group without levels')
+admin_move = lambda tag_id, parent, ok: call('POST', '/chefdev/api/tags/{id}/move', ta, vars={'id': tag_id}, body={'parentId': parent}, ok=ok)
+for tag_id, parent, status, why in [('single', 'sport', 400, 'fixed groups can not move'), ('skiing', 'looking-for', 400, 'fixed groups can not move'),
+                                    ('beer', 'likes', 409, 'Groups not compatible'), ('english', 'trip', 400, 'profile group')]:
+    code, x = admin_move(tag_id, parent, status)
+    rejected_for(x, why, f'admin move {tag_id}')
+merge_x = lambda source, target, ok: call('POST', '/chefdev/api/tags/{id}/merge', ta, vars={'id': source}, body={'targetId': target}, ok=ok)
+for source, target, status, why in [('skiing', 'single', 409, 'Groups not compatible'), ('male', 'female', 400, 'gender group is fixed'),
+                                    ('new-friends', 'single', 409, 'Groups not compatible'), ('hiking-buddies', 'skiing', 409, 'Groups not compatible')]:
+    code, x = merge_x(source, target, status)
+    rejected_for(x, why, f'admin merge {source}')
+for gone in ('male', 'gender'):
+    code, x = call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': gone}, ok=400)
+    rejected_for(x, 'gender group is fixed', f'admin delete {gone}')
+call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': 'hiking-buddies'}, ok=200)
+call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': 'likes'}, ok=200)
+# Levels switch: off removes every user's level in the group, on gives the tags without one INTERESTED
+keep_c = own_tags(tc, c)
+set_tags(tc, keep_c + [{'tagId': 'english', 'level': 'PRO'}])
+before_c = user_updated_at(c)
+time.sleep(1.1)
+code, x = admin_put('languages', {**names_of('languages'), 'group': {**rules_of('languages'), 'levels': False}}, 200)
+english = tag_of((sync_row(tc, c) or {}).get('tags'), 'english')
+check(isinstance(english, dict) and english.get('level') is None and user_updated_at(c) > before_c, f'levels off: the level is gone, updatedAt moved: {english}')
+beer_now = tag_of((sync_row(tc, c) or {}).get('tags'), 'beer')
+check(core([beer_now] if beer_now else []) == core([t for t in keep_c if t['tagId'] == 'beer']), 'levels off: tags of other groups keep their level')
+set_tags(tc, keep_c + [{'tagId': 'english', 'level': 'PRO'}], 400, 'Invalid level')
+set_tags(tc, keep_c + [{'tagId': 'english'}])
+admin_put('languages', {**names_of('languages'), 'group': rules_of('languages')}, 200)
+english = tag_of((sync_row(tc, c) or {}).get('tags'), 'english')
+check(isinstance(english, dict) and english.get('level') == 'INTERESTED', f'levels on: tags without a level get INTERESTED: {english}')
+set_tags(tc, keep_c)
+
+admin_move = lambda tag_id, parent, ok: call('POST', '/chefdev/api/tags/{id}/move', ta, vars={'id': tag_id}, body={'parentId': parent}, ok=ok)
+code, x = admin_move('motorcycling', 'chopper', 400)
+rejected_for(x, 'below itself', 'admin move')
+code, x = admin_move('sport', 'motor', 400)
+rejected_for(x, 'Categories can not be moved', 'admin move')
+code, x = admin_move('beer', 'trip', 400)
+rejected_for(x, 'Parent must be in a profile group', 'admin move')
+for tag_id, parent, why in [('chopper-custom', 'motorcycling', 'an entry with sub-tags below a tag'), ('motorcycling', 'cars', 'a branch below a tag'),
+                            ('custom-paint', 'chopper', 'below a tag of a branch')]:
+    code, x = admin_move(tag_id, parent, 400)
+    rejected_for(x, TOO_DEEP, f'admin move: {why}')
+code, x = admin_move('custom-paint', 'motorcycling', 200)
+check(isinstance(x, dict) and x.get('parentId') == 'motorcycling', 'admin move: new parent')
+admin_move('custom-paint', 'chopper-custom', 200)
+
+# Merge sidecar into motorcycling. bob had both: one entry at the earlier place, the higher level,
+# starred because one was, both notes in full (over 200). erin had sidecar only: replaced in place.
+long_sm, long_moto = 'S' * 150, 'M' * 100
+set_tags(tb, [hob('beer', 'INTERESTED'), hob(sm, 'BEGINNER', long_sm, True), hob('motorcycling', 'ADVANCED', long_moto)])
+code, ev_merge = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Merge', 'tagIds': [sm, 'motorcycling', 'chopper']}, 200)
+evm = ev_merge.get('id') if isinstance(ev_merge, dict) else None
+admin_merge = lambda source, target, ok: call('POST', '/chefdev/api/tags/{id}/merge', ta, vars={'id': source}, body={'targetId': target}, ok=ok)
+code, x = admin_merge('motor', 'sport', 400)
+rejected_for(x, 'Only tags can be merged', 'admin merge')
+code, x = admin_merge('beer', 'beer', 400)
+rejected_for(x, 'into itself', 'admin merge')
+code, x = admin_merge('motorcycling', 'chopper', 400)
+rejected_for(x, 'below it', 'admin merge')
+code, x = admin_merge('chopper-custom', 'chopper', 400)
+rejected_for(x, TOO_DEEP, 'admin merge: the sub-tags would go below a tag of a branch')
+admin_merge('0' * 24, 'beer', 404)
+frank_keep = own_tags(tf, f)
+set_tags(tf, frank_keep + [lf('band-members', [sm, 'chopper', 'motorcycling'])])
+before_b, before_e = user_updated_at(b), user_updated_at(e)
+time.sleep(1.1)
+code, merged = admin_merge(sm, 'motorcycling', 200)
+links = (tag_of((sync_row(tf, f) or {}).get('tags'), 'band-members') or {}).get('linkedTagIds')
+check(links == ['motorcycling', 'chopper'], f'merge: linked tags of looking-for entries point at the target, no duplicate: {links}')
+check(isinstance(merged, dict) and merged.get('deleted') is True and merged.get('mergedIntoId') == 'motorcycling', f'admin merge: tombstone: {merged}')
+bob_now = (sync_row(tb, b) or {}).get('tags')
+check(core(bob_now) == [hob('beer', 'INTERESTED'), hob('motorcycling', 'ADVANCED', long_moto + '\n' + long_sm, True)],
+      f'merge, user had both: earlier place, higher level, star, notes joined in full: {str(bob_now)[:160]}')
+check(ids_of((sync_row(te, e) or {}).get('tags')) == ['motorcycling'], 'merge, user had the source only: replaced in place')
+check(user_updated_at(b) > before_b and user_updated_at(e) > before_e, 'merge: updatedAt of the affected users moved')
+tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).tagIds))") if evm else ''
+check(tags == '["motorcycling","chopper"]', f'merge: event tags rewritten, no duplicate: {tags}')
+delta, gone_entries, v4, _ = catalog(ta, since=v3)
+check({'id': sm, 'mergedIntoId': 'motorcycling'} in gone_entries and any(x['id'] == 'sidecar-racing' and x.get('parentId') == 'motorcycling' for x in delta),
+      f'merge in the catalog delta: tombstone with mergedIntoId, sub-tag moved: {gone_entries}')
+check(isinstance(set_tags(tb, bob_now), list), 'a merged note over 200 passes while unchanged')
+if isinstance(bob_now, list) and len(bob_now) == 2:
+    code, x = call('POST', '/tags/mine', tb, body={'tags': [bob_now[0], {**bob_now[1], 'note': bob_now[1]['note'] + '!'}]}, ok=400)
+    rejected_for(x, 'Invalid note', 'edited merged note')
+set_tags(tb, [hob(sm, 'PRO')], 409, 'Catalog outdated')
+
+# Delete: a tag goes from users and events, its sub-tags move up; a category only when empty
+admin_delete = lambda tag_id, ok: call('DELETE', '/chefdev/api/tags/{id}', ta, vars={'id': tag_id}, ok=ok)
+admin_delete('chopper', 200)
+links = (tag_of((sync_row(tf, f) or {}).get('tags'), 'band-members') or {}).get('linkedTagIds')
+check(links == ['motorcycling'], f'delete: the tag is dropped from linked tags: {links}')
+set_tags(tf, frank_keep)
+check(ids_of((sync_row(td, d) or {}).get('tags')) == ['cars', 'hiking'], 'delete: tag removed from the user')
+tags = mongo(f"print(JSON.stringify(db.events.findOne({{_id: ObjectId('{evm}')}}).tagIds))") if evm else ''
+check(tags == '["motorcycling"]', f'delete: event tag removed: {tags}')
+admin_delete('chopper-custom', 200)
+delta, gone_entries, v5, _ = catalog(ta, since=v4)
+check({'id': 'chopper', 'mergedIntoId': None} in gone_entries and {'id': 'chopper-custom', 'mergedIntoId': None} in gone_entries
+      and any(x['id'] == 'custom-paint' and x.get('parentId') == 'motor' for x in delta),
+      f'delete in the catalog delta: tombstones, sub-tag moved up: {gone_entries}')
+code, x = admin_delete('motor', 409)
+rejected_for(x, 'Category not empty', 'delete a category with tags')
+code, ev_trip = upsert_event(tf, {**ev_h, 'categoryId': 'trip', 'visibility': 'FRIENDS_ONLY', 'title': 'Ausflug'}, 200)
+code, x = admin_delete('trip', 409)
+rejected_for(x, 'Category not empty', 'delete a category an active event uses')
+admin_delete('wellness', 200)
+admin_delete('wellness', 404)
+_, gone_entries, _, _ = catalog(ta, since=v5)
+check({'id': 'wellness', 'mergedIntoId': None} in gone_entries, 'deleted category in the catalog delta')
+first, first_gone, _, _ = catalog(tf)
+check(not first_gone and sm not in [x['id'] for x in first] and 'wellness' not in [x['id'] for x in first], 'first sync after deletes: no tombstones, deleted entries gone')
+ws_b.close()
+for event in (ev_bare, ev_dup, ev_push, ev_fo, ev_blocked, ev_merge, ev_trip):
+    if isinstance(event, dict) and event.get('id'):
+        call('DELETE', '/events/delete', tf, params={'eventid': event['id'], 'deletegroup': 'false', 'deleteevent': 'true'}, ok=200)
+call('DELETE', '/chats/delete', tb, params={'chatid': tag_group.get('id') if isinstance(tag_group, dict) else 'x'}, ok=200)
 
 # ─── Admin panel API ──────────────────────────────────────────────────────────
 call('GET', '/chefdev/api/users', ta, ok=200)
@@ -827,13 +3289,43 @@ call('DELETE', '/chefdev/api/server/update', ta, ok=200)
 # ─── Sessions and account actions ─────────────────────────────────────────────
 code, sessions = call('GET', '/sessions', ta, ok=200)
 other = [x['id'] for x in (sessions if isinstance(sessions, list) else []) if x.get('id') != jwt_claims(ta).get('sid')]
+# Attacks on sessions and tokens: another user's session, refresh with the wrong kind of token, a logged-out token
+alice_sessions = {x.get('id') for x in (sessions if isinstance(sessions, list) else []) if isinstance(x, dict)}
+for sid in list(alice_sessions)[:2]:
+    rejected_for(call('DELETE', '/sessions/{sessionId}', tb, vars={'sessionId': sid}, ok=404)[1], 'Session not found', 'bob ends a session of alice')
+call('DELETE', '/sessions/{sessionId}', tb, vars={'sessionId': 'nope'}, ok=400)
+check({x.get('id') for x in (call('GET', '/sessions', ta, ok=200)[1] or []) if isinstance(x, dict)} == alice_sessions,
+      'alice\'s sessions survive every attempt of bob')
+check(not ({x.get('id') for x in (call('GET', '/sessions', tb, ok=200)[1] or []) if isinstance(x, dict)} & alice_sessions), 'bob never sees alice\'s sessions')
+refresh_body = lambda token: {'refreshToken': token, 'deviceName': 'Angreifer', 'deviceType': 'ANDROID'}
+for label, token in [('garbage', 'abc'), ('an access token', A2['accessToken']), ('a forged refresh token', forged_token())]:
+    call('POST', '/auth/refresh', body=refresh_body(token), ok=(400, 401))
 call('POST', '/auth/logout', A2['accessToken'], body={'refreshToken': A2['refreshToken'], 'notificationToken': 'cd' * 32, 'isAndroid': False, 'allDevices': False}, ok=200)
+call('POST', '/auth/refresh', body=refresh_body(A2['refreshToken']), ok=401)
+code, x = call('POST', '/auth/login', body={'username': 'testaccount', 'password': 'Falsch1234!', 'deviceName': 'Angreifer', 'deviceType': 'ANDROID'}, ok=(400, 401, 403))
+check('accessToken' not in str(x), 'login with a wrong password: no token')
+code, x = call('POST', '/auth/login', body={'username': 'niemand-hier', 'password': PASSWORD, 'deviceName': 'Angreifer', 'deviceType': 'ANDROID'}, ok=(400, 401, 403))
+check('accessToken' not in str(x), 'login of an unknown user: no token')
+# Account changes: the old password must match, no reuse, no taken or "admin" username
+rejected_for(call('POST', '/users/changepassword', tb, body={'oldPassword': 'Falsch1234!', 'newPassword': 'Neu1234567!'}, ok=400)[1],
+             'Old password does not match', 'change password with a wrong old one')
+rejected_for(call('POST', '/users/changepassword', tb, body={'oldPassword': PASSWORD, 'newPassword': PASSWORD}, ok=400)[1],
+             'can not be the same', 'change password to the same one')
+call('POST', '/users/changepassword', tb, body={'oldPassword': PASSWORD, 'newPassword': 'kurz'}, ok=400)
+rejected_for(call('POST', '/users/changeusername', tb, text='testaccount', ok=409)[1], 'already exists', 'take alice\'s username')
+rejected_for(call('POST', '/users/changeusername', tb, text='TestAccount', ok=409)[1], 'already exists', 'take a username in other case')
+rejected_for(call('POST', '/users/changeusername', tb, text='superadmin', ok=400)[1], 'must not contain', 'username with admin in it')
 A3 = login('testaccount', 'Old tablet - androidId: a3', 'ANDROID')
 other = [x['id'] for x in (call('GET', '/sessions', ta, ok=200)[1] or []) if isinstance(x, dict) and x.get('id') == jwt_claims(A3['accessToken']).get('sid')]
 call('DELETE', '/sessions/{sessionId}', ta, vars={'sessionId': other[0] if other else '0' * 24}, ok=200)
 call('POST', '/chefdev/api/users/{id}/logout', ta, vars={'id': e}, ok=200)
+call('POST', '/users/sync', te, body=[], ok=401)  # an ended session stops its access token at once
+te = login('erin', 'erin phone - androidId: e2', 'ANDROID')['accessToken']
 call('POST', '/users/changeusername', tc, text='caroline', ok=200)
 call('POST', '/users/changepassword', td, body={'oldPassword': PASSWORD, 'newPassword': 'NewPass1234!'}, ok=200)
+call('POST', '/users/sync', td, body=[], ok=401)  # a password change ends every session, this one too
+td = login('dave', 'Galaxy S24 - androidId: d1', 'ANDROID', password='NewPass1234!')['accessToken']
+USER_OF[td] = d
 call('POST', '/auth/send_reset_email', params={'email': 'carol@test.local'}, ok=200)
 call('POST', '/auth/send_delete_email', params={'email': 'carol@test.local'}, ok=200)
 call('GET', '/auth/reset_password', params={'token': 'not-a-token'})
@@ -844,15 +3336,1508 @@ call('POST', '/auth/confirm_delete_account', params={'confirmToken': 'not-a-toke
 
 # ─── Clean up through the API (the delete routes) ─────────────────────────────
 call('DELETE', '/messages/delete', tb, params={'messageid': m2}, ok=200)
-call('DELETE', '/groupextensions/delete', ta, params={'extensionid': ext['QUOTES']}, ok=200)
+call('DELETE', '/chatextensions/delete', ta, params={'extensionid': ext['QUOTES']}, ok=200)
 call('DELETE', '/map/delete', tb, params={'entryid': map_ids[-1]}, ok=200)
 call('DELETE', '/feedback/delete', tc, params={'entryid': fb}, ok=200)
 call('DELETE', '/announcements/admin/delete', ta, params={'id': an_id}, ok=200)
 call('DELETE', '/chefdev/api/donations/{id}', ta, vars={'id': don}, ok=200)
 call('DELETE', '/chefdev/api/faq/{id}', ta, vars={'id': faq}, ok=200)
 call('DELETE', '/events/delete', ta, params={'eventid': ev_b, 'deletegroup': 'false', 'deleteevent': 'true'}, ok=200)
-call('DELETE', '/groups/delete', ta, params={'groupid': group2}, ok=200)
+call('DELETE', '/chats/delete', ta, params={'chatid': group2}, ok=200)
+keep_a, keep_d = own_tags(ta, a), own_tags(td, d)
+set_tags(ta, keep_a + [{'tagId': 'married', 'partnerId': d}])
+set_tags(td, keep_d + [{'tagId': 'married', 'partnerId': a}])
+ad_friendship = both_set_wake(ta, a, td, d)
+before_a, before_d = user_updated_at(a), user_updated_at(d)
+time.sleep(1.1)
 call('POST', '/users/removefriend/{id}', ta, vars={'id': d}, ok=200)
+check(settings_rows(ad_friendship) == '0', f'unfriend: the friendship settings of both sides are gone: {settings_rows(ad_friendship)}')
+married_a = tag_of((sync_row(ta, a) or {}).get('tags'), 'married')
+married_d = tag_of((sync_row(td, d) or {}).get('tags'), 'married')
+check(isinstance(married_a, dict) and married_a.get('partnerId') is None and isinstance(married_d, dict) and married_d.get('partnerId') is None
+      and user_updated_at(a) > before_a and user_updated_at(d) > before_d, f'unfriend: the partner link is gone on both sides, status kept: {married_a}, {married_d}')
+set_tags(ta, keep_a + [{'tagId': 'married', 'partnerId': d}], 409, 'Partner must be a friend')
+set_tags(ta, keep_a)
+set_tags(td, keep_d)
+
+# ─── Events: strangers, uninvited friends, non-creators, full events, ended friendships ──
+print('\n== Event attacks')
+secret_title = 'Geheimes Treffen'
+ev_secret = {**event_p, 'title': secret_title, 'description': 'Nur für Bob', 'visibility': 'INVITED_FRIENDS_ONLY', 'invitedUsers': [b],
+             'maxUsers': 2, 'createGroup': True, 'membersCanAdd': False}
+ev_s = upsert_event(ta, ev_secret, 200)[1] or {}
+ev_s, group_s = ev_s.get('id', '0' * 24), ev_s.get('chatId')
+# carol is alice's friend but not invited, frank a stranger to alice
+for tok, who in [(tc, 'an uninvited friend'), (tf, 'a stranger')]:
+    check(event_for(tok, ev_s) is None, f'INVITED_FRIENDS_ONLY: {who} never syncs it')
+    rejected_for(call('POST', '/events/join', tok, body={'eventId': ev_s}, ok=400)[1], 'You can not access this event', f'{who} joins it')
+    for status in ('ACCEPTED', 'SEEN', 'DISMISSED'):
+        rejected_for(call('POST', '/events/participation', tok, body={'eventId': ev_s, 'status': status}, ok=400)[1],
+                     'You can not access this event', f'{who} sets {status} on it')
+    # Sending its id along: told it is gone, nothing of it comes back
+    code, synced = call('POST', '/events/sync', tok, body=[{'id': ev_s, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+    check(ev_s in (synced or {}).get('deletedEvents', []) and secret_title not in json.dumps(synced), f'{who} sending the id: listed as gone, no content')
+members_s = members_of(group_s)
+check(c not in members_s and f not in members_s, f'nobody uninvited got into the event chat: {members_s}')
+check(not any(x.get('userId') in (c, f) for x in (event_for(ta, ev_s) or {}).get('participations', [])), 'no participation of theirs on the event')
+# The invited friend joins (twice is a no-op); a member still can not change, detach or delete the event
+call('POST', '/events/join', tb, body={'eventId': ev_s}, ok=200)
+joined_msgs = system_messages(group_s, 'GROUP_MEMBER_JOINED_EVENT')
+again = call('POST', '/events/join', tb, body={'eventId': ev_s}, ok=200)[1] or {}
+check((again.get('event') or {}).get('id') == ev_s and (again.get('chat') or {}).get('id') == group_s
+      and system_messages(group_s, 'GROUP_MEMBER_JOINED_EVENT') == joined_msgs, 'join a second time: same answer, no second system message')
+check(len(group_of(ta, group_s).get('members', [])) == 2, 'joining twice: one membership')
+rejected_for(call('POST', '/events/participation', tb, body={'eventId': ev_s, 'status': 'DISMISSED'}, ok=400)[1],
+             'leave the group chat first', 'member dismisses the event he is in')
+for tok, who in [(tb, 'a joined member'), (tc, 'an uninvited friend'), (tf, 'a stranger')]:
+    for label, params in [('delete it', {'deletegroup': 'false', 'deleteevent': 'true'}), ('delete it with its chat', {'deletegroup': 'true', 'deleteevent': 'true'}),
+                          ('delete its chat', {'deletegroup': 'true', 'deleteevent': 'false'}), ('detach its chat', {'deletegroup': 'false', 'deleteevent': 'false'})]:
+        rejected_for(call('DELETE', '/events/delete', tok, params={'eventid': ev_s, **params}, ok=400)[1], 'you are not the creator', f'{who}: {label}')
+    hijack = {**ev_secret, 'eventId': ev_s, 'title': 'Gekapert', 'invitedUsers': [b, c, f], 'visibility': 'PUBLIC', 'maxUsers': 1000, 'createGroup': False}
+    rejected_for(upsert_event(tok, hijack, 400)[1], 'you are not the creator', f'{who} edits it')
+kept = event_for(ta, ev_s) or {}
+check(kept.get('title') == secret_title and kept.get('visibility') == 'INVITED_FRIENDS_ONLY' and kept.get('invitedUsers') == [b]
+      and kept.get('maxUsers') == 2 and kept.get('chatId') == group_s and kept.get('creatorId') == a, f'after every attack: the event is unchanged: {kept}')
+check(group_of(ta, group_s).get('deleted') is not True and set(members_of(group_s)) == {a, b}, 'after every attack: its chat and members are unchanged')
+# Full (alice + bob = 2): an invited friend can not join any more, an admin add neither
+upsert_event(ta, {**ev_secret, 'eventId': ev_s, 'invitedUsers': [b, c]}, 200)
+rejected_for(call('POST', '/events/join', tc, body={'eventId': ev_s}, ok=400)[1], 'Event is full', 'join a full event')
+add_member(ta, group_s, c, 400, why='Event is full')
+check(c not in members_of(group_s), 'full event: nobody got in')
+# A groupless event with room for one: the creator holds the only place
+solo = upsert_event(ta, {**ev_secret, 'title': 'Allein', 'invitedUsers': [b, c], 'maxUsers': 1, 'createGroup': False}, 200)[1] or {}
+rejected_for(call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'accept a full groupless event')
+call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'SEEN'}, ok=200)
+rejected_for(call('POST', '/events/join', tb, body={'eventId': solo.get('id')}, ok=400)[1], 'no group to join', 'join an event without a chat')
+# Unknown and malformed ids, bad values
+for label, (method, path, kw, ok) in {
+    'join an unknown event': ('POST', '/events/join', {'body': {'eventId': '0' * 24}}, 404),
+    'join a malformed id': ('POST', '/events/join', {'body': {'eventId': 'nope'}}, 400),
+    'answer an unknown event': ('POST', '/events/participation', {'body': {'eventId': '0' * 24, 'status': 'ACCEPTED'}}, 404),
+    'answer a malformed id': ('POST', '/events/participation', {'body': {'eventId': 'nope', 'status': 'ACCEPTED'}}, 400),
+    'answer with an unknown status': ('POST', '/events/participation', {'body': {'eventId': ev_s, 'status': 'OWNER'}}, 400),
+    'delete an unknown event': ('DELETE', '/events/delete', {'params': {'eventid': '0' * 24, 'deleteevent': 'true'}}, 404),
+    'delete a malformed id': ('DELETE', '/events/delete', {'params': {'eventid': 'nope', 'deleteevent': 'true'}}, 400),
+}.items():
+    call(method, path, tb, ok=ok, **kw)
+rejected_for(upsert_event(tb, {**ev_secret, 'eventId': '0' * 24}, 404)[1], 'Existing event not found', 'edit an unknown event')
+rejected_for(upsert_event(tb, {**ev_secret, 'eventId': 'nope'}, 400)[1], 'Invalid event id', 'edit a malformed event id')
+for why, bad in [('Invalid max users', {'maxUsers': 0}), ('Invalid max users', {'maxUsers': 1001}), ('Invalid event title', {'title': ''}),
+                 ('Invalid event title', {'title': 'x' * 1000}), ('Pick at most 5 reminders', {'reminderMinutes': [5, 10, 15, 20, 25, 30]}),
+                 ('Pick at most 5 reminders', {'reminderMinutes': [3]}), ('Pick at most 5 reminders', {'reminderMinutes': [-5]})]:
+    rejected_for(upsert_event(tb, {**ev_secret, 'createGroup': False, **bad}, 400)[1], why, f'event {bad}'[:80])
+code, x = upsert_event(tb, {**ev_secret, 'createGroup': False, 'invitedUsers': ['nope']}, 400)
+check(not any(e2.get('title') == secret_title and e2.get('creatorId') == b for e2 in (call('POST', '/events/sync', tb, body=[], params={'page': 0, 'page_size': 400}, ok=200)[1] or {}).get('updatedEvents', [])),
+      'a rejected event leaves nothing behind')
+# The token decides who creates: a creatorId in the body is ignored
+code, spoofed = upsert_event(tf, {**event_b, 'title': 'Fremdes Fest', 'createGroup': False, 'creatorId': a, 'updatedBy': a}, (200, 400))
+if code == 200:
+    check(spoofed.get('creatorId') == f and spoofed.get('updatedBy') in (f, None), f'a creatorId in the body is ignored: {spoofed}')
+    call('DELETE', '/events/delete', tf, params={'eventid': spoofed.get('id'), 'deleteevent': 'true'}, ok=200)
+# A friends-only event is gone for a friend the moment the friendship ends
+call('POST', '/users/addfriend/{id}', te, vars={'id': d}, ok=200)
+call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
+ev_fr = (upsert_event(td, {**event_b, 'title': 'Unter Freunden', 'visibility': 'FRIENDS_ONLY', 'createGroup': True}, 200)[1] or {}).get('id', '0' * 24)
+check(event_for(te, ev_fr) is not None, 'FRIENDS_ONLY: a friend of the creator sees it')
+call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=200)
+code, synced = call('POST', '/events/sync', te, body=[{'id': ev_fr, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+check(ev_fr in (synced or {}).get('deletedEvents', []) and 'Unter Freunden' not in json.dumps(synced), 'unfriended: the event is listed as gone for the old friend')
+rejected_for(call('POST', '/events/join', te, body={'eventId': ev_fr}, ok=400)[1], 'You can not access this event', 'old friend joins after the unfriend')
+for eid, tok in ((ev_s, ta), (solo.get('id'), ta), (ev_fr, td)):
+    call('DELETE', '/events/delete', tok, params={'eventid': eid, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+
+# ─── Live locations: only friends it is shared with, only the fields shared ──
+print('\n== Location privacy')
+LOCATION_FRAMES = ('friendlocationchange', 'friendlocationssnapshot', 'snailtrailpointadded')
+
+
+def location_text(ws):
+    return json.dumps([m for m in ws.messages if m.get('_class') in LOCATION_FRAMES])
+
+
+def live_of(ws, owner):
+    return [m.get('friend', {}) for m in ws.messages if m.get('_class') == 'friendlocationchange' and m.get('friend', {}).get('userId') == owner]
+
+
+def share(tok, friend, on, speed=True, trail=True, ok=200):
+    return call('POST', '/users/sharelocation', tok, body={'friendId': friend, 'share': on, 'shareSpeedHeading': speed, 'shareSnailTrail': trail}, ok=ok)
+
+
+# alice shares with bob only (set up above); carol is her friend without it, dave and frank are no friends of hers
+spies = {u: WS(t) for u, t in ((b, tb), (c, tc), (d, td), (f, tf))}
+time.sleep(.8)
+check(a in location_text(spies[b]), 'connect: the snapshot holds alice for bob, who she shares with')
+check(all(a not in location_text(spies[u]) for u in (c, d, f)), 'connect: no snapshot entry of alice for anyone she does not share with')
+for w in spies.values():
+    w.messages.clear()
+ws_a = WS(ta)
+time.sleep(.4)
+ws_a.send({'_class': 'locationupdate', 'lat': 47.271828, 'long': 9.314159, 'speed': 7.5, 'heading': 90.0, 'altitude': 400.0, 'batteryLevel': 50})
+time.sleep(.8)
+check(any(x.get('speed') == 7.5 for x in live_of(spies[b], a)), 'live: bob gets alice\'s position with speed')
+check(all('47.271828' not in location_text(spies[u]) and a not in location_text(spies[u]) for u in (c, d, f)), 'live: nobody else gets alice\'s position')
+# Speed and heading off for bob: the position still comes, without them
+share(ta, b, True, speed=False, trail=False)
+spies[b].messages.clear()
+ws_a.send({'_class': 'locationupdate', 'lat': 47.2719, 'long': 9.3142, 'speed': 8.5, 'heading': 91.0, 'altitude': 401.0, 'batteryLevel': 49})
+time.sleep(.8)
+got = live_of(spies[b], a)
+check(bool(got) and all(x.get('speed') is None and x.get('heading') is None for x in got) and '8.5' not in location_text(spies[b]),
+      f'speed and heading not shared: bob gets the position without them: {got}')
+# Sharing off: nothing more, and the next connect holds no entry of alice
+share(ta, b, False, speed=False, trail=False)
+spies[b].messages.clear()
+ws_a.send({'_class': 'locationupdate', 'lat': 47.272, 'long': 9.3143, 'speed': 1.0, 'heading': 1.0, 'altitude': 402.0, 'batteryLevel': 48})
+time.sleep(.8)
+check(not live_of(spies[b], a) and '47.272' not in location_text(spies[b]), 'sharing off: bob gets nothing more')
+spies[b].close()
+spies[b] = WS(tb)
+time.sleep(.8)
+check(a not in location_text(spies[b]), 'sharing off: bob\'s next snapshot holds no entry of alice')
+share(ta, b, True)
+# Sharing only goes to accepted friends: no share with a stranger, nobody, oneself or after an unfriend
+for tok, target, label in [(tf, a, 'a stranger'), (tf, '0' * 24, 'nobody'), (tf, f, 'oneself'), (td, e, 'an old friend')]:
+    share(tok, target, True, ok=404)
+    call('POST', '/users/setwakepermission', tok, body={'friendId': target, 'allowWake': True}, ok=404)
+share(tf, 'nope', True, ok=400)
+for w in spies.values():
+    w.messages.clear()
+ws_a.messages.clear()
+spies[f].send({'_class': 'locationupdate', 'lat': 47.333333, 'long': 9.444444, 'speed': 2.0, 'heading': 2.0, 'altitude': 403.0, 'batteryLevel': 47})
+time.sleep(.8)
+check(f not in location_text(ws_a) and '47.333333' not in location_text(ws_a), 'a stranger who tried to share: alice gets nothing of him')
+# Frames that are no location are dropped, a forged owner id changes nothing
+spies[f].send({'_class': 'locationupdate', 'lat': 999, 'long': 9.4, 'userId': a})
+spies[f].send({'_class': 'friendlocationchange', 'friend': {'userId': a, 'coordinates': {'lat': 1.0, 'long': 1.0}}})
+time.sleep(.8)
+check('999' not in location_text(spies[b]) and '"lat": 1.0' not in location_text(spies[b]), 'forged location frames reach nobody')
+code, row = 0, mongo(f"var l=db.userlocations.find({{userId: ObjectId('{a}')}}).sort({{_id: -1}}).limit(1).toArray()[0]; print(l ? JSON.stringify(l.location) : '')")
+check('47.272' in row, f'a forged frame never becomes alice\'s position: {row}')
+for w in list(spies.values()) + [ws_a]:
+    w.close()
+
+# ─── Profile data: only the owner changes it, only the right people read it ───
+print('\n== Profile privacy')
+call('POST', '/users/settings', td, body={'theme': 'geheim-dave-thema'}, ok=200)
+dave_secret = {'email': 'dave2@test.local', 'settings': 'geheim-dave-thema'}
+dave_private = {**dave_secret, 'phone': '+49 151 2222222', 'birth date': '1995-12-24', 'status': 'Neu da'}
+spies = {u: WS(t) for u, t in ((c, tc), (f, tf))}
+time.sleep(.4)
+call('POST', '/users/changeprofile', td, body={'userId': d, 'newDescription': None, 'newStatus': 'Neu da', 'newEmail': None, 'newBirthDate': None,
+                                               'newNickName': None, 'newPhoneNumber': '+49 151 2222222'}, ok=200)
+time.sleep(.6)
+
+
+def seen_of_dave(tok, ws=None):
+    """Everything a user can get about dave: sync (fresh and with his id), lookup, search and the socket."""
+    parts = [call('POST', '/users/sync', tok, body=[], ok=200)[1], call('POST', '/users/sync', tok, body=[{'id': d, 'timeStamp': '0'}], ok=200)[1],
+             call('POST', '/users/lookup', tok, body={'userIds': [d]}, ok=200)[1], call('GET', '/users/availableusers', tok, params={'searchterm': 'dav'}, ok=200)[1]]
+    return json.dumps(parts) + (json.dumps(ws.messages) if ws else '')
+
+
+for who, tok, ws, hidden in [('friend carol', tc, spies[c], dave_secret), ('stranger frank', tf, spies[f], dave_private), ('old friend erin', te, None, dave_private)]:
+    text = seen_of_dave(tok, ws)
+    leaked = [k for k, v in hidden.items() if v in text]
+    check(not leaked, f'{who} never gets dave\'s {", ".join(hidden)}: leaked {leaked}')
+for w in spies.values():
+    w.close()
+# Another user's profile: a friend may only write the description and his own nickname, a stranger nothing
+ALICE_FIELDS = "var u=db.users.findOne({_id: ObjectId('%s')}); print(JSON.stringify([u.email, u.userStatus, u.birthDate, u.phoneNumber, u.userDescription]))" % a
+alice_before = mongo(ALICE_FIELDS)
+profile = lambda uid, **x: {'userId': uid, 'newDescription': None, 'newStatus': None, 'newEmail': None, 'newBirthDate': None, 'newNickName': None,
+                            'newPhoneNumber': None, **x}
+call('POST', '/users/changeprofile', tb, body=profile(a, newStatus='gehackt', newEmail='evil@test.local', newBirthDate='2000-01-01', newPhoneNumber='+1 555 0000'), ok=200)
+check(mongo(ALICE_FIELDS) == alice_before, f'a friend can not change alice\'s status, email, birth date or phone: {mongo(ALICE_FIELDS)}')
+rejected_for(call('POST', '/users/changeprofile', tf, body=profile(a, newDescription='gehackt'), ok=400)[1], 'You are not friends', 'stranger writes alice\'s description')
+rejected_for(call('POST', '/users/changeprofile', td, body=profile(a, newNickName='Opfer'), ok=400)[1], 'You are not friends', 'old friend sets a nickname')
+call('POST', '/users/changeprofile', tf, body=profile('0' * 24, newDescription='x'), ok=404)
+call('POST', '/users/changeprofile', tf, body=profile('nope', newDescription='x'), ok=400)
+call('POST', '/users/changeprofile', tf, body=profile('x' * 30, newDescription='x'), ok=400)
+check(mongo(ALICE_FIELDS) == alice_before, 'after every attack: alice\'s profile is unchanged')
+# A nickname is only for the one who set it
+call('POST', '/users/changeprofile', tb, body=profile(a, newNickName='Geheimname'), ok=200)
+check('Geheimname' not in json.dumps(call('POST', '/users/sync', tc, body=[], ok=200)[1]) and 'Geheimname' not in json.dumps(call('POST', '/users/sync', ta, body=[], ok=200)[1]),
+      'bob\'s nickname for alice reaches neither carol nor alice')
+check('Geheimname' in json.dumps(call('POST', '/users/sync', tb, body=[], ok=200)[1]), 'bob sees his own nickname for alice')
+call('POST', '/users/changeprofile', tb, body=profile(a, newNickName=''), ok=200)
+# Another account's email, in any spelling, is never taken over
+for mail in ('bob@test.local', 'BOB@Test.Local', ' bob@test.local '):
+    call('POST', '/users/changeprofile', tf, body=profile(f, newEmail=mail), ok=(400, 409))
+check(mongo("print(db.users.countDocuments({email: /^\\s*bob@test\\.local\\s*$/i}))") == '1', 'bob\'s email stays his alone')
+check(mongo(f"print(db.users.findOne({{_id: ObjectId('{f}')}}).email)") == 'frank@test.local', 'frank keeps his own email')
+
+# ─── Refusal matrix: every refusal of the message and chat routes, with its status and reason ──
+# One call per rule in MessageController, MessageService, PollMapper, ChatController and ChatService:
+# the call must be refused for exactly that reason, and a refused call changes nothing.
+um, tm = make_user('mia')
+un, tn = make_user('noa')
+uq, tq = make_user('ole')
+befriend(um, tm, un, tn)
+befriend(um, tm, uq, tq)
+MN = direct_chat_id(um, un)
+G3 = create_chat(tm, 'Matrix', [un, uq]).get('id', NO_CHAT)
+cmid = lambda: str(uuid.uuid4())
+
+
+def text_body(cid, content='Hallo', **fields):
+    return {'messageId': None, 'chatId': cid, 'msgType': 'TEXT', 'content': content, 'answerId': None, 'clientMessageId': cmid(), **fields}
+
+
+def deny(why, method, route, tok, label, ok=400, **kw):
+    """A refusal for one reason: the status and the reason in the body."""
+    code, body = call(method, route, tok, ok=ok, **kw)
+    rejected_for(body, why, label)
+    return body
+
+
+def version_of(mid):
+    return mongo(f"print(Number(db.messages.findOne({{_id: ObjectId('{mid}')}}).version))").strip()
+
+
+# Send text: ids, client message id, content
+deny('Invalid chat ID', 'POST', '/messages/send/text', tm, 'send: chat id not an id', body=text_body('nope'))
+deny('Invalid message ID', 'POST', '/messages/send/text', tm, 'send: message id not an id', body=text_body(MN, messageId='nope'))
+deny('Invalid answer ID', 'POST', '/messages/send/text', tm, 'send: answer id not an id', body=text_body(MN, answerId='nope'))
+deny('Invalid client message ID', 'POST', '/messages/send/text', tm, 'send: client message id with a space', body=text_body(MN, clientMessageId='not valid!'))
+deny('Invalid client message ID', 'POST', '/messages/send/text', tm, 'send: client message id too short', body=text_body(MN, clientMessageId='abc'))
+deny('Client message ID too long', 'POST', '/messages/send/text', tm, 'send: client message id too long', body=text_body(MN, clientMessageId='a' * 37))
+deny('Content must not be blank', 'POST', '/messages/send/text', tm, 'send: blank text', body=text_body(MN, content='   '))
+deny('Content too long', 'POST', '/messages/send/text', tm, 'send: text over 10000 characters', body=text_body(MN, content='x' * 10_001))
+deny('Chat ID too long', 'POST', '/messages/send/text', tm, 'send: chat id too long', body=text_body('a' * 25))
+first = send_to(tm, MN, 'Erste') or {}
+deny('Answered message not found', 'POST', '/messages/send/text', tm, 'send: answer to an unknown message', ok=404, body=text_body(MN, answerId='0' * 24))
+other = send_to(tm, G3, 'In der Gruppe') or {}
+deny('Answered message not found', 'POST', '/messages/send/text', tm, 'send: answer to a message of another chat', ok=404, body=text_body(MN, answerId=other.get('messageId')))
+ok_answer = call('POST', '/messages/send/text', tm, body=text_body(MN, 'Antwort', answerId=first.get('messageId')), ok=200)[1] or {}
+check(ok_answer.get('answerId') == first.get('messageId'), 'send: an answer to a visible message of the same chat is kept')
+# The same client message id twice: one message (a retried send)
+same = cmid()
+r1 = call('POST', '/messages/send/text', tm, body=text_body(MN, 'Einmal', clientMessageId=same), ok=200)[1] or {}
+r2 = call('POST', '/messages/send/text', tm, body=text_body(MN, 'Zweimal', clientMessageId=same), ok=200)[1] or {}
+check(r1.get('messageId') and r1.get('messageId') == r2.get('messageId') and r2.get('content') == 'Einmal', 'send: a repeated client message id answers the first message, nothing new')
+# Edit through the send route (messageId set): only the sender, only text
+edited = call('POST', '/messages/send/text', tm, body=text_body(MN, 'Erste (neu)', messageId=first.get('messageId')), ok=200)[1] or {}
+check(edited.get('messageId') == first.get('messageId') and edited.get('content') == 'Erste (neu)' and edited.get('edited') is True, 'send with a message id edits that message')
+deny('Only the sender can edit a message', 'POST', '/messages/send/text', tn, 'send with a message id of the partner', body=text_body(MN, 'Fremd', messageId=first.get('messageId')))
+
+# Image and audio
+mp = multipart([('image', b'this is no picture', 'x.png', 'image/png'), json_part('request', {'messageId': None, 'chatId': MN, 'msgType': 'IMAGE', 'content': '', 'answerId': None, 'clientMessageId': cmid()})])
+code, body = call('POST', '/messages/send/image', tm, data=mp[0], ctype=mp[1], ok=400)
+check('image' in str(body).lower(), f'image: bytes that are no image are refused: {str(body)[:120]}')
+mp = multipart([json_part('request', {'messageId': None, 'chatId': MN, 'msgType': 'IMAGE', 'content': '', 'answerId': None, 'clientMessageId': cmid()})])
+deny("Missing request part 'image'", 'POST', '/messages/send/image', tm, 'image: no image part', data=mp[0], ctype=mp[1])
+mp = multipart([('image', PNG, 'p.png', 'image/png'), json_part('request', {'messageId': None, 'chatId': MN, 'msgType': 'IMAGE', 'content': 'x' * 10_001, 'answerId': None, 'clientMessageId': cmid()})])
+deny('Content too long', 'POST', '/messages/send/image', tm, 'image: caption over 10000 characters', data=mp[0], ctype=mp[1])
+mp = multipart([('audio', b'', 'a.m4a', 'audio/mp4'), json_part('request', {'messageId': None, 'chatId': MN, 'msgType': 'AUDIO', 'answerId': None, 'clientMessageId': cmid()})])
+code, body = call('POST', '/messages/send/audio', tm, data=mp[0], ctype=mp[1], ok=400)
+check('audio' in str(body).lower(), f'audio: an empty file is refused: {str(body)[:120]}')
+mp = multipart([json_part('request', {'messageId': None, 'chatId': MN, 'msgType': 'AUDIO', 'answerId': None, 'clientMessageId': cmid()})])
+deny("Missing request part 'audio'", 'POST', '/messages/send/audio', tm, 'audio: no audio part', data=mp[0], ctype=mp[1])
+img = image_to(tm, MN) or {}
+deny('You can not access not image messages on this endpoint', 'GET', '/messages/images/{id}', tm, 'image route with a text message', vars={'id': first.get('messageId')})
+deny('You can not access not audio messages on this endpoint', 'GET', '/messages/audios/{id}', tm, 'audio route with an image message', vars={'id': img.get('messageId')})
+deny('Invalid message ID', 'GET', '/messages/images/{id}', tm, 'image route with a bad id', vars={'id': 'nope'})
+deny('Invalid message ID', 'GET', '/messages/audios/{id}', tm, 'audio route with a bad id', vars={'id': 'nope'})
+call('GET', '/messages/images/{id}', tm, vars={'id': '0' * 24}, ok=404)
+
+
+# Polls: every rule of a new poll
+def mpoll(**over):
+    base = {'title': 'Matrix', 'description': None, 'maxAnswers': None, 'customAnswersEnabled': False, 'maxAllowedCustomAnswers': None,
+            'visibility': 'PUBLIC', 'closeDate': None, 'voteOptions': [{'text': 'A'}, {'text': 'B'}], 'allowDeleteOptions': False,
+            'showCheckboxes': True, 'visibleToAll': True}
+    return {**base, **over}
+
+
+def send_poll(tok, cid, p, ok=200):
+    return call('POST', '/messages/send/poll', tok, body={'chatId': cid, 'msgType': 'POLL', 'answerId': None, 'poll': p, 'clientMessageId': cmid()}, ok=ok)[1]
+
+
+def nested(levels):
+    p = mpoll(voteOptions=[{'text': 'Ende'}])
+    for _ in range(levels):
+        p = mpoll(voteOptions=[{'text': 'Weiter', 'subPoll': p}])
+    return p
+
+
+for why, p, label in [
+    ('Invalid poll title', mpoll(title='   '), 'blank title'),
+    ('Invalid poll title', mpoll(title='t' * 201), 'title over 200'),
+    ('Invalid poll description', mpoll(description='d' * 501), 'description over 500'),
+    ('Poll can have at most 20 vote options', mpoll(voteOptions=[{'text': f'O{i}'} for i in range(21)]), '21 options'),
+    ('Poll must have at least 1 vote option unless custom answers are enabled', mpoll(voteOptions=[]), 'no options'),
+    ('Invalid maxAnswers', mpoll(maxAnswers=0), 'maxAnswers 0'),
+    ('Invalid maxAnswers', mpoll(maxAnswers=21, customAnswersEnabled=True), 'maxAnswers 21'),
+    ("maxAnswers can't exceed the number of vote options", mpoll(maxAnswers=3), 'maxAnswers above the option count'),
+    ('maxAllowedCustomAnswers set but custom answers disabled', mpoll(maxAllowedCustomAnswers=2), 'custom answer limit without custom answers'),
+    ('Invalid maxAllowedCustomAnswers', mpoll(customAnswersEnabled=True, maxAllowedCustomAnswers=0), 'custom answer limit 0'),
+    ('Invalid maxAllowedCustomAnswers', mpoll(customAnswersEnabled=True, maxAllowedCustomAnswers=21), 'custom answer limit 21'),
+    ('Pollvote option text in wrong format', mpoll(voteOptions=[{'text': '  '}]), 'blank option'),
+    ('Pollvote option text in wrong format', mpoll(voteOptions=[{'text': 'o' * 251}]), 'option over 250'),
+    ('maxAnswers is not allowed on a list poll', mpoll(showCheckboxes=False, maxAnswers=1), 'list poll with maxAnswers'),
+    ('maxVoters is not allowed on a list poll', mpoll(showCheckboxes=False, voteOptions=[{'text': 'A', 'maxVoters': 2}]), 'list poll with maxVoters'),
+    ('Sub polls are not allowed on a list poll', mpoll(showCheckboxes=False, voteOptions=[{'text': 'A', 'subPoll': mpoll()}]), 'list poll with a sub poll'),
+    ('Sub polls are nested too deep', nested(5), 'six poll levels'),
+    ('Poll has too many options in total', mpoll(voteOptions=[{'text': f'O{i}', 'subPoll': mpoll(voteOptions=[{'text': 'x'}, {'text': 'y'}, {'text': 'z'}])} for i in range(20)]), '80 options in the tree'),
+    ('Poll closedate is in the past', mpoll(closeDate=NOW - DAY), 'close date in the past'),
+]:
+    code, body = call('POST', '/messages/send/poll', tm, body={'chatId': G3, 'msgType': 'POLL', 'answerId': None, 'poll': p, 'clientMessageId': cmid()}, ok=400)
+    rejected_for(body, why, f'new poll: {label}')
+check(isinstance(send_poll(tm, G3, nested(4)), dict), 'new poll: five levels are allowed')
+call('POST', '/messages/send/poll', tm, body={'chatId': G3, 'msgType': 'POLL', 'answerId': None, 'poll': mpoll(visibility='NOPE'), 'clientMessageId': cmid()}, ok=400)
+
+
+def opt_ids(msg):
+    return {o['text']: o['id'] for o in find_all(msg or {}, lambda x: isinstance(x, dict) and 'id' in x and isinstance(x.get('text'), str))}
+
+
+def vote(tok, mid, opt=None, text=None, selected=True, ok=200, **extra):
+    return call('POST', '/messages/pollvote', tok, body={'messageId': mid, 'id': opt, 'text': text, 'maxAllowedAnswers': None, 'selected': selected, **extra}, ok=ok)[1]
+
+
+# Votes
+p_plain = send_poll(tm, G3, mpoll(maxAnswers=1, voteOptions=[{'text': 'A', 'maxVoters': 1}, {'text': 'B'}, {'text': 'C', 'subPoll': mpoll(title='Sub', voteOptions=[{'text': 'C1'}])}])) or {}
+pp, po = p_plain.get('messageId', NO_CHAT), opt_ids(p_plain)
+rejected_for(vote(tn, first.get('messageId'), po.get('A'), ok=400), 'This is not a poll message', 'vote on a text message')
+rejected_for(vote(tn, pp, None, None, ok=400), 'Poll text invalid', 'vote: new option without text')
+rejected_for(vote(tn, pp, None, '   ', ok=400), 'Poll text invalid', 'vote: new option with blank text')
+rejected_for(vote(tn, pp, None, 'Neu', ok=400), 'Custom answers are not allowed for this poll', 'vote: new option where custom answers are off')
+rejected_for(vote(tn, pp, None, 'Neu', ok=404, parentOptionId='0' * 24), 'Parent vote option not found', 'vote: new option under an unknown parent')
+rejected_for(vote(tn, pp, None, 'Neu', ok=400, parentOptionId=po.get('B')), 'This option has no sub poll', 'vote: new option under an option without a sub poll')
+rejected_for(vote(tn, pp, po.get('C1'), ok=400), 'Pick the parent option first', 'vote in a sub poll before its parent option')
+before = version_of(pp)
+vote(tn, pp, po.get('B'))
+v_b = version_of(pp)
+vote(tn, pp, po.get('B'))
+check(version_of(pp) == v_b, 'vote: the same vote twice changes nothing (no new version)')
+code, body = call('POST', '/messages/pollvote', tn, body={'messageId': pp, 'id': '0' * 24, 'text': None, 'maxAllowedAnswers': None, 'selected': True}, ok=404)
+rejected_for(body, 'Vote option not found', 'vote: an unknown option id')
+check(version_of(pp) == v_b, 'vote: an unknown option id changes nothing (the oldest vote stays)')
+p_open = send_poll(tm, G3, mpoll(customAnswersEnabled=True, maxAnswers=1)) or {}
+vote(tn, p_open.get('messageId'), opt_ids(p_open).get('A'))
+v_open = version_of(p_open.get('messageId'))
+code, body = call('POST', '/messages/pollvote', tn, body={'messageId': p_open.get('messageId'), 'id': '0' * 24, 'text': None, 'maxAllowedAnswers': None, 'selected': True}, ok=404)
+check(version_of(p_open.get('messageId')) == v_open, 'vote: an unknown option id on a poll with custom answers changes nothing either')
+vote(tn, pp, po.get('A'))
+vote(tq, pp, po.get('B'))
+rejected_for(vote(tq, pp, po.get('A'), ok=400), 'This entry is full', 'vote: an option at its maxVoters')
+noa_votes = mongo(f"var p = db.messages.findOne({{_id: ObjectId('{pp}')}}).poll; print(p.voteOptions.filter(o => (o.voters || []).some(v => v.userId.toString() === '{un}')).map(o => o.text).join(','))").strip()
+check(noa_votes == 'A', f'vote: maxAnswers 1 keeps only the newest vote: {noa_votes}')
+p_custom = send_poll(tm, G3, mpoll(customAnswersEnabled=True, maxAllowedCustomAnswers=1, allowDeleteOptions=True)) or {}
+pc = p_custom.get('messageId', NO_CHAT)
+vote(tn, pc, None, 'Eigene')
+rejected_for(vote(tn, pc, None, 'Noch eine', ok=400), 'You already made the max amount of custom answers allowed', 'vote: more custom answers than allowed')
+p_many = send_poll(tm, G3, mpoll(customAnswersEnabled=True, voteOptions=[{'text': f'O{i}'} for i in range(20)])) or {}
+pm_ = p_many.get('messageId', NO_CHAT)
+for i in range(30):
+    vote(tq if i % 2 else tn, pm_, None, f'Mehr {i}')
+rejected_for(vote(tn, pm_, None, 'Zu viel', ok=400), 'This poll has reached the maximum number of options', 'vote: the 51st option')
+p_list = send_poll(tm, G3, mpoll(showCheckboxes=False, customAnswersEnabled=True)) or {}
+rejected_for(vote(tn, p_list.get('messageId'), opt_ids(p_list).get('A'), ok=400), 'This poll does not accept votes', 'vote on a list poll')
+p_closing = send_poll(tm, G3, mpoll(closeDate=int(time.time() * 1000) + 2500, allowDeleteOptions=True)) or {}
+time.sleep(3)
+rejected_for(vote(tn, p_closing.get('messageId'), opt_ids(p_closing).get('A'), ok=400), 'Poll is closed', 'vote on a closed poll')
+
+# Delete a poll option
+po_c = opt_ids(call('POST', '/messages/pollvote', tq, body={'messageId': pc, 'id': None, 'text': 'Von Ole', 'maxAllowedAnswers': None, 'selected': True}, ok=200)[1])
+rejected_for(call('POST', '/messages/polloption/delete', tn, body={'messageId': first.get('messageId'), 'optionId': '0' * 24}, ok=400)[1], 'This is not a poll message', 'option delete on a text message')
+rejected_for(call('POST', '/messages/polloption/delete', tn, body={'messageId': pc, 'optionId': '0' * 24}, ok=404)[1], 'Vote option not found', 'option delete: unknown option')
+rejected_for(call('POST', '/messages/polloption/delete', tn, body={'messageId': pp, 'optionId': po.get('A')}, ok=400)[1], 'Deleting options is not allowed for this poll', 'option delete where deleting is off')
+rejected_for(call('POST', '/messages/polloption/delete', tn, body={'messageId': pc, 'optionId': po_c.get('Von Ole')}, ok=400)[1], 'You can only delete options you created', 'option delete of another member\'s option')
+rejected_for(call('POST', '/messages/polloption/delete', tm, body={'messageId': p_closing.get('messageId'), 'optionId': opt_ids(p_closing).get('A')}, ok=400)[1], 'Poll is closed', 'option delete on a closed poll')
+deny('Invalid option ID', 'POST', '/messages/polloption/delete', tm, 'option delete: option id not an id', body={'messageId': pc, 'optionId': 'nope'})
+call('POST', '/messages/polloption/delete', tm, body={'messageId': pc, 'optionId': po_c.get('Von Ole')}, ok=200)  # the poll creator may delete any option
+texts = mongo(f"print(db.messages.findOne({{_id: ObjectId('{pc}')}}).poll.voteOptions.map(o => o.text).join('|'))").strip()
+check('Von Ole' not in texts.split('|') and 'Eigene' in texts.split('|'), f'option delete: the poll creator removed another member\'s option: {texts}')
+
+
+# Edit a poll
+def edit_poll(tok, mid, p, deleted=(), ok=200):
+    return call('POST', '/messages/edit/poll', tok, body={'messageId': mid, 'poll': p, 'deletedOptionIds': list(deleted)}, ok=ok)[1]
+
+
+ids_pc = opt_ids(p_custom)
+keep = [{'text': 'A', 'id': ids_pc.get('A')}, {'text': 'B', 'id': ids_pc.get('B')}]
+rejected_for(edit_poll(tn, pc, mpoll(customAnswersEnabled=True, voteOptions=keep), ok=400), 'Only the poll creator can edit a poll', 'poll edit by another member')
+rejected_for(edit_poll(tm, first.get('messageId'), mpoll(), ok=400), 'This is not a poll message', 'poll edit of a text message')
+rejected_for(edit_poll(tm, pc, mpoll(customAnswersEnabled=True, voteOptions=keep, closeDate=NOW - DAY), ok=400), 'Poll closedate is in the past', 'poll edit: close date in the past')
+p_private = send_poll(tm, G3, mpoll(visibility='PRIVATE')) or {}
+ids_pr = opt_ids(p_private)
+rejected_for(edit_poll(tm, p_private.get('messageId'), mpoll(visibility='PUBLIC', voteOptions=[{'text': 'A', 'id': ids_pr.get('A')}]), ok=400), 'Poll visibility can only get stricter', 'poll edit: looser visibility')
+rejected_for(edit_poll(tm, pc, mpoll(customAnswersEnabled=True, showCheckboxes=False, voteOptions=keep), ok=400), 'Poll checkboxes can not be changed', 'poll edit: checkboxes changed')
+rejected_for(edit_poll(tm, pc, mpoll(customAnswersEnabled=True, voteOptions=[keep[0], keep[0]]), ok=400), 'Duplicate vote option id', 'poll edit: an option twice')
+rejected_for(edit_poll(tm, pc, mpoll(customAnswersEnabled=True, voteOptions=[{'text': 'X', 'id': '0' * 24}]), ok=400), 'Unknown vote option id', 'poll edit: unknown option id')
+rejected_for(edit_poll(tm, pc, mpoll(customAnswersEnabled=True, voteOptions=keep), deleted=[ids_pc.get('A')], ok=400), 'Vote option is both kept and deleted', 'poll edit: an option kept and deleted')
+rejected_for(edit_poll(tm, pc, mpoll(customAnswersEnabled=True, voteOptions=keep + [{'text': f'N{i}'} for i in range(50)]), ok=400), 'Poll can have at most 50 vote options', 'poll edit: over 50 options')
+deny('Invalid message ID', 'POST', '/messages/edit/poll', tm, 'poll edit: message id not an id', body={'messageId': 'nope', 'poll': mpoll(), 'deletedOptionIds': []})
+
+# Edit, react, delete: wrong message kinds and wrong users
+audio = audio_to(tm, MN) or {}
+sysmsg = mongo(f"print(db.messages.findOne({{chatId: ObjectId('{MN}'), msgType: 'SYSTEM'}})._id.toString())").strip()
+deny('Content must not be blank', 'POST', '/messages/edit', tm, 'edit: blank text', body={'messageId': first.get('messageId'), 'newContent': '  '})
+deny('Content too long', 'POST', '/messages/edit', tm, 'edit: text over 10000', body={'messageId': first.get('messageId'), 'newContent': 'x' * 10_001})
+deny('Invalid message ID', 'POST', '/messages/edit', tm, 'edit: message id not an id', body={'messageId': 'nope', 'newContent': 'x'})
+deny('You can not edit a POLL message', 'POST', '/messages/edit', tm, 'edit a poll', body={'messageId': pp, 'newContent': 'x'})
+if audio:
+    deny('You can not edit a AUDIO message', 'POST', '/messages/edit', tm, 'edit a voice message', body={'messageId': audio.get('messageId'), 'newContent': 'x'})
+deny('You can not edit a SYSTEM message', 'POST', '/messages/edit', tm, 'edit a system message', body={'messageId': sysmsg, 'newContent': 'x'})
+# The route decides the type: a client that says SYSTEM still sends text, never a system message
+code, fake = call('POST', '/messages/send/text', tm, body=text_body(MN, 'Ich bin das System', msgType='SYSTEM'), ok=(200, 400))
+check(code == 400 or (isinstance(fake, dict) and fake.get('msgType') == 'TEXT'), f'send: msgType SYSTEM from a client never makes a system message: {code} {str(fake)[:80]}')
+check(mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{MN}'), msgType: 'SYSTEM', senderId: ObjectId('{um}')}}))").strip() == '0', 'send: no system message carries a user as sender')
+deny('Only the sender can edit a message', 'POST', '/messages/edit', tn, 'edit the partner\'s message', body={'messageId': first.get('messageId'), 'newContent': 'x'})
+deny('Reaction content must not be blank', 'POST', '/messages/react', tn, 'react: blank', body={'messageId': first.get('messageId'), 'content': ''})
+deny('Reaction content too long', 'POST', '/messages/react', tn, 'react: over 10 characters', body={'messageId': first.get('messageId'), 'content': 'x' * 11})
+deny('Cannot react to a system message', 'POST', '/messages/react', tn, 'react to a system message', body={'messageId': sysmsg, 'content': '👍'})
+deny('Invalid message ID', 'POST', '/messages/react', tn, 'react: message id not an id', body={'messageId': 'nope', 'content': '👍'})
+on = call('POST', '/messages/react', tn, body={'messageId': first.get('messageId'), 'content': '👍'}, ok=200)[1] or {}
+off = call('POST', '/messages/react', tn, body={'messageId': first.get('messageId'), 'content': '👍'}, ok=200)[1] or {}
+check(len(on.get('reactions', [])) == 1 and off.get('reactions') == [] and off.get('version', 0) > on.get('version', 0), 'react: the same reaction twice takes it back, with a new version')
+deny('Cannot delete a system message', 'DELETE', '/messages/delete', tm, 'delete a system message', params={'messageid': sysmsg})
+deny('Only the sender can delete a message', 'DELETE', '/messages/delete', tn, 'delete the partner\'s message', params={'messageid': first.get('messageId')})
+deny('Invalid message ID', 'DELETE', '/messages/delete', tn, 'delete: message id not an id', params={'messageid': 'nope'})
+gone = call('DELETE', '/messages/delete', tm, params={'messageid': first.get('messageId')}, ok=200)[1] or {}
+deny('You can not edit a deleted message', 'POST', '/messages/edit', tm, 'edit a deleted message', body={'messageId': first.get('messageId'), 'newContent': 'x'})
+deny('Cannot react to deleted message', 'POST', '/messages/react', tn, 'react to a deleted message', body={'messageId': first.get('messageId'), 'content': '👍'})
+again = call('DELETE', '/messages/delete', tm, params={'messageid': first.get('messageId')}, ok=200)[1] or {}
+check(again.get('version') == gone.get('version') and again.get('deleted') is True, 'delete twice: the same tombstone, no new version')
+call('DELETE', '/messages/delete', tm, params={'messageid': pp}, ok=200)
+code, body = call('POST', '/messages/pollvote', tn, body={'messageId': pp, 'id': po.get('B'), 'text': None, 'maxAllowedAnswers': None, 'selected': True}, ok=400)
+check('poll' in str(body).lower(), f'vote on a deleted poll is refused: {str(body)[:100]}')
+
+# Sync, read, backfill parameters
+deny('Invalid since version', 'GET', '/messages/sync', tm, 'sync: negative cursor', params={'since': -1, 'page_size': 10})
+deny('Invalid page size', 'GET', '/messages/sync', tm, 'sync: page size 0', params={'since': 0, 'page_size': 0})
+deny('Invalid page size', 'GET', '/messages/sync', tm, 'sync: page size 1001', params={'since': 0, 'page_size': 1001})
+call('GET', '/messages/sync', tm, params={'since': 0, 'page_size': 1000}, ok=200)
+deny("Invalid value for parameter 'since'", 'GET', '/messages/sync', tm, 'sync: cursor not a number', params={'since': 'abc'})
+deny('Invalid chat ID', 'POST', '/messages/setread', tm, 'setread: chat id not an id', params={'chatid': 'nope', 'timestamp': int(time.time() * 1000)})
+deny('Invalid timestamp', 'POST', '/messages/setread', tm, 'setread: timestamp 0', params={'chatid': MN, 'timestamp': 0})
+deny('Invalid timestamp', 'POST', '/messages/setread', tm, 'setread: timestamp in the future', params={'chatid': MN, 'timestamp': int(time.time() * 1000) + 5 * MIN})
+deny("Missing request parameter 'timestamp'", 'POST', '/messages/setread', tm, 'setread: no timestamp', params={'chatid': MN})
+deny('limit must be between 1 and 200', 'GET', '/chats/{id}/messages', tm, 'backfill: limit 0', vars={'id': MN}, params={'limit': 0})
+deny('Invalid beforeVersion', 'GET', '/chats/{id}/messages', tm, 'backfill: negative beforeVersion', vars={'id': MN}, params={'beforeVersion': -1})
+deny('Invalid chat ID', 'GET', '/chats/{id}/messages', tm, 'backfill: chat id not an id', vars={'id': 'nope'})
+
+# Chat routes
+mp = multipart([('name', 'X', None, None), ('memberlist', f'{un},nope', None, None), ('description', '', None, None), ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+deny('Invalid member ID: nope', 'POST', '/chats/create', tm, 'create: a member id that is no id', data=mp[0], ctype=mp[1])
+mp = multipart([('name', 'X', None, None), ('memberlist', un, None, None), ('description', '', None, None), ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+deny('A group must have at least 3 members', 'POST', '/chats/create', tm, 'create: only two members', data=mp[0], ctype=mp[1])
+mp = multipart([('name', 'X', None, None), ('memberlist', f'{un},{un}', None, None), ('description', '', None, None), ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+deny('A group must have at least 3 members', 'POST', '/chats/create', tm, 'create: the same member twice is one member', data=mp[0], ctype=mp[1])
+mp = multipart([('name', 'Matrix2', None, None), ('memberlist', f'{un},{uq}', None, None), ('description', '', None, None), ('profilepic', b'no picture', 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+code, body = call('POST', '/chats/create', tm, data=mp[0], ctype=mp[1], ok=400)
+check(re.search(r'(?i)pic|image', str(body)) is not None, f'create: a picture that is no picture is refused: {str(body)[:100]}')
+check(mongo("print(db.chats.countDocuments({name: 'Matrix2'}))").strip() == '0', 'create: a refused picture left no chat behind')
+mp = multipart([('name', 'Matrix2', None, None), ('memberlist', f'{un},{uq}', None, None), ('description', '', None, None), ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'maybe', None, None)])
+deny("Invalid value for parameter 'membersCanAdd'", 'POST', '/chats/create', tm, 'create: membersCanAdd not a boolean', data=mp[0], ctype=mp[1])
+mp = multipart([('chatid', G3, None, None), ('profilepic', b'no picture', 'g.png', 'image/png')])
+code, body = call('POST', '/chats/setprofilepic', tm, data=mp[0], ctype=mp[1], ok=400)
+check(re.search(r'(?i)pic|image', str(body)) is not None, f'set picture: a picture that is no picture is refused: {str(body)[:100]}')
+mp = multipart([('chatid', 'nope', None, None), ('profilepic', PNG, 'g.png', 'image/png')])
+deny('Invalid chat ID', 'POST', '/chats/setprofilepic', tm, 'set picture: chat id not an id', data=mp[0], ctype=mp[1])
+deny('Invalid chat ID', 'GET', '/chats/profilepic/{id}', tm, 'picture: chat id not an id', vars={'id': 'nope'})
+deny('Invalid chat ID', 'POST', '/chats/settings', tm, 'settings: chat id not an id', body={'chatId': 'nope'})
+deny('Invalid chat ID', 'DELETE', '/chats/delete', tm, 'delete: chat id not an id', params={'chatid': 'nope'})
+deny('Invalid user ID', 'POST', '/chats/changemembers', tm, 'changemembers: user id not an id', body={'action': 'ADD_USER', 'chatId': G3, 'userId': 'nope'})
+deny('Invalid chat ID', 'POST', '/chats/changemembers', tm, 'changemembers: chat id not an id', body={'action': 'ADD_USER', 'chatId': 'nope', 'userId': un})
+call('POST', '/chats/changemembers', tm, body={'action': 'FLY_AWAY', 'chatId': G3, 'userId': un}, ok=400)
+
+
+# ─── Refusal matrix: users, friends, sessions, auth ────────────────────────────────────────
+def reg(**over):
+    fields = {'username': 'rexi', 'password': PASSWORD, 'email': 'rexi@test.local', 'birthDate': '2000-01-01', 'phoneNumber': None, 'language': None, **over}
+    pic = fields.pop('profilepic', PNG)
+    parts = [(k, v, None, None) for k, v in fields.items() if v is not None] + [('profilepic', pic, 'p.png', 'image/png')]
+    return dict(zip(('data', 'ctype'), multipart(parts)))
+
+
+for why, over, label in [('Username must not contain "admin"', {'username': 'myadmin'}, 'admin in the name'),
+                         ('Username invalid', {'username': 'ab'}, 'name too short'),
+                         ('Username invalid', {'username': '_rexi'}, 'name starts with a sign'),
+                         ('Password invalid', {'password': 'kurz'}, 'weak password'),
+                         ('Email invalid', {'email': 'keine-mail'}, 'bad email'),
+                         ('Birthdate invalid', {'birthDate': '2000-13-40'}, 'impossible birth date'),
+                         ('Birthdate invalid', {'birthDate': '01.01.2000'}, 'birth date in another format'),
+                         ('Phone number invalid', {'phoneNumber': 'ruf mich an'}, 'bad phone number'),
+                         ('Language invalid', {'language': 'x' * 41}, 'language over 40'),
+                         ('A user with this username (bob) already exists', {'username': 'bob'}, 'taken name'),
+                         ('A user with this email (mia@test.local) already exists', {'email': 'mia@test.local'}, 'taken email')]:
+    code, body = call('POST', '/auth/register', ok=(400, 409), **reg(**over))
+    rejected_for(body, why, f'register: {label}')
+code, body = call('POST', '/auth/register', ok=400, **reg(profilepic=b'kein Bild'))
+check(re.search(r'(?i)pic|image', str(body)) is not None, f'register: a picture that is no picture: {str(body)[:100]}')
+call('POST', '/auth/register', ok=400, **dict(zip(('data', 'ctype'), multipart([('username', 'rexi', None, None)]))))
+check(mongo("print(db.users.countDocuments({username: 'rexi'}))").strip() == '0', 'register: no refused registration left a user behind')
+
+deny('Password must not be blank', 'POST', '/auth/login', None, 'login: blank password', body={'username': 'bob', 'password': '  ', 'deviceName': 'x', 'deviceType': 'ANDROID'})
+deny('Username too long', 'POST', '/auth/login', None, 'login: name over 500', body={'username': 'b' * 501, 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'ANDROID'})
+deny('Device name too long', 'POST', '/auth/login', None, 'login: device name over 200', body={'username': 'bob', 'password': PASSWORD, 'deviceName': 'd' * 201, 'deviceType': 'ANDROID'})
+call('POST', '/auth/login', body={'username': 'bob', 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'TOASTER'}, ok=400)
+deny('Invalid credentials', 'POST', '/auth/login', None, 'login: wrong password', ok=401, body={'username': 'bob', 'password': 'Falsch1234!', 'deviceName': 'x', 'deviceType': 'ANDROID'})
+deny('Invalid credentials', 'POST', '/auth/login', None, 'login: unknown user, same answer as a wrong password', ok=401, body={'username': 'gibtsnicht', 'password': 'Falsch1234!', 'deviceName': 'x', 'deviceType': 'ANDROID'})
+code, body = call('POST', '/auth/refresh', body={'refreshToken': '  ', 'deviceName': 'x', 'deviceType': 'ANDROID'}, ok=400)
+check(re.search(r'(?i)refresh token|token must not be blank', str(body)) is not None, f'refresh: blank token: {str(body)[:100]}')
+deny('isAndroid required with a notification token', 'POST', '/auth/logout', None, 'logout: notification token without platform', body={'notificationToken': 'ab' * 32})
+deny('Invalid notification token', 'POST', '/auth/logout', None, 'logout: an APNs token that is not 64 hex', body={'notificationToken': 'nope', 'isAndroid': False})
+call('POST', '/auth/logout', body={'allDevices': False}, ok=200)  # nothing to end: a logout always completes
+for route in ('/auth/send_reset_email', '/auth/send_delete_email'):
+    deny('Invalid email', 'POST', route, None, f'{route}: bad email', params={'email': 'keine-mail'})
+    call('POST', route, params={'email': 'niemand@test.local'}, ok=200)  # unknown address: same answer as a known one
+deny('Invalid token', 'POST', '/auth/confirm_reset_password', None, 'reset: blank token', params={'token': ' ', 'newPassword': 'NeuesPass1234!'})
+deny('Password does not meet requirements', 'POST', '/auth/confirm_reset_password', None, 'reset: weak password', params={'token': 'abc', 'newPassword': 'kurz'})
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': 'abc.def.ghi', 'newPassword': 'NeuesPass1234!'}, ok=200)
+check(str(body).strip().lower() == 'false', f'reset: a token that is no reset token changes nothing: {body}')
+now_s = int(time.time())
+for kind, label in (('accountdeletionconfirm', 'a deletion token'), ('access_token', 'an access token')):
+    wrong = sign({'sub': un, 'type': kind, 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600})
+    code, body = call('POST', '/auth/confirm_reset_password', params={'token': wrong, 'newPassword': 'NeuesPass1234!'}, ok=200)
+    check(str(body).strip().lower() == 'false', f'reset: {label} is no reset token: {body}')
+stale = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s - 7200, 'exp': now_s - 3600})
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': stale, 'newPassword': 'NeuesPass1234!'}, ok=200)
+check(str(body).strip().lower() == 'false', f'reset: an expired reset token changes nothing: {body}')
+foreign = sign({'sub': um, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600})
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': foreign, 'newPassword': 'NeuesPass1234!'}, ok=200)
+check(str(body).strip().lower() == 'false', f'reset: a token whose user and email do not belong together changes nothing: {body}')
+check(request('POST', '/auth/login', body={'username': 'noa', 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'ANDROID'})[0] == 200, 'reset: noa still logs in with her old password')
+for page in ('/auth/reset_password', '/auth/verify_email', '/auth/delete_account'):
+    call('GET', page, params={'token': ' '}, ok=(200, 400))
+deny('Invalid session id', 'DELETE', '/sessions/{sessionId}', tn, 'end session: id not an id', vars={'sessionId': 'nope'})
+deny('Session not found', 'DELETE', '/sessions/{sessionId}', tn, 'end session: unknown session', ok=404, vars={'sessionId': '0' * 24})
+
+# Users and friends
+deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, 'push token: APNs token that is not 64 hex', body={'token': 'nope', 'isAndroid': False})
+deny('Token must not be blank', 'POST', '/users/setnotificationtoken', tn, 'push token: blank', body={'token': ' ', 'isAndroid': True})
+for route in ('/users/addfriend/{id}', '/users/denyfriend/{id}', '/users/removefriend/{id}'):
+    deny('Invalid user ID', 'POST', route, tn, f'{route}: id not an id', vars={'id': 'nope'})
+deny('Invalid user ID', 'GET', '/users/profilepic/{id}', tn, 'profile picture: id not an id', vars={'id': 'nope'})
+deny('Users cannot send friend requests to themselves', 'POST', '/users/addfriend/{id}', tn, 'friend request to oneself', vars={'id': un})
+deny('User not found', 'POST', '/users/addfriend/{id}', tn, 'friend request to nobody', ok=404, vars={'id': '0' * 24})
+check(mongo(f"print(db.friendships.countDocuments({{$or: [{{userId1: ObjectId('{'0' * 24}')}}, {{userId2: ObjectId('{'0' * 24}')}}]}}))").strip() == '0', 'friend request to nobody: no row was stored')
+deny('Cannot decline - friendship status is ACCEPTED', 'POST', '/users/denyfriend/{id}', tn, 'deny an accepted friend', vars={'id': um})
+call('POST', '/users/addfriend/{id}', tn, vars={'id': uq}, ok=200)  # noa -> ole pending
+for route, body, what in [('/users/sharelocation', {'friendId': uq, 'share': True, 'shareSpeedHeading': False, 'shareSnailTrail': False}, 'location sharing'),
+                          ('/users/setwakepermission', {'friendId': uq, 'allowWake': True}, 'wake permission')]:
+    deny(f'Cannot change {what} - friendship status is PENDING', 'POST', route, tn, f'{what} with a pending request', body=body)
+    deny('Friendship not found', 'POST', route, tn, f'{what} without a friendship', ok=404, body={**body, 'friendId': '0' * 24})
+    deny('Invalid friend ID', 'POST', route, tn, f'{what}: friend id not an id', body={**body, 'friendId': 'nope'})
+deny('Search term too long', 'GET', '/users/availableusers', tn, 'search: term over 50', params={'searchterm': 's' * 51})
+deny('Too many tag filters', 'GET', '/users/availableusers', tn, 'search: too many tag filters', params={'tagids': ','.join(f't{i}' for i in range(40))})
+deny('New username is invalid: ab', 'POST', '/users/changeusername', tn, 'new name too short', text='ab')
+deny('Username must not contain "admin"', 'POST', '/users/changeusername', tn, 'new name with admin', text='Badmin')
+deny('already exists', 'POST', '/users/changeusername', tn, 'new name of another user', ok=409, text='mia')
+
+
+def profile(tok, uid, **fields):
+    return {'userId': uid, 'newDescription': None, 'newStatus': None, 'newEmail': None, 'newBirthDate': None, 'newNickName': None, 'newPhoneNumber': None, **fields}
+
+
+deny('Status too long', 'POST', '/users/changeprofile', tn, 'own status over 200', body=profile(tn, un, newStatus='s' * 201))
+deny('New email is invalid', 'POST', '/users/changeprofile', tn, 'own email invalid', body=profile(tn, un, newEmail='keine-mail'))
+deny('A user with this email already exists', 'POST', '/users/changeprofile', tn, 'own email taken', ok=409, body=profile(tn, un, newEmail='mia@test.local'))
+deny('A user with this email already exists', 'POST', '/users/changeprofile', tn, 'own email taken in other case', ok=409, body=profile(tn, un, newEmail='MIA@Test.Local'))
+deny('New birthdate is invalid', 'POST', '/users/changeprofile', tn, 'own birth date invalid', body=profile(tn, un, newBirthDate='gestern'))
+deny('New phone number is invalid', 'POST', '/users/changeprofile', tn, 'own phone invalid', body=profile(tn, un, newPhoneNumber='ruf an'))
+deny('Description too long', 'POST', '/users/changeprofile', tn, 'description of a friend over 200', body=profile(tn, um, newDescription='d' * 201))
+deny('You are not friends with this user', 'POST', '/users/changeprofile', tn, 'nickname for a non-friend', body=profile(tn, uq, newNickName='Olli'))
+check(mongo(f"print(db.users.findOne({{_id: ObjectId('{un}')}}).email)").strip() == 'noa@test.local', 'refused profile changes left the email alone')
+deny('Too many pinned chats', 'POST', '/users/settings', tn, 'settings: 201 pins', body={'pinnedChats': [{'chatId': MN, 'pinTimePoint': NOW}] * 201})
+deny('Too many quick reactions', 'POST', '/users/settings', tn, 'settings: 201 quick reactions', body={'quickReactions': [str(i) for i in range(201)]})
+deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: quick reaction over 10', body={'quickReactions': ['x' * 11]})
+deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: empty quick reaction', body={'quickReactions': ['']})
+deny('Duplicate quick reaction', 'POST', '/users/settings', tn, 'settings: the same quick reaction twice', body={'quickReactions': ['👍', '👍']})
+call('POST', '/users/settings', tn, body={'tagVisibility': {'NO_SUCH_GROUP': 'PUBLIC'}}, ok=400)
+ring = [(47 + 0.1 * (i % 2 + 1) * ((i // 2) % 2 * 2 - 1), 9 + 0.001 * i) for i in range(101)]
+for why, areas_, label in [
+    ('Too many notification areas', [area(f'z{i}', box(47.0, 9.0)) for i in range(11)], '11 areas'),
+    ('Duplicate notification area ID', [area('z', box(47.0, 9.0)), area('z', box(48.0, 9.0))], 'the same id twice'),
+    ('Invalid notification area ID', [area('', box(47.0, 9.0))], 'empty id'),
+    ('Invalid notification area ID', [area('x' * 37, box(47.0, 9.0))], 'id over 36'),
+    ('Notification area name too long', [area('z', box(47.0, 9.0), name='n' * 41)], 'name over 40'),
+    ('Notification area needs 3 to 100 points', [area('z', box(47.0, 9.0)[:2])], '2 points'),
+    ('Notification area needs 3 to 100 points', [area('z', ring)], '101 points'),
+    ('Invalid notification area point', [area('z', [(91.0, 9.0), (47.0, 9.1), (47.1, 9.0)])], 'lat over 90'),
+    ('Invalid notification area point', [area('z', [(47.0, 181.0), (47.0, 9.1), (47.1, 9.0)])], 'long over 180'),
+    ('Notification area has no area', [area('z', [(47.0, 9.0), (47.1, 9.1), (47.2, 9.2)])], 'points on a line'),
+]:
+    deny(why, 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
+deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: unknown area feature', body={'notificationAreas': [area('z', box(47.0, 9.0), features=['NOPE'])]})
+deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: unknown publicEventPush', body={'publicEventPush': 'SOMETIMES'})
+deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: area without polygon', body={'notificationAreas': [{'id': 'z'}]})
+for label, areas_ in [('null point', [{**area('z', box(47.0, 9.0)), 'polygon': [None, {'lat': 47.0, 'long': 9.1}, {'lat': 47.1, 'long': 9.0}]}]),
+                      ('null area', [None]), ('null feature', [{**area('z', box(47.0, 9.0)), 'features': [None]}])]:
+    deny('Invalid request body', 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
+check(mongo(f"var u = db.users.findOne({{_id: ObjectId('{un}')}}); print((u.settings.notificationAreas || []).length)").strip() == '0',
+      'refused area lists left the stored areas alone')
+deny('Invalid recap year', 'GET', '/recap', tn, 'recap: year before the first', params={'year': 1999})
+deny('Invalid recap year', 'GET', '/recap', tn, 'recap: a future year', params={'year': 3000})
+deny('Invalid chat ID', 'POST', '/wake/send', tn, 'wake: chat id not an id', body={'chatId': 'nope', 'reason': 'x'})
+
+
+# ─── Refusal matrix: chat extensions, feedback, events, map, tags ──────────────────────────
+def ext_body(**over):
+    return {'extensionId': None, 'chatId': G3, 'type': 'SHARED_TEXT', 'title': 'Liste', 'settings': {'_class': 'none'}, **over}
+
+
+deny('Invalid extension ID', 'POST', '/chatextensions/upsert', tm, 'extension: id not an id', body=ext_body(extensionId='nope'))
+deny('Invalid chat ID', 'POST', '/chatextensions/upsert', tm, 'extension: chat not an id', body=ext_body(chatId='nope'))
+deny('None settings do not fit a SPLIT extension', 'POST', '/chatextensions/upsert', tm, 'extension: settings of another type', body=ext_body(type='SPLIT'))
+deny('Invalid settings: currency: must be an ISO 4217 code', 'POST', '/chatextensions/upsert', tm, 'extension: bad currency', body=ext_body(type='SPLIT', settings={'_class': 'split', 'currency': 'eur'}))
+deny('Invalid settings', 'POST', '/chatextensions/upsert', tm, 'extension: transport mode over 30', body=ext_body(type='ROUTE_PLANNER', settings={'_class': 'route', 'transportMode': 't' * 31}))
+call('POST', '/chatextensions/upsert', tm, body=ext_body(type='NOPE'), ok=400)
+check((call('POST', '/chatextensions/upsert', tm, body=ext_body(chatId=MN), ok=200)[1] or {}).get('chatId') == MN,
+      'extension in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md)')
+refused('CHAT_NOT_FOUND', 'POST', '/chatextensions/upsert', tm, 'extension of a random chat id', body=ext_body(chatId='0' * 24))
+xs = call('POST', '/chatextensions/upsert', tm, body=ext_body(), ok=200)[1] or {}
+xid = xs.get('id', NO_CHAT)
+deny('Chat and type of an extension can not be changed', 'POST', '/chatextensions/upsert', tm, 'extension: type changed', body=ext_body(extensionId=xid, type='QUOTES'))
+deny('Chat and type of an extension can not be changed', 'POST', '/chatextensions/upsert', tm, 'extension: moved to another chat', body=ext_body(extensionId=xid, chatId=MN))
+deny('Extension not found', 'POST', '/chatextensions/upsert', tm, 'extension: unknown id', ok=404, body=ext_body(extensionId='0' * 24))
+quote = {'_class': 'quote', 'text': 'Zitat', 'saidByUserId': None, 'saidByName': 'Opa', 'saidAt': None, 'context': None}
+text_item = {'_class': 'shared_text', 'text': 'Brot', 'writers': []}
+deny('A QUOTES item does not fit a SHARED_TEXT extension', 'POST', '/chatextensions/items/upsert', tn, 'item of another type', body={'extensionId': xid, 'itemId': None, 'data': quote})
+call('POST', '/chatextensions/items/upsert', tn, body={'extensionId': xid, 'itemId': None, 'data': text_item}, ok=200)
+deny('This extension can hold at most 1 items', 'POST', '/chatextensions/items/upsert', tn, 'a second shared text', ok=409, body={'extensionId': xid, 'itemId': None, 'data': text_item})
+deny('Invalid item ID', 'POST', '/chatextensions/items/upsert', tn, 'item: id not an id', body={'extensionId': xid, 'itemId': 'nope', 'data': text_item})
+deny('Invalid extension ID', 'POST', '/chatextensions/items/upsert', tn, 'item: extension id not an id', body={'extensionId': 'nope', 'itemId': None, 'data': text_item})
+deny('Item not found', 'POST', '/chatextensions/items/upsert', tn, 'item: unknown id', ok=404, body={'extensionId': xid, 'itemId': '0' * 24, 'data': text_item})
+deny('Extension not found', 'POST', '/chatextensions/items/upsert', tn, 'item of an unknown extension', ok=404, body={'extensionId': '0' * 24, 'itemId': None, 'data': text_item})
+call('POST', '/chatextensions/items/upsert', tn, body={'extensionId': xid, 'itemId': None, 'data': {'_class': 'nope'}}, ok=400)
+deny('Invalid extension ID', 'DELETE', '/chatextensions/items/delete', tn, 'item delete: extension id not an id', params={'extensionid': 'nope', 'itemid': '0' * 24})
+deny('Invalid item ID', 'DELETE', '/chatextensions/items/delete', tn, 'item delete: item id not an id', params={'extensionid': xid, 'itemid': 'nope'})
+deny("Missing request parameter 'itemid'", 'DELETE', '/chatextensions/items/delete', tn, 'item delete: no item id', params={'extensionid': xid})
+deny('Invalid extension ID', 'DELETE', '/chatextensions/delete', tm, 'extension delete: id not an id', params={'extensionid': 'nope'})
+deny('Invalid page number', 'POST', '/chatextensions/sync', tn, 'extension sync: page -1', params={'page': -1}, body=[])
+deny('Invalid page size', 'POST', '/chatextensions/sync', tn, 'extension sync: page size 0', params={'page_size': 0}, body=[])
+deny('Too many sync entries', 'POST', '/chatextensions/sync', tn, 'extension sync: 10001 entries', body=[{'id': '0' * 24, 'timeStamp': '0'}] * 10_001)
+
+# Feedback
+fb_ok = {'type': 'FEATURE', 'title': 'Matrix-Idee', 'description': 'Text', 'tags': ['UI'], 'location': None, 'appVersion': None, 'platform': None}
+for why, over, label in [('Title must be 3 to 100 characters', {'title': 'ab'}, 'title too short'),  # Bean validation answers first where it has a rule
+                         ('Title must be 3 to 100 characters', {'title': 't' * 101}, 'title over 100'),
+                         ('Description must be at most 2000 characters', {'description': 'd' * 2001}, 'description over 2000'),
+                         ('Pick 1 to 3', {'tags': []}, 'no tag'),
+                         ('Pick 1 to 3 distinct tags', {'tags': ['UI', 'UI']}, 'the same tag twice'),
+                         ('Pick 1 to 3', {'tags': ['UI', 'CHAT', 'MAP', 'OTHER']}, 'four tags'),
+                         ('Location too long', {'location': 'l' * 2001}, 'location too long'),
+                         ('App version too long', {'appVersion': 'v' * 2001}, 'app version too long'),
+                         ('Platform too long', {'platform': 'p' * 2001}, 'platform too long')]:
+    code, body = call('POST', '/feedback/create', tn, body={**fb_ok, **over}, ok=400)
+    rejected_for(body, why, f'feedback: {label}')
+call('POST', '/feedback/create', tn, body={**fb_ok, 'tags': ['NO_SUCH_TAG']}, ok=400)
+deny('Invalid page number', 'POST', '/feedback/sync', tn, 'feedback sync: page -1', params={'page': -1}, body=[])
+deny('Invalid page size', 'POST', '/feedback/sync', tn, 'feedback sync: page size 0', params={'page_size': 0}, body=[])
+deny('Invalid entry ID', 'GET', '/feedback/details', tn, 'feedback details: id not an id', params={'entryid': 'nope'})
+deny('Feedback entry not found', 'GET', '/feedback/details', tn, 'feedback details: unknown entry', ok=404, params={'entryid': '0' * 24})
+deny('Invalid entry ID', 'POST', '/feedback/vote', tn, 'feedback vote: id not an id', body={'entryId': 'nope', 'vote': 'UP'})
+deny('Invalid entry ID', 'POST', '/feedback/comment', tn, 'feedback comment: id not an id', body={'entryId': 'nope', 'text': 'x'})
+deny('Feedback entry not found', 'POST', '/feedback/comment', tn, 'comment on an unknown entry', ok=404, body={'entryId': '0' * 24, 'text': 'x'})
+code, body = call('POST', '/feedback/comment', tn, body={'entryId': fe, 'text': 'c' * 1001}, ok=400)
+check('omment' in str(body), f'feedback comment over 1000: {str(body)[:100]}')
+deny('Invalid entry ID', 'POST', '/feedback/edit', tn, 'feedback edit: id not an id', body={**fb_ok, 'entryId': 'nope'})
+deny("Seeded entries can't be edited", 'POST', '/feedback/edit', ta, 'edit a seeded entry, even as admin', ok=403, body={**fb_ok, 'entryId': seeded[0] if seeded else '0' * 24})
+deny('Invalid comment ID', 'POST', '/feedback/editcomment', tn, 'comment edit: id not an id', body={'commentId': 'nope', 'text': 'x'})
+deny('Comment not found', 'POST', '/feedback/editcomment', tn, 'comment edit: unknown comment', ok=404, body={'commentId': '0' * 24, 'text': 'x'})
+deny('Invalid entry ID', 'DELETE', '/feedback/delete', tn, 'feedback delete: id not an id', params={'entryid': 'nope'})
+deny('Invalid comment ID', 'DELETE', '/feedback/deletecomment', tn, 'comment delete: id not an id', params={'commentid': 'nope'})
+
+# Events
+ev_ok = {**event_a, 'eventId': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY', 'createGroup': False, 'reminderMinutes': [], 'startDate': NOW + 3 * DAY, 'closeDate': None}
+
+
+def ev_upsert(tok, body, ok, pic=None):
+    parts = [json_part('request', body)] + ([('profilepic', pic, 'e.png', 'image/png')] if pic is not None else [])
+    return call('POST', '/events/upsert', tok, ok=ok, **dict(zip(('data', 'ctype'), multipart(parts))))[1]
+
+
+rejected_for(ev_upsert(tm, {**ev_ok, 'reminderMinutes': [3]}, 400), 'Pick at most 5 reminders', 'event: reminder not in 5 minute steps')
+rejected_for(ev_upsert(tm, {**ev_ok, 'reminderMinutes': [5, 10, 15, 20, 25, 30]}, 400), 'Pick at most 5 reminders', 'event: six reminders')
+rejected_for(ev_upsert(tm, {**ev_ok, 'reminderMinutes': [15 * 24 * 60]}, 400), 'Pick at most 5 reminders', 'event: reminder 15 days ahead')
+rejected_for(ev_upsert(tm, {**ev_ok, 'eventId': 'nope'}, 400), 'Invalid event id', 'event: id not an id')
+# A picture only matters with a group; a broken one refuses the whole event, nothing half made stays
+check(re.search(r'(?i)pic|image', str(ev_upsert(tm, {**ev_ok, 'title': 'Bildtest', 'createGroup': True}, 400, pic=b'kein Bild'))) is not None, 'event: a picture that is no picture')
+check(mongo("print(db.events.countDocuments({title: 'Bildtest'}) + '|' + db.chats.countDocuments({name: 'Bildtest'}))").strip() == '0|0', 'event: the refused event left no event and no chat behind')
+no_group = (ev_upsert(tm, ev_ok, 200) or {}).get('id', NO_CHAT)
+deny('This event has no group to join', 'POST', '/events/join', tn, 'join an event without a group', body={'eventId': no_group})
+deny('Event not found', 'POST', '/events/join', tn, 'join an unknown event', ok=404, body={'eventId': '0' * 24})
+with_group = (ev_upsert(tm, {**ev_ok, 'createGroup': True}, 200) or {}).get('id', NO_CHAT)
+call('POST', '/events/join', tn, body={'eventId': with_group}, ok=200)
+deny('You joined this event, leave the group chat first', 'POST', '/events/participation', tn, 'dismiss an event whose group one is in', body={'eventId': with_group, 'status': 'DISMISSED'})
+deny('Event not found', 'POST', '/events/participation', tn, 'participation in an unknown event', ok=404, body={'eventId': '0' * 24, 'status': 'ACCEPTED'})
+deny('Invalid page number', 'POST', '/events/sync', tn, 'event sync: page -1', params={'page': -1}, body=[])
+deny('Invalid page size', 'POST', '/events/sync', tn, 'event sync: page size 0', params={'page_size': 0}, body=[])
+
+# Map and tags
+deny('Invalid page number', 'POST', '/map/sync', tn, 'map sync: page -1', params={'page': -1}, body=[])
+deny('Invalid page size', 'POST', '/map/sync', tn, 'map sync: page size 0', params={'page_size': 0}, body=[])
+deny('Invalid entry ID', 'DELETE', '/map/delete', tn, 'map delete: id not an id', params={'entryid': 'nope'})
+deny('Map entry not found', 'DELETE', '/map/delete', tn, 'map delete: unknown entry', ok=404, params={'entryid': '0' * 24})
+deny('Invalid since version', 'GET', '/tags/sync', tn, 'tag sync: negative cursor', params={'since': -1})
+deny('Invalid page size', 'GET', '/tags/sync', tn, 'tag sync: page size 0', params={'page_size': 0})
+deny('Invalid user ID', 'GET', '/tags/user/{id}', tn, 'tags of a user: id not an id', vars={'id': 'nope'})
+
+
+# ─── Refusal matrix: games, announcements and the admin panel ───────────────────────────────
+def score(tok, game, value, millis=60_000, difficulty='MEDIUM', ok=400):
+    return call('POST', '/games/upsert', tok, body={'gameId': game, 'difficulty': difficulty, 'score': value, 'timeMillis': millis}, ok=ok)[1]
+
+
+rejected_for(score(tn, 'UNDERCOVER', 0), 'UNDERCOVER only accepts a positive number of wins', 'game: zero wins')
+rejected_for(score(tn, 'WORDLE', 4), 'WORDLE scores cannot be below 5', 'game: score below the minimum')
+rejected_for(score(tn, 'WORDLE', 31), 'WORDLE scores cannot exceed 30', 'game: score above the maximum')
+rejected_for(score(tn, 'SCHNEAGG_RODEO', 5000, millis=10_000), 'SCHNEAGG_RODEO scores cannot exceed 50 points per second of run time', 'game: faster than possible')
+call('POST', '/games/upsert', tn, body={'gameId': 'PONG', 'difficulty': 'MEDIUM', 'score': 1, 'timeMillis': 1}, ok=400)
+call('POST', '/games/upsert', tn, body={'gameId': 'TETRIS', 'difficulty': 'IMPOSSIBLE', 'score': 1, 'timeMillis': 1}, ok=400)
+batch = lambda game, scores, ok=400: call('POST', '/games/upsertbatch', tn, body={'gameId': game, 'difficulty': 'MEDIUM', 'scores': scores}, ok=ok)[1]
+rejected_for(batch('TETRIS', [{'userId': un, 'score': 5, 'timeMillis': 0}]), 'Batch submission is not allowed for TETRIS', 'batch: a ranked game')
+rejected_for(batch('YATZI', [{'userId': 'nope', 'score': 5, 'timeMillis': 0}]), 'Invalid user id: nope', 'batch: user id not an id')
+rejected_for(batch('YATZI', [{'userId': un, 'score': 5, 'timeMillis': 0}] * 2), 'Each player may only appear once per batch', 'batch: a player twice')
+rejected_for(batch('YATZI', [{'userId': un, 'score': 5, 'timeMillis': 0}, {'userId': uq, 'score': 5, 'timeMillis': 0}], ok=403),
+             'Scores can only be submitted for yourself and your friends', 'batch: a score for a non-friend')
+rejected_for(batch('YATZI', [{'userId': un, 'score': 1001, 'timeMillis': 0}]), 'YATZI scores cannot exceed 1000', 'batch: a score above the maximum')
+check(mongo(f"print(db.gamescores.countDocuments({{userId: ObjectId('{uq}')}}))").strip() in ('0', ''), 'batch: a refused batch saved nothing for anyone')
+
+ann = {'german': {'title': 'T', 'body': 'B'}, 'austrian': None, 'english': None}
+code, body = call('POST', '/announcements/admin/create', ta, body={'id': 5, **ann, 'expiresAt': NOW + DAY}, ok=400)
+rejected_for(body, 'A new announcement must not carry an id', 'announcement: create with an id')
+for label, exp in (('in the past', NOW - DAY), ('more than 365 days ahead', NOW + 400 * DAY)):
+    code, body = call('POST', '/announcements/admin/create', ta, body={'id': None, **ann, 'expiresAt': exp}, ok=400)
+    rejected_for(body, 'Expiry must be in the future and at most 365 days ahead', f'announcement: expiry {label}')
+for why, platforms, label in (('Pick at least one platform', [], 'no platform'), ('Invalid platform', ['ANDROID', 'WEB'], 'platform WEB'), ('Invalid platform', [None], 'a null platform')):
+    code, body = call('POST', '/announcements/admin/create', ta, body={'id': None, **ann, 'expiresAt': NOW + DAY, 'platforms': platforms}, ok=400)
+    rejected_for(body, why, f'announcement: {label}')
+call('POST', '/announcements/admin/create', ta, body={'id': None, **ann, 'expiresAt': NOW + DAY, 'platforms': ['TOASTER']}, ok=400)
+call('POST', '/announcements/admin/create', tn, body={'id': None, **ann, 'expiresAt': NOW + DAY}, ok=(403, 404))
+
+# Admin panel: ids, pages, sort keys and enum strings are checked before anything runs
+adm = lambda why, method, route, label, ok=400, **kw: deny(why, method, route, ta, f'admin {label}', ok=ok, **kw)
+adm('Invalid page number', 'GET', '/chefdev/api/map/changelog', 'map changelog: page -1', params={'page': -1})
+adm('Invalid page size', 'GET', '/chefdev/api/map/changelog', 'map changelog: page size 0', params={'pageSize': 0})
+adm('Invalid editedBy id', 'GET', '/chefdev/api/map/changelog', 'map changelog: editor not an id', params={'editedBy': 'nope'})
+adm('Invalid change id', 'POST', '/chefdev/api/map/changelog/{versionId}/revert', 'map revert: id not an id', vars={'versionId': 'nope'})
+adm('Change not found', 'POST', '/chefdev/api/map/changelog/{versionId}/revert', 'map revert: unknown change', ok=404, vars={'versionId': '0' * 24})
+adm('Invalid user id', 'POST', '/chefdev/api/map/revert-user', 'revert user: id not an id', body={'userId': 'nope', 'fromMillis': 0, 'toMillis': 1})
+adm('fromMillis must be before toMillis', 'POST', '/chefdev/api/map/revert-user', 'revert user: range backwards', body={'userId': un, 'fromMillis': 2, 'toMillis': 1})
+adm('Timestamp must not be in the future', 'POST', '/chefdev/api/map/restore-to-timestamp', 'restore: future time', body={'timestampMillis': int(time.time() * 1000) + DAY})
+don = {'name': 'Matrix', 'amountCents': 100, 'donatedAt': NOW - DAY, 'message': None}
+# Bean validation answers first where the request class has a rule, the service check is the second line
+for why, over in [('Name must not be blank', {'name': ' '}), ('Name too long', {'name': 'n' * 101}), ('Invalid donation amount', {'amountCents': 0}),
+                  ('Invalid donation amount', {'amountCents': 1_000_000_001}), ('Message too long', {'message': 'm' * 501}),
+                  ('Donation date is too far in the future', {'donatedAt': NOW + 3 * DAY})]:
+    code, body = call('POST', '/chefdev/api/donations', ta, body={**don, **over}, ok=400)
+    rejected_for(body, why, f'admin donation: {list(over)[0]}')
+adm('Invalid donation id', 'PUT', '/chefdev/api/donations/{id}', 'donation update: id not an id', vars={'id': 'nope'}, body=don)
+adm('Donation not found', 'PUT', '/chefdev/api/donations/{id}', 'donation update: unknown', ok=404, vars={'id': '0' * 24}, body=don)
+adm('Invalid donation id', 'DELETE', '/chefdev/api/donations/{id}', 'donation delete: id not an id', vars={'id': 'nope'})
+adm('Donation not found', 'DELETE', '/chefdev/api/donations/{id}', 'donation delete: unknown', ok=404, vars={'id': '0' * 24})
+faq_ok = {'question': 'Frage?', 'answer': 'Antwort.'}
+for why, over in [('Invalid sort order', {'sortOrder': -1}), ('Invalid sort order', {'sortOrder': 10_001}),
+                  ('Invalid FAQ question', {'german': {**faq_ok, 'question': ' '}}), ('Question too long', {'german': {**faq_ok, 'question': 'q' * 301}}),
+                  ('Invalid FAQ answer', {'german': {**faq_ok, 'answer': ' '}}), ('Answer too long', {'german': {**faq_ok, 'answer': 'a' * 5001}})]:
+    code, body = call('POST', '/chefdev/api/faq', ta, body={'category': 'GENERAL', 'sortOrder': 1, 'german': faq_ok, 'austrian': None, 'english': None, **over}, ok=400)
+    rejected_for(body, why, f'admin faq: {list(over)[0]}')
+call('POST', '/chefdev/api/faq', ta, body={'category': 'NOPE', 'sortOrder': 1, 'german': faq_ok, 'austrian': None, 'english': None}, ok=400)
+adm('Invalid FAQ entry id', 'PUT', '/chefdev/api/faq/{id}', 'faq update: id not an id', vars={'id': 'nope'}, body={'category': 'GENERAL', 'sortOrder': 1, 'german': faq_ok, 'austrian': None, 'english': None})
+adm('FAQ entry not found', 'PUT', '/chefdev/api/faq/{id}', 'faq update: unknown', ok=404, vars={'id': '0' * 24}, body={'category': 'GENERAL', 'sortOrder': 1, 'german': faq_ok, 'austrian': None, 'english': None})
+adm('Invalid FAQ entry id', 'DELETE', '/chefdev/api/faq/{id}', 'faq delete: id not an id', vars={'id': 'nope'})
+adm('FAQ entry not found', 'DELETE', '/chefdev/api/faq/{id}', 'faq delete: unknown', ok=404, vars={'id': '0' * 24})
+adm('Invalid page number', 'GET', '/chefdev/api/logs', 'logs: page -1', params={'page': -1})
+adm('Invalid page size', 'GET', '/chefdev/api/logs', 'logs: page size 0', params={'pageSize': 0})
+adm('Unknown log type: NOPE', 'GET', '/chefdev/api/logs', 'logs: unknown type', params={'logType': 'NOPE'})
+adm('Unknown sort: NOPE', 'GET', '/chefdev/api/logs', 'logs: unknown sort', params={'sort': 'NOPE'})
+for route in ('/chefdev/api/monitoring/overview', '/chefdev/api/monitoring/endpoints', '/chefdev/api/monitoring/metrics', '/chefdev/api/monitoring/errors', '/chefdev/api/monitoring/logs'):
+    adm('Unknown range: NOPE', 'GET', route, f'{route}: unknown range', params={'range': 'NOPE'})
+adm('Unknown level: NOPE', 'GET', '/chefdev/api/monitoring/errors', 'monitoring errors: unknown level', params={'levels': 'WARN,NOPE'})
+adm('Unknown kind: NOPE', 'GET', '/chefdev/api/monitoring/logs', 'monitoring logs: unknown kind', params={'kind': 'NOPE'})
+adm('Invalid page number', 'GET', '/chefdev/api/monitoring/logs', 'monitoring logs: page -1', params={'page': -1})
+adm('Invalid page size', 'GET', '/chefdev/api/monitoring/logs', 'monitoring logs: page size 0', params={'pageSize': 0})
+adm('Invalid request id', 'GET', '/chefdev/api/monitoring/trace/{requestId}', 'trace: id over 64', vars={'requestId': 'r' * 65})
+adm('Invalid page number', 'GET', '/chefdev/api/scores', 'scores: page -1', params={'page': -1})
+adm('Invalid page size', 'GET', '/chefdev/api/scores', 'scores: page size 0', params={'pageSize': 0})
+adm('Unknown game: NOPE', 'GET', '/chefdev/api/scores', 'scores: unknown game', params={'game': 'NOPE'})
+adm('Unknown difficulty: NOPE', 'GET', '/chefdev/api/scores', 'scores: unknown difficulty', params={'difficulty': 'NOPE'})
+adm('Invalid user id', 'GET', '/chefdev/api/scores', 'scores: user not an id', params={'userId': 'nope'})
+adm('Unknown sort: NOPE', 'GET', '/chefdev/api/scores', 'scores: unknown sort', params={'sort': 'NOPE'})
+adm('Invalid score id', 'PUT', '/chefdev/api/scores/{id}', 'score update: id not an id', vars={'id': 'nope'}, body={'score': 1, 'timeMillis': 1})
+adm('Score not found', 'PUT', '/chefdev/api/scores/{id}', 'score update: unknown', ok=404, vars={'id': '0' * 24}, body={'score': 1, 'timeMillis': 1})
+adm('Time must not be negative', 'PUT', '/chefdev/api/scores/{id}', 'score update: negative time', vars={'id': '0' * 24}, body={'score': 1, 'timeMillis': -1})
+adm('Invalid score id', 'DELETE', '/chefdev/api/scores/{id}', 'score delete: id not an id', vars={'id': 'nope'})
+adm('Score not found', 'DELETE', '/chefdev/api/scores/{id}', 'score delete: unknown', ok=404, vars={'id': '0' * 24})
+adm('Invalid user id', 'POST', '/chefdev/api/users/{id}/logout', 'force logout: id not an id', vars={'id': 'nope'})
+
+
+# ─── Every id/timestamp sync: the same rules for unknown ids, old and new timestamps, duplicates ──
+# A sync answers what the client must change: rows newer than the client's timestamp, and among
+# the ids the client sent, those it must drop. Checked on every such route with one account:
+# nothing newer than "now + 1 year" exists, every row comes back for timestamp 0, an unknown id
+# is dropped, only sent ids are ever dropped, duplicates change nothing, and a page past the end is empty.
+ID_SYNCS = [('/users/sync', 'updatedUsers', 'deletedUsers', False), ('/chats/sync', 'updatedChats', 'deletedChats', False),
+            ('/events/sync', 'updatedEvents', 'deletedEvents', True), ('/feedback/sync', 'updatedEntries', 'deletedEntries', True),
+            ('/map/sync', 'updatedEntries', 'deletedEntries', True), ('/chatextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
+FUTURE = str(int(time.time() * 1000) + 365 * DAY)
+for route, upd, dele, paged in ID_SYNCS:
+    params = {'page': 0, 'page_size': 1000} if paged else None
+    sync = lambda entries, extra=None: (call('POST', route, tn, body=entries, ok=200, **({'params': {**params, **(extra or {})}} if paged else {}))[1] or {})
+    full = sync([])
+    ids = [r.get('id') for r in full.get(upd, []) if isinstance(r, dict) and r.get('id')]
+    check(len(ids) == len(set(ids)), f'{route}: every row once in a full sync ({len(ids)} rows)')
+    newest = sync([{'id': i, 'timeStamp': FUTURE} for i in ids])
+    check(not newest.get(upd) and not newest.get(dele), f'{route}: a client that holds everything newer gets nothing: {len(newest.get(upd, []))} updated, {newest.get(dele)}')
+    oldest = sync([{'id': i, 'timeStamp': '0'} for i in ids])
+    check({r.get('id') for r in oldest.get(upd, [])} >= set(ids), f'{route}: timestamp 0 brings every row back')
+    unknown = ['0' * 24, '1' * 24]
+    gone = sync([{'id': i, 'timeStamp': '0'} for i in unknown] + [{'id': i, 'timeStamp': FUTURE} for i in ids])
+    check(set(gone.get(dele, [])) == set(unknown), f'{route}: exactly the unknown ids are dropped, never one the client did not send: {gone.get(dele)}')
+    twice = sync([{'id': i, 'timeStamp': '0'} for i in ids] * 2)
+    check(sorted(r.get('id') for r in twice.get(upd, [])) == sorted(r.get('id') for r in oldest.get(upd, [])), f'{route}: a duplicated id changes nothing')
+    if paged:
+        past = sync([], {'page': 1000, 'page_size': 1000})
+        check(not past.get(upd) and past.get('moreEntries') is False, f'{route}: a page past the end is empty and says so')
+
+
+# ─── Message sync invariants (plan 2, "Sync and backfill") ──────────────────────────────────
+# Whatever the page size, the stream from cursor 0 hands out the same rows; inside it versions only
+# grow, every row lies in (since, newVersion], a page with moreMessages ends exactly at its last row,
+# and a cursor at the head stays there with nothing in between.
+def stream(tok, page_size, since=0):
+    rows, pages = [], []
+    for _ in range(20000):
+        code, body = call('GET', '/messages/sync', tok, params={'since': since, 'page_size': page_size}, ok=200)
+        body = body if isinstance(body, dict) else {}
+        page = body.get('updatedMessages', [])
+        pages.append((since, body.get('newVersion'), body.get('moreMessages'), [m.get('version') for m in page]))
+        rows += page
+        if not body.get('moreMessages'):
+            return rows, pages, body.get('newVersion', since)
+        since = body.get('newVersion', since)
+    return rows, pages, since
+
+
+by_size = {}
+visible = len(stream(ta, 1000)[0])
+for size in (400, 1000, 7) + ((1,) if visible <= 3000 else ()):
+    rows, pages, head = stream(ta, size)
+    latest = {}
+    for m in rows:
+        if m.get('version', -1) >= latest.get(m.get('messageId'), {}).get('version', -1):
+            latest[m.get('messageId')] = m
+    by_size[size] = ({k: v.get('version') for k, v in latest.items()}, head)
+    versions = [v for _, _, _, vs in pages for v in vs]
+    check(versions == sorted(versions) and len(versions) == len(set(versions)), f'sync page size {size}: oldest version first, every version once over the whole stream')
+    check(all(all(since < v <= (nv or 0) for v in vs) for since, nv, _, vs in pages), f'sync page size {size}: every row lies between the cursor and newVersion')
+    check(all(vs and nv == vs[-1] and len(vs) == size for _, nv, more, vs in pages if more), f'sync page size {size}: a full page ends its newVersion at its last row')
+    check(all(nv >= since for since, nv, _, _ in pages), f'sync page size {size}: the cursor never moves back')
+    check(all(isinstance(m.get('chatId'), str) for m in rows), f'sync page size {size}: every row carries its chatId')
+    check(all(m.get('content') in ('', None) for m in rows if m.get('deleted')), f'sync page size {size}: tombstones carry no content')
+heads = {h for _, h in by_size.values()}
+check(len({json.dumps(r, sort_keys=True) for r, _ in by_size.values()}) == 1,
+      f'sync: page sizes {list(by_size)} hand out the same rows at the same versions: {[len(r) for r, _ in by_size.values()]}')
+_, head = by_size[400]
+code, body = call('GET', '/messages/sync', ta, params={'since': head, 'page_size': 400}, ok=200)
+check(isinstance(body, dict) and body.get('updatedMessages') == [] and body.get('moreMessages') is False and body.get('newVersion') == head,
+      f'sync at the head: nothing, no more, the cursor stays: {str(body)[:120]}')
+code, body = call('GET', '/messages/sync', ta, params={'since': 10 ** 15, 'page_size': 400}, ok=200)
+check(isinstance(body, dict) and body.get('updatedMessages') == [] and body.get('moreMessages') is False, f'sync from a cursor ahead of the server: nothing, no error: {str(body)[:120]}')
+# A change after the head arrives once, in the next sync, at its new version
+fresh = send_text(ta, AB, 'Nach dem Kopf')
+rows, pages, head2 = stream(ta, 400, since=head)
+check(isinstance(fresh, dict) and [m.get('messageId') for m in rows] == [fresh.get('messageId')] and head2 >= fresh.get('version'),
+      f'sync after the head: exactly the new message, the cursor moves to its version: {[m.get("messageId") for m in rows]}')
+
+
+# ─── Retries at the same moment: one clientMessageId is one message, one media file ─────────
+# A client that resends before the first answer arrives sends the same clientMessageId twice at
+# once. The unique index decides; every attempt answers the same message and no loser leaves a
+# row, a version or a media file behind.
+def race(label, send, n=8):
+    results, start = [None] * n, threading.Barrier(n)
+
+    def one(i):
+        start.wait()
+        results[i] = send()
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    ids = {r.get('messageId') if isinstance(r, dict) else None for r in results}
+    check(len(ids) == 1 and None not in ids, f'{label}: {n} sends at once with one clientMessageId answer one message: {ids}')
+    return next(iter(ids))
+
+
+files_before = len(server_files('/app/images_messages').split()), len(server_files('/app/audio_messages').split())
+for label, kind in (('text', 'TEXT'), ('image', 'IMAGE'), ('voice', 'AUDIO')):
+    key = cmid()
+    req = {'messageId': None, 'chatId': MN, 'msgType': kind, 'content': 'Gleichzeitig', 'answerId': None, 'clientMessageId': key}
+    if kind == 'TEXT':
+        send = lambda: call('POST', '/messages/send/text', tm, body=req, ok=200)[1]
+    elif kind == 'IMAGE':
+        send = lambda: call('POST', '/messages/send/image', tm, ok=200, **dict(zip(('data', 'ctype'), multipart([('image', PNG, 'p.png', 'image/png'), json_part('request', req)]))))[1]
+    else:
+        send = lambda: call('POST', '/messages/send/audio', tm, ok=200, **dict(zip(('data', 'ctype'), multipart([('audio', M4A, 'v.m4a', 'audio/mp4'), json_part('request', req)]))))[1]
+    mid = race(f'race {label}', send)
+    check(mongo(f"print(db.messages.countDocuments({{senderId: ObjectId('{um}'), clientMessageId: '{key}'}}))").strip() == '1', f'race {label}: one row')
+files_after = len(server_files('/app/images_messages').split()), len(server_files('/app/audio_messages').split())
+check(files_after == (files_before[0] + 1, files_before[1] + 1), f'race: one image and one voice file, no file of a losing attempt: {files_before} -> {files_after}')
+
+
+# ─── Friendship at the same moment: both send, or one user accepts from two devices ─────────
+# The end state must be the one of the same calls one after the other: friends, one row, one
+# DIRECT chat with both members, one "friends now" system message, and no call fails.
+def at_once(*fns):
+    out, start = [None] * len(fns), threading.Barrier(len(fns))
+
+    def one(i):
+        start.wait()
+        out[i] = fns[i]()
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(len(fns))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    return out
+
+
+def add_now(tok, other):
+    return lambda: call('POST', '/users/addfriend/{id}', tok, vars={'id': other}, ok=200)[0]
+
+
+def friends_once(label, x, y):
+    cid = direct_chat_id(x, y)
+    rows = mongo(f"print(db.friendships.countDocuments({{userId1: ObjectId('{min(x, y)}'), userId2: ObjectId('{max(x, y)}')}}))").strip()
+    check(row_status(x, y) == 'ACCEPTED' and rows == '1', f'{label}: friends, one row: {row_status(x, y)}, {rows} rows')
+    members = mongo(f"print(db.chatmembers.countDocuments({{chatId: ObjectId('{cid}')}}))").strip() if cid != NO_CHAT else '0'
+    check(cid != NO_CHAT and members == '2', f'{label}: one DIRECT chat with both members: {cid}, {members} members')
+    notes = mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{cid}'), 'systemEvent.eventType': 'FRIENDSHIP_ACCEPTED'}}))").strip() if cid != NO_CHAT else '0'
+    check(notes == '1', f'{label}: one "friends now" system message: {notes}')
+
+
+for i in range(4):
+    x, tx = make_user(f'racex{i}')
+    y, ty = make_user(f'racey{i}')
+    codes = at_once(add_now(tx, y), add_now(ty, x))
+    check(codes == [200, 200], f'race {i}: both send a request at once, both answer 200: {codes}')
+    friends_once(f'race {i}: both sent at once', x, y)
+for i in range(4):
+    x, tx = make_user(f'racea{i}')
+    y, ty = make_user(f'raceb{i}')
+    y2 = login(f'raceb{i}', f'raceb{i} tablet - androidId: raceb{i}2', 'ANDROID')['accessToken']
+    call('POST', '/users/addfriend/{id}', tx, vars={'id': y}, ok=200)
+    codes = at_once(add_now(ty, x), add_now(y2, x))
+    check(codes == [200, 200], f'race {i}: one user accepts from two devices at once, both answer 200: {codes}')
+    friends_once(f'race {i}: accepted twice at once', x, y)
+
+
+# ─── Group member changes at the same moment ─────────────────────────────────────────────────
+# The rules of one change after the other must hold when two land at once: a group keeps an
+# admin (the longest member takes over from the last one), a group left by everybody is deleted,
+# and the last admin can not be demoted.
+def fresh_group(prefix, n):
+    users = [make_user(f'{prefix}{k}') for k in range(n)]
+    owner, towner = users[0]
+    for u, t in users[1:]:
+        befriend(owner, towner, u, t)
+    mp = multipart([('name', f'{prefix}grp', None, None), ('memberlist', ','.join(u for u, _ in users[1:]), None, None), ('description', '', None, None),
+                    ('profilepic', PNG, 'g.png', 'image/png'), ('membersCanAdd', 'false', None, None)])
+    code, g = call('POST', '/chats/create', towner, data=mp[0], ctype=mp[1], ok=200)
+    return (g or {}).get('id'), users
+
+
+def member_rows(cid):
+    out = mongo(f"print(JSON.stringify(db.chatmembers.find({{chatId: ObjectId('{cid}')}}, {{userId: 1, role: 1, _id: 0}}).toArray().map(m => [m.userId.toString(), m.role])))")
+    return json.loads(out.strip().splitlines()[-1] or '[]')
+
+
+def change(tok, action, uid, cid, ok=200):
+    return lambda: call('POST', '/chats/changemembers', tok, body={'action': action, 'userId': uid, 'chatId': cid}, ok=ok)[0]
+
+
+for i in range(4):
+    cid, ((ux, tx), (uy, ty), _, _) = fresh_group(f'gl{i}x', 4)
+    change(tx, 'MAKE_ADMIN', uy, cid)()
+    codes = at_once(change(tx, 'REMOVE_USER', ux, cid), change(ty, 'REMOVE_USER', uy, cid))
+    rows = member_rows(cid)
+    check(codes == [200, 200] and len(rows) == 2 and any(role == 'ADMIN' for _, role in rows),
+          f'race {i}: both admins leave at once, the group keeps an admin: {codes} {rows}')
+for i in range(4):
+    cid, ((ux, tx), (uy, ty), (uz, tz)) = fresh_group(f'ge{i}x', 3)
+    change(tz, 'REMOVE_USER', uz, cid)()
+    codes = at_once(change(tx, 'REMOVE_USER', ux, cid), change(ty, 'REMOVE_USER', uy, cid))
+    state = mongo(f"var c = db.chats.findOne({{_id: ObjectId('{cid}')}}); print(c ? String(c.deleted) : 'gone')").strip().splitlines()[-1]
+    check(codes == [200, 200] and member_rows(cid) == [] and state in ('true', 'gone'),
+          f'race {i}: the last two members leave at once, the group is deleted: {codes} members {member_rows(cid)}, deleted {state}')
+for i in range(4):
+    cid, ((ux, tx), (uy, ty), _) = fresh_group(f'gd{i}x', 3)
+    change(tx, 'MAKE_ADMIN', uy, cid)()
+    # One after the other: the first demote wins, the second comes from somebody no longer admin
+    codes = at_once(change(tx, 'REMOVE_ADMIN', uy, cid, ok=(200, 403)), change(ty, 'REMOVE_ADMIN', ux, cid, ok=(200, 403)))
+    rows = member_rows(cid)
+    check(sorted(codes) == [200, 403] and sum(role == 'ADMIN' for _, role in rows) == 1,
+          f'race {i}: two admins demote each other at once, one wins (the other is no admin any more) and one admin stays: {codes} {rows}')
+
+
+# Event joins at the same moment: the cap holds, and a join from two devices is one join
+def join_now(tok, eid, ok=200):
+    return lambda: call('POST', '/events/join', tok, body={'eventId': eid}, ok=ok)[0]
+
+
+def capped_event(prefix, max_users):
+    users = [make_user(f'{prefix}{k}') for k in range(3)]
+    (o, to), rest = users[0], users[1:]
+    for u, t in rest:
+        befriend(o, to, u, t)
+    body = {'eventId': None, 'categoryId': 'sport', 'title': f'{prefix} Lauf', 'description': 'Schnell sein', 'location': None, 'startDate': NOW + 4 * DAY,
+            'closeDate': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY', 'maxUsers': max_users, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY',
+            'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': False}
+    code, ev = upsert_event(to, body, 200)
+    return (ev or {}).get('id'), (ev or {}).get('chatId'), rest
+
+
+for i in range(4):
+    eid, cid, ((u1, t1), (u2, t2)) = capped_event(f'ej{i}x', 2)
+    codes = at_once(join_now(t1, eid, ok=(200, 400)), join_now(t2, eid, ok=(200, 400)))
+    check(sorted(codes) == [200, 400] and len(member_rows(cid)) == 2, f'race {i}: two joins for the last place at once, one gets it: {codes} {member_rows(cid)}')
+for i in range(4):
+    eid, cid, ((u1, t1), _) = capped_event(f'ek{i}x', 3)
+    t1b = login(f'ek{i}x1', f'ek{i}x1 tablet - androidId: ek{i}x1b', 'ANDROID')['accessToken']
+    codes = at_once(join_now(t1, eid), join_now(t1b, eid))
+    notes = mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{cid}'), 'systemEvent.eventType': 'GROUP_MEMBER_JOINED_EVENT'}}))").strip()
+    check(codes == [200, 200] and len(member_rows(cid)) == 2 and notes == '1',
+          f'race {i}: one user joins from two devices at once, one join: {codes}, {len(member_rows(cid))} members, {notes} join messages')
+
+
+# ─── Every route with wrong values: null, missing, wrong type, too big, invalid ids ──────────
+# Replays the first successful call of every route with one value changed at a time. The rules
+# come from the Kotlin sources, not from what the server does today:
+# - a field without `?` and without a default must be refused with 400 when it is null or missing,
+# - a required @RequestParam must be refused with 400 when it is missing,
+# - a value of the wrong JSON shape (list or object for a single value, a single value for a list,
+#   text for a number, a number out of range, an unknown enum value) must be refused with 400,
+# - every other change may be accepted or refused, but never with a 5XX (and no ERROR log line).
+# Routes that end sessions or change passwords are left out: they would end the test's own access.
+FUZZ_SKIP = {('POST', '/auth/logout'), ('POST', '/users/changepassword'), ('POST', '/auth/confirm_reset_password'),
+             ('POST', '/auth/confirm_delete_account'), ('DELETE', '/sessions/{}'), ('POST', '/chefdev/api/users/{}/logout'),
+             ('POST', '/chefdev/api/server/update'), ('DELETE', '/chefdev/api/server/update')}
+MISSING = object()
+
+
+def strip_comments(s):
+    s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
+    return re.sub(r'(?m)(^|[ \t])//[^\n]*', r'\1', s)
+
+
+def close_paren(s, i):
+    """Index after the ')' that closes the '(' just before s[i]."""
+    depth, quote = 1, None
+    while i < len(s) and depth:
+        c = s[i]
+        if quote:
+            if c == '\\':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c == '"':
+            quote = c
+        elif c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        i += 1
+    return i
+
+
+def split_top(s):
+    parts, depth, cur, quote = [], 0, '', None
+    for c in s:
+        if quote:
+            cur += c
+            if c == quote:
+                quote = None
+            continue
+        if c == '"':
+            quote = c
+        elif c in '(<[{':
+            depth += 1
+        elif c in ')>]}':
+            depth -= 1
+        if c == ',' and depth == 0:
+            parts.append(cur)
+            cur = ''
+        else:
+            cur += c
+    if cur.strip():
+        parts.append(cur)
+    return parts
+
+
+def kotlin_sources():
+    for dirpath, _, files in os.walk(SRC):
+        for f in files:
+            if f.endswith('.kt'):
+                yield strip_comments(open(os.path.join(dirpath, f), encoding='utf-8').read())
+
+
+def data_classes():
+    """data class name -> {field: {'type', 'nullable', 'default'}}"""
+    out = {}
+    for s in kotlin_sources():
+        for m in re.finditer(r'\bdata class (\w+)\s*(?:<[^>]*>)?\s*\(', s):
+            body = s[m.end():close_paren(s, m.end()) - 1]
+            fields = {}
+            for p in split_top(body):
+                mm = re.search(r'\b(?:val|var)\s+`?(\w+)`?\s*:\s*(.+?)\s*(=\s*.+)?$', p.strip(), re.S)
+                if mm:
+                    t = re.sub(r'\s+', '', mm.group(2))
+                    fields[mm.group(1)] = {'type': t, 'nullable': t.endswith('?'), 'default': mm.group(3) is not None}
+            out.setdefault(m.group(1), fields)
+    return out
+
+
+def route_params():
+    """(method, route) -> {'body': class or None, 'parts': {name: class}, 'params': {name: {'type', 'required'}}}"""
+    out = {}
+    for s in kotlin_sources():
+        if not re.search(r'^@(Rest)?Controller', s, re.M):
+            continue
+        m = re.search(r'^@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"', s, re.M)
+        prefix = m.group(1) if m else ''
+        for mm in re.finditer(r'@(Get|Post|Put|Delete|Patch)Mapping(?:\(([^)]*)\))?', s):
+            args = (mm.group(2) or '').strip()
+            pm = re.match(r'(?:value\s*=\s*|path\s*=\s*)?"([^"]*)"', args)
+            key = (mm.group(1).upper(), norm(prefix + (pm.group(1) if pm else '')))
+            f = s.find('fun ', mm.end())
+            o = s.find('(', f)
+            sig = s[o + 1:close_paren(s, o + 1) - 1]
+            info = {'body': None, 'parts': {}, 'params': {}}
+            for p in split_top(sig):
+                p = ' '.join(p.split())
+                tm = re.search(r'(\w+)\s*:\s*([\w.<>?, ]+?)\s*(=.*)?$', p)
+                if not tm:
+                    continue
+                typ = tm.group(2).replace(' ', '')
+                base = re.sub(r'^(List|Set)<(.+)>\??$', r'\2', typ).split('.')[-1].rstrip('?')
+                if '@RequestBody' in p:
+                    info['body'] = (base, typ.startswith(('List<', 'Set<')))
+                elif '@RequestPart' in p:
+                    n = re.search(r'@RequestPart\(\s*(?:value\s*=\s*|name\s*=\s*)?"(\w+)"', p)
+                    info['parts'][n.group(1) if n else tm.group(1)] = base
+                elif '@RequestParam' in p:
+                    n = re.search(r'@RequestParam\(\s*(?:value\s*=\s*|name\s*=\s*)?"(\w+)"', p)
+                    required = not ('required = false' in p or 'required=false' in p or 'defaultValue' in p or typ.endswith('?'))
+                    info['params'][n.group(1) if n else tm.group(1)] = {'type': typ.rstrip('?'), 'required': required}
+            out.setdefault(key, info)
+    return out
+
+
+DATA_CLASSES, ROUTE_PARAMS, ENUMS = data_classes(), route_params(), all_enums()
+
+
+def kind_of(t):
+    base = (t or '').rstrip('?')
+    if base in ('String', 'Char'):
+        return 'str'
+    if base in ('Int', 'Long', 'Short', 'Byte'):
+        return 'int'
+    if base in ('Double', 'Float'):
+        return 'float'
+    if base == 'Boolean':
+        return 'bool'
+    if re.match(r'^(List|Set|Collection|MutableList|Array|MutableSet)<', base):
+        return 'list'
+    if base.startswith('Map<'):
+        return 'map'
+    if base.split('.')[-1] in ENUMS:
+        return 'enum'
+    return 'obj' if base else None
+
+
+def is_id(v):
+    return isinstance(v, str) and re.fullmatch(r'[0-9a-f]{24}', v) is not None
+
+
+def value_mutations(value, kind):
+    """(label, new value, strict): strict = the Kotlin type says the server must answer 400."""
+    k = kind or {str: 'str', bool: 'bool', int: 'int', float: 'float', list: 'list', dict: 'obj'}.get(type(value))
+    known = kind is not None
+    out = [('null', None, False), ('missing', MISSING, False)]
+    if k == 'str':
+        out += [('list', [], known), ('object', {}, known), ('empty', '', False), ('blank', '   ', False),
+                ('huge', 'x' * 100_000, False), ('nul char', 'a\u0000b', False), ('emoji', '\U0001F600' * 40, False), ('number', 12345, False)]
+        if is_id(value):
+            out += [('bad id', 'nope', False), ('zero id', '0' * 24, False), ('non-hex id', 'g' * 24, False), ('long id', 'a' * 25, False)]
+    elif k in ('int', 'float'):
+        out += [('text', 'abc', known), ('list', [], known), ('object', {}, known), ('negative', -1, False), ('zero', 0, False),
+                ('bool', True, False), ('fraction', 1.5, False), ('huge', 10 ** 15, False)]
+        if k == 'int':
+            out += [('overflow', 2 ** 64, known), ('min long', -(2 ** 63), False)]
+    elif k == 'bool':
+        out += [('text', 'yes', known), ('list', [], known), ('object', {}, known), ('number 2', 2, False)]
+    elif k == 'enum':
+        out += [('unknown', 'NOPE_NOT_THERE', known), ('empty', '', False), ('lower case', str(value).lower(), False),
+                ('list', [], known), ('object', {}, known)]
+    elif k == 'list':
+        out += [('object', {}, known), ('text', 'x', known), ('number', 5, known), ('empty', [], False), ('null element', [None], False)]
+        if isinstance(value, list) and value:
+            out += [('1000 copies', [value[0]] * 1000, False)]
+            if is_id(value[0]):
+                out += [('bad id element', ['nope'], False), ('zero id element', ['0' * 24], False)]
+    elif k in ('obj', 'map'):
+        out += [('list', [], known), ('text', 'x', known), ('number', 5, known), ('empty object', {}, False)]
+    return out
+
+
+def body_mutations(body, cls):
+    """(label, new body, expected 400) for every field of a JSON object body."""
+    fields = DATA_CLASSES.get(cls or '', {})
+    if not isinstance(body, dict):
+        return []
+    out = [('unknown field', {**body, 'zzUnknownField': 1}, False)]
+    for key in sorted(set(body) | set(fields)):
+        info = fields.get(key)
+        kind = kind_of(info['type']) if info else None
+        required = bool(info) and not info['nullable'] and not info['default']
+        for label, value, strict in value_mutations(body.get(key), kind):
+            if value is MISSING:
+                new = {k: v for k, v in body.items() if k != key}
+                strict = required
+            else:
+                new = {**body, key: value}
+                strict = strict or (value is None and required)
+            if new == body:
+                continue
+            out.append((f'{key}={label}', new, strict))
+        # One level down: fields of a nested object, no rule (its class is not looked up)
+        if isinstance(body.get(key), dict):
+            for sub, sv in body[key].items():
+                for label, value, _ in value_mutations(sv, None)[:6]:
+                    inner = {k: v for k, v in body[key].items() if k != sub} if value is MISSING else {**body[key], sub: value}
+                    out.append((f'{key}.{sub}={label}', {**body, key: inner}, False))
+    return out
+
+
+TOKENS_FOR = {}
+
+
+def fuzz_token(tok):
+    """A fresh access token of the template's user (its own session may have ended since)."""
+    if not tok:
+        return None
+    try:
+        sub = jwt_claims(tok)['sub']
+    except Exception:
+        return tok
+    if sub not in TOKENS_FOR:
+        alive = mongo(f"print(db.users.countDocuments({{_id: ObjectId('{sub}')}}))").strip() == '1'
+        now = int(time.time())
+        TOKENS_FOR[sub] = sign({'sub': sub, 'type': 'access_token', 'jti': str(uuid.uuid4()), 'iat': now, 'exp': now + 7200}) if alive else None
+    return TOKENS_FOR[sub]
+
+
+def fuzz_send(method, route, tok, vars_, kw):
+    path = route
+    for k, v in (vars_ or {}).items():
+        path = path.replace('{' + k + '}', urllib.parse.quote(str(v), safe=''))
+    try:
+        return request(method, path, tok, **kw)
+    except Exception as ex:
+        return 0, str(ex)
+
+
+def fuzz_cases(key, t):
+    """(label, vars, kw, expected 400) for one recorded call."""
+    info = ROUTE_PARAMS.get(key, {'body': None, 'parts': {}, 'params': {}})
+    kw, vars_ = t['kw'], t['vars']
+    cases = []
+    # Path variables
+    for name, value in vars_.items():
+        for label, new in [('bad', 'nope'), ('zero id', '0' * 24), ('non-hex', 'g' * 24), ('long', 'a' * 300), ('negative', '-1'), ('unicode', 'ä€😀')]:
+            cases.append((f'path {name}={label}', {**vars_, name: new}, kw, False))
+    # Query parameters
+    params = kw.get('params') or {}
+    declared = info['params']
+    # A required parameter that is not in the query string comes as a form part (multipart): see below
+    in_query = set(params) | ({n for n, p in declared.items() if p['required'] and p['type'] != 'MultipartFile'} if 'data' not in kw else set())
+    for name in sorted(in_query):
+        p = declared.get(name, {'type': None, 'required': False})
+        kind = kind_of(p['type'])
+        base = {k: v for k, v in params.items() if k != name}
+        cases.append((f'param {name} missing', vars_, {**kw, 'params': base}, p['required']))
+        for label, new, strict in [('empty', '', False), ('text', 'abc', kind in ('int', 'float', 'bool')), ('negative', '-1', False),
+                                   ('huge number', '9' * 30, kind == 'int'), ('long', 'x' * 5000, False), ('zero id', '0' * 24, False),
+                                   ('unknown enum', 'NOPE_NOT_THERE', kind == 'enum')]:
+            cases.append((f'param {name}={label}', vars_, {**kw, 'params': {**base, name: new}}, strict))
+    # JSON body
+    body = kw.get('body')
+    cls, is_list = info['body'] or (None, False)
+    if body is not None:
+        for label, new in [('no body', MISSING), ('empty object', {}), ('list', []), ('text', 'x'), ('number', 5), ('null', None)]:
+            if new is MISSING:
+                nk = {k: v for k, v in kw.items() if k != 'body'}
+            elif new is None:
+                nk = {**{k: v for k, v in kw.items() if k != 'body'}, 'data': b'null', 'ctype': 'application/json'}
+            else:
+                nk = {**kw, 'body': new}
+            strict = label in ('no body', 'null', 'text', 'number') or (label == 'list' and not is_list) or (label == 'empty object' and is_list)
+            if label == 'empty object' and not is_list:
+                strict = any(not f['nullable'] and not f['default'] for f in DATA_CLASSES.get(cls or '', {}).values())
+            cases.append((f'body={label}', vars_, nk, strict))
+        if isinstance(body, dict):
+            for label, new, strict in body_mutations(body, cls):
+                cases.append((label, vars_, {**kw, 'body': new}, strict))
+        elif isinstance(body, list) and body and isinstance(body[0], dict):
+            for label, new, strict in body_mutations(body[0], cls):
+                cases.append((f'[0].{label}', vars_, {**kw, 'body': [new] + body[1:]}, strict))
+            cases.append(('5000 entries', vars_, {**kw, 'body': body[:1] * 5000}, False))
+    # Text body
+    if kw.get('text') is not None:
+        for label, new in [('empty', ''), ('blank', '   '), ('huge', 'x' * 100_000), ('nul char', 'a\u0000b'), ('emoji', '\U0001F600' * 40), ('json', '{"a":1}')]:
+            cases.append((f'text={label}', vars_, {**kw, 'text': new}, False))
+    # Multipart: drop a part, empty a part, change the JSON part field by field
+    parts = getattr(kw.get('data'), 'parts', None)
+    if parts:
+        for i, (name, value, filename, ctype) in enumerate(parts):
+            rest = parts[:i] + parts[i + 1:]
+            for label, new_parts in [('missing', rest), ('empty', rest[:i] + [(name, b'', filename, ctype)] + rest[i:]),
+                                     ('wrong type', rest[:i] + [(name, b'not what you think', filename, 'text/plain' if filename else ctype)] + rest[i:])]:
+                data, ct = multipart(new_parts)
+                cases.append((f'part {name} {label}', vars_, {**kw, 'data': data, 'ctype': ct}, False))
+            if ctype == 'application/json':
+                try:
+                    obj = json.loads(value)
+                except Exception:
+                    obj = None
+                for label, new, strict in body_mutations(obj, info['parts'].get(name)):
+                    data, ct = multipart(rest[:i] + [json_part(name, new)] + rest[i:])
+                    cases.append((f'part {name}.{label}', vars_, {**kw, 'data': data, 'ctype': ct}, strict))
+    return cases
+
+
+print('\n== Wrong values on every route')
+fuzz_started, fuzz_total, fuzz_routes, FUZZ_CODES = time.time(), 0, 0, {}
+order = sorted(TEMPLATES, key=lambda k: (k[0] == 'DELETE', k[1].startswith('/chefdev'), k[1], k[0]))
+for key in order:
+    if key in FUZZ_SKIP:
+        continue
+    t = TEMPLATES[key]
+    tok = fuzz_token(t['token'])
+    if t['token'] and tok is None:
+        print(f'skip {key}: its user is gone')
+        continue
+    problems, codes = [], {}
+    for label, vars_, kw, strict in fuzz_cases(key, t):
+        kw = {k: v for k, v in kw.items() if k in ('body', 'params', 'data', 'ctype', 'text')}
+        code, text = fuzz_send(key[0], t['route'], tok, vars_, kw)
+        fuzz_total += 1
+        codes[code] = codes.get(code, 0) + 1
+        FUZZ_CODES[code] = FUZZ_CODES.get(code, 0) + 1
+        if code >= 500 or code == 0:
+            problems.append(f'{label} -> {code} {text[:120]}')
+        elif strict and code not in (400, 415):
+            problems.append(f'{label} -> {code}, expected 400 (Kotlin type): {text[:100]}')
+    fuzz_routes += 1
+    for p in problems[:12]:
+        failures.append(f'wrong value {key[0]} {key[1]}: {p}')
+        print(f'FAIL wrong value {key[0]} {key[1]}: {p}')
+    if len(problems) > 12:
+        failures.append(f'wrong value {key[0]} {key[1]}: {len(problems) - 12} more')
+        print(f'FAIL wrong value {key[0]} {key[1]}: {len(problems) - 12} more')
+    if not problems:
+        print(f'ok   wrong values {key[0]} {key[1]}: ' + ', '.join(f'{c}x{n}' for c, n in sorted(codes.items())))
+never_ok = sorted(source_routes() - set(TEMPLATES))
+print(f'{fuzz_total} wrong-value calls on {fuzz_routes} routes in {time.time() - fuzz_started:.0f} s: ' + ', '.join(f'{c}x{n}' for c, n in sorted(FUZZ_CODES.items())))
+check(fuzz_total > 3000 and FUZZ_CODES.get(401, 0) < fuzz_total / 20, f'wrong values: the calls reached the routes (not stopped at the token check): {FUZZ_CODES.get(401, 0)} of {fuzz_total} got 401')
+check(not never_ok, f'every route answered 2XX at least once, so its wrong values start from a working call: {never_ok}')
+
+# Inbound socket frames (the client may send locationupdate and messageack): broken, wrong typed,
+# out of range, server-only types, oversized and binary frames. None may break the server, store
+# a location outside the valid range or cost a socket that stays usable for valid frames.
+print('\n== Wrong socket frames')
+SF = login('testaccount', 'fuzz socket - androidId: fz', 'ANDROID')
+wsf = WS(SF['accessToken'])
+time.sleep(.3)
+loc = {'_class': 'locationupdate', 'lat': 47.25, 'long': 9.6, 'speed': 1.0, 'heading': 1.0, 'altitude': 1.0, 'batteryLevel': 50}
+bad_frames = [b'', b'not json', b'{', b'[]', b'null', b'42', b'"text"', b'{}', b'{"_class": null}', json.dumps({'_class': 'nope'}).encode(),
+              json.dumps({'_class': 'messagechange', 'message': {}}).encode(), json.dumps({'_class': 'chatchange', 'chat': {}, 'deleted': True}).encode(),
+              json.dumps({'_class': 'friendlocationchange', 'friend': {'userId': b}}).encode()]
+for key in [k for k in loc if k != '_class']:
+    for v in (None, 'abc', [], {}, True, 10 ** 30, -(10 ** 30), 1e308):
+        bad_frames.append(json.dumps({**loc, key: v}).encode())
+    bad_frames.append(json.dumps({k: v for k, v in loc.items() if k != key}).encode())
+for lat, lng in ((90.5, 9.6), (-90.5, 9.6), (47.25, 180.5), (47.25, -180.5)):
+    bad_frames.append(json.dumps({**loc, 'lat': lat, 'long': lng}).encode())
+bad_frames += [json.dumps({**loc, 'batteryLevel': v}).encode() for v in (-1, 101, 1000)]
+bad_frames += [json.dumps({**loc, 'speed': v}).encode() for v in (-1, 10 ** 6)]
+bad_frames += [b'{"_class": "locationupdate", "lat": NaN, "long": 9.6}', b'{"_class": "locationupdate", "lat": Infinity, "long": 9.6}']
+for v in (None, '', 'nope', '0' * 24, 'x' * 2_000, [], {}, 5):
+    bad_frames.append(json.dumps({'_class': 'messageack', 'messageId': v}).encode())
+bad_frames.append(json.dumps({'_class': 'messageack'}).encode())
+# Frames that break the protocol come last, each on its own socket: the server may close a socket
+# for them (too big, not UTF-8, binary), but must stay up for everyone else
+breaking = [(json.dumps({**loc, 'pad': 'x' * 200_000}).encode(), 1), (json.dumps({'_class': 'messageack', 'messageId': 'x' * 10_000}).encode(), 1), (b'\xff\xfe not utf-8', 1), (b'\x00\x01\x02', 2)]
+closed_by = []
+for f in bad_frames:
+    try:
+        wsf.send_raw(f)
+    except OSError:
+        pass
+    time.sleep(.02)
+    if wsf.closed:
+        closed_by.append(f[:60])
+        wsf = WS(SF['accessToken'])
+        time.sleep(.2)
+check(not closed_by, f'wrong socket frames: JSON with wrong values never costs the socket: {closed_by[:3]}')
+for f, opcode in breaking:
+    wb = WS(SF['accessToken'])
+    time.sleep(.2)
+    try:
+        wb.send_raw(f, opcode=opcode)
+    except OSError:
+        pass
+    time.sleep(.5)
+    wb.close()
+time.sleep(1)
+out_of_range = mongo(f"""print(db.userlocations.countDocuments({{userId: ObjectId('{a}'), $or: [
+    {{'location.lat': {{$not: {{$gte: -90, $lte: 90}}}}}}, {{'location.long': {{$not: {{$gte: -180, $lte: 180}}}}}},
+    {{batteryLevel: {{$gt: 100}}}}, {{batteryLevel: {{$lt: 0}}}}, {{speed: {{$lt: 0}}}}, {{heading: {{$gt: 360}}}}, {{heading: {{$lt: 0}}}}]}}))""").strip()
+check(out_of_range == '0', f'wrong socket frames: no location outside the valid range was stored: {out_of_range}')
+check(request('GET', '/public/test')[0] == 200, 'wrong socket frames: the server still answers')
+ws_ok = WS(SF['accessToken'])
+time.sleep(.3)
+ws_ok.send({**loc, 'lat': 47.2601, 'long': 9.6001})
+time.sleep(1)
+stored_after = mongo(f"print(JSON.stringify(db.userlocations.find({{userId: ObjectId('{a}')}}).sort({{_id: -1}}).limit(1).toArray()))")
+check('47.2601' in stored_after, f'wrong socket frames: a new socket still delivers a valid location: {stored_after[:160]}')
+print(f'{len(bad_frames) + 1} wrong socket frames sent, first socket closed by the server: {wsf.closed}')
+wsf.close()
+ws_ok.close()
+
+
+# ─── Every route: no token, a broken token, a forged token, admin routes as a normal user ──
+PROTECTED = {'announcements', 'chatextensions', 'chats', 'events', 'feedback', 'games', 'map', 'messages', 'recap', 'sessions', 'tags', 'users', 'wake'}
+
+
+def first_segment(path):
+    return path.split('/')[1] if path.count('/') else path
+
+
+routes_all = sorted(source_routes())
+protected_routes = [(m, r) for m, r in routes_all if first_segment(r) in PROTECTED or r.startswith('/chefdev/api')]
+check(len(protected_routes) > 80, f'route list read from the sources: {len(protected_routes)} protected routes')
+bad_tokens = {'none': None, 'garbage': 'abc.def.ghi', 'forged signature': forged_token(), 'alg none': unsigned_token(),
+              'refresh token as access token': (A2 or A).get('refreshToken')}
+for label, tok in bad_tokens.items():
+    leaked = []
+    for method, route in protected_routes:
+        path = route.replace('{}', '0' * 24)
+        code, text = request(method, path, tok, body={} if method in ('POST', 'PUT') else None)
+        if code not in (401, 403):
+            leaked.append(f'{method} {route} -> {code}')
+    check(not leaked, f'{label}: every protected route refuses the call (401/403): {leaked[:6]}')
+admin_routes = [(m, r) for m, r in protected_routes if r.startswith('/chefdev/api')]
+leaked = []
+for method, route in admin_routes:
+    code, text = request(method, route.replace('{}', '0' * 24), tb, body={} if method in ('POST', 'PUT') else None)
+    # 400 only for a body that can not be read at all (checked before the admin check): nothing ran
+    if code != 404 and not (code == 400 and method in ('POST', 'PUT')):
+        leaked.append(f'{method} {route} -> {code}')
+check(len(admin_routes) > 30 and not leaked, f'a normal user gets 404 on every admin route ({len(admin_routes)}), never a result: {leaked}')
 
 # ─── Checks ───────────────────────────────────────────────────────────────────
 print('\n== Event reminder')

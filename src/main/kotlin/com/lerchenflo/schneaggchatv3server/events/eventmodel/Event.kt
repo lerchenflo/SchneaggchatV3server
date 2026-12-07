@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.events.eventmodel
 
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import org.bson.types.ObjectId
 import org.springframework.data.annotation.Id
@@ -15,20 +16,33 @@ data class Event(
 
     val creatorId: ObjectId,
 
-    val type: EventType,
+    /**
+     * Event type: a tag catalog category with forEvents (replaced the EventType enum). The default
+     * only keeps documents from before the startup migration loadable.
+     */
+    val categoryId: String = "other",
+
+    /**
+     * Event tags, set by the creator: tags, or categories that match every tag below them.
+     * Only these drive the hobby match of the public event push and the "matches your tag" badge, never [categoryId].
+     */
+    val tagIds: List<String> = emptyList(),
+
+    /** Levels the hobby match of the public event push is for (the badge ignores them). */
+    val targetLevels: List<TagLevel> = TagLevel.entries,
 
     val title: String,
     val description: String,
 
-    val groupId: ObjectId?, //Group connected to this event, null = event without a group chat
+    val chatId: ObjectId?, //GROUP chat connected to this event, null = event without a chat
 
     /**
      * The chat this event was detached from while that chat stayed (creator's detach, chat kept).
-     * Set only while [groupId] is null, the chat still exists and the creator is still in it, so
+     * Set only while [chatId] is null, the chat still exists and the creator is still in it, so
      * a later createGroup reconnects that chat instead of making a second one. Cleared on any
      * link, when that chat is deleted and when the creator leaves it.
      */
-    val previousGroupId: ObjectId? = null,
+    val previousChatId: ObjectId? = null,
     val location: LatLong?, //Optional Location
     val startDate: Instant,
     val closeDate: Instant?,
@@ -41,6 +55,9 @@ data class Event(
     val visibility: EventVisibility,
 
     val maxUsers: Int? = null, // Optional cap on how many people can join, null = unlimited
+
+    /** Entry fee in euro cents (1250 = 12,50 €), 0 = free. Default keeps events stored before this field existed loadable as free. */
+    val entryFeeCents: Long = 0L,
 
     val groupDeleteDelay: GroupDeleteDelay = GroupDeleteDelay.ONE_DAY, // default matches the previous hardcoded behavior, for events persisted before this field existed
 

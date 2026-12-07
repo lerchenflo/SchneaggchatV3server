@@ -46,6 +46,7 @@ function resetTabState() {
     changelogState.page = 0;
     donationsState.loadedOnce = false;
     faqState.loadedOnce = false;
+    tagsState.loadedOnce = false;
     logsState.loadedOnce = false;
     logsState.page = 0;
 }
@@ -115,7 +116,7 @@ function showPanelView() {
 }
 
 // Order matches the top bar: read-only views first, data-changing views after the separator.
-const TABS = ['monitoring', 'connected', 'changelog', 'tree', 'logs', 'donations', 'faq', 'scores', 'users', 'server'];
+const TABS = ['monitoring', 'connected', 'changelog', 'tree', 'logs', 'donations', 'faq', 'tags', 'scores', 'users', 'server'];
 
 function switchTab(tab) {
     TABS.forEach((t) => {
@@ -131,6 +132,7 @@ function switchTab(tab) {
     if (tab === 'changelog' && !changelogState.loadedOnce) loadChangeLog(true);
     if (tab === 'donations' && !donationsState.loadedOnce) loadDonations();
     if (tab === 'faq' && !faqState.loadedOnce) loadFaqEntries();
+    if (tab === 'tags' && !tagsState.loadedOnce) loadTags();
     if (tab === 'connected' && !connectedUsersState.streamStarted) startConnectedUsersStream();
     if (tab === 'scores' && !scoresState.loadedOnce) loadScores(true);
     if (tab === 'users' && !usersState.loadedOnce) loadUsers();
@@ -646,6 +648,317 @@ document.getElementById('faq-form')?.addEventListener('submit', async (e) => {
         });
         closeFaqForm();
         loadFaqEntries();
+    } catch (err) {
+        errorEl.textContent = err.message || 'Speichern fehlgeschlagen.';
+    }
+});
+
+/* ---------------------------------------------------------------------- */
+/* Tag catalog                                                          */
+/* ---------------------------------------------------------------------- */
+
+// mode: 'create-tag' | 'create-category' | 'edit' | 'move' | 'merge'
+const tagsState = { loadedOnce: false, entries: [], usage: {}, mode: null, entry: null };
+
+async function loadTags() {
+    const [entries, usage] = await Promise.all([
+        adminFetchJson('/chefdev/api/tags'),
+        adminFetchJson('/chefdev/api/tags/usage'),
+    ]);
+    tagsState.entries = entries;
+    tagsState.usage = usage;
+    tagsState.loadedOnce = true;
+    renderTags();
+}
+
+function liveTagMap() {
+    return new Map(tagsState.entries.filter((e) => !e.deleted).map((e) => [e.id, e]));
+}
+
+// Live entries as a tree in reading order: each category, then everything below it (any depth),
+// sorted by English name. Returns [{ entry, depth }].
+function tagTree() {
+    const live = tagsState.entries.filter((e) => !e.deleted);
+    const children = new Map();
+    live.forEach((e) => {
+        const key = e.parentId ?? '';
+        if (!children.has(key)) children.set(key, []);
+        children.get(key).push(e);
+    });
+    children.forEach((list) => list.sort((a, b) => a.nameEn.localeCompare(b.nameEn)));
+
+    const result = [];
+    const visit = (parentKey, depth) => {
+        (children.get(parentKey) || []).forEach((e) => {
+            result.push({ entry: e, depth });
+            visit(e.id, depth + 1);
+        });
+    };
+    visit('', 0);
+    return result;
+}
+
+// The category an entry hangs below (itself for a category).
+function tagRoot(entry, live) {
+    let current = entry;
+    for (let i = 0; i < 20 && current; i++) {
+        if (!current.parentId) return current;
+        current = live.get(current.parentId);
+    }
+    return null;
+}
+
+function tagSubtreeIds(id) {
+    const ids = new Set([id]);
+    let added = true;
+    while (added) {
+        added = false;
+        tagsState.entries.forEach((e) => {
+            if (!e.deleted && e.parentId && ids.has(e.parentId) && !ids.has(e.id)) {
+                ids.add(e.id);
+                added = true;
+            }
+        });
+    }
+    return ids;
+}
+
+const TAG_GROUP_KINDS = { NORMAL: 'Gruppe', RELATIONSHIP: 'Beziehung', LOOKING_FOR: 'Ich suche', GENDER: 'Geschlecht' };
+
+function tagKindLabel(entry) {
+    if (entry.parentId) return 'Tag';
+    const rules = entry.group || {};
+    const parts = [];
+    if (rules.forProfile) parts.push('Profil');
+    if (rules.forEvents) parts.push('Events');
+    if (rules.levels) parts.push('Level');
+    if (rules.selection === 'ONE') parts.push('eines');
+    return `${TAG_GROUP_KINDS[rules.kind] || 'Gruppe'} (${parts.join(' + ')})`;
+}
+
+function tagMatchesFilter(entry, search, filter) {
+    if (filter === 'deleted' ? !entry.deleted : entry.deleted) return false;
+    if (filter === 'missing' && entry.nameDe && entry.nameIt && entry.nameDeAt) return false;
+    // Seed and admin entries have slug ids, tags users created an ObjectId (24 hex chars)
+    if (filter === 'user-created' && !/^[0-9a-f]{24}$/.test(entry.id)) return false;
+    if (!search) return true;
+    return [entry.id, entry.nameEn, entry.nameDe, entry.nameIt, entry.nameDeAt]
+        .some((name) => name && name.toLowerCase().includes(search));
+}
+
+function renderTags() {
+    const tbody = document.getElementById('tags-rows');
+    tbody.innerHTML = '';
+    const search = document.getElementById('tags-search').value.trim().toLowerCase();
+    const filter = document.getElementById('tags-filter').value;
+
+    const rows = filter === 'deleted'
+        ? tagsState.entries.filter((e) => e.deleted).map((entry) => ({ entry, depth: 0 }))
+        : tagTree();
+
+    rows.filter(({ entry }) => tagMatchesFilter(entry, search, filter)).forEach(({ entry, depth }) => {
+        const row = el('tr');
+        if (entry.deleted) row.classList.add('admin-row-deleted');
+        if (!entry.parentId) row.style.fontWeight = '600';
+
+        const nameCell = el('td', null, entry.nameEn);
+        nameCell.style.paddingLeft = `${0.75 + depth * 1.5}rem`;
+        row.appendChild(nameCell);
+        row.appendChild(el('td', null, entry.nameDe || '–'));
+        row.appendChild(el('td', null, entry.nameIt || '–'));
+        row.appendChild(el('td', null, entry.nameDeAt || '–'));
+        row.appendChild(el('td', 'admin-muted', entry.id));
+
+        let kind = tagKindLabel(entry);
+        if (entry.deleted) kind = entry.mergedIntoId ? `Zusammengeführt in ${entry.mergedIntoId}` : 'Gelöscht';
+        row.appendChild(el('td', null, kind));
+
+        const usage = tagsState.usage[entry.id] || { users: 0, events: 0 };
+        row.appendChild(el('td', null, String(usage.users)));
+        row.appendChild(el('td', null, String(usage.events)));
+        row.appendChild(el('td', null, entry.createdByUsername || '–'));
+
+        const actions = el('td', 'admin-actions-cell');
+        if (!entry.deleted) {
+            const addButton = (label, cls, onClick) => {
+                const button = el('button', `${cls} admin-inline-button`, label);
+                button.type = 'button';
+                button.addEventListener('click', onClick);
+                actions.appendChild(button);
+            };
+            addButton('Bearbeiten', 'secondary-button', () => openTagForm('edit', entry));
+            if (entry.parentId) {
+                addButton('Verschieben', 'secondary-button', () => openTagForm('move', entry));
+                addButton('Zusammenführen', 'secondary-button', () => openTagForm('merge', entry));
+            }
+            addButton('Löschen', 'delete-button', () => deleteTag(entry));
+        }
+        row.appendChild(actions);
+        tbody.appendChild(row);
+    });
+}
+
+// Fills a select with live entries in tree order, indented. `accept` decides which entries show.
+function fillTagSelect(selectId, accept, selectedId) {
+    const select = document.getElementById(selectId);
+    select.innerHTML = '';
+    tagTree().filter(({ entry }) => accept(entry)).forEach(({ entry, depth }) => {
+        const option = el('option', null, `${'— '.repeat(depth)}${entry.nameEn}${entry.nameDe ? ` / ${entry.nameDe}` : ''}`);
+        option.value = entry.id;
+        if (entry.id === selectedId) option.selected = true;
+        select.appendChild(option);
+    });
+}
+
+function setTagFormVisible(groupId, visible) {
+    document.getElementById(groupId).classList.toggle('hidden', !visible);
+}
+
+function openTagForm(mode, entry) {
+    tagsState.mode = mode;
+    tagsState.entry = entry;
+    const live = liveTagMap();
+    const inTagCategory = (e) => tagRoot(e, live)?.group?.forProfile === true;
+
+    const titles = {
+        'create-tag': 'Neues Tag',
+        'create-category': 'Neue Gruppe',
+        edit: entry && !entry.parentId ? 'Gruppe bearbeiten' : 'Tag bearbeiten',
+        move: 'Tag verschieben',
+        merge: 'Tag zusammenführen',
+    };
+    document.getElementById('tag-form-title').textContent = titles[mode];
+    document.getElementById('tag-form-context').textContent = entry ? `${entry.nameEn} (${entry.id})` : '';
+    document.getElementById('tag-form-submit').textContent = mode === 'merge' ? 'Zusammenführen' : 'Speichern';
+
+    const creating = mode === 'create-tag' || mode === 'create-category';
+    const isCategory = mode === 'create-category' || (mode === 'edit' && !entry.parentId);
+    setTagFormVisible('tag-form-id-group', creating);
+    setTagFormVisible('tag-form-parent-group', mode === 'create-tag' || mode === 'move');
+    setTagFormVisible('tag-form-target-group', mode === 'merge');
+    setTagFormVisible('tag-form-names-group', creating || mode === 'edit');
+    setTagFormVisible('tag-form-flags-group', isCategory);
+
+    document.getElementById('tag-form-id').value = '';
+    document.getElementById('tag-form-name-en').value = mode === 'edit' ? entry.nameEn : '';
+    document.getElementById('tag-form-name-de').value = mode === 'edit' ? entry.nameDe || '' : '';
+    document.getElementById('tag-form-name-it').value = mode === 'edit' ? entry.nameIt || '' : '';
+    document.getElementById('tag-form-name-at').value = mode === 'edit' ? entry.nameDeAt || '' : '';
+    // New groups start as a normal hobby group; kind and selection never change afterwards
+    const rules = (mode === 'edit' && entry.group) || {
+        kind: 'NORMAL', selection: 'MANY', levels: true, userCreatable: true,
+        defaultVisibility: 'PUBLIC', forProfile: true, forEvents: true,
+    };
+    document.getElementById('tag-form-kind').textContent = `Art: ${TAG_GROUP_KINDS[rules.kind]}`;
+    document.getElementById('tag-form-selection').value = rules.selection;
+    document.getElementById('tag-form-selection').disabled = mode === 'edit';
+    document.getElementById('tag-form-visibility').value = rules.defaultVisibility;
+    document.getElementById('tag-form-for-tags').checked = rules.forProfile;
+    document.getElementById('tag-form-for-events').checked = rules.forEvents;
+    document.getElementById('tag-form-levels').checked = rules.levels;
+    document.getElementById('tag-form-user-creatable').checked = rules.userCreatable;
+    tagsState.rules = rules;
+
+    if (mode === 'create-tag') {
+        fillTagSelect('tag-form-parent', inTagCategory, null);
+    }
+    if (mode === 'move') {
+        const own = tagSubtreeIds(entry.id);
+        fillTagSelect('tag-form-parent', (e) => !own.has(e.id) && inTagCategory(e), entry.parentId);
+    }
+    if (mode === 'merge') {
+        const own = tagSubtreeIds(entry.id);
+        fillTagSelect('tag-form-target', (e) => e.parentId && !own.has(e.id), null);
+    }
+
+    document.getElementById('tag-form-error').textContent = '';
+    document.getElementById('tag-form-modal').classList.remove('hidden');
+}
+
+function closeTagForm() {
+    document.getElementById('tag-form-modal').classList.add('hidden');
+}
+
+function readTagNames() {
+    const value = (id) => document.getElementById(id).value.trim() || null;
+    return {
+        nameEn: value('tag-form-name-en') || '',
+        nameDe: value('tag-form-name-de'),
+        nameIt: value('tag-form-name-it'),
+        nameDeAt: value('tag-form-name-at'),
+    };
+}
+
+async function deleteTag(entry) {
+    const usage = tagsState.usage[entry.id] || { users: 0, events: 0 };
+    const question = entry.parentId
+        ? `"${entry.nameEn}" löschen? ${usage.users} Nutzer verlieren es (samt Notiz), ${usage.events} aktive Events den Tag. Unter-Tags rutschen eine Ebene hoch.`
+        : `Gruppe "${entry.nameEn}" löschen? Geht nur, wenn keine Tags darunter hängen und kein aktives Event sie als Typ hat.`;
+    if (!confirm(question)) return;
+    try {
+        await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
+    } catch (err) {
+        alert(err.message || 'Löschen fehlgeschlagen.');
+    }
+    loadTags();
+}
+
+document.getElementById('tags-search')?.addEventListener('input', renderTags);
+document.getElementById('tags-filter')?.addEventListener('change', renderTags);
+document.getElementById('tags-add-tag')?.addEventListener('click', () => openTagForm('create-tag', null));
+document.getElementById('tags-add-category')?.addEventListener('click', () => openTagForm('create-category', null));
+document.getElementById('tag-form-cancel')?.addEventListener('click', closeTagForm);
+
+document.getElementById('tag-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById('tag-form-error');
+    errorEl.textContent = '';
+    const { mode, entry } = tagsState;
+    const json = (body) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const flags = () => ({
+        group: {
+            kind: tagsState.rules.kind,
+            selection: document.getElementById('tag-form-selection').value,
+            levels: document.getElementById('tag-form-levels').checked,
+            userCreatable: document.getElementById('tag-form-user-creatable').checked,
+            defaultVisibility: document.getElementById('tag-form-visibility').value,
+            forProfile: document.getElementById('tag-form-for-tags').checked,
+            forEvents: document.getElementById('tag-form-for-events').checked,
+        },
+    });
+
+    try {
+        if (mode === 'create-tag' || mode === 'create-category') {
+            await adminFetchJson('/chefdev/api/tags', {
+                method: 'POST',
+                ...json({
+                    id: document.getElementById('tag-form-id').value.trim(),
+                    parentId: mode === 'create-tag' ? document.getElementById('tag-form-parent').value : null,
+                    ...readTagNames(),
+                    ...(mode === 'create-category' ? flags() : {}),
+                }),
+            });
+        } else if (mode === 'edit') {
+            await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}`, {
+                method: 'PUT',
+                ...json({ ...readTagNames(), ...(entry.parentId ? {} : flags()) }),
+            });
+        } else if (mode === 'move') {
+            await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}/move`, {
+                method: 'POST',
+                ...json({ parentId: document.getElementById('tag-form-parent').value }),
+            });
+        } else if (mode === 'merge') {
+            const targetId = document.getElementById('tag-form-target').value;
+            const target = liveTagMap().get(targetId);
+            if (!confirm(`"${entry.nameEn}" in "${target?.nameEn ?? targetId}" zusammenführen? Das lässt sich nicht rückgängig machen.`)) return;
+            await adminFetchJson(`/chefdev/api/tags/${encodeURIComponent(entry.id)}/merge`, {
+                method: 'POST',
+                ...json({ targetId }),
+            });
+        }
+        closeTagForm();
+        loadTags();
     } catch (err) {
         errorEl.textContent = err.message || 'Speichern fehlgeschlagen.';
     }

@@ -152,6 +152,8 @@
     <string name="feature_security_text">Nochrichta sind bald Ende zu Ende verschlüsselt.</string>
     <string name="feature_security_badge">Bald verfügbar</string>
     <string name="feature_security_title">Sicherheit</string>
+    <string name="feature_tags_text">Zoag dine Hobbys, Sprocha und was du grad suachsch – und find Lüt und Events, die zu dir passand.</string>
+    <string name="feature_tags_title">Über mi</string>
     <string name="features_title">Was macht Schneaggchat bsundrig</string>
     <string name="footer_delete_account">Account löscha</string>
     <string name="footer_legal_heading">Rechtliches</string>

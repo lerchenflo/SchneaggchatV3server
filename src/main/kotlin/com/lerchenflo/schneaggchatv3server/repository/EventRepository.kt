@@ -6,8 +6,8 @@ import org.springframework.data.mongodb.repository.MongoRepository
 
 interface EventRepository : MongoRepository<Event, ObjectId> {
 
-    fun findByGroupId(groupId: ObjectId): Event?
+    fun findByChatId(chatId: ObjectId): Event?
 
-    fun findByPreviousGroupId(previousGroupId: ObjectId): List<Event>
+    fun findByPreviousChatId(previousChatId: ObjectId): List<Event>
 
 }

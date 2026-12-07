@@ -20,29 +20,28 @@ class WakeController(
 ) {
 
     data class WakeRequest(
-        @field:NotBlank(message = "Target must not be blank")
-        val targetId: String,
-
-        val isGroup: Boolean = false,
+        /** A DIRECT chat wakes the partner, a GROUP chat its members. */
+        @field:NotBlank(message = "Chat ID must not be blank")
+        @field:Size(max = 24, message = "Chat ID too long")
+        val chatId: String,
 
         @field:Size(max = MAX_REASON_LENGTH, message = "Reason too long")
         val reason: String = "",
     )
 
     /**
-     * Wake a friend or a group: plays an alarm on every consenting Android device of the target.
+     * Wake the partner of a DIRECT chat or the members of a GROUP chat: plays an alarm on every consenting Android device.
      * Whoever is not reachable is reported back through [WakeResponse.outcome] rather than an
      * error, so the sender can tell "nobody allows this" apart from "it went through".
      */
     @PostMapping("/send")
     fun sendWake(@Valid @RequestBody request: WakeRequest): WakeResponse {
         val senderId = requireAuth()
-        require(ValidationUtils.validateObjectId(request.targetId)) { "Invalid target ID" }
+        require(ValidationUtils.validateObjectId(request.chatId)) { "Invalid chat ID" }
 
         return wakeService.sendWake(
             senderId = senderId,
-            targetId = ObjectId(request.targetId),
-            isGroup = request.isGroup,
+            chatId = ObjectId(request.chatId),
             reason = request.reason.trim(),
         )
     }

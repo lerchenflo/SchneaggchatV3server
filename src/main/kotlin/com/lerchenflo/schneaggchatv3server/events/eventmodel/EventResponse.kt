@@ -1,16 +1,19 @@
 package com.lerchenflo.schneaggchatv3server.events.eventmodel
 
+import com.lerchenflo.schneaggchatv3server.tags.model.TagLevel
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 
 data class EventResponse(
     val id: String,
     val creatorId: String,
-    val type: EventType,
+    val categoryId: String,
+    val tagIds: List<String>,
+    val targetLevels: List<TagLevel>,
     val title: String,
     val description: String,
-    val groupId: String?,
-    /** Chat a createGroup on this event reconnects instead of creating a new one, see Event.previousGroupId. Null = none. */
-    val previousGroupId: String? = null,
+    val chatId: String?,
+    /** Chat a createGroup on this event reconnects instead of creating a new one, see Event.previousChatId. Null = none. */
+    val previousChatId: String? = null,
     val location: LatLong?,
     val startDate: Long,
     val closeDate: Long?,
@@ -19,6 +22,8 @@ data class EventResponse(
     val participations: List<EventParticipationResponse> = emptyList(),
     val visibility: EventVisibility,
     val maxUsers: Int? = null,
+    /** Entry fee in euro cents (1250 = 12,50 €), 0 = free. */
+    val entryFeeCents: Long,
     val groupDeleteDelay: GroupDeleteDelay,
     /** Reminder lead times in minutes before [startDate], longest first. Empty = none. */
     val reminderMinutes: List<Int>,

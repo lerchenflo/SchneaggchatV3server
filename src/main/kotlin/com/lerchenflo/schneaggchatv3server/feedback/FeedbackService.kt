@@ -108,7 +108,7 @@ class FeedbackService(
     fun create(
         type: FeedbackType,
         title: String,
-        description: String,
+        description: String?,
         tags: List<FeedbackTag>,
         location: String?,
         premium: Boolean,
@@ -217,8 +217,9 @@ class FeedbackService(
      *
      * A type change resets the status to the start status of the new type and drops the votes the
      * new type and status can't hold ("didn't know", and "don't need it" on a bug); up and down votes
-     * stay. Premium and location only exist on features, so a switch to a bug clears both; premium is
-     * not editable, so it does not come back on a switch back to a feature.
+     * stay. Premium and location only exist on features, so a switch to a bug clears both and a sent
+     * `premium = true` is dropped for a bug, like on create. [premium] null (released clients don't
+     * send it) keeps the stored value; a switch back to a feature sets it again only when sent.
      *
      * An edit is no news for others: it moves [FeedbackEntry.updatedAt] for the sync, never
      * [FeedbackEntry.activityAt]. An edit that changes nothing writes nothing and sets no
@@ -228,9 +229,10 @@ class FeedbackService(
         entryId: ObjectId,
         type: FeedbackType,
         title: String,
-        description: String,
+        description: String?,
         tags: List<FeedbackTag>,
         location: String?,
+        premium: Boolean?,
         requesterId: ObjectId,
     ): FeedbackEntryResponse {
         val fields = validEntryFields(type, title, description, tags, location)
@@ -253,7 +255,7 @@ class FeedbackService(
                 tags = tags,
                 location = fields.location,
                 status = if (typeChanged) FeedbackStatus.initialFor(type) else entry.status,
-                premium = entry.premium && type == FeedbackType.FEATURE,
+                premium = (premium ?: entry.premium) && type == FeedbackType.FEATURE,
                 votes = if (!typeChanged) entry.votes else entry.votes.filterValues {
                     it != FeedbackVote.DIDNT_KNOW && !(it == FeedbackVote.NOT_NEEDED && type == FeedbackType.BUG)
                 },
@@ -374,17 +376,18 @@ class FeedbackService(
     private fun validEntryFields(
         type: FeedbackType,
         title: String,
-        description: String,
+        description: String?,
         tags: List<FeedbackTag>,
         location: String?,
     ): EntryFields {
         val trimmedTitle = title.trim()
-        val trimmedDescription = description.trim()
+        // Optional: no description is stored as "", so responses keep a non-null string.
+        val trimmedDescription = description.orEmpty().trim()
         // Location only makes sense for features ("where to find it") - silently dropped for bugs.
         val trimmedLocation = if (type == FeedbackType.FEATURE) location?.trim()?.ifEmpty { null } else null
 
         require(ValidationUtils.validateFeedbackTitle(trimmedTitle)) { "Title must be 3 to 100 characters" }
-        require(ValidationUtils.validateFeedbackDescription(trimmedDescription)) { "Description must be 1 to 2000 characters" }
+        require(ValidationUtils.validateFeedbackDescription(trimmedDescription)) { "Description must be at most 2000 characters" }
         require(ValidationUtils.validateFeedbackTags(tags.size, tags.distinct().size)) { "Pick 1 to 3 distinct tags" }
         require(ValidationUtils.validateFeedbackLocation(trimmedLocation)) { "Location too long" }
         return EntryFields(trimmedTitle, trimmedDescription, trimmedLocation)

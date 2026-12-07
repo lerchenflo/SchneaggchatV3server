@@ -2,8 +2,11 @@ package com.lerchenflo.schneaggchatv3server.user.friends
 
 import com.lerchenflo.schneaggchatv3server.repository.FriendshipRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import org.bson.types.ObjectId
+import org.springframework.dao.DuplicateKeyException
+import org.springframework.data.mongodb.core.FindAndModifyOptions
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
@@ -68,7 +71,8 @@ class FriendsLookupService(
         val shareLocation: Boolean = false,
         val shareSpeedHeading: Boolean = false,
         val shareSnailTrail: Boolean = false,
-        val allowWake: Boolean = false,
+        val allowWake: Boolean = false, // the viewer lets the other user wake them
+        val otherUserAllowsViewerToWake: Boolean = false, // per-friend setting only, without the master switch
     )
 
     fun getAllInteractions(userId: ObjectId): List<UserInteraction> {
@@ -101,9 +105,14 @@ class FriendsLookupService(
     private fun Friendship.toInteraction(viewerId: ObjectId): UserInteraction {
         val otherUserId = if (userId1 == viewerId) userId2 else userId1
 
+        //Both sides' settings in one query, this runs for every friend on each location update
+        val settings = mongoTemplate.find(
+            Query(Criteria.where("friendshipId").`is`(id)),
+            FriendshipSetting::class.java
+        )
         //The viewer's own setting: nickname they gave to otherUserId, and
         //whether they (the viewer) share their location with otherUserId
-        val friendshipSetting = friendshipSettingsService.getFriendshipSetting(id, viewerId)
+        val friendshipSetting = settings.find { it.userId == viewerId }
 
         return UserInteraction(
             userId = otherUserId,
@@ -121,6 +130,7 @@ class FriendsLookupService(
             shareSpeedHeading = friendshipSetting?.shareSpeedHeading ?: false,
             shareSnailTrail = friendshipSetting?.shareSnailTrail ?: false,
             allowWake = friendshipSetting?.allowWake ?: false,
+            otherUserAllowsViewerToWake = settings.find { it.userId == otherUserId }?.allowWake ?: false,
         )
     }
 
@@ -268,6 +278,26 @@ class FriendsLookupService(
     fun saveFriendship(friendship: Friendship) : Friendship {
         return friendshipRepository.save(friendship)
     }
+
+    /** Inserts a new row. Null when a row of the same pair was inserted at the same moment (unique index). */
+    fun insertIfNew(friendship: Friendship): Friendship? =
+        try {
+            friendshipRepository.insert(friendship)
+        } catch (_: DuplicateKeyException) {
+            null
+        }
+
+    /**
+     * Turns a PENDING row into ACCEPTED in one step. Null when the row is not PENDING any more: an
+     * accept from another device at the same moment already did it, or the row changed otherwise.
+     */
+    fun acceptIfPending(friendshipId: ObjectId): Friendship? =
+        mongoTemplate.findAndModify(
+            Query(Criteria.where("_id").`is`(friendshipId).and("status").`is`(FriendshipStatus.PENDING)),
+            Update().set("status", FriendshipStatus.ACCEPTED).set("updatedAt", Clock.System.now()),
+            FindAndModifyOptions.options().returnNew(true),
+            Friendship::class.java,
+        )
 
     fun deleteFriendshipEntry(friendship: Friendship) {
 

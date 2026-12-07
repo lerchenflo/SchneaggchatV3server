@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user.friends
 
+import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -10,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import org.bson.types.ObjectId
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
@@ -24,6 +26,8 @@ class FriendsService(
     private val notificationService: NotificationService,
     private val friendsSettingsService: FriendsSettingsService,
     private val systemMessageService: SystemMessageService,
+    private val chatLookupService: ChatLookupService,
+    private val tagService: TagService,
 ) {
 
     /**
@@ -33,6 +37,8 @@ class FriendsService(
      */
     fun sendFriendRequest(fromUserId: ObjectId, toUserId: ObjectId): Friendship {
         require(fromUserId != toUserId) { "Users cannot send friend requests to themselves" }
+        // A request towards an id without a user would leave a pending row nobody can ever answer
+        if (userLookupService.findById(toUserId) == null) throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
 
         // Check if friendship already exists (in any direction)
         val existing = friendsLookupService.findFriendship(fromUserId, toUserId)
@@ -42,41 +48,7 @@ class FriendsService(
             logType = LogType.FRIEND_REQUEST_SENT,
         )
 
-        if (existing != null) {
-            return when (existing.status) {
-                FriendshipStatus.ACCEPTED -> {
-                    // Already friends. Nothing changes, but the requesting device evidently has a
-                    // stale view - push it the real one.
-                    notificationService.notifyRelationChange(recipientId = fromUserId, otherUserId = toUserId)
-                    existing
-                }
-                FriendshipStatus.PENDING -> {
-                    // If the other user already sent a request, auto-accept
-                    if (existing.requesterId == toUserId) {
-                        acceptFriendRequest(fromUserId, toUserId)
-                    } else {
-                        // Request already sent - same stale-view case as above
-                        notificationService.notifyRelationChange(recipientId = fromUserId, otherUserId = toUserId)
-                        existing
-                    }
-                }
-                FriendshipStatus.DECLINED -> {
-                    // Resend request - update existing record. The requester must become the
-                    // sender: keeping the old one would let the user who declined send a request
-                    // and then "accept" it themselves on their next addfriend call.
-                    val resent = existing.copy(
-                        requesterId = fromUserId,
-                        status = FriendshipStatus.PENDING,
-                        updatedAt = Clock.System.now(),
-                    )
-                    friendsLookupService.saveFriendship(resent).also {
-                        notifyNewFriendRequest(fromUserId, toUserId)
-                    }
-                }
-                FriendshipStatus.BLOCKED ->
-                    throw IllegalStateException("Cannot send friend request - user is blocked")
-            }
-        }
+        if (existing != null) return answerExisting(existing, fromUserId, toUserId)
 
         // Create new friendship request
         val friendship = Friendship(
@@ -86,12 +58,57 @@ class FriendsService(
             status = FriendshipStatus.PENDING
         )
 
-        val saved = friendsLookupService.saveFriendship(friendship)
+        // Both users can send at the same moment: the unique index keeps one row, and the other
+        // request is answered like the second one of two in a row (it accepts the first)
+        val saved = friendsLookupService.insertIfNew(friendship)
+            ?: return answerExisting(
+                friendsLookupService.findFriendship(fromUserId, toUserId)
+                    ?: throw ResponseStatusException(HttpStatus.CONFLICT, "The friendship changed at the same moment"),
+                fromUserId,
+                toUserId,
+            )
 
         notifyNewFriendRequest(fromUserId, toUserId)
 
         return saved
     }
+
+    /** A request towards a user who already has a row with the sender. */
+    private fun answerExisting(existing: Friendship, fromUserId: ObjectId, toUserId: ObjectId): Friendship =
+        when (existing.status) {
+            FriendshipStatus.ACCEPTED -> {
+                // Already friends. Nothing changes, but the requesting device evidently has a
+                // stale view - push it the real one.
+                notificationService.notifyRelationChange(recipientId = fromUserId, otherUserId = toUserId)
+                existing
+            }
+            FriendshipStatus.PENDING -> {
+                // If the other user already sent a request, auto-accept
+                if (existing.requesterId == toUserId) {
+                    acceptFriendRequest(fromUserId, toUserId)
+                } else {
+                    // Request already sent - same stale-view case as above
+                    notificationService.notifyRelationChange(recipientId = fromUserId, otherUserId = toUserId)
+                    existing
+                }
+            }
+            FriendshipStatus.DECLINED -> {
+                // Resend request - update existing record. The requester must become the
+                // sender: keeping the old one would let the user who declined send a request
+                // and then "accept" it themselves on their next addfriend call.
+                val resent = existing.copy(
+                    requesterId = fromUserId,
+                    status = FriendshipStatus.PENDING,
+                    updatedAt = Clock.System.now(),
+                )
+                friendsLookupService.saveFriendship(resent).also {
+                    notifyNewFriendRequest(fromUserId, toUserId)
+                }
+            }
+            // A client error, not a server one (an IllegalStateException would end as a 500)
+            FriendshipStatus.BLOCKED ->
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot send friend request - user is blocked")
+        }
 
     /**
      * Pushes a just-saved pending request to both users. Runs after the save: the receiver's
@@ -126,10 +143,13 @@ class FriendsService(
             { "Unauthorized friend request action - user: ${userLookupService.getUsername(acceptingUserId)}, action: ACCEPT, requester: ${userLookupService.getUsername(requesterId)}: Not the recipient" }
         ) { "Only the recipient can accept a friend request" }
 
-        friendship.status = FriendshipStatus.ACCEPTED
-        friendship.updatedAt = Clock.System.now()
-
-        val saved = friendsLookupService.saveFriendship(friendship)
+        // One step from PENDING: of two accepts at the same moment (two devices) only one goes on to
+        // the chat and the system message; the other answers with the accepted row
+        val saved = friendsLookupService.acceptIfPending(friendship.id)
+            ?: return friendsLookupService.findFriendship(acceptingUserId, requesterId)
+                ?.takeIf { it.status == FriendshipStatus.ACCEPTED }
+                ?.also { notificationService.notifyRelationChange(recipientId = acceptingUserId, otherUserId = requesterId) }
+                ?: throw ResponseStatusException(HttpStatus.CONFLICT, "The friendship changed at the same moment")
 
         AppLogger.info("New friendship saved")
 
@@ -142,6 +162,11 @@ class FriendsService(
             receivingUser = requesterId,
             accepted = true,
         )
+
+        // The DIRECT chat (new, or the old one after unfriend / block), told to both sides before
+        // the system message goes into it
+        val chat = chatLookupService.getOrCreateDirectChat(acceptingUserId, requesterId)
+        notificationService.notifyChatUpdate(chat = chat, members = chatLookupService.getMembers(chat.id))
 
         systemMessageService.friendshipAccepted(
             acceptingUserId = acceptingUserId,
@@ -185,6 +210,8 @@ class FriendsService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Friendship not found")
 
         deleteFriendship(friendship)
+        // A partner must be a friend: the shown link breaks on both sides
+        tagService.breakPartnerLink(userId, friendId)
 
         //No row left, so both sides get the other user as deleted
         notificationService.notifyRelationChange(recipientId = userId, otherUserId = friendId)
@@ -208,7 +235,10 @@ class FriendsService(
             status = FriendshipStatus.BLOCKED
         )
 
-        return friendsLookupService.saveFriendship(friendship)
+        return friendsLookupService.saveFriendship(friendship).also {
+            // A partner must be a friend: the shown link breaks on both sides
+            tagService.breakPartnerLink(blockingUserId, blockedUserId)
+        }
     }
 
     /**
@@ -228,7 +258,7 @@ class FriendsService(
 
 
     fun deleteFriendship(friendship: Friendship) {
-        friendsSettingsService.deleteFriendshipSettingById(friendship.id)
+        friendsSettingsService.deleteFriendshipSettings(friendship.id)
 
         friendsLookupService.deleteFriendshipEntry(friendship)
     }
@@ -316,9 +346,15 @@ class FriendsService(
             )
         )
 
-        //Only the changing user's own devices need to know - the friend's view is unaffected, and
-        //they have no business knowing whether someone allows them to wake them until they try.
+        //The friend sees the result as canWakeThisFriend. With the master switch off it stays false,
+        //so they get nothing; switching it on sends the row to all friends (UserService.setWakeGlobal).
+        val friendViewChanged = userLookupService.findById(userId)?.allowWakeGlobal == true
+
+        //The friend's sync only looks at their own setting row, so bump the friendship for them
+        if (friendViewChanged) friendsLookupService.touchFriendship(friendship.id)
+
         notificationService.notifyRelationChange(recipientId = userId, otherUserId = friendId)
+        if (friendViewChanged) notificationService.notifyRelationChange(recipientId = friendId, otherUserId = userId)
     }
 
     /**

@@ -19,8 +19,8 @@ class AudioManager {
         return targetFile.readBytes()
     }
 
-    fun saveAudioMessage(audio: MultipartFile, messageId: ObjectId, group: Boolean): String {
-        val filename = getAudioMessageFileName(messageId, group)
+    fun saveAudioMessage(audio: MultipartFile, messageId: ObjectId): String {
+        val filename = getAudioMessageFileName(messageId)
         //val downscaledImage = downscaleIfNeeded(ImageIO.read(image.inputStream))
 
         val audiosDir = File("/app/audio_messages")
@@ -39,12 +39,13 @@ class AudioManager {
         return filename
     }
 
-    fun getAudioMessageFileName(messageId: ObjectId, group: Boolean): String {
-        val prefix = if (group) "group" else "user"
-        return "${prefix}_audio_${messageId.toHexString()}_message.m4a"
+    /** One name per message whatever the chat type (the chat-based migration renamed the old files). */
+    fun getAudioMessageFileName(messageId: ObjectId): String {
+        return "${messageId.toHexString()}.m4a"
     }
 
-    fun deleteMessageAudio(messageId: ObjectId, group: Boolean) {
-        File("/app/audio_messages", getAudioMessageFileName(messageId, group)).delete()
+    /** A missing file (already expired or deleted) is fine. */
+    fun deleteMessageAudio(messageId: ObjectId) {
+        File("/app/audio_messages", getAudioMessageFileName(messageId)).delete()
     }
 }

@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.announcement.model
 
+import com.lerchenflo.schneaggchatv3server.authentication.AuthController.DEVICETYPE
 import org.bson.types.ObjectId
 import org.springframework.data.annotation.Id
 import org.springframework.data.annotation.TypeAlias
@@ -12,7 +13,8 @@ import kotlin.time.Instant
 
 /**
  * A notice an admin writes in the app's developer settings. Every user except the test account
- * sees the newest active one as a dismissible banner, in their own language.
+ * sees the newest active one for their device's platform as a dismissible banner, in their own
+ * language.
  *
  * [id] is a running number handed out by [com.lerchenflo.schneaggchatv3server.announcement.AnnouncementLookupService.nextId]
  * and never reused. The read state is only `PersonalUserSettings.lastDismissedAnnouncementId`, so
@@ -34,10 +36,18 @@ data class Announcement(
 
     val expiresAt: Instant,
 
+    // Never empty. Announcements stored before this field have none and are for everyone
+    val platforms: Set<DEVICETYPE> = ALL_PLATFORMS,
+
     val createdBy: ObjectId,
     val createdAt: Instant,
     val updatedAt: Instant,
-)
+) {
+    companion object {
+        /** The platforms the app runs on. WEB is only the admin panel, which shows no announcements. */
+        val ALL_PLATFORMS: Set<DEVICETYPE> = setOf(DEVICETYPE.ANDROID, DEVICETYPE.IOS, DEVICETYPE.DESKTOP)
+    }
+}
 
 data class AnnouncementText(
     val title: String,

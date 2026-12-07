@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.notifications.apns
 
+import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.monitoring.ServerMetrics
 import com.eatthepath.pushy.apns.ApnsClient
 import com.eatthepath.pushy.apns.ApnsClientBuilder
@@ -160,24 +161,25 @@ class ApnsService(
         // apns-priority: 10 (IMMEDIATE) is set via DeliveryPriority.IMMEDIATE in send.
         val fallbackTitle = when (notification) {
             is NotificationResponse.MessageNotificationResponse ->
-                if (notification.groupMessage) notification.groupName.ifEmpty { notification.senderName }
+                if (notification.chatType == ChatType.GROUP) notification.chatName.ifEmpty { notification.senderName }
                 else notification.senderName
             is NotificationResponse.FriendRequestNotificationResponse -> "Schneaggchat"
             is NotificationResponse.SystemNotificationResponse -> notification.title
             is NotificationResponse.BirthdayNotificationResponse ->
                 if (notification.ownBirthday) "Happy Birthday!" else "Schneaggchat"
             is NotificationResponse.WakeNotificationResponse -> notification.senderName
-            is NotificationResponse.EventNotificationResponse -> notification.creatorName
+            is NotificationResponse.EventNotificationResponse -> notification.inviterName ?: notification.creatorName
             is NotificationResponse.EventReminderNotificationResponse -> "Reminder: ${notification.eventTitle}"
             is NotificationResponse.EventUpdateNotificationResponse -> notification.eventTitle
             is NotificationResponse.MapSightingNotificationResponse -> notification.entryName
+            is NotificationResponse.PublicEventNotificationResponse -> notification.eventTitle
         }
         val fallbackBody = when (notification) {
             is NotificationResponse.MessageNotificationResponse ->
                 if (notification.reaction)
                     "${notification.senderName} reacted to your message"
-                else if (notification.groupMessage)
-                    "New message in ${notification.groupName.ifEmpty { notification.senderName }}"
+                else if (notification.chatType == ChatType.GROUP)
+                    "New message in ${notification.chatName.ifEmpty { notification.senderName }}"
                 else
                     "New message from ${notification.senderName}"
             is NotificationResponse.FriendRequestNotificationResponse ->
@@ -200,7 +202,9 @@ class ApnsService(
             is NotificationResponse.MapSightingNotificationResponse -> when (notification.sightingType) {
                 MapSightingType.POLICE -> "Police seen"
                 MapSightingType.RADAR -> "Mobile radar seen"
-            }
+            } + (notification.areaName?.let { " in $it" } ?: "")
+            is NotificationResponse.PublicEventNotificationResponse ->
+                notification.areaName?.let { "New event in $it" } ?: "New event near you"
         }
 
         // No interruption-level, so iOS uses active: shown at once with sound, and Focus and the

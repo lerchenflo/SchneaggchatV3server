@@ -1,7 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.core
 
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.ExtensionItemData
-import com.lerchenflo.schneaggchatv3server.group.groupextensions.model.ExtensionSettings
+import com.lerchenflo.schneaggchatv3server.chat.extensions.ExtensionItemData
+import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ExtensionSettings
 import com.lerchenflo.schneaggchatv3server.schneaggmap.LocationData
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.AttributeValue
 import com.lerchenflo.schneaggchatv3server.util.Json

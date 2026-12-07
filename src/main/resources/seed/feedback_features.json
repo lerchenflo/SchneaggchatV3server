@@ -58,15 +58,23 @@
     "seedKey": "schneaggmap-places",
     "premium": true,
     "title": "Bearbeitbare Karte mit öffentlichen Orten",
-    "description": "Alle können Orte auf der Schneaggmap hinzufügen und bearbeiten (Eis, WLAN, Sportplätze und vieles mehr), nach Typ gruppiert und durchsuchbar. Polizei und mobile Radare können gemeldet werden, auf Wunsch mit Push-Warnung (Einstellungen → Schneaggmap → Polizei- und Radar-Warnungen).",
+    "description": "Alle können Orte auf der Schneaggmap hinzufügen und bearbeiten (Eis, WLAN, Sportplätze und vieles mehr), nach Typ gruppiert und durchsuchbar. Polizei und mobile Radare können gemeldet werden, auf Wunsch mit Push-Warnung, von überall oder nur aus deinen eigenen Benachrichtigungsgebieten (Einstellungen → Schneaggmap → Polizei- und Radar-Warnungen, Benachrichtigungsgebiete).",
     "tags": ["MAP"],
     "location": "Untere Navigation → Karte"
   },
   {
+    "seedKey": "notification-areas",
+    "premium": true,
+    "title": "Benachrichtigungsgebiete auf der Karte",
+    "description": "Zeichne bis zu 10 Gebiete auf der Karte: Polizei- und Radar-Warnungen und neue öffentliche Events kommen dann nur noch aus diesen Gebieten. Jedes Gebiet kannst du ein- und ausschalten und festlegen, ob es für Polizei und Radar, für Events oder für beides gilt. Für neue öffentliche Events wählst du außerdem: aus, nur zu deinen Hobbys oder alle in der Nähe. Deine Gebiete sieht nur der Server, nie wo du gerade bist.",
+    "tags": ["NOTIFICATIONS", "MAP", "EVENTS"],
+    "location": "Einstellungen → Benachrichtigungen → Benachrichtigungsgebiete (auch unter Einstellungen → Schneaggmap)"
+  },
+  {
     "seedKey": "annotations",
     "premium": true,
-    "title": "@Annotations für User, Orte, Events und mehr",
-    "description": "Erwähne User, Orte auf der Karte, Events und mehr in Nachrichten und Umfragen mit @ – ein Tipp darauf öffnet das verlinkte Element.",
+    "title": "@Annotations für User, Orte, Events, Spiele, Tags und mehr",
+    "description": "Erwähne mit @ User, Orte auf der Karte, Events, Spiele, Feedback-Einträge, Einstellungsseiten und Tags in Nachrichten und Umfragen – ein Tipp darauf öffnet das verlinkte Element (außer bei Tags). Schon beim Tippen schlägt die App passende Einträge vor, Chatmitglieder zuerst; Tags nur, wenn jemand im Chat sie hat. Ein erwähnter Tag zählt als Erwähnung für alle im Chat, die ihn haben. In Gruppen sind Nachrichten markiert, die dich oder einen deiner Tags erwähnen oder dir antworten, und die Chatliste zeigt ein @, solange so eine Nachricht ungelesen ist.",
     "tags": ["CHAT"],
     "location": "Chat → @ im Textfeld eingeben"
   },
@@ -81,14 +89,14 @@
   {
     "seedKey": "events",
     "title": "Events mit Kalender, Erinnerungen und Teilnehmern",
-    "description": "Erstelle Events, lade Freunde ein und behalte alles in der Wochen- oder Monatsansicht im Blick. Jedes Event hat eine Detailseite mit allen Zu- und Absagen und einer Karte. Du bekommst Erinnerungen vor dem Start und eine Meldung, wenn sich Zeit oder Ort ändern oder das Event abgesagt wird. Events können in den Handykalender übernommen werden.",
+    "description": "Erstelle Events, lade Freunde ein und behalte alles in der Wochen- oder Monatsansicht im Blick. Beim Erstellen oder Bearbeiten kannst du einen Eintrittspreis in Euro angeben, der auf der Event-Karte und der Detailseite steht, und „Alle dürfen einladen“ einschalten (bei öffentlichen Events schon an), dann können alle Teilnehmer ihre Freunde einladen. Jedes Event hat eine Detailseite mit allen Zu- und Absagen und einer Karte; „In Maps öffnen“ neben „Zum Kalender hinzufügen“ öffnet den Ort in deiner Karten-App (nur wenn das Event einen Ort hat). Du bekommst Erinnerungen vor dem Start, auch als Nachricht im Gruppenchat des Events, und eine Meldung, wenn sich Zeit oder Ort ändern oder das Event abgesagt wird. Events können in den Handykalender übernommen werden.",
     "tags": ["EVENTS"],
     "location": "Untere Navigation → Events"
   },
   {
     "seedKey": "games",
     "title": "Bestenlisten und Gesamtranking",
-    "description": "Bestenlisten pro Spiel und ein Ranking über alle Spiele. Der Spielstand wird gespeichert.",
+    "description": "Bestenlisten pro Spiel und ein Ranking über alle Spiele. Der Spielstand wird gespeichert. Neben dem Gesamtranking startet „Zufälliges Spiel starten“ ein zufälliges Einzelspiel.",
     "tags": ["GAMES"],
     "location": "Untere Navigation → Spiele"
   },
@@ -198,6 +206,13 @@
     "location": "Untere Navigation → Spiele → Dartcounter"
   },
   {
+    "seedKey": "feature-quiz",
+    "title": "Feature-Quiz",
+    "description": "Ein Quiz über die Features von Schneaggchat: Jede Runde stellt Fragen zu Funktionen der App, auch mit der Antwort, dass es ein Feature gar nicht gibt, und nach jeder Antwort folgt eine kurze Erklärung. Dazwischen kommen offene Feature-Wünsche vom Feedback-Board. Nach jeder Karte bewertest du das Feature mit den Abstimmknöpfen des Boards. Bestenliste mit der Zeit als Entscheidung bei Gleichstand, zählt im Gesamtranking.",
+    "tags": ["GAMES"],
+    "location": "Untere Navigation → Spiele → Feature-Quiz oder über den Knopf im Feedback-Board"
+  },
+  {
     "seedKey": "tool-coinflip",
     "title": "Münzwurf",
     "description": "Kopf oder Zahl für eine schnelle Entscheidung.",
@@ -228,9 +243,9 @@
   {
     "seedKey": "image-messages",
     "title": "Bilder senden und in Schneaggchat teilen",
-    "description": "Sende Bilder in Chats und teile Bilder aus anderen Apps direkt in einen Schneaggchat-Chat.",
+    "description": "Sende Bilder in Chats und teile Bilder aus anderen Apps direkt in einen Schneaggchat-Chat. Mit „Volle Qualität“ unter der Bildvorschau geht das Original mit allen Metadaten inklusive Standort raus, sonst eine kleinere Kopie; das Häkchen ist bei jedem neuen Bild wieder aus. Fotos von der Chat-Kamera landen sofort in der Galerie deines Handys, empfangene Bilder von anderen auch (Einstellung, standardmäßig an, nur auf Handys).",
     "tags": ["CHAT"],
-    "location": "Chat → + neben dem Textfeld"
+    "location": "Chat → + neben dem Textfeld → Bild; Einstellungen → Miscellaneous → Bilder & Medien"
   },
   {
     "seedKey": "shared-content",
@@ -263,17 +278,17 @@
   {
     "seedKey": "groups",
     "title": "Gruppen mit Admins, Bildern und Lösch-Countdown",
-    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen.",
+    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen. Eine Gruppe, die du verlassen hast oder aus der du entfernt wurdest, bleibt in der Chatliste und ihre Nachrichten bleiben lesbar; „Chat löschen“ im ⋮-Menü entfernt sie nur von diesem Gerät.",
     "tags": ["GROUPS"],
-    "location": "Chatauswahl → neuer Chat → Gruppe erstellen"
+    "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder"
   },
   {
     "seedKey": "group-extensions",
     "premium": true,
-    "title": "Chat-Erweiterungen für Gruppen",
-    "description": "Erweitere Gruppenchats um gemeinsame Werkzeuge: einen gemeinsamen Texteditor, Geld aufteilen, eine Zitatesammlung und einen Tourenplaner.",
-    "tags": ["GROUPS"],
-    "location": "Gruppenchat → oben auf den Namen tippen → Chat-Erweiterungen"
+    "title": "Chat-Erweiterungen",
+    "description": "Erweitere Einzel- und Gruppenchats um gemeinsame Werkzeuge: Hinzufügen kannst du einen gemeinsamen Texteditor, Geld aufteilen und den Tourenplaner für die Routenplanung, eine Zitatesammlung kommt bald. Im Tourenplaner plant ihr gemeinsam eine Tour auf der Karte, mit Motorrad, Auto, Fahrrad oder zu Fuß, mit Stopps, Durchfahrtspunkten, Unterkünften und Sehenswürdigkeiten und einer Liste pro Tag. Eine Route kann auch Alternativrouten und Abstecher haben, die an einem Punkt abzweigen und zurückführen oder später wieder einmünden; sie sind auf der Karte gestrichelt.",
+    "tags": ["CHAT", "GROUPS"],
+    "location": "Chat → oben auf den Namen tippen → Chat-Erweiterungen"
   },
   {
     "seedKey": "system-messages",
@@ -311,6 +326,20 @@
     "location": "Einstellungen → Account"
   },
   {
+    "seedKey": "user-popup",
+    "title": "Profil-Popup beim Tippen auf einen Namen",
+    "description": "Tipp auf den Namen von jemandem, zum Beispiel bei einer @Erwähnung, beim Absender in einer Gruppe, bei „Profil anzeigen“ in der Mitgliederliste oder in der Benutzersuche, und es öffnet sich ein Popup wie bei WhatsApp: Profilbild (antippen für groß) und Name. Bei Freunden gibt es Nachricht (öffnet den Chat), Anrufen (nur mit geteilter Telefonnummer) und Info (Chatdetails), bei allen anderen den Knopf für eine Freundschaftsanfrage.",
+    "tags": ["CHAT", "UI"],
+    "location": "Auf einen Benutzernamen tippen"
+  },
+  {
+    "seedKey": "privacy-setup",
+    "title": "Privatsphäre-Setup",
+    "description": "Lege Schritt für Schritt fest, wer was sieht und welche Benachrichtigungen du bekommst: deine Tags, Standortfreigabe, Polizei- und Radar-Warnungen, Benachrichtigungsgebiete und wer dein Profilbild sieht, am Handy auch Benachrichtigungen (mit neuen öffentlichen Events und Aufwecken) und das Speichern empfangener Bilder. Jede Änderung wird sofort gespeichert, und du kannst jeden Schritt überspringen. Das Setup steht ganz oben in den Einstellungen, bis du es einmal abgeschlossen hast, und kommt wieder, wenn es neue Schritte gibt.",
+    "tags": ["SETTINGS", "NOTIFICATIONS"],
+    "location": "Einstellungen → Privatsphäre-Setup (ganz oben) oder Einstellungen → Datenschutz & Sicherheit"
+  },
+  {
     "seedKey": "settings-sync",
     "title": "Einstellungen auf allen Geräten synchron",
     "description": "Deine App-Einstellungen werden am Server gespeichert und sind auf jedem Gerät verfügbar, auf dem du dich anmeldest.",
@@ -334,9 +363,16 @@
   {
     "seedKey": "feature-tour",
     "title": "Geführte Feature-Tour",
-    "description": "Eine kurze Einführung, die zeigt, wo die wichtigsten Features zu finden sind.",
+    "description": "Eine kurze Einführung, die zeigt, wo die wichtigsten Features zu finden sind. Neue Schritte erscheinen von selbst, wenn du ihren Bildschirm zum ersten Mal öffnest, zum Beispiel im ersten Chat (Nachricht lange drücken, zum Antworten wischen, Umfragen, Chatdetails) oder in den Chat- und Gruppendetails (Spitzname, Aufwecken, Gruppenmitglieder, Lösch-Timer). Wer die Tour schon gemacht hat, bekommt nur die neuen Schritte; „Tour zurücksetzen“ zeigt wieder alles.",
     "tags": ["UI"],
     "location": "Einstellungen → Miscellaneous → Tour zurücksetzen"
+  },
+  {
+    "seedKey": "about-me-tags",
+    "title": "Über mich: Hobbys, Sprachen und mehr",
+    "description": "Tagge dich selbst: Hobbys mit Level, Sprachen, Essen, Beziehung mit Partner, Geschlecht und „Ich suche“ mit verknüpften Tags (30 Tage sichtbar). Pro Gruppe legst du fest, wer was sieht. Deine Tags erscheinen als Badges in den Chatdetails und im Userpopup, gemeinsame Tags sind grün. In der Chatliste und der Freundesuche kannst du nach Tags filtern, und Events mit Tags benachrichtigen passende Leute.",
+    "tags": ["SETTINGS", "EVENTS"],
+    "location": "Einstellungen → Über mich"
   },
   {
     "seedKey": "android-auto",

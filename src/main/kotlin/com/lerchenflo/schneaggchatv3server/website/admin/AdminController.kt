@@ -2,7 +2,10 @@
 
 package com.lerchenflo.schneaggchatv3server.website.admin
 
+import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.website.admin.model.ConnectedUsersSnapshot
+import com.lerchenflo.schneaggchatv3server.tags.model.AdminTagResponse
 import com.lerchenflo.schneaggchatv3server.core.security.AdminGuard
 import com.lerchenflo.schneaggchatv3server.core.security.JwtService
 import com.lerchenflo.schneaggchatv3server.website.donations.DonationService
@@ -62,7 +65,89 @@ class AdminController(
     private val redisTemplate: StringRedisTemplate,
     private val monitoringService: MonitoringService,
     private val requestCountService: RequestCountService,
+    private val adminTagService: AdminTagService,
 ) {
+
+    // ─── Tag catalog ───────────────────────────────────────────────────────
+
+    data class AdminTagCreateRequest(
+        /** Slug, e.g. "supermoto". Never changes. */
+        val id: String,
+        /** Null = new group. */
+        val parentId: String?,
+        val nameEn: String,
+        val nameDe: String? = null,
+        val nameIt: String? = null,
+        val nameDeAt: String? = null,
+        /** New groups only: kind NORMAL and all rules. */
+        val group: TagGroupRules? = null,
+    )
+
+    data class AdminTagUpdateRequest(
+        val nameEn: String,
+        val nameDe: String? = null,
+        val nameIt: String? = null,
+        val nameDeAt: String? = null,
+        /** Groups only (all rules, kind and selection unchanged), ignored on tags. */
+        val group: TagGroupRules? = null,
+    )
+
+    data class AdminTagMoveRequest(val parentId: String)
+
+    data class AdminTagMergeRequest(val targetId: String)
+
+    @GetMapping("/tags")
+    fun getTags(): List<AdminTagResponse> {
+        adminGuard.requireAdmin()
+        return adminTagService.listAll()
+    }
+
+    @PostMapping("/tags")
+    fun createTag(@RequestBody request: AdminTagCreateRequest): AdminTagResponse {
+        val adminId = adminGuard.requireAdmin()
+        return adminTagService.create(
+            adminId = adminId,
+            id = request.id.trim(),
+            parentId = request.parentId,
+            names = TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            group = request.group,
+        )
+    }
+
+    @PutMapping("/tags/{id}")
+    fun updateTag(@PathVariable id: String, @RequestBody request: AdminTagUpdateRequest): AdminTagResponse {
+        adminGuard.requireAdmin()
+        return adminTagService.update(
+            id = id,
+            names = TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt),
+            group = request.group,
+        )
+    }
+
+    @PostMapping("/tags/{id}/move")
+    fun moveTag(@PathVariable id: String, @RequestBody request: AdminTagMoveRequest): AdminTagResponse {
+        adminGuard.requireAdmin()
+        return adminTagService.move(id = id, newParentId = request.parentId)
+    }
+
+    /** Entry id -> users and active events using it, for every used entry. */
+    @GetMapping("/tags/usage")
+    fun getTagUsage(): Map<String, AdminTagService.Usage> {
+        adminGuard.requireAdmin()
+        return adminTagService.usage()
+    }
+
+    @PostMapping("/tags/{id}/merge")
+    fun mergeTag(@PathVariable id: String, @RequestBody request: AdminTagMergeRequest): AdminTagResponse {
+        adminGuard.requireAdmin()
+        return adminTagService.merge(sourceId = id, targetId = request.targetId)
+    }
+
+    @DeleteMapping("/tags/{id}")
+    fun deleteTag(@PathVariable id: String) {
+        adminGuard.requireAdmin()
+        adminTagService.delete(id)
+    }
 
     // ─── Map change log ─────────────────────────────────────────────────────
 
@@ -397,9 +482,9 @@ class AdminController(
         }
 
     private fun parseLevels(levels: String): List<AppLogLevel> =
-        levels.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map {
-            runCatching { AppLogLevel.valueOf(it.uppercase()) }.getOrElse {
-                throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown level: $it")
+        levels.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { level ->
+            runCatching { AppLogLevel.valueOf(level.uppercase()) }.getOrElse {
+                throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown level: $level")
             }
         }
 

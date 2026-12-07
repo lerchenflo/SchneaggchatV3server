@@ -31,8 +31,21 @@ data class PersonalUserSettings(
     val developerSettings: Boolean = false,
 
     // Who may see this user's profile picture. Interpreted by the server on every way to the picture
-    // (ProfilePicAccessService). Documents written before this field get the default.
-    val profilePicVisibility: ProfilePicVisibility = ProfilePicVisibility.FRIENDS_AND_GROUPS,
+    // (ProfileAccessService). Documents written before this field get the default.
+    val profilePicVisibility: ProfileVisibility = ProfileVisibility.FRIENDS_AND_GROUPS,
+
+    // Who may see this user's tags of a group (user sync, popup, tag search), by group id. Same values
+    // and rule as the picture. Only the user's own choices: a missing group uses the group's
+    // defaultVisibility (catalog data).
+    val tagVisibility: Map<String, ProfileVisibility> = emptyMap(),
+
+    // Shapes on the map that limit where pushes come from, per feature (radar, public events).
+    // At most 10, switched-off ones count. Own devices only, never part of another user's row.
+    val notificationAreas: List<NotificationArea> = emptyList(),
+
+    // Push for a new public event: OFF, HOBBIES (one of the user's tags matches) or ALL (also every
+    // public event inside one of the user's EVENTS areas). Replaced tagEventPush (beta only) in 3.1.0.
+    val publicEventPush: PublicEventPush = PublicEventPush.ALL,
 
     // Epoch millis of the last time the contribute popup was shown on any device.
     // 0 means never seeded - a fresh account gets this filled in at registration.
@@ -44,8 +57,10 @@ data class PersonalUserSettings(
     val lastDismissedAnnouncementId: Long = 0L,
 )
 
+enum class PublicEventPush { OFF, HOBBIES, ALL }
+
+/** [chatId]: hex id of a chat (DIRECT or GROUP) the user is a member of. */
 data class PinnedChat(
     val chatId: String,
-    val group: Boolean,
     val pinTimePoint: Long
 )

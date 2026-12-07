@@ -9,8 +9,10 @@ import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.notifications.push.PushProvider
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
-import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfilePicVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
 import com.lerchenflo.schneaggchatv3server.util.RequestLogContext
@@ -267,7 +269,14 @@ class UserController(
         val resetQuickReactions: Boolean? = null,
         val developerSettings: Boolean? = null,
         // Unknown value: the body can't be read, so 400
-        val profilePicVisibility: ProfilePicVisibility? = null,
+        val profilePicVisibility: ProfileVisibility? = null,
+        // Who sees the tags of a group, by group id; replaced wholesale like pinnedChats. Same values as
+        // profilePicVisibility, unknown value = 400; a key that is not a live group is checked in the service
+        val tagVisibility: Map<String, ProfileVisibility>? = null,
+        // Whole list, replaced wholesale like pinnedChats ([] = no areas); checked in the service
+        val notificationAreas: List<NotificationArea>? = null,
+        // Unknown value: the body can't be read, so 400
+        val publicEventPush: PublicEventPush? = null,
         val lastContributePopupShown: Long? = null,
         val lastDismissedAnnouncementId: Long? = null,
     )
@@ -294,6 +303,9 @@ class UserController(
             resetQuickReactions = request.resetQuickReactions,
             developerSettings = request.developerSettings,
             profilePicVisibility = request.profilePicVisibility,
+            tagVisibility = request.tagVisibility,
+            notificationAreas = request.notificationAreas,
+            publicEventPush = request.publicEventPush,
             lastContributePopupShown = request.lastContributePopupShown,
             lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
         )
@@ -303,6 +315,8 @@ class UserController(
     @GetMapping("/availableusers")
     fun getAvailableUsers(
         @RequestParam("searchterm", required = false) searchTerm: String?,
+        // Repeated param (tagids=a&tagids=b): tags and/or categories, at most 20
+        @RequestParam("tagids", required = false) tagIds: List<String>?,
     ) : List<NewFriendsUserResponse> {
         if (searchTerm != null) {
             require(ValidationUtils.validateSearchTerm(searchTerm)) { "Search term too long" }
@@ -313,6 +327,7 @@ class UserController(
 
         return userService.getAvailableUsers(
             searchTerm = searchTerm?.trim()?.lowercase(getDefault()),
+            tagIds = tagIds.orEmpty(),
             requestingUserId = requestingUserId
         )
 

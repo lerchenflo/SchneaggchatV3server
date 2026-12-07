@@ -5,7 +5,9 @@ package com.lerchenflo.schneaggchatv3server.announcement
 import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementResponse
 import com.lerchenflo.schneaggchatv3server.announcement.model.AnnouncementText
 import com.lerchenflo.schneaggchatv3server.announcement.model.LatestAnnouncementResponse
+import com.lerchenflo.schneaggchatv3server.authentication.AuthController.DEVICETYPE
 import com.lerchenflo.schneaggchatv3server.core.security.AdminGuard
+import com.lerchenflo.schneaggchatv3server.core.security.currentDeviceOrNull
 import com.lerchenflo.schneaggchatv3server.core.security.requireAuth
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
@@ -23,7 +25,7 @@ import kotlin.time.Instant
  * form to everyone with developer settings enabled - [AdminGuard.requireAdmin] is the only check,
  * and the role itself is never sent to the app.
  *
- * No bean validation (@Valid) on the bodies: texts and expiry are checked in [AnnouncementService],
+ * No bean validation (@Valid) on the bodies: texts, expiry and platforms are checked in [AnnouncementService],
  * after the admin check, so a non-admin sending a well-formed body gets the guard's 404 instead of
  * a validation error that confirms the route exists.
  */
@@ -48,6 +50,8 @@ class AnnouncementController(
         val english: AnnouncementTextRequest? = null,
         val italian: AnnouncementTextRequest? = null,
         val expiresAt: Long,
+        // Who sees it, null = every platform. Jackson lets a null inside the list through
+        val platforms: List<DEVICETYPE?>? = null,
     )
 
     @GetMapping("/latest")
@@ -55,7 +59,7 @@ class AnnouncementController(
         val requestingUserId = requireAuth()
 
         return LatestAnnouncementResponse(
-            announcement = announcementService.getLatestFor(requestingUserId)
+            announcement = announcementService.getLatestFor(requestingUserId, currentDeviceOrNull())
         )
     }
 
@@ -77,6 +81,7 @@ class AnnouncementController(
             english = request.english?.toAnnouncementText(),
             italian = request.italian?.toAnnouncementText(),
             expiresAt = Instant.fromEpochMilliseconds(request.expiresAt),
+            platforms = request.platforms,
         )
     }
 
@@ -92,6 +97,7 @@ class AnnouncementController(
             english = request.english?.toAnnouncementText(),
             italian = request.italian?.toAnnouncementText(),
             expiresAt = Instant.fromEpochMilliseconds(request.expiresAt),
+            platforms = request.platforms,
         )
     }
 

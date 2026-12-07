@@ -7,4 +7,6 @@ import org.springframework.data.mongodb.repository.MongoRepository
 interface FriendshipSettingsRepository : MongoRepository<FriendshipSetting, ObjectId> {
 
     fun findByFriendshipIdAndUserId(friendshipId: ObjectId, userId: ObjectId): FriendshipSetting?
+
+    fun deleteByFriendshipId(friendshipId: ObjectId): Long
 }
