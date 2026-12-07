@@ -856,6 +856,7 @@ db.users.updateMany({{_id: {{$in: {json.dumps(list(uid_of.values()))}.map(x => O
     check(code == 404, f'dave: an answer to a message from before the join answers 404: {code}')
     g1_row = next((c for c in api.call('POST', '/chats/sync', dave, body=[])['updatedChats'] if c['id'] == g1), {})
     check(g1_row.get('historyVisibility') == 'SINCE_JOIN', f'the migrated group says SINCE_JOIN: {g1_row.get("historyVisibility")}')
+    check(g1_row.get('forkInfo', 'missing') is None, f'the migrated group is no fork: {g1_row.get("forkInfo", "missing")}')
     bob_sees = {m['messageId'] for m in api.call('GET', f'/chats/{g1}/messages', tokens['bob'], params={'limit': 200})}
     check(before_join <= bob_sees, 'bob, a member from before: still sees the whole history of the group')
     new = api.call('POST', '/messages/send/text', alice, body={'messageId': None, 'chatId': g1, 'msgType': 'TEXT', 'content': 'Hallo Dave',

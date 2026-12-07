@@ -1936,11 +1936,16 @@ check((chat_row(ti, GS) or {}) == parent_before and messages_in(GS) == parent_me
 check(not any(chat_frames(w, GS) for w in ALL_WS), 'fork: no chatchange of the parent')
 check(not any(frames(w, 'chatchange') or (frame_ids(w) - {None}) for w in (ws_i, ws_i2, ws_o)) and chat_row(ti, FK) is None,
       'fork: the member left out learns nothing of it (sockets, sync)')
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/{id}/messages', ti, 'fork: the member left out can not read it', vars={'id': FK})
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/profilepic/{id}', ti, 'fork: the member left out does not get its picture', vars={'id': FK})
 check((parent_before.get('forkInfo'), (chat_row(ti, IJ) or {}).get('forkInfo', 'missing')) == (None, None), 'a chat that is no fork: forkInfo null')
 
 # Fork of a fork: points to its direct parent, nothing of the parent's settings comes along
 call('POST', '/chats/settings', tl, body={'chatId': FK, 'description': 'Nur hier', 'expiresAt': NOW + 30 * DAY, 'membersCanAdd': True}, ok=200)
 call('POST', '/chats/changemembers', tl, body={'action': 'MAKE_ADMIN', 'chatId': FK, 'userId': uk}, ok=200)
+# request(), not call(): the wrong-value pass must not replay this one, its chat is deleted below
+code, text = request('POST', '/chatextensions/upsert', tl, body={'extensionId': None, 'chatId': FK, 'type': 'QUOTES', 'title': 'Nur im Parent', 'settings': {'_class': 'none'}})
+check(code == 200, f'fork: an extension in the parent: {code} {text[:160]}')
 code, fork2 = call('POST', '/chats/create', tj, ok=200, **fork_form(FK, 'Nochmal', [uk, ul], historyVisibility='FULL'))
 fork2 = fork2 if isinstance(fork2, dict) else {}
 FK2, info2 = fork2.get('id', NO_CHAT), fork2.get('forkInfo') or {}
@@ -1948,6 +1953,9 @@ check(info2.get('parentChatId') == FK and info2.get('parentName') == 'Abspaltung
 check(fork2.get('description') == '' and fork2.get('expiresAt') is None and fork2.get('membersCanAdd') is False and fork2.get('historyVisibility') == 'FULL'
       and {m.get('userId'): m.get('role') for m in fork2.get('members', [])} == {uj: 'ADMIN', uk: 'MEMBER', ul: 'MEMBER'},
       f'fork: description, delete timer, membersCanAdd and admins are not copied, historyVisibility as sent: {str(fork2)[:200]}')
+code, text = request('POST', '/chatextensions/sync', tj, body=[], params={'page': 0, 'page_size': 100})
+ext_chats = [x.get('chatId') for x in json.loads(text).get('updatedExtensions', [])] if code == 200 else None
+check(ext_chats is not None and FK in ext_chats and FK2 not in ext_chats, f'fork: chat extensions are not copied: {code} {ext_chats}')
 call('POST', '/chats/settings', tl, body={'chatId': FK, 'name': 'Umbenannt'}, ok=200)
 check((chat_row(tj, FK2) or {}).get('forkInfo') == info2 and (chat_row(tj, FK) or {}).get('forkInfo') == info, 'fork: forkInfo stays when the parent or the fork is renamed')
 
@@ -1965,6 +1973,23 @@ call('DELETE', '/chats/delete', tl, params={'chatid': FK}, ok=200)
 refused('CHAT_NOT_FOUND', 'POST', '/chats/create', tl, 'fork of a deleted chat', **fork_form(FK, 'Geklaut', [uj, uk]))
 check((chat_row(tj, FK2) or {}).get('forkInfo') == info2, 'fork: forkInfo stays when the parent is deleted')
 check(mongo("print(db.chats.countDocuments({name: 'Geklaut'}))").strip() == '0', 'fork: a refused fork leaves no chat behind')
+
+# Fork of an event's chat: a plain group without the timer, the event keeps its chat and its people
+code, fev = upsert_event(ti, {'eventId': None, 'categoryId': 'sport', 'title': 'Inas Wanderung', 'description': 'Auf den Berg', 'location': None, 'startDate': NOW + 6 * DAY,
+                              'closeDate': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY', 'maxUsers': 10, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY',
+                              'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': True}, 200)
+fev = fev if isinstance(fev, dict) else {}
+fev_id, fev_chat = fev.get('id', NO_CHAT), fev.get('chatId') or NO_CHAT
+for tok in (tj, tl):
+    call('POST', '/events/join', tok, body={'eventId': fev_id}, ok=200)
+ev_before, ev_chat_before = event_for(ti, fev_id) or {}, chat_row(ti, fev_chat) or {}
+code, ev_fork = call('POST', '/chats/create', tj, ok=200, **fork_form(fev_chat, 'Wanderung Fork', [ui, ul]))
+ev_fork = ev_fork if isinstance(ev_fork, dict) else {}
+check(ev_chat_before.get('expiresAt') is not None and ev_fork.get('expiresAt') is None and ev_fork.get('description') == '' and ev_fork.get('membersCanAdd') is False
+      and (ev_fork.get('forkInfo') or {}).get('parentName') == 'Inas Wanderung', f'fork of an event chat: a plain group without the timer: {str(ev_fork)[:200]}')
+check((event_for(ti, fev_id) or {}) == ev_before and ev_before.get('chatId') == fev_chat and (chat_row(ti, fev_chat) or {}) == ev_chat_before,
+      'fork of an event chat: the event and its chat are unchanged')
+check(mongo(f"print(db.events.countDocuments({{chatId: ObjectId('{ev_fork.get('id', NO_CHAT)}')}}))").strip() == '0', 'fork of an event chat: no event points to the fork')
 
 # /users/sync: users who share a chat with me, in the simple shape (plan 1.3, 2): lea and jon share GS
 code, us = call('POST', '/users/sync', tl, body=[], ok=200)
