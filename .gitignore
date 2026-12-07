@@ -51,3 +51,6 @@ schneaggchatv3-firebase-admin.json
 
 ### macOS ###
 .DS_Store
+
+# Backups written by server_docker/backup.sh (private data)
+backups/

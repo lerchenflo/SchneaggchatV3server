@@ -4,6 +4,8 @@ import com.lerchenflo.schneaggchatv3server.tags.TagCatalog
 import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.tags.model.Tag
 import com.lerchenflo.schneaggchatv3server.tags.model.TagGroupRules
+import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
+import com.lerchenflo.schneaggchatv3server.tags.withMissingNames
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
@@ -76,14 +78,36 @@ class TagCatalogTest {
     }
 
     @Test
+    fun `stored entries only take the names they lack from the seed`() {
+        val seed = TagNames("Hiking", "Wandern", "Escursionismo", "Wandra")
+        val stored = entry("hiking", "outdoor").copy(nameEn = "Hiking", nameDe = "Wandern", nameIt = "Escursionismo")
+
+        assertEquals(stored.copy(nameDeAt = "Wandra"), stored.withMissingNames(seed))
+        assertEquals(
+            stored.copy(nameIt = "Trekking", nameDeAt = "Wandra"),
+            stored.copy(nameIt = "Trekking").withMissingNames(seed),
+            "an admin's translation stays",
+        )
+        assertEquals(
+            stored.copy(nameDeAt = "Wandra"),
+            stored.copy(nameDe = null, nameIt = null).withMissingNames(seed),
+            "all missing names at once",
+        )
+        assertNull(stored.copy(nameDeAt = "Wandara").withMissingNames(seed), "nothing missing")
+        assertNull(stored.copy(nameEn = "Trail walks").withMissingNames(seed), "renamed in English")
+        assertNull(stored.copy(nameDe = "Bergwandern").withMissingNames(seed), "renamed in German")
+        assertNull(stored.withMissingNames(seed.copy(nameDeAt = null)), "the seed has no name either")
+    }
+
+    @Test
     fun `seed has its branches and nothing deeper`() {
         val seeds = ClassPathResource("seed/tags.json").inputStream.use {
             Json.mapper.readValue(it, object : TypeReference<List<TagSeedService.TagSeed>>() {})
         }
         val catalog = TagCatalog(seeds.map { entry(it.id, it.parentId, it.group) })
 
-        assertEquals(175, seeds.size)
-        assertEquals(175, seeds.map { it.id }.toSet().size, "unique ids")
+        assertEquals(176, seeds.size)
+        assertEquals(176, seeds.map { it.id }.toSet().size, "unique ids")
         assertEquals(20, catalog.groups.size)
         assertFalse(catalog.groups.any { it.id == "winter-sports" }, "Wintersport is no group any more")
 

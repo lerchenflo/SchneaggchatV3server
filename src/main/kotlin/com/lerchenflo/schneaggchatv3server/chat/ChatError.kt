@@ -15,7 +15,7 @@ enum class ChatError(val status: HttpStatus) {
     /** No member row: never joined, left or removed. */
     CHAT_NOT_MEMBER(HttpStatus.FORBIDDEN),
 
-    /** DIRECT chat without an ACCEPTED friendship, or adding a user who is not the adder's friend. */
+    /** DIRECT chat without an ACCEPTED friendship, or adding a user who is not the adder's friend (fork: who is not in the parent chat). */
     CHAT_NOT_FRIENDS(HttpStatus.FORBIDDEN),
 
     /** A GROUP-only field or route used on a DIRECT chat. */

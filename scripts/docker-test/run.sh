@@ -260,9 +260,22 @@ db.friendship_settings.insertMany([[kept, u1, "old-kept"], [gone, u1, "old-orpha
 })));
 '
 
+# Tags stored before the seed had all translations: the startup must fill the missing names of "chess" and
+# "beekeeping" (its own Vori name stays) and leave "aquariums" alone, renamed in German by an admin
+# (checked in api_test.py)
+OLD_TAGS_JS='
+const tagCreator = new ObjectId();
+db.tags.insertMany([
+    {_id: "chess", parentId: "games", nameEn: "Chess", nameDe: "Schach", nameIt: "Scacchi"},
+    {_id: "aquariums", parentId: "animals", nameEn: "Aquariums", nameDe: "Aquarien", nameIt: "Acquariofilia"},
+    {_id: "beekeeping", parentId: "animals", nameEn: "Beekeeping", nameDe: "Imkern", nameDeAt: "Bienla"},
+].map((tag, i) => ({...tag, _class: "tag", version: NumberLong(i + 1), deleted: false, createdBy: tagCreator, createdAt: at(1000), updatedAt: at(1000)})));
+db.counters.insertOne({_id: "tags", seq: NumberLong(3)});
+'
+
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_EVENTS_JS$OLD_SETTINGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_EVENTS_JS$OLD_SETTINGS_JS$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

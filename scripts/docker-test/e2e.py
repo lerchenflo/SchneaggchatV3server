@@ -158,6 +158,23 @@ http('POST','/chats/settings',bo['accessToken'],{'chatId':grp,'muted':True}); ti
 a0=fcm_attempts(); send_to(de['accessToken'],grp,'Gruppe stumm'); time.sleep(1.5)
 check('T muted group: no push (plan 1.3)',fcm_attempts()==a0,fcm_attempts()-a0)
 http('POST','/chats/settings',bo['accessToken'],{'chatId':grp,'muted':False})
+# Fork by carol (no friend of bob and dan): bob is the only one with a push token
+mongo("var u=db.users.findOne({username:'testaccount'}); u._id=new ObjectId(); u.username='pushdan'; u.email='dan@test.local'; db.users.insertOne(u); print('ok')")
+da=login('pushdan','Dan - androidId: d1','ANDROID'); dan=sid(da['accessToken'])['sub']
+http('POST','/users/addfriend/'+dan,de['accessToken']); http('POST','/users/addfriend/'+alice,da['accessToken'])
+c,b=http('POST','/chats/changemembers',de['accessToken'],{'action':'ADD_USER','chatId':grp,'userId':dan}); time.sleep(4)
+def fork(name,members):
+    c,b=form('/chats/create',ca['accessToken'],[('parentChatId',grp,None,None),('name',name,None,None),('memberlist',','.join(members),None,None),('description','',None,None),
+                                                ('profilepic',png1(),'g.png','image/png'),('membersCanAdd','false',None,None)])
+    return (json.loads(b).get('id') if c==200 else None),(c,b[:120])
+a0=fcm_attempts(); f1,info=fork('Ohne Bob',[alice,dan]); time.sleep(1)
+if f1: send_to(ca['accessToken'],f1,'Bob weiss nichts')
+time.sleep(4)
+check('T2 fork without bob: no push to him, not for the fork and not for its messages',bool(f1) and fcm_attempts()==a0,(info,fcm_attempts()-a0))
+f2,info=fork('Mit Bob',[alice,bob]); time.sleep(4); a0=fcm_attempts()
+if f2: send_to(ca['accessToken'],f2,'Hallo Bob')
+time.sleep(1.5)
+check('T3 fork with bob, no friend of the forker: push for its messages',bool(f2) and fcm_attempts()==a0+1,(info,fcm_attempts()-a0))
 c,b=http('POST','/chats/changemembers',de['accessToken'],{'action':'REMOVE_USER','chatId':grp,'userId':bob}); time.sleep(1.5)
 a0=fcm_attempts(); send_to(de['accessToken'],grp,'Ohne Bob'); time.sleep(4)
 check('U removed member: no push for the chat any more (plan 3.3)',c==200 and fcm_attempts()==a0,(c,b[:80],fcm_attempts()-a0))

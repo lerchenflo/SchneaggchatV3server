@@ -19,6 +19,7 @@ Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3
 - [x] Feedback seed: notification areas, tag mentions, radar by area (2ae86a4, 2026-12-06).
 - [ ] Debug server: drop the database (the tag catalog changed shape, the seed only adds missing ids), deploy `beta`, the client tests against it (plan section 3, step 4).
 - [x] Migration test at full volume (2026-12-06, on 6e79110): `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000, 0 problems; the migration took 10 s on the dev machine for 200 049 messages (production hardware differs).
+- [ ] Website privacy policy (`src/main/resources/static/privacypolicy.html`, last updated 26.08.2026): add the "Über mich" tags before 3.1.0 goes live. Missing under "Welche Daten wir verarbeiten": hobbies and other interests (level, note, favourite), languages, relationship (optional partner, shown to others only when both name each other), gender, "Ich suche" entries (linked tags, hidden from others after 30 days). Also say: all of it is optional, who sees it is set per tag group and which groups are public by default, legal basis, deleted with the account. Update the "Zuletzt aktualisiert" date. The start page card (`feature_tags_*`, de/en/Vori) is done. *(client session, user 2026-12-06)*
 - [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
 - [ ] Optional for this release: GitHub #92 (an email change keeps `emailVerifiedAt`), see "Account emails".
 - [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
@@ -60,6 +61,8 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 ## Feedback seed (from the client changelog)
 
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
+
+- [ ] Seed update "groups": forking a group is missing (⋮ menu of the group details → "Gruppe forken": a new group with picked members of the old one, friends or not; the old group notices nothing; the fork shows where it comes from) *(client changelog 3.1.1, 2026-12-07)*
 
 
 ---

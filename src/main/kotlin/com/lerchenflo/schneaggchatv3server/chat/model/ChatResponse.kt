@@ -22,6 +22,18 @@ data class ChatResponse(
     val historyVisibility: HistoryVisibility,
     val ownMuted: Boolean,
     val members: List<ChatMemberResponse>,
+    /** Null = not a fork. */
+    val forkInfo: ForkInfoResponse?,
+)
+
+/** See ForkInfo. */
+data class ForkInfoResponse(
+    val parentChatId: String,
+    val parentName: String,
+    /** Epoch millis. */
+    val forkedAt: Long,
+    /** User id. */
+    val forkedBy: String,
 )
 
 /** Only the user id: the client resolves the name (its user rows, else `/users/lookup`). */

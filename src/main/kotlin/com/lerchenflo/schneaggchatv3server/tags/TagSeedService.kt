@@ -24,7 +24,8 @@ import kotlin.time.Clock
  * Inserts the starter catalog from `seed/tags.json` (groups with their rules, and their tags).
  *
  * Runs on every startup and inserts only the ids missing from the collection, tombstones included:
- * an entry an admin renamed, moved, merged or deleted stays that way. Entries deeper than group ->
+ * an entry an admin renamed, moved, merged or deleted stays that way. Stored entries only get the
+ * names they lack (a translation added to the seed later, see [withMissingNames]). Entries deeper than group ->
  * branch -> tag ([TagCatalog.MAX_TAG_DEPTH]) are skipped like other invalid seeds. The entries are attributed to
  * the first admin, or the testaccount when there is none yet, so [Tag.createdBy] is always set.
  * No socket message: clients pull the catalog at app start.
@@ -66,6 +67,8 @@ class TagSeedService(
             return
         }
 
+        fillMissingNames(seeds)
+
         val existing = tagLookupService.findAllIdsWithDeleted()
         val missing = seeds.filter { it.id !in existing }.distinctBy { it.id }
         if (missing.isEmpty()) return
@@ -106,6 +109,23 @@ class TagSeedService(
         }
 
         AppLogger.info("Seeded ${valid.size} tag catalog entries")
+    }
+
+    /** Live entries take the names they lack from their seed, with new versions, so clients pull them on their next catalog sync. */
+    private fun fillMissingNames(seeds: List<TagSeed>) {
+        val catalog = tagLookupService.loadCatalog()
+        val filled = seeds.distinctBy { it.id }.mapNotNull { seed ->
+            seed.cleanedNames()?.let { catalog[seed.id]?.withMissingNames(it) }
+        }
+        if (filled.isEmpty()) return
+
+        val now = Clock.System.now()
+        versionCounterService.withVersions(SyncCollection.TAGS, filled.size) { versions ->
+            tagLookupService.saveAll(filled.mapIndexed { index, tag ->
+                tag.copy(version = versions.first + index, updatedAt = now)
+            })
+        }
+        AppLogger.info("Tag seed: missing names filled in on ${filled.size} entries")
     }
 
     /**
@@ -183,4 +203,18 @@ class TagSeedService(
         /** Dropped seed group -> the group its entries move to. `love` (2026-12-06): partner and date belong to looking-for. */
         val DROPPED_GROUPS = mapOf("love" to "looking-for")
     }
+}
+
+/**
+ * This entry with its missing names taken from [names]; a set name never changes. Null when nothing is
+ * missing, or when an admin renamed the entry (English or German differs): the seed's translations
+ * may not fit the new name.
+ */
+internal fun Tag.withMissingNames(names: TagNames): Tag? {
+    if (nameEn != names.nameEn || (nameDe != null && nameDe != names.nameDe)) return null
+    return copy(
+        nameDe = nameDe ?: names.nameDe,
+        nameIt = nameIt ?: names.nameIt,
+        nameDeAt = nameDeAt ?: names.nameDeAt,
+    ).takeIf { it != this }
 }
