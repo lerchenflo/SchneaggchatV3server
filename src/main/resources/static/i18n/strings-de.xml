@@ -238,9 +238,6 @@
                     Gerätehersteller erhalten ihn nicht im Klartext.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
                     Wird zum Versand von Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails sowie von Hinweisen auf neue Anmeldungen genutzt und erhält dazu Ihre E-Mail-Adresse und den Mailinhalt (bei Anmeldehinweisen z. B. Gerätename, IP-Adresse und Ihre angemeldeten Geräte).</string>
-    <string name="privacy_s3_item3">Cloudflare (cdnjs) und Google Fonts
-                    Beim Aufruf dieser Website werden Schriftarten und Icons von diesen Anbietern nachgeladen, wobei Ihre
-                    IP-Adresse an deren Server (teils außerhalb der EU, insbesondere USA) übertragen wird.</string>
     <string name="privacy_s3_title">Empfänger Ihrer Daten</string>
     <string name="privacy_s4_text">Die Daten werden auf einem Server in 6850 Dornbirn, Österreich gespeichert. Die oben genannten externen
                 Dienstleister verarbeiten Daten teilweise außerhalb der EU/des EWR.</string>

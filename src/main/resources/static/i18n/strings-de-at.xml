@@ -229,9 +229,6 @@
                     Gerätehersteller kriagand ean ned im Klartext.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
                     Wird zum Verschicka vo Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails und vo Hinweise uf neue Logins verwendet und kriagt dafür dine E-Mail-Adress und da Mailinhalt (bei Login-Hinweise z. B. Gerätenama, IP-Adress und dine agmeldeta Gerät).</string>
-    <string name="privacy_s3_item3">Cloudflare (cdnjs) und Google Fonts
-                    Wenn du die Website ufrufsch, werrand Schriftarta und Icons vo deana Anbieter glada. Dabei goht dine
-                    IP-Adress an ihre Server (teils ussahalb vo da EU, vor allem in d USA).</string>
     <string name="privacy_s3_title">Empfänger vo dina Data</string>
     <string name="privacy_s4_text">D Data werrand uf nam Server in 6850 Dornbirn, Österreich gspeichert. Die oba gnennta externa
                 Dienstleister verarbeitand Data teilweise außerhalb vo da EU/vom EWR.</string>

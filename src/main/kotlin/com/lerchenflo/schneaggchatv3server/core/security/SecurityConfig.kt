@@ -157,8 +157,8 @@ class SecurityConfig(
         val policy = listOf(
             "default-src 'none'",
             "script-src 'self'",
-            "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com",
-            "font-src https://cdnjs.cloudflare.com https://fonts.gstatic.com",
+            "style-src 'self' 'unsafe-inline'",
+            "font-src 'self'",
             "img-src 'self'" + if (isStats) " https://avatars.githubusercontent.com" else "",
             "connect-src 'self'" + if (isStats) " https://api.github.com" else "",
             "base-uri 'none'",

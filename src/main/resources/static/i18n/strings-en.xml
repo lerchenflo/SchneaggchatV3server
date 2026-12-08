@@ -233,9 +233,6 @@
                     device manufacturer do not receive it in plain text.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
                     Used to send verification, password reset and account deletion emails as well as alerts about new logins, and for this purpose receives your email address and the email content (for login alerts e.g. device name, IP address and your signed-in devices).</string>
-    <string name="privacy_s3_item3">Cloudflare (cdnjs) and Google Fonts
-                    When you visit this website, fonts and icons are loaded from these providers, which transmits your
-                    IP address to their servers (partly outside the EU, in particular the USA).</string>
     <string name="privacy_s3_title">Recipients of your data</string>
     <string name="privacy_s4_text">The data is stored on a server in 6850 Dornbirn, Austria. The external service providers
                 mentioned above process data partly outside the EU/EEA.</string>

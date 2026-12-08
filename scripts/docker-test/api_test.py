@@ -396,7 +396,8 @@ for path in ('/', '/privacypolicy.html', '/delete_account.html', '/reset_passwor
         csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()
     rules = dict(r.strip().split(' ', 1) for r in csp.split(';') if ' ' in r.strip())
     check(rules.get('default-src') == "'none'" and rules.get('script-src') == "'self'" and rules.get('frame-ancestors') == "'none'"
-          and ('github' in csp) == (path == '/stats.html'), f'{path}: CSP allows only own script files: {csp[:200]}')
+          and len(re.findall('https?://', csp)) == (2 if path == '/stats.html' else 0), f'{path}: CSP allows only own files (statistics: and GitHub): {csp[:300]}')
+    check(not re.search(r'<link[^>]+rel="stylesheet"[^>]+//|<link[^>]+//[^>]+rel="stylesheet"|<img[^>]+src="(https?:)?//', page_html), f'{path}: no styles or pictures from other servers')
     tags = [t for t in re.findall(r'<script\b[^>]*>', page_html) if 'application/ld+json' not in t]
     sources = [re.search(r'src="(/js/[^"]+)"', t) for t in tags]
     check(all(sources) and not re.search(r'<[^>]+\son[a-z]+\s*=|javascript:', page_html), f'{path}: no inline script or handler: {tags}')
@@ -405,6 +406,13 @@ for path in ('/', '/privacypolicy.html', '/delete_account.html', '/reset_passwor
             check(resp.status == 200 and 'javascript' in resp.headers.get('Content-Type', ''), f'{path}: {src.group(1)} is served as a script')
 with urllib.request.urlopen(BASE + '/public/faq') as resp:
     check(resp.headers.get('Content-Security-Policy') is None, 'API responses carry no CSP')
+for path in ('/fonts/poppins-v24/poppins.css', '/fonts/fontawesome-6.4.0/css/all.min.css'):
+    with urllib.request.urlopen(BASE + path) as resp:
+        css, headers = resp.read().decode(), resp.headers
+    check(headers.get('Content-Type', '').startswith('text/css') and 'max-age=31536000' in headers.get('Cache-Control', ''), f'{path}: cached for a year: {headers.get("Cache-Control")}')
+    for name in sorted(set(re.findall(r'url\(([^)]+\.woff2)\)', css))):
+        with urllib.request.urlopen(BASE + __import__('posixpath').normpath(path.rsplit('/', 1)[0] + '/' + name)) as resp:
+            check(resp.read(4) == b'wOF2' and 'max-age=31536000' in resp.headers.get('Cache-Control', ''), f'{path}: {name} is served and cached')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
 # Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)
