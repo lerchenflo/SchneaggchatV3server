@@ -2610,6 +2610,12 @@ header.scrolled {
     text-align: left;
 }
 
+/* The card is no flex container, so without a width the button shrinks to its text and sits left */
+.admin-login-card .primary-button,
+.admin-login-card .secondary-button {
+    width: 100%;
+}
+
 .admin-form-error {
     color: #ef4444;
     font-size: 0.9rem;
