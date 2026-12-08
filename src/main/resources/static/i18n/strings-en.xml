@@ -291,7 +291,7 @@
     <string name="reset_info_1">You'll receive an email with a reset link</string>
     <string name="reset_info_2">Click the link to set a new password</string>
     <string name="reset_subtitle">Enter your email address and we'll send you a link to reset your password.</string>
-    <string name="reset_success_text">If an account with a verified email address exists, we've sent a reset link. Please check your inbox.</string>
+    <string name="reset_success_text">If an account with this email address exists, we've sent a reset link. Please check your inbox.</string>
     <string name="reset_title">Reset password</string>
     <string name="resetform_confirm_label">Confirm password</string>
     <string name="resetform_err_invalid_token">The link is invalid or has expired. Please request a new link.</string>
@@ -300,6 +300,7 @@
     <string name="resetform_invalid_retry">Request a new link</string>
     <string name="resetform_invalid_text">The link is invalid or missing a token. Please request a new reset link.</string>
     <string name="resetform_invalid_title">Invalid link</string>
+    <string name="resetform_login_hint">You can sign in with your username or your email address.</string>
     <string name="resetform_new_password_label">New password</string>
     <string name="resetform_req_digit">At least one number</string>
     <string name="resetform_req_length">At least 8 characters</string>

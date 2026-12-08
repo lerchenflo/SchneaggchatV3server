@@ -292,7 +292,7 @@
     <string name="reset_info_2">Klick auf da Link, um a neus Passwort zum setza</string>
     <string name="reset_subtitle">Gib dine E-Mail-Adresse i und mir schickand dir an Link zum Zurücksetza vo dinem
                     Passwort.</string>
-    <string name="reset_success_text">Falls an Account mit derra verifizierten E-Mail-Adresse existiert, homma an Reset-Link
+    <string name="reset_success_text">Falls an Account mit derra E-Mail-Adresse existiert, homma an Reset-Link
                     verschickt.
                     Bitte prüf din Postfach.</string>
     <string name="reset_title">Passwort zrucksetza</string>

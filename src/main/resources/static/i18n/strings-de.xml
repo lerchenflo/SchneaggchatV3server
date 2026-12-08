@@ -297,7 +297,7 @@
     <string name="reset_info_2">Klicke auf den Link, um ein neues Passwort zu setzen</string>
     <string name="reset_subtitle">Gib deine E-Mail-Adresse ein und wir senden dir einen Link zum Zurücksetzen deines
                     Passworts.</string>
-    <string name="reset_success_text">Falls ein Account mit einer verifizierten E-Mail-Adresse existiert, haben wir einen Reset-Link
+    <string name="reset_success_text">Falls ein Account mit dieser E-Mail-Adresse existiert, haben wir einen Reset-Link
                     versendet.
                     Bitte überprüfe dein Postfach.</string>
     <string name="reset_title">Passwort zurücksetzen</string>
@@ -308,6 +308,7 @@
     <string name="resetform_invalid_retry">Neuen Link anfordern</string>
     <string name="resetform_invalid_text">Der Link ist ungültig oder es fehlt ein Token. Bitte fordere einen neuen Reset-Link an.</string>
     <string name="resetform_invalid_title">Ungültiger Link</string>
+    <string name="resetform_login_hint">Zum Anmelden kannst du deinen Benutzernamen oder deine E-Mail-Adresse verwenden.</string>
     <string name="resetform_new_password_label">Neues Passwort</string>
     <string name="resetform_req_digit">Mindestens eine Zahl</string>
     <string name="resetform_req_length">Mindestens 8 Zeichen</string>
