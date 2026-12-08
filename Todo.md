@@ -9,7 +9,6 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 - [ ] **Next server update** (user): `backup.sh` by hand, merge `beta` into `main`, update. It brings the new default visibility of gender and "Ich suche" (`limitDefaultVisibility` changes user data once) and the privacy policy that describes it, so both go live together.
-- [ ] Client repo #917: rate limit errors after a new login (see "GitHub issues"), user 2026-12-08.
 
 ---
 
@@ -70,7 +69,6 @@ Source: open issues of `lerchenflo/SchneaggchatV3server`, read 2026-11-06. Close
 
 - [ ] #270 Pushes reach every device without a socket: phases 1-4 are live with 3.1.0. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
 - [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs the `speedupdate.sh` of the server. Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
-- [ ] Client repo #917: a new login syncs all messages and the server answers with rate limit errors. No cause found yet, re-check against the current server first (comment of 2026-10-17: wait for the server update).
 
 ---
 
