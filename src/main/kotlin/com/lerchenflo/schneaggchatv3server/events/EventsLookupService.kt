@@ -62,10 +62,6 @@ class EventsLookupService(
         return mongoTemplate.updateFirst(query, update, Event::class.java).modifiedCount > 0
     }
 
-    fun getAllEvents(): List<Event> {
-        return eventRepository.findAll()
-    }
-
     /**
      * Every event that has not ended yet - see [hasEnded]: still before its close date, or, when it
      * has none, before its start. Filtering on the start date alone would report a running event

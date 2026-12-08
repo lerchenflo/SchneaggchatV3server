@@ -7,7 +7,6 @@ import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
 import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
 import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
-import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
@@ -20,7 +19,6 @@ import org.springframework.context.event.EventListener
 import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.index.Index
-import org.springframework.data.mongodb.core.index.IndexInfo
 import org.springframework.data.mongodb.core.index.PartialIndexFilter
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
@@ -34,8 +32,6 @@ import org.springframework.web.bind.annotation.RestController
 
 @RestController
 class MainController(
-    private val userLookupService: UserLookupService,
-
     private val userService: UserService,
 
     private val mongoTemplate: MongoTemplate,
@@ -176,39 +172,11 @@ class MainController(
             val testaccount = userService.ensureTestaccount()
         }
 
-        //listMongoIndexes()
-
         // Last. ChatBasedMigration reads these rows (mutes), it is done before this event
         deleteOrphanedFriendshipSettings()
 
         AppLogger.success("Server started successfully")
 
-    }
-
-
-    fun listMongoIndexes() {
-        val collections = mongoTemplate.db.listCollectionNames().toList()
-
-        AppLogger.info("========= MongoDB Index Report =========")
-        for (collection in collections) {
-            AppLogger.info("Collection: $collection")
-
-            val indexOps = mongoTemplate.indexOps(collection)
-            val indexInfos: List<IndexInfo> = indexOps.indexInfo
-
-            if (indexInfos.isEmpty()) {
-                AppLogger.info("  -> No indexes found")
-            } else {
-                indexInfos.forEach { index ->
-                    AppLogger.debug("  -> Index: ${index.name}")
-                    AppLogger.debug("     Keys: ${index.indexFields}")
-                    AppLogger.debug("     Unique: ${index.isUnique}")
-                    AppLogger.debug("     Sparse: ${index.isSparse}")
-                }
-            }
-            AppLogger.info("----------------------------------------")
-        }
-        AppLogger.info("========================================")
     }
 
 

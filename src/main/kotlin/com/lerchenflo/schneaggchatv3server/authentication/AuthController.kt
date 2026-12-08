@@ -7,9 +7,7 @@ import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
-import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
-import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -46,28 +44,6 @@ class AuthController(
         @field:Size(max = 200, message = "Device name too long")
         val deviceName: String,
         val deviceType: DEVICETYPE
-    )
-
-    data class RegisterRequest(
-        @field:NotBlank(message = "Username must not be blank")
-        @field:Size(min = 3, max = 25, message = "Username must be between 3 and 25 characters")
-        val username: String,
-        @field:NotBlank(message = "Password must not be blank")
-        @field:Size(min = 8, max = 128, message = "Password must be between 8 and 128 characters")
-        @field:Pattern(
-            regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}\$",
-            message = "Password must be at least 8 characters long and contain at least one digit, uppercase and lowercase character."
-        )
-        val password: String,
-        @field:NotBlank(message = "Email must not be blank")
-        @field:Size(max = 254, message = "Email too long")
-        @field:Email(message = "Invalid email format.")
-        val email: String,
-        @field:NotBlank(message = "Birth date must not be blank")
-        @field:Size(max = 10, message = "Birth date too long")
-        val birthDate: String,
-        @field:Size(max = 25, message = "Phone number too long")
-        val phoneNumber: String? = null,
     )
 
     data class RefreshRequest(

@@ -7,7 +7,6 @@ import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
-import kotlin.time.Duration
 import kotlin.time.Instant
 
 
@@ -33,13 +32,6 @@ class ConnectionTimeLogger(
                 duration = duration
             )
         )
-    }
-
-    fun getMaxUserConnectionTime(userId: ObjectId): Duration {
-
-        return connectionTimeRepository.findAllByUserId(userId)
-            .map { it.duration }
-            .fold(Duration.ZERO) { acc, duration -> acc + duration }
     }
 
     /** Every logged WebSocket session of [userId], one entry per session (devices are not merged). */

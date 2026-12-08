@@ -64,8 +64,6 @@ class UserController(
 
         val requestingUserId = requireAuth()
 
-        //AppLogger.debug("Setting notification token: Android:${request.isAndroid}} ${request.token}")
-
         val provider = if (request.isAndroid) PushProvider.FCM else PushProvider.APNS
         if (!deviceDirectory.registerPushToken(requestingUserId, currentDeviceOrNull(), provider, request.token)) {
             throw ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found")
