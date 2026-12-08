@@ -2,7 +2,7 @@
 #
 # Runs the update script when an admin pressed "Update anfordern" on the admin page (that sets a key in
 # Redis). It lives next to docker-compose.yml. Cron starts it every 5 minutes (crontab -e):
-#   */5 * * * * bash /path/to/update.sh
+#   /path/to/update.sh
 #
 # Without a request it does nothing. How the server is updated is up to UPDATE_SCRIPT. That script must end
 # on its own and ask nothing (no `logs -f`, no password prompt), and exit with an error if the update failed.
