@@ -8,9 +8,8 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-1. [ ] **Server update script** (#268, see "GitHub issues").
-2. [ ] **Email change** (#92, see "Account emails").
-3. [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
+1. [ ] **Email change** (#92, see "Account emails").
+2. [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
 
 ---
 
@@ -22,7 +21,7 @@ Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3
 - [ ] Debug server: drop the database (the tag catalog changed shape, the seed only adds missing ids), deploy `beta`, the client tests against it (plan section 3, step 4).
 - [x] Migration test at full volume (2026-12-06, on 6e79110): `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000, 0 problems; the migration took 10 s on the dev machine for 200 049 messages (production hardware differs).
 - [ ] Website privacy policy (`src/main/resources/static/privacypolicy.html`, last updated 26.08.2026): add the "Über mich" tags before 3.1.0 goes live. Missing under "Welche Daten wir verarbeiten": hobbies and other interests (level, note, favourite), languages, relationship (optional partner, shown to others only when both name each other), gender, "Ich suche" entries (linked tags, hidden from others after 30 days). Also say: all of it is optional, who sees it is set per tag group and which groups are public by default, legal basis, deleted with the account. Update the "Zuletzt aktualisiert" date. The start page card (`feature_tags_*`, de/en/Vori) is done. *(client session, user 2026-12-06)*
-- [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
+- [ ] Production: backup (`backup.sh` by hand, the update button makes none), `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
 - [ ] GitHub #92 (an email change keeps `emailVerifiedAt`): planned before the release (see "Next up").
 - [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
 
@@ -74,7 +73,7 @@ Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the s
 Source: open issues of `lerchenflo/SchneaggchatV3server`, read 2026-11-06. Close an issue on GitHub when its item here is done.
 
 - [ ] #270 Pushes reach every device without a socket: phases 1-4 are built on `beta`, not on `main` yet. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
-- [ ] #268 Server update script: check the Redis key `schneaggchat:deploy:requested` every 5 minutes and run the update. `POST /server/update` in `website/admin/AdminController.kt` sets the key, but nothing in `scripts/` or `server_docker/` reads it.
+- [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs the `speedupdate.sh` of the server. Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
 - [ ] Client repo #917: a new login syncs all messages and the server answers with rate limit errors. No cause found yet, re-check against the current server first (comment of 2026-10-17: wait for the server update).
 
 ---
@@ -140,7 +139,7 @@ Source: user bug report (2026-10-21): two accounts with the same email, password
   - Decide when building: also for an email that is not verified (the password is needed either way)?
   - API test: login by email, other case, wrong password, unknown email, shared limit. README row of `/auth/login`.
   - Client: hint on the login field that the email is allowed too, only after the server part is live (sent to the client session 2026-12-07).
-- [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Second in "Next up" (user, 2026-12-07). Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
+- [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). First in "Next up" (user, 2026-12-07). Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
 
 ---
 

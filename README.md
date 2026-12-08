@@ -20,6 +20,15 @@ There are two docker - setups included: The one in the main structure for Localh
     * Press ok
 * Ready to build!
 
+## Update from the admin page (remote server)
+"Update anfordern" on the admin page only sets a key in Redis. `server_docker/update.sh` on the server picks it up and runs the update script of the server:
+* Copy `update.sh` into the folder with `docker-compose.yml`
+* Set `UPDATE_SCRIPT` at the top of `update.sh` to the script that builds and restarts the server (default `./speedupdate.sh`, not in this repository). It must end on its own and ask nothing
+* Run `bash update.sh` once by hand: no output means it works and there is no request
+* Add the cron line (`crontab -e`, a user who may use docker): `*/5 * * * * bash /path/to/update.sh`
+
+The result is in `update.log` next to the script, including whether the app answers after the update. Nothing is rolled back and no backup is made: run `backup.sh` before a release with a data migration.
+
 ## Fast build without docker (Just for compile errors)
 * On the right side click on Gradle -> Tasks -> application -> bootRun
 * Main Project is now shown in the run config and can be used
