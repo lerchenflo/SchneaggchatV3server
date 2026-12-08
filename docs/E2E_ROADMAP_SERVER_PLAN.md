@@ -239,7 +239,7 @@ Ship before stage 2b, each as its own small release (they do not need the new mo
 | `DELETE /messages/delete` | answers the tombstone `MessageResponse` (`deleted = true`, new version); today it answers nothing |
 | Wake request | `chatId` |
 | `PinnedChat` | `{chatId, pinTimePoint}` |
-| Socket | `chatchange` `{chat, deleted, left}` replaces `groupchange`; `left = true` when the receiving user left or was removed (same meaning as `leftChats`). New `messageschange` `{messages: [MessageResponse]}`: changed rows in bulk (setread, account deletion), at most 200 per frame, no alert, no ack. `messagechange` stays for single changes; a delete carries the tombstone row |
+| Socket | `chatchange` `{chat, deleted, left}` replaces `groupchange`; `left = true` when the receiving user left or was removed (same meaning as `leftChats`). New `messageschange` `{messages: [MessageResponse]}`: changed rows in bulk (setread, account deletion), at most 200 per frame, no alert, no ack. `messagechange` stays for single changes; a delete carries the tombstone row. A new message has `newMessage = true` for every member but the sender, whose own devices get `false` (user 2026-12-07: no banner for an own message) |
 | `EventResponse` | `chatId` and `previousChatId` instead of `groupId` and `previousGroupId` |
 | Push `_class = message` | `msgId, senderName, messageType, chatId, chatType, chatName, content, senderId, reaction, sendDate, answerId`; `chatName` is `""` for DIRECT |
 | Push `_class = wake` | `chatId`, `chatName` instead of `groupId`, `groupName` |

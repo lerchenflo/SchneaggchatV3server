@@ -8,7 +8,6 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-- [ ] **Own new message: `newMessage = false` for the sender's devices** (client session, 2026-12-08, says the user approved it). The socket frame `messagechange` of a newly sent message goes to the sender's own devices with `newMessage = true`, and app 3.1.0 shows a banner for it. Sender: `false`, every other member: `true` as today. The sender still gets the full row, no push, no ack; `createdVersion == version` on that first frame; nothing else changes. Reply to the client session with what was built.
 - [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
 
 ---

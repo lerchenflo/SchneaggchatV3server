@@ -1710,6 +1710,15 @@ settle()
 tomb_frames = [m for m in frames(ws_i2, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0]
 check(bool(tomb_frames) and tomb_frames[-1]['message'].get('deleted') is True and tomb_frames[-1]['message'].get('content') == '',
       'F12: the changer\'s other device gets every change, the delete as the tombstone row (plan 1.3, 2)')
+first_frame = lambda w: next((m for m in frames(w, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0), {})
+for w, who, new in ((ws_i, 'the sender', False), (ws_i2, 'the sender\'s other device', False), (ws_j, 'the other member', True)):
+    f0 = first_frame(w)
+    row0 = f0.get('message') or {}
+    check(f0.get('newMessage') is new and f0.get('deleted') is False and row0.get('content') == 'Hallo Jon' and set(row0) == MESSAGE_KEYS
+          and row0.get('version') == row0.get('createdVersion') == m0.get('version'),
+          f'new message: {who} gets the full row with newMessage = {new}, createdVersion == version: {str(f0)[:200]}')
+check(not any(m.get('newMessage') for w in (ws_i, ws_i2, ws_j) for m in frames(w, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0 and m is not first_frame(w)),
+      'edit, reaction and delete: newMessage = false for everyone')
 check(mid0 not in frame_ids(ws_k) | frame_ids(ws_o) | frame_ids(ws_l), 'live: no change of the DIRECT chat reaches a non-member')
 au0 = audio_to(ti, IJ) or {}
 check(au0.get('content') == '' and au0.get('msgType') == 'AUDIO', f'AUDIO content is "" (plan 1.3): {str(au0)[:160]}')
