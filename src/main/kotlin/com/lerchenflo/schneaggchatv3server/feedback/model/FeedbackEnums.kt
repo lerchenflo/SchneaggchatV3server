@@ -22,7 +22,7 @@ enum class FeedbackStatus(val type: FeedbackType) {
     }
 }
 
-enum class FeedbackTag { CHAT, GROUPS, EVENTS, MAP, GAMES, SETTINGS, UI, NOTIFICATIONS, PERFORMANCE, OTHER }
+enum class FeedbackTag { CHAT, GROUPS, EVENTS, MAP, GAMES, SETTINGS, ABOUT_ME, UI, NOTIFICATIONS, PERFORMANCE, OTHER }
 
 /**
  * A user's vote on an entry. [NONE] is only ever sent by clients to remove their vote and is never

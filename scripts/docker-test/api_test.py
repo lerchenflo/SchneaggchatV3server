@@ -2454,6 +2454,7 @@ code, fs = call('POST', '/feedback/sync', ta, body=[], params={'page': 0, 'page_
 seeded_rows = [x for x in (fs.get('updatedEntries', []) if isinstance(fs, dict) else []) if x.get('isSeeded')]
 seeded = [x['id'] for x in seeded_rows]
 check(all(isinstance(x.get('seedKey'), str) and x['seedKey'] for x in seeded_rows), 'seeded feedback entries carry their seedKey')
+check(any(x.get('seedKey') == 'about-me-tags' and 'ABOUT_ME' in x.get('tags', []) for x in seeded_rows), 'seeded entry "about-me-tags" has the tag ABOUT_ME')
 code, fe = call('POST', '/feedback/create', tb, body={'type': 'FEATURE', 'title': 'Dunkler Kartenmodus', 'description': 'Die Karte auch dunkel',
                                                       'tags': ['MAP', 'UI'], 'location': 'Karte', 'premium': True, 'appVersion': '3.0.19', 'platform': 'iOS'}, ok=200)
 code, fb = call('POST', '/feedback/create', tc, body={'type': 'BUG', 'title': 'Chat lädt nicht', 'description': 'Nach dem Start leer',
@@ -2463,6 +2464,11 @@ code, fn = call('POST', '/feedback/create', td, body={'type': 'FEATURE', 'title'
 check(isinstance(fn, dict) and fn.get('description') == '', 'feedback entry without description: blank stored and sent back as ""')
 code, fn2 = call('POST', '/feedback/create', td, body={'type': 'BUG', 'title': 'Auch ohne', 'tags': ['CHAT']}, ok=200)
 check(isinstance(fn2, dict) and fn2.get('description') == '', 'feedback entry with missing description sent back as ""')
+code, fam = call('POST', '/feedback/create', td, body={'type': 'FEATURE', 'title': 'Mehr Hobbys', 'tags': ['ABOUT_ME']}, ok=200)
+fam = fam if isinstance(fam, dict) else {}
+check(fam.get('tags') == ['ABOUT_ME'], 'feedback entry created with the tag ABOUT_ME')
+code, fam2 = call('POST', '/feedback/edit', td, body={'entryId': fam.get('id'), 'type': 'FEATURE', 'title': 'Mehr Hobbys', 'tags': ['UI', 'ABOUT_ME']}, ok=200)
+check(isinstance(fam2, dict) and fam2.get('tags') == ['UI', 'ABOUT_ME'], 'feedback entry edited with the tag ABOUT_ME')
 fe, fb = (x.get('id') if isinstance(x, dict) else None for x in (fe, fb))
 for tok, vote in [(ta, 'UP'), (tc, 'DOWN'), (td, 'NOT_NEEDED'), (te, 'UP'), (te, 'NONE')]:
     call('POST', '/feedback/vote', tok, body={'entryId': fe, 'vote': vote}, ok=200)

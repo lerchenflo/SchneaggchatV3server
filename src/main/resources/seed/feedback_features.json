@@ -378,7 +378,7 @@
     "seedKey": "about-me-tags",
     "title": "Über mich: Hobbys, Sprachen und mehr",
     "description": "Tagge dich selbst: Hobbys mit Level, Sprachen, Essen, Beziehung mit Partner, Geschlecht und „Ich suche“ mit verknüpften Tags (30 Tage sichtbar). Pro Gruppe legst du fest, wer was sieht. Deine Tags erscheinen als Badges in den Chatdetails und im Userpopup, gemeinsame Tags sind grün. In der Chatliste und der Freundesuche kannst du nach Tags filtern, und Events mit Tags benachrichtigen passende Leute.",
-    "tags": ["SETTINGS", "EVENTS"],
+    "tags": ["ABOUT_ME", "SETTINGS", "EVENTS"],
     "location": "Einstellungen → Über mich"
   },
   {
