@@ -340,6 +340,13 @@
     "location": "Einstellungen → Privatsphäre-Setup (ganz oben) oder Einstellungen → Datenschutz & Sicherheit"
   },
   {
+    "seedKey": "login-with-email",
+    "title": "Login mit E-Mail-Adresse",
+    "description": "Beim Einloggen kannst du statt deinem Nutzernamen auch deine E-Mail-Adresse eingeben. Groß- und Kleinschreibung ist dabei egal.",
+    "tags": ["OTHER"],
+    "location": "Login → Feld „Nutzername oder E-Mail“"
+  },
+  {
     "seedKey": "settings-sync",
     "title": "Einstellungen auf allen Geräten synchron",
     "description": "Deine App-Einstellungen werden am Server gespeichert und sind auf jedem Gerät verfügbar, auf dem du dich anmeldest.",
