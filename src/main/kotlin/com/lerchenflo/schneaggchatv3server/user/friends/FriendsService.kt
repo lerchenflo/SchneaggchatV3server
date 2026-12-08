@@ -85,7 +85,7 @@ class FriendsService(
             FriendshipStatus.PENDING -> {
                 // If the other user already sent a request, auto-accept
                 if (existing.requesterId == toUserId) {
-                    acceptFriendRequest(fromUserId, toUserId)
+                    acceptFriendRequest(existing, acceptingUserId = fromUserId)
                 } else {
                     // Request already sent - same stale-view case as above
                     notificationService.notifyRelationChange(recipientId = fromUserId, otherUserId = toUserId)
@@ -127,21 +127,11 @@ class FriendsService(
 
     /**
      * Accept a pending friend request
-     * @throws IllegalArgumentException if request doesn't exist or not pending
+     * @param friendship the pending row as the caller read it. Not read again here: another device of
+     * the user can accept in between, and that must end in the accepted row below, not in an error.
      */
-    fun acceptFriendRequest(acceptingUserId: ObjectId, requesterId: ObjectId): Friendship {
-        val friendship = friendsLookupService.findFriendship(acceptingUserId, requesterId)
-            ?: throw IllegalArgumentException("Friend request not found")
-
-        require(friendship.status == FriendshipStatus.PENDING) {
-            "Cannot accept - friendship status is ${friendship.status}"
-        }
-
-        requireOrLog(
-            "accept_friend_request_not_recipient",
-            friendship.requesterId == requesterId,
-            { "Unauthorized friend request action - user: ${userLookupService.getUsername(acceptingUserId)}, action: ACCEPT, requester: ${userLookupService.getUsername(requesterId)}: Not the recipient" }
-        ) { "Only the recipient can accept a friend request" }
+    private fun acceptFriendRequest(friendship: Friendship, acceptingUserId: ObjectId): Friendship {
+        val requesterId = friendship.requesterId
 
         // One step from PENDING: of two accepts at the same moment (two devices) only one goes on to
         // the chat and the system message; the other answers with the accepted row
