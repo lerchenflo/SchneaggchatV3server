@@ -389,6 +389,22 @@ inline = re.findall(r'<script>(.*?)</script>', page_html, re.S)
 digest = base64.b64encode(__import__('hashlib').sha256(inline[0].encode()).digest()).decode() if len(inline) == 1 else ''
 check(len(inline) == 1 and f"script-src 'sha256-{digest}'" in csp and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
       and 'unsafe-eval' not in csp and "'unsafe-inline'" not in csp.split('script-src')[1].split(';')[0], f'admin page CSP: only its own script runs: {csp[:200]}')
+# Every other page only runs script files of this server, so none may have an inline script or handler
+for path in ('/', '/privacypolicy.html', '/delete_account.html', '/reset_password.html', '/reset_password_form.html', '/stats.html', '/faq.html',
+             '/donations.html', '/auth/verify_email?token=abc', '/auth/delete_account?token=abc'):
+    with urllib.request.urlopen(BASE + path) as resp:
+        csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()
+    rules = dict(r.strip().split(' ', 1) for r in csp.split(';') if ' ' in r.strip())
+    check(rules.get('default-src') == "'none'" and rules.get('script-src') == "'self'" and rules.get('frame-ancestors') == "'none'"
+          and ('github' in csp) == (path == '/stats.html'), f'{path}: CSP allows only own script files: {csp[:200]}')
+    tags = [t for t in re.findall(r'<script\b[^>]*>', page_html) if 'application/ld+json' not in t]
+    sources = [re.search(r'src="(/js/[^"]+)"', t) for t in tags]
+    check(all(sources) and not re.search(r'<[^>]+\son[a-z]+\s*=|javascript:', page_html), f'{path}: no inline script or handler: {tags}')
+    for src in filter(None, sources):
+        with urllib.request.urlopen(BASE + src.group(1)) as resp:
+            check(resp.status == 200 and 'javascript' in resp.headers.get('Content-Type', ''), f'{path}: {src.group(1)} is served as a script')
+with urllib.request.urlopen(BASE + '/public/faq') as resp:
+    check(resp.headers.get('Content-Security-Policy') is None, 'API responses carry no CSP')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
 # Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)

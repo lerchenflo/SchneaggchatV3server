@@ -47,7 +47,9 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Admin website (chefdev)
 
-- [ ] Content-Security-Policy for the public website too (the admin page has one since 2026-12-03, `ChefdevPageController`). The static pages and templates have inline scripts (index, reset password, delete account, stats) and load Font Awesome from cdnjs and Google Fonts, so they need script hashes (or the scripts moved to `/js`) plus those origins. No XSS sink with user data was found, so this is a second line only. *(user, 2026-12-03, XSS check)*
+- [ ] Website: host the font (Poppins) and the icons (Font Awesome) ourselves instead of Google Fonts and cdnjs, then take both out of the Content-Security-Policy (`SecurityConfig`, `ChefdevPageController`) and out of the privacy policy. *(user, 2026-12-08)*
+- [ ] Statistics page, after the fonts: our server fetches the contributor numbers and profile pictures from GitHub instead of the visitor's browser. The page opens at once and loads the list in the background from our server. When the server's copy is older than 1 hour, the visitor waits ("Lade GitHub-Daten") until the new numbers are there; if GitHub fails, the last known list is shown. Then GitHub goes out of the Content-Security-Policy. *(user, 2026-12-08)*
+- [ ] Website after that: remove unused code, then a security check. *(user, 2026-12-08)*
 
 ---
 
