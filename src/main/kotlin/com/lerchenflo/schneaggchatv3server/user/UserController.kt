@@ -9,6 +9,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.notifications.push.PushProvider
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NavigationBarItem
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
@@ -267,6 +268,10 @@ class UserController(
         // Explicit "back to the app defaults" switch. Needed because a null [quickReactions] already
         // means "leave unchanged" here, while a null stored value means "use the defaults".
         val resetQuickReactions: Boolean? = null,
+        // Whole list, replaced wholesale like [quickReactions]; checked in the service
+        val navigationBar: List<NavigationBarItem>? = null,
+        // Back to the app's default bar, like [resetQuickReactions]
+        val resetNavigationBar: Boolean? = null,
         val developerSettings: Boolean? = null,
         // Unknown value: the body can't be read, so 400
         val profilePicVisibility: ProfileVisibility? = null,
@@ -301,6 +306,8 @@ class UserController(
             pinnedChats = request.pinnedChats,
             quickReactions = request.quickReactions,
             resetQuickReactions = request.resetQuickReactions,
+            navigationBar = request.navigationBar,
+            resetNavigationBar = request.resetNavigationBar,
             developerSettings = request.developerSettings,
             profilePicVisibility = request.profilePicVisibility,
             tagVisibility = request.tagVisibility,

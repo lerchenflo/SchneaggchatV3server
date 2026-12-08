@@ -612,6 +612,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "mapStyle: String",
     "pinnedChats: List<PinnedChat>",
     "quickReactions: List<String>?",
+    "navigationBar: List<NavigationBarItem>?",
     "developerSettings: Boolean",
     "profilePicVisibility: ProfileVisibility",
     "tagVisibility: Map<String, ProfileVisibility>",
@@ -622,7 +623,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 0,
    "y": 0,
-   "note": "Synced settings of a user, embedded in User. tagVisibility: who sees the tags of a group, by tag group id; a group not in it uses the group's defaultVisibility. notificationAreas: up to 10 drawn shapes {id, name?, polygon: List<LatLong>, enabled, features: RADAR/EVENTS} that limit radar and public event pushes per feature (no ticked area = everywhere). publicEventPush: OFF / HOBBIES / ALL (default ALL)."
+   "note": "Synced settings of a user, embedded in User. tagVisibility: who sees the tags of a group, by tag group id; a group not in it uses the group's defaultVisibility. notificationAreas: up to 10 drawn shapes {id, name?, polygon: List<LatLong>, enabled, features: RADAR/EVENTS} that limit radar and public event pushes per feature (no ticked area = everywhere). publicEventPush: OFF / HOBBIES / ALL (default ALL). navigationBar: screens of the bottom navigation in order {id, visible}, null = the app's default."
   },
   {
    "id": "pinnedchat",

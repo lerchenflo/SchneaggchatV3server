@@ -555,6 +555,7 @@ settings = {
     'mergeMapLocations': True, 'mergeMapUsers': True, 'sortMapUsersByPinned': True, 'mapSightingPush': True,
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': direct_chat_id(a, b), 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
+    'navigationBar': [{'id': 'CHATS', 'visible': True}, {'id': 'MAP', 'visible': False}, {'id': 'A_LATER_SCREEN', 'visible': True}], 'resetNavigationBar': False,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
     'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
 }
@@ -582,6 +583,22 @@ check(dflt.strip() == '[[true,["RADAR","EVENTS"]]]', f'settings: an area without
 for t in (ta, tb, tc, td):
     call('POST', '/users/settings', t, body={'notificationAreas': []}, ok=200)
 check(mongo(f"print(db.users.findOne({{_id: ObjectId('{a}')}}).settings.notificationAreas.length)").strip() == '0', 'settings: [] removes every area')
+
+
+def nav_bar():
+    _, synced = call('POST', '/users/sync', ta, body=[], ok=200)
+    own = next((r for r in (synced.get('updatedUsers', []) if isinstance(synced, dict) else []) if r.get('id') == a), {})
+    return own.get('settings', {}).get('navigationBar', 'missing')
+
+
+check(own_s.get('navigationBar') == settings['navigationBar'], f'settings: navigation bar stored in its order, unknown screens too, and synced: {own_s.get("navigationBar")}')
+check('navigationBar' not in json.dumps(a_row_b), 'settings: navigation bar never in another user\'s row')
+call('POST', '/users/settings', ta, body={'theme': 'light'}, ok=200)
+check(nav_bar() == settings['navigationBar'], 'settings: an update without navigationBar (app 3.1.0) keeps it')
+call('POST', '/users/settings', ta, body={'navigationBar': [{'id': 'MAP', 'visible': True}, {'id': 'CHATS', 'visible': True}]}, ok=200)
+check(nav_bar() == [{'id': 'MAP', 'visible': True}, {'id': 'CHATS', 'visible': True}], 'settings: a new navigation bar replaces the whole list')
+call('POST', '/users/settings', ta, body={'resetNavigationBar': True, 'navigationBar': settings['navigationBar']}, ok=200)
+check(nav_bar() is None, 'settings: resetNavigationBar sets it back to null, also with a list in the same request')
 
 call('POST', '/users/changeprofile', ta, body={'userId': a, 'newDescription': None, 'newStatus': 'Am Testen', 'newEmail': None,
                                                'newBirthDate': '1999-05-05', 'newNickName': None, 'newPhoneNumber': '+43 664 1111111'}, ok=200)
@@ -4133,6 +4150,11 @@ deny('Too many quick reactions', 'POST', '/users/settings', tn, 'settings: 201 q
 deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: quick reaction over 10', body={'quickReactions': ['x' * 11]})
 deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: empty quick reaction', body={'quickReactions': ['']})
 deny('Duplicate quick reaction', 'POST', '/users/settings', tn, 'settings: the same quick reaction twice', body={'quickReactions': ['👍', '👍']})
+deny('Too many navigation bar items', 'POST', '/users/settings', tn, 'settings: 21 navigation bar items', body={'navigationBar': [{'id': f'S{i}', 'visible': True} for i in range(21)]})
+deny('Invalid navigation bar item', 'POST', '/users/settings', tn, 'settings: navigation bar id over 40', body={'navigationBar': [{'id': 'x' * 41, 'visible': True}]})
+deny('Invalid navigation bar item', 'POST', '/users/settings', tn, 'settings: blank navigation bar id', body={'navigationBar': [{'id': ' ', 'visible': True}]})
+deny('Duplicate navigation bar item', 'POST', '/users/settings', tn, 'settings: the same screen twice', body={'navigationBar': [{'id': 'MAP', 'visible': True}, {'id': 'MAP', 'visible': False}]})
+call('POST', '/users/settings', tn, body={'navigationBar': [{'id': 'MAP'}]}, ok=400)  # visible is required
 call('POST', '/users/settings', tn, body={'tagVisibility': {'NO_SUCH_GROUP': 'PUBLIC'}}, ok=400)
 ring = [(47 + 0.1 * (i % 2 + 1) * ((i // 2) % 2 * 2 - 1), 9 + 0.001 * i) for i in range(101)]
 for why, areas_, label in [

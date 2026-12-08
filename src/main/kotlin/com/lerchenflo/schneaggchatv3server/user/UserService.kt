@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.user.friends.FriendsSettingsService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NewFriendsUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.NavigationBarItem
 import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
@@ -541,6 +542,8 @@ class UserService(
         pinnedChats: List<PinnedChat>?,
         quickReactions: List<String>?,
         resetQuickReactions: Boolean?,
+        navigationBar: List<NavigationBarItem>?,
+        resetNavigationBar: Boolean?,
         developerSettings: Boolean?,
         profilePicVisibility: ProfileVisibility?,
         tagVisibility: Map<String, ProfileVisibility>?,
@@ -563,6 +566,13 @@ class UserService(
             require(ValidationUtils.validateReactionContent(it)) { "Invalid quick reaction" }
         }
         require(quickReactions == null || quickReactions.distinct().size == quickReactions.size) { "Duplicate quick reaction" }
+
+        if (navigationBar != null) {
+            require(navigationBar.size <= 20) { "Too many navigation bar items" }
+            require(navigationBar.all { it.id.isNotBlank() && it.id.length <= 40 }) { "Invalid navigation bar item" }
+            require(navigationBar.distinctBy { it.id }.size == navigationBar.size) { "Duplicate navigation bar item" }
+        }
+
         tagVisibility?.let { tagService.requireTagGroups(it.keys) }
         val cleanAreas = notificationAreas?.let { areas ->
             ValidationUtils.validateNotificationAreas(areas)?.let { problem -> throw IllegalArgumentException(problem) }
@@ -585,6 +595,10 @@ class UserService(
             quickReactions != null -> quickReactions
             else -> current.quickReactions
         }
+        val newNavigationBar = when {
+            resetNavigationBar == true -> null
+            else -> navigationBar ?: current.navigationBar
+        }
 
         val newSettings = current.copy(
             mdFormat = mdFormat ?: current.mdFormat,
@@ -599,6 +613,7 @@ class UserService(
             mapStyle = mapStyle ?: current.mapStyle,
             pinnedChats = ownPins ?: current.pinnedChats,
             quickReactions = newQuickReactions,
+            navigationBar = newNavigationBar,
             developerSettings = developerSettings ?: current.developerSettings,
             profilePicVisibility = profilePicVisibility ?: current.profilePicVisibility,
             tagVisibility = tagVisibility ?: current.tagVisibility,
