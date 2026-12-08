@@ -98,6 +98,9 @@ class SecurityConfig(
                     //Javascript
                     .requestMatchers("/js/**")
                     .permitAll()
+                    //Fonts and icons
+                    .requestMatchers("/fonts/**")
+                    .permitAll()
                     //images
                     .requestMatchers("/web_images/**")
                     .permitAll()
