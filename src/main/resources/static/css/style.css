@@ -3157,25 +3157,37 @@ header.scrolled {
     word-break: break-word;
 }
 
-.admin-user-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    white-space: nowrap;
-}
-
 .admin-user-id {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.7rem;
     color: #64748b;
 }
 
-.admin-actions-cell {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.5rem;
+.admin-id-copy {
+    display: block;
+    width: fit-content;
     white-space: nowrap;
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.admin-id-copy:hover {
+    color: var(--accent);
+}
+
+/* No flex on the cell: it would not be as high as its row, and the line below it would jump. */
+.admin-table td.admin-actions-cell {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.admin-table td.admin-actions-cell > * {
+    display: inline-flex;
+    vertical-align: top;
+}
+
+.admin-table td.admin-actions-cell > * + * {
+    margin-left: 0.5rem;
 }
 
 /* Table-row buttons reuse .primary-button/.secondary-button/.delete-button for their colours, but

@@ -163,6 +163,31 @@ function el(tag, className, text) {
     return node;
 }
 
+/** The database id of an entry, small below the text of a cell. A click copies it. */
+function idLabel(id) {
+    const label = el('span', 'admin-user-id admin-id-copy', id);
+    label.title = 'Id kopieren';
+    label.addEventListener('click', async (e) => {
+        e.stopPropagation(); // a click on a log row opens its stack trace
+        try {
+            await navigator.clipboard.writeText(id);
+        } catch {
+            // No clipboard without https: select the id, so it can be copied by hand
+            window.getSelection().selectAllChildren(label);
+            return;
+        }
+        label.textContent = 'Kopiert';
+        setTimeout(() => { label.textContent = id; }, 1000);
+    });
+    return label;
+}
+
+function cellWithId(text, id, className) {
+    const cell = el('td', className, text);
+    if (id) cell.appendChild(idLabel(id));
+    return cell;
+}
+
 /**
  * Wires a table header row for click-to-sort. `state` carries `sortKey`/`sortAsc`; clicking the
  * active column flips the direction, clicking another switches to it using `defaultDirections`
@@ -244,9 +269,9 @@ async function loadChangeLog(reset) {
     const tbody = document.getElementById('changelog-rows');
     pageData.entries.forEach((entry) => {
         const row = el('tr');
-        row.appendChild(el('td', null, formatDateTime(entry.editedAt)));
-        row.appendChild(el('td', null, entry.editedByUsername));
-        row.appendChild(el('td', null, entry.entryName || `(gelöscht: ${entry.entryId})`));
+        row.appendChild(cellWithId(formatDateTime(entry.editedAt), entry.id));
+        row.appendChild(cellWithId(entry.editedByUsername, entry.editedBy));
+        row.appendChild(cellWithId(entry.entryName || '(gelöscht)', entry.entryId));
 
         const typeCell = el('td');
         typeCell.appendChild(el('span', `admin-badge admin-badge-${entry.changeType.toLowerCase()}`, entry.changeType));
@@ -402,7 +427,7 @@ async function loadDonations() {
         if (donation.deleted) row.classList.add('admin-row-deleted');
 
         row.appendChild(el('td', null, formatDateTime(donation.donatedAt).split(',')[0]));
-        row.appendChild(el('td', null, donation.name));
+        row.appendChild(cellWithId(donation.name, donation.id));
         row.appendChild(el('td', null, formatEuros(donation.amountCents)));
         row.appendChild(el('td', null, donation.message || ''));
         row.appendChild(el('td', null, donation.deleted ? 'Gelöscht' : 'Aktiv'));
@@ -541,7 +566,7 @@ async function loadFaqEntries() {
 
         row.appendChild(el('td', null, faqCategoryLabel(entry.category)));
         row.appendChild(el('td', null, String(entry.sortOrder)));
-        row.appendChild(el('td', null, entry.german.question));
+        row.appendChild(cellWithId(entry.german.question, entry.id));
 
         const translationsCell = el('td', 'admin-actions-cell');
         translationsCell.appendChild(translationBadge('AT', Boolean(entry.austrian)));
@@ -767,7 +792,7 @@ function renderTags() {
         row.appendChild(el('td', null, entry.nameDe || '–'));
         row.appendChild(el('td', null, entry.nameIt || '–'));
         row.appendChild(el('td', null, entry.nameDeAt || '–'));
-        row.appendChild(el('td', 'admin-muted', entry.id));
+        row.appendChild(cellWithId('', entry.id));
 
         let kind = tagKindLabel(entry);
         if (entry.deleted) kind = entry.mergedIntoId ? `Zusammengeführt in ${entry.mergedIntoId}` : 'Gelöscht';
@@ -978,7 +1003,7 @@ function renderConnectedUsers(snapshot) {
 
     snapshot.users.forEach((user) => {
         const row = el('tr');
-        row.appendChild(el('td', null, user.username));
+        row.appendChild(cellWithId(user.username, user.userId));
         row.appendChild(el('td', null, String(user.sessionCount)));
         row.appendChild(el('td', null, formatDateTime(user.onlineSince)));
         tbody.appendChild(row);
@@ -1118,9 +1143,9 @@ async function loadScores(reset) {
     const tbody = document.getElementById('scores-rows');
     pageData.entries.forEach((entry) => {
         const row = el('tr');
-        row.appendChild(el('td', null, entry.game));
+        row.appendChild(cellWithId(entry.game, entry.id));
         row.appendChild(el('td', null, entry.difficulty));
-        row.appendChild(el('td', null, entry.username));
+        row.appendChild(cellWithId(entry.username, entry.userId));
         row.appendChild(el('td', null, String(entry.score)));
         row.appendChild(el('td', null, formatDuration(entry.timeMillis)));
         row.appendChild(el('td', null, formatDateTime(entry.createdAt)));
@@ -1280,7 +1305,9 @@ function renderUsers() {
     renderSortIndicators('users-header', usersState);
 
     const term = usersState.search.trim().toLowerCase();
-    const filtered = term ? usersState.all.filter((u) => u.username.toLowerCase().includes(term)) : usersState.all;
+    const filtered = term
+        ? usersState.all.filter((u) => u.username.toLowerCase().includes(term) || u.id === term)
+        : usersState.all;
     const visible = sortUsers(filtered);
 
     const groupByLastSeen = usersState.sortKey === 'lastSeen';
@@ -1298,11 +1325,14 @@ function renderUsers() {
 
         const row = el('tr');
 
-        const nameCell = el('td', 'admin-name-cell');
-        nameCell.appendChild(el('span', null, user.username));
+        const nameCell = el('td');
+        const nameLine = el('div', 'admin-name-cell');
+        nameLine.appendChild(el('span', null, user.username));
         if (user.role === 'ADMIN') {
-            nameCell.appendChild(el('span', 'admin-badge admin-badge-update', 'Admin'));
+            nameLine.appendChild(el('span', 'admin-badge admin-badge-update', 'Admin'));
         }
+        nameCell.appendChild(nameLine);
+        nameCell.appendChild(idLabel(user.id));
         row.appendChild(nameCell);
 
         row.appendChild(el('td', null, formatDateTime(user.createdAt)));
@@ -1563,15 +1593,12 @@ async function loadLogs(reset) {
     const tbody = document.getElementById('logs-rows');
     pageData.entries.forEach((entry) => {
         const row = el('tr');
-        row.appendChild(el('td', null, formatDateTime(entry.timestamp)));
+        row.appendChild(cellWithId(formatDateTime(entry.timestamp), entry.id));
         row.appendChild(el('td', null, entry.logType));
 
         // The user id is what the "Nutzer" column actually sorts on, so surface it next to the
         // resolved name - otherwise a sorted-by-user list looks arbitrarily ordered.
-        const userCell = el('td', 'admin-user-cell');
-        userCell.appendChild(el('span', null, entry.username || '—'));
-        if (entry.userId) userCell.appendChild(el('span', 'admin-user-id', entry.userId));
-        row.appendChild(userCell);
+        row.appendChild(cellWithId(entry.username || '—', entry.userId));
 
         row.appendChild(el('td', 'admin-log-message', entry.message || ''));
         tbody.appendChild(row);
@@ -2046,7 +2073,7 @@ function levelBadge(level) {
 
 function logRow(entry) {
     const row = el('tr', 'mon-clickable');
-    row.appendChild(el('td', 'mon-nowrap', new Date(entry.timestamp).toLocaleString('de-DE')));
+    row.appendChild(cellWithId(new Date(entry.timestamp).toLocaleString('de-DE'), entry.id, 'mon-nowrap'));
 
     const levelCell = el('td');
     levelCell.appendChild(levelBadge(entry.level));
@@ -2055,10 +2082,7 @@ function logRow(entry) {
 
     row.appendChild(el('td', 'mon-mono', entry.tag || ''));
 
-    const userCell = el('td', 'admin-user-cell');
-    userCell.appendChild(el('span', null, entry.username || '—'));
-    if (entry.userId) userCell.appendChild(el('span', 'admin-user-id', entry.userId));
-    row.appendChild(userCell);
+    row.appendChild(cellWithId(entry.username || '—', entry.userId, 'mon-nowrap'));
 
     const messageCell = el('td', 'admin-log-message', entry.message);
     if (entry.path && entry.kind !== 'REQUEST') messageCell.appendChild(el('div', 'admin-muted mon-sub', `${entry.method} ${entry.path}`));

@@ -49,8 +49,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 - [ ] Content-Security-Policy for the public website too (the admin page has one since 2026-12-03, `ChefdevPageController`). The static pages and templates have inline scripts (index, reset password, delete account, stats) and load Font Awesome from cdnjs and Google Fonts, so they need script hashes (or the scripts moved to `/js`) plus those origins. No XSS sink with user data was found, so this is a second line only. *(user, 2026-12-03, XSS check)*
 
-- [ ] Show the database id of every entry on the admin website (`src/main/resources/chefdev/chefdev.html` + `chefdev.js`), so an entry can be looked up in the database: game scores and results, users and every other list there. Easy to copy (click to copy or selectable text). *(user, 2026-11-21)*
-
 ---
 
 ## Feedback seed (from the client changelog)
