@@ -6,11 +6,13 @@ import com.lerchenflo.schneaggchatv3server.tags.model.TagNames
 import com.lerchenflo.schneaggchatv3server.tags.model.isGroup
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
+import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
 import com.lerchenflo.schneaggchatv3server.util.SyncCollection
 import com.lerchenflo.schneaggchatv3server.util.VersionCounterService
+import org.bson.Document
 import org.springframework.core.io.ClassPathResource
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Criteria
@@ -53,6 +55,7 @@ class TagSeedService(
 
     fun seedMissingEntries() {
         retireDroppedGroups()
+        limitDefaultVisibility()
 
         val resource = ClassPathResource(SEED_FILE)
         if (!resource.exists()) {
@@ -159,6 +162,43 @@ class TagSeedService(
             ).modifiedCount
             AppLogger.info("Tag seed: group '$groupId' dropped, ${children.size} entries moved to '$newParentId', visibility setting removed from $users users")
         }
+    }
+
+    /**
+     * One-time (2026-12-08): gender and looking-for were visible to every user by default, now only to
+     * friends and group members. Users who already have tags of the group and never chose who sees them
+     * keep what they have: PUBLIC becomes their own choice, with a new `updatedAt` so their devices sync
+     * it. Then the stored group changes, with a new version, so clients pull it on their next catalog sync.
+     *
+     * The marker in `migrations` makes it run only once, so a default an admin sets later stays. A run
+     * that was interrupted starts again and skips what is done. Can be removed once it ran on production.
+     */
+    private fun limitDefaultVisibility() {
+        val markers = mongoTemplate.db.getCollection("migrations")
+        val markerId = Document("_id", "tag_default_visibility_v1")
+        if (markers.find(markerId).first() != null) return
+
+        val catalog = tagLookupService.loadCatalog()
+        listOf("gender", "looking-for").forEach { groupId ->
+            val group = catalog[groupId] ?: return@forEach
+            val rules = group.group?.takeIf { it.defaultVisibility == ProfileVisibility.PUBLIC } ?: return@forEach
+            val now = Clock.System.now()
+
+            val field = "settings.tagVisibility.$groupId"
+            val keptPublic = mongoTemplate.updateMulti(
+                Query(Criteria.where("tags.tagId").`in`(catalog.subtreeIds(setOf(groupId)) - groupId).and(field).exists(false)),
+                Update().set(field, ProfileVisibility.PUBLIC.name).set("updatedAt", now),
+                User::class.java,
+            ).modifiedCount
+
+            versionCounterService.withVersion(SyncCollection.TAGS) { version ->
+                tagLookupService.save(
+                    group.copy(group = rules.copy(defaultVisibility = ProfileVisibility.FRIENDS_AND_GROUPS), version = version, updatedAt = now)
+                )
+            }
+            AppLogger.info("Tag seed: '$groupId' visible only to friends and group members by default, $keptPublic users with tags there stay visible to everyone")
+        }
+        markers.insertOne(markerId.append("finishedAt", Clock.System.now().toEpochMilliseconds()))
     }
 
     /**

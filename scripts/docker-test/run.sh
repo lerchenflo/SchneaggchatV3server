@@ -262,15 +262,24 @@ db.friendship_settings.insertMany([[kept, u1, "old-kept"], [gone, u1, "old-orpha
 
 # Tags stored before the seed had all translations: the startup must fill the missing names of "chess" and
 # "beekeeping" (its own Vori name stays) and leave "aquariums" alone, renamed in German by an admin
-# (checked in api_test.py)
+# (checked in api_test.py). The stored group "gender" is still visible to everyone by default: the startup must
+# limit it to friends and group members, and keep it public for "old-gender-kept", who has a gender tag and never chose
 OLD_TAGS_JS='
 const tagCreator = new ObjectId();
 db.tags.insertMany([
     {_id: "chess", parentId: "games", nameEn: "Chess", nameDe: "Schach", nameIt: "Scacchi"},
     {_id: "aquariums", parentId: "animals", nameEn: "Aquariums", nameDe: "Aquarien", nameIt: "Acquariofilia"},
     {_id: "beekeeping", parentId: "animals", nameEn: "Beekeeping", nameDe: "Imkern", nameDeAt: "Bienla"},
+    {_id: "gender", parentId: null, nameEn: "Gender", nameDe: "Geschlecht", nameIt: "Genere", nameDeAt: "Gschleacht",
+        group: {kind: "GENDER", selection: "ONE", levels: false, userCreatable: false, defaultVisibility: "PUBLIC", forProfile: true, forEvents: false}},
+    {_id: "female", parentId: "gender", nameEn: "Female", nameDe: "Weiblich", nameIt: "Femminile", nameDeAt: "Weiblich"},
 ].map((tag, i) => ({...tag, _class: "tag", version: NumberLong(i + 1), deleted: false, createdBy: tagCreator, createdAt: at(1000), updatedAt: at(1000)})));
-db.counters.insertOne({_id: "tags", seq: NumberLong(3)});
+db.counters.insertOne({_id: "tags", seq: NumberLong(5)});
+db.users.insertMany([["old-gender-kept", "female", {}], ["old-gender-chosen", "female", {gender: "FRIENDS"}], ["old-gender-none", "chess", {}]].map(([username, tagId, tagVisibility]) => ({
+    _class: "user", username, hashedPassword: "x", email: username + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
+    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER",
+    settings: {tagVisibility}, tags: [{tagId, favourite: false, linkedTagIds: []}],
+})));
 '
 
 run_api_test() {

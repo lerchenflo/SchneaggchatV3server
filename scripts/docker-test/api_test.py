@@ -391,6 +391,13 @@ check(len(inline) == 1 and f"script-src 'sha256-{digest}'" in csp and "default-s
       and 'unsafe-eval' not in csp and "'unsafe-inline'" not in csp.split('script-src')[1].split(';')[0], f'admin page CSP: only its own script runs: {csp[:200]}')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
+# Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)
+old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-gender-/}).toArray().map(u => "
+                             "[u.username, [u.settings.tagVisibility, Number(u.updatedAt.epochSeconds) > 1000]]))))"))
+check(old_users == {'old-gender-kept': [{'gender': 'PUBLIC'}, True], 'old-gender-chosen': [{'gender': 'FRIENDS'}, False], 'old-gender-none': [{}, False]},
+      f'new tag default: who has a gender tag and never chose stays public (and syncs it), an own choice stays, the rest gets the new default: {old_users}')
+mongo("db.users.deleteMany({username: /^old-gender-/})")
+
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
 mongo("db.users.updateOne({username:'testaccount'},{$set:{role:'ADMIN'}})")
 for name in ['bob', 'carol', 'dave', 'frank']:
@@ -2720,12 +2727,15 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') == 'Fuaßball',
       f'catalog: seed names in all four languages: {by_id.get("football")}')
-# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 3
+# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 5
 old_tags = {x: [by_id.get(x, {}).get(k) for k in ('nameDe', 'nameIt', 'nameDeAt')] for x in ('chess', 'aquariums', 'beekeeping')}
 check(old_tags == {'chess': ['Schach', 'Scacchi', 'Schach'], 'aquariums': ['Aquarien', 'Acquariofilia', None], 'beekeeping': ['Imkern', 'Apicoltura', 'Bienla']},
       f'startup fills the missing names of stored tags, set names and a renamed tag stay: {old_tags}')
-since_old = {x['id'] for x in catalog(ta, since=3)[0]}
+since_old = {x['id'] for x in catalog(ta, since=5)[0]}
 check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'the filled tags have new versions (a client that has the old ones gets them), the renamed one keeps its version')
+check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS' and 'gender' in since_old
+      and mongo("print(db.migrations.countDocuments({_id: 'tag_default_visibility_v1'}))") == '1',
+      f'startup limits the default visibility of the stored gender group once, with a new version: {by_id.get("gender")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
@@ -2735,7 +2745,7 @@ check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCH
       and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
       and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
       f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '173', 'catalog seed: createdBy is the testaccount (no admin at startup), the 3 tags stored before keep theirs')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '171', 'catalog seed: createdBy is the testaccount (no admin at startup), the 5 entries stored before keep theirs')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
@@ -2907,9 +2917,10 @@ saved = {u: own_tags(tok, u) for u, tok in ((a, ta), (c, tc), (e, te), (f, tf))}
 for tok in (ta, tc, te):
     call('POST', '/users/settings', tok, body={'tagVisibility': {}}, ok=200)
 check(isinstance(by_id.get('gender'), dict) and by_id['gender']['group'] == {'kind': 'GENDER', 'selection': 'ONE', 'levels': False, 'userCreatable': False,
-      'defaultVisibility': 'PUBLIC', 'forProfile': True, 'forEvents': False}, f'catalog: gender group rules: {by_id.get("gender")}')
+      'defaultVisibility': 'FRIENDS_AND_GROUPS', 'forProfile': True, 'forEvents': False}, f'catalog: gender group rules: {by_id.get("gender")}')
 check(by_id.get('relationship', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS'
       and by_id.get('looking-for', {}).get('group', {}).get('selection') == 'MANY'
+      and by_id.get('looking-for', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS'
       and by_id.get('languages', {}).get('group', {}).get('levels') is True and by_id.get('languages', {}).get('parentId') is None
       and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female', 'non-binary'}
       and by_id.get('looking-for', {}).get('nameDe') == 'Ich suche', 'catalog: relationship, looking for, languages and gender seeded with their rules')
@@ -2963,15 +2974,18 @@ check(tag_of(mine, 'female') == {'tagId': 'female', 'level': None, 'note': None,
       f'gender tag: every field in the reply: {tag_of(mine, "female")}')
 check(user_updated_at(a) == before_a, 'a one-sided link does not touch the partner')
 
-# Visibility per group: relationship FRIENDS, the rest PUBLIC by default
+# Visibility per group: relationship FRIENDS, looking-for and gender FRIENDS_AND_GROUPS, the rest PUBLIC by default
 visible_c = set(carol + ['sports-partner', 'female', 'english'])
-check(set(ids_of(popup_tags(tf, c))) == visible_c and set(ids_of(popup_tags(te, c))) == visible_c,
-      'group defaults: a co-member and a stranger see everything but the relationship')
+stranger_c = set(carol + ['english'])
+check(set(ids_of(popup_tags(tf, c))) == visible_c, 'group defaults: a co-member sees everything but the relationship')
+check(set(ids_of(popup_tags(te, c))) == stranger_c, 'group defaults: a stranger sees neither the relationship nor gender and looking-for')
+check(c not in [u.get('id') for u in found_by_tag(te, ['sports-partner'])] + [u.get('id') for u in found_by_tag(te, ['female'])],
+      'group defaults: a stranger does not find her by gender or looking-for')
 check(set(sync_tags(ta, c)) == visible_c | {'in-relationship'}, 'a friend also sees the relationship (sync row)')
 rel_a = tag_of(popup_tags(ta, c), 'in-relationship')
 check(isinstance(rel_a, dict) and rel_a.get('partnerId') is None and rel_a.get('note') == 'seit 2020',
       f'one-sided link: the friend sees the status, never the partner id: {rel_a}')
-check(set(ids_of(next((u for u in found_by_tag(te, []) if u.get('id') == c), {}).get('tags'))) == visible_c, 'search result: same view as the popup')
+check(set(ids_of(next((u for u in found_by_tag(te, []) if u.get('id') == c), {}).get('tags'))) == stranger_c, 'search result: same view as the popup')
 before_c = user_updated_at(c)
 time.sleep(1.1)
 set_tags(ta, saved[a] + [{'tagId': 'married', 'partnerId': c}])
@@ -2994,7 +3008,8 @@ time.sleep(.3)
 check(isinstance(tag_of(popup_tags(tf, c), 'in-relationship'), dict) and tag_of(popup_tags(tf, c), 'in-relationship').get('partnerId') is None,
       'the partner unlinks: one-sided again, the id disappears')
 
-# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool)
+# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool; erin shows him hers)
+call('POST', '/users/settings', te, body={'tagVisibility': {'gender': 'PUBLIC', 'looking-for': 'PUBLIC'}}, ok=200)
 set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female'])])
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
 check(c in ids and e not in ids, f'AND: one looking-for entry covers both groups; a skier with an unrelated entry does not match: {ids}')
@@ -3229,8 +3244,8 @@ for gid, change, status, why in [('languages', {'kind': 'GENDER'}, 400, 'keeps i
                                  ('gender', {'userCreatable': True}, 400, 'is fixed')]:
     code, x = admin_put(gid, {**names_of(gid), 'group': {**rules_of(gid), **change}}, status)
     rejected_for(x, why, f'admin rules {gid} {change}')
-code, x = admin_put('gender', {**names_of('gender'), 'group': {**rules_of('gender'), 'defaultVisibility': 'FRIENDS_AND_GROUPS'}}, 200)
-check(isinstance(x, dict) and x.get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', 'admin: a fixed group keeps its default visibility editable')
+code, x = admin_put('gender', {**names_of('gender'), 'group': {**rules_of('gender'), 'defaultVisibility': 'FRIENDS'}}, 200)
+check(isinstance(x, dict) and x.get('group', {}).get('defaultVisibility') == 'FRIENDS', 'admin: a fixed group keeps its default visibility editable')
 admin_put('gender', {**names_of('gender'), 'group': rules_of('gender')}, 200)
 admin_put('male', names_of('male'), 200)
 for body, status, why in [({'id': 'diverse', 'parentId': 'gender', 'nameEn': 'Diverse'}, 400, 'gender group is fixed'),

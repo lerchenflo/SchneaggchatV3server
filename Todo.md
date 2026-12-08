@@ -41,6 +41,7 @@ Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (
 
 - [ ] `MainController.reclassifyPushFailureLogs` (2026-11-26, recap work): moves old push-failure rows from `EXCEPTION_THROWN` to the new `PUSH_FAILED` log type, so they stop counting toward the recap's beta-tester ranking. Remove once it ran on production.
 - [ ] `MainController.deleteOrphanedFriendshipSettings` (2026-12-06): deletes the friendship settings (nickname, sharing, wake permission) that removed friends and deleted accounts left behind. Last step of `onStartup`, after `ChatBasedMigration`. Remove once it ran on production, with its seed in `run.sh` (`OLD_SETTINGS_JS`) and its check in `api_test.py`.
+- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). Remove once it ran on production, with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
 
 ---
 
@@ -62,6 +63,7 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
+- [ ] Seed new: log in with the email address instead of the username (login screen, field "Nutzername oder E-Mail") *(client changelog 3.1.1, 2026-12-08)*
 - [ ] Seed update "groups": forking a group is missing (⋮ menu of the group details → "Gruppe forken": a new group with picked members of the old one, friends or not; the old group notices nothing; the fork shows where it comes from) *(client changelog 3.1.1, 2026-12-07)*
 
 
