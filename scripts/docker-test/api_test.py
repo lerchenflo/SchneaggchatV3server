@@ -3997,6 +3997,18 @@ deny('Device name too long', 'POST', '/auth/login', None, 'login: device name ov
 call('POST', '/auth/login', body={'username': 'bob', 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'TOASTER'}, ok=400)
 deny('Invalid credentials', 'POST', '/auth/login', None, 'login: wrong password', ok=401, body={'username': 'bob', 'password': 'Falsch1234!', 'deviceName': 'x', 'deviceType': 'ANDROID'})
 deny('Invalid credentials', 'POST', '/auth/login', None, 'login: unknown user, same answer as a wrong password', ok=401, body={'username': 'gibtsnicht', 'password': 'Falsch1234!', 'deviceName': 'x', 'deviceType': 'ANDROID'})
+# The email works in place of the username, in any case and also unverified
+login_body = lambda name, password=PASSWORD: {'username': name, 'password': password, 'deviceName': 'Mail-Login', 'deviceType': 'ANDROID'}
+for value, label in (('null', 'unverified'), ('{epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)}', 'verified')):
+    mongo(f"db.users.updateOne({{username: 'noa'}}, {{$set: {{emailVerifiedAt: {value}}}}})")
+    for mail in ('noa@test.local', ' NOA@Test.Local '):
+        code, body = call('POST', '/auth/login', body=login_body(mail), ok=200)
+        check(isinstance(body, dict) and jwt_claims(body['accessToken'])['sub'] == un, f'login by email ({label}, "{mail}"): noa\'s own account')
+wrong_password = deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: wrong password', ok=401, body=login_body('noa@test.local', 'Falsch1234!'))
+unknown_email = deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: unknown address', ok=401, body=login_body('gibtsnicht@test.local'))
+without_time = lambda b: {k: v for k, v in b.items() if k != 'timestamp'} if isinstance(b, dict) else b
+check(without_time(wrong_password) == without_time(unknown_email), f'login by email: an unknown address answers like a wrong password: {wrong_password} / {unknown_email}')
+deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: only the part before the @', ok=401, body=login_body('noa@'))
 code, body = call('POST', '/auth/refresh', body={'refreshToken': '  ', 'deviceName': 'x', 'deviceType': 'ANDROID'}, ok=400)
 check(re.search(r'(?i)refresh token|token must not be blank', str(body)) is not None, f'refresh: blank token: {str(body)[:100]}')
 deny('isAndroid required with a notification token', 'POST', '/auth/logout', None, 'logout: notification token without platform', body={'notificationToken': 'ab' * 32})
