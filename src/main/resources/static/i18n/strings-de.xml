@@ -184,7 +184,7 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">Wir nehmen den Schutz Ihrer persönlichen Daten sehr ernst. Hier erfahren Sie, welche Daten wir verarbeiten, warum, und welche Rechte Sie haben.</string>
     <string name="privacy_header_title">Datenschutzerklärung</string>
-    <string name="privacy_last_updated">Zuletzt aktualisiert: 26.08.2026</string>
+    <string name="privacy_last_updated">Zuletzt aktualisiert: 08.12.2026</string>
     <string name="privacy_s10_intro">Wenn Sie Fragen zu dieser Datenschutzrichtlinie haben, können Sie uns wie folgt kontaktieren:</string>
     <string name="privacy_s10_title">Kontakt</string>
     <string name="privacy_s1_text">Verantwortlicher im Sinne der DSGVO für die Verarbeitung Ihrer Daten in Schneaggchat ist Florian Lerchenmüller
@@ -200,11 +200,13 @@
     <string name="privacy_s2_item10">App-Einstellungen
                     Von Ihnen gewählte Einstellungen wie Theme, Sprache und Kartenstil, geräteübergreifend synchronisiert.</string>
     <string name="privacy_s2_item11">IP-Adresse
-                    Wird zur Missbrauchsabwehr (Rate-Limiting) kurzzeitig herangezogen, aber nicht dauerhaft in der
-                    Datenbank gespeichert.</string>
+                    Wird zur Missbrauchsabwehr (Rate-Limiting) und zur Fehleranalyse verwendet. In den laufenden Server-Protokollen wird sie in der Regel nach 31 Tagen gelöscht. Bei fehlgeschlagenen Anmeldungen und bestimmten Fehlern wird sie zusammen mit dem Ereignis ohne feste Löschfrist gespeichert. Rechtsgrundlage: berechtigtes Interesse an Sicherheit und Betrieb (Art. 6 Abs. 1 lit. f DSGVO).</string>
+    <string name="privacy_s2_item12">Über mich
+                    Freiwillige Angaben, die Sie selbst als Tags zu Ihrem Profil hinzufügen: Hobbys, Arbeit und andere Interessen (mit Level, Notiz und Favoriten), Sprachen, Beziehungsstatus, Geschlecht und Einträge unter „Ich suche“ (z. B. Sportpartner oder Date) mit verknüpften Tags. Beim Beziehungsstatus können Sie einen Freund als Partner angeben; andere sehen den Namen nur, wenn Sie sich gegenseitig angeben. „Ich suche“-Einträge sehen andere 30 Tage lang, danach nur noch Sie selbst, bis Sie sie erneuern oder entfernen.</string>
+    <string name="privacy_s2_item12_visibility">Wer Ihre Tags sieht, legen Sie in der App pro Kategorie fest: alle angemeldeten Nutzer, Freunde und Gruppenmitglieder oder nur Freunde. Ohne eigene Auswahl sehen den Beziehungsstatus nur Freunde, Geschlecht und „Ich suche“ Freunde und Gruppenmitglieder, alle anderen Kategorien (z. B. Hobbys und Sprachen) alle angemeldeten Nutzer. Hatten Sie bei Geschlecht oder „Ich suche“ schon vor der Umstellung im Dezember 2026 Tags ohne eigene Auswahl, bleiben diese für alle angemeldeten Nutzer sichtbar, bis Sie das ändern. Wenn Sie jemandem eine Freundschaftsanfrage senden, sieht diese Person Ihre Tags unabhängig von der Auswahl.</string>
+    <string name="privacy_s2_item12_use">Andere Nutzer können mit den für sie sichtbaren Tags nach Personen suchen. Außerdem nutzen wir Ihre Tags, um Sie auf passende öffentliche Events hinzuweisen (abschaltbar). Rechtsgrundlage: Einwilligung (Art. 6 Abs. 1 lit. a DSGVO); soweit aus Ihren Angaben besonders geschützte Daten hervorgehen, z. B. sexuelle Orientierung oder politische Meinung, ausdrückliche Einwilligung (Art. 9 Abs. 2 lit. a DSGVO). Sie können die Einwilligung jederzeit widerrufen, indem Sie die Tags entfernen. Speicherdauer: bis Sie die Tags entfernen oder Ihr Konto löschen.</string>
     <string name="privacy_s2_item2">Nachrichten und Medien
-                    Text-, Bild- und Sprachnachrichten, Umfragen, Reaktionen und Lesebestätigungen. Übertragung per TLS verschlüsselt,
-                    Speicherung auf dem Server erfolgt unverschlüsselt. Rechtsgrundlage: Vertragserfüllung.</string>
+                    Text-, Bild- und Sprachnachrichten, Umfragen, Reaktionen und Lesebestätigungen. Übertragung per TLS verschlüsselt, Speicherung auf dem Server erfolgt unverschlüsselt. Bild- und Sprachdateien werden 60 Tage nach dem Senden automatisch vom Server gelöscht, die Nachricht selbst bleibt. Rechtsgrundlage: Vertragserfüllung.</string>
     <string name="privacy_s2_item3">Standortdaten
                     Nur wenn Sie die Standortfreigabe für einzelne Freunde aktivieren (Opt-in), zusätzlich optional Geschwindigkeit,
                     Richtung, Höhe und Akkustand, sofern Ihr Gerät dies liefert. Rechtsgrundlage: Einwilligung (Art. 6 Abs. 1 lit. a DSGVO),
@@ -214,8 +216,7 @@
                     Zeitpunkt der Änderung). Für alle Nutzer sichtbar. Rechtsgrundlage: berechtigtes Interesse an einer
                     gemeinschaftlich gepflegten Karte (Art. 6 Abs. 1 lit. f DSGVO).</string>
     <string name="privacy_s2_item5">Gruppen und Events
-                    Gruppenmitgliedschaft, sowie bei Events Titel, Beschreibung, Ort, Zeitraum und eingeladene Nutzer. Als
-                    "öffentlich" markierte Events sind für alle Freunde des Erstellers sichtbar, auch ohne Einladung.</string>
+                    Gruppenmitgliedschaft, sowie bei Events Titel, Beschreibung, Ort, Zeitraum und eingeladene Nutzer. Als "öffentlich" markierte Events sind für alle angemeldeten Nutzer sichtbar, auch ohne Einladung. Nutzer mit passenden Tags oder in der Nähe können dazu eine Benachrichtigung erhalten.</string>
     <string name="privacy_s2_item6">Spiele
                     Erzielte Punktestände inklusive Spielmodus und Zeit. Ranglisten zeigen Ihren Benutzernamen öffentlich für
                     andere Nutzer an.</string>
@@ -236,8 +237,7 @@
                     zuzustellen. Der eigentliche Nachrichteninhalt wird vor der Übertragung verschlüsselt; Anbieter und Ihr
                     Gerätehersteller erhalten ihn nicht im Klartext.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
-                    Wird zum Versand von Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails genutzt und erhält dazu
-                    Ihre E-Mail-Adresse und den Mailinhalt.</string>
+                    Wird zum Versand von Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails sowie von Hinweisen auf neue Anmeldungen genutzt und erhält dazu Ihre E-Mail-Adresse und den Mailinhalt (bei Anmeldehinweisen z. B. Gerätename, IP-Adresse und Ihre angemeldeten Geräte).</string>
     <string name="privacy_s3_item3">Cloudflare (cdnjs) und Google Fonts
                     Beim Aufruf dieser Website werden Schriftarten und Icons von diesen Anbietern nachgeladen, wobei Ihre
                     IP-Adresse an deren Server (teils außerhalb der EU, insbesondere USA) übertragen wird.</string>
@@ -255,7 +255,7 @@
     <string name="privacy_s5_item4">Einschränkung der Verarbeitung (Art. 18 DSGVO)</string>
     <string name="privacy_s5_item5">Datenübertragbarkeit (Art. 20 DSGVO)</string>
     <string name="privacy_s5_item6">Widerspruch gegen Verarbeitungen, die auf berechtigtem Interesse beruhen (Art. 21 DSGVO)</string>
-    <string name="privacy_s5_item7">Widerruf einer erteilten Einwilligung (z. B. Standortfreigabe, Wake-Funktion) mit Wirkung für die Zukunft</string>
+    <string name="privacy_s5_item7">Widerruf einer erteilten Einwilligung (z. B. Standortfreigabe, Wake-Funktion, „Über mich“-Tags) mit Wirkung für die Zukunft</string>
     <string name="privacy_s5_item8">Beschwerde bei einer Aufsichtsbehörde, in Österreich der Datenschutzbehörde (Art. 77 DSGVO)</string>
     <string name="privacy_s5_title">Ihre Rechte</string>
     <string name="privacy_s6_footer">Wir arbeiten daran, auch diese verbleibenden Daten künftig automatisch bei Kontolöschung zu entfernen bzw. zu anonymisieren.</string>
@@ -264,11 +264,14 @@
     <string name="privacy_s6_notremoved2">Bereits erzielte Spiel-Punktestände</string>
     <string name="privacy_s6_notremoved3">Technische Protokolldaten (z. B. Login-Historie)</string>
     <string name="privacy_s6_notremoved4">Regelmäßige Datenbank-Backups, bis diese im normalen Zyklus überschrieben werden</string>
+    <string name="privacy_s6_notremoved5">Nachrichten, die andere Ihnen geschickt haben (sie bleiben im Chat der anderen)</string>
+    <string name="privacy_s6_notremoved6">Von Ihnen neu angelegte Tags (nur die Bezeichnung; andere Nutzer sehen nicht, wer sie angelegt hat)</string>
     <string name="privacy_s6_notremoved_intro">Nicht gelöscht werden derzeit aus technischen Gründen:</string>
-    <string name="privacy_s6_removed1">Ihr Nutzerkonto samt Zugangsdaten und Anmeldesitzungen</string>
+    <string name="privacy_s6_removed1">Ihr Nutzerkonto samt Zugangsdaten, „Über mich“-Tags und Anmeldesitzungen</string>
     <string name="privacy_s6_removed2">Alle Ihre Freundschaften und Gruppenmitgliedschaften</string>
-    <string name="privacy_s6_removed3">Alle von Ihnen gesendeten oder empfangenen Nachrichten samt Bild- und Sprachdateien</string>
+    <string name="privacy_s6_removed3">Den Inhalt aller von Ihnen gesendeten Nachrichten samt Bild- und Sprachdateien</string>
     <string name="privacy_s6_removed4">Ihr Profilbild</string>
+    <string name="privacy_s6_removed5">Von Ihnen erstellte Events</string>
     <string name="privacy_s6_title">Was bei einer Kontolöschung passiert</string>
     <string name="privacy_s7_footer">Trotz dieser Maßnahmen kann keine Datenübertragung oder -speicherung als absolut sicher garantiert werden.</string>
     <string name="privacy_s7_intro">Wir setzen unter anderem folgende technische Schutzmaßnahmen ein:</string>

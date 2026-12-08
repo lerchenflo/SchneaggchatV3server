@@ -179,7 +179,7 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">Mir nehmand da Schutz vo dina persönlicha Data sehr ernst. Do erfahrsch du, welche Data mir verarbeitand, warum, und welche Rechte du hosch.</string>
     <string name="privacy_header_title">Datenschutzerklärung</string>
-    <string name="privacy_last_updated">S letzte mol aktualisiert: 26.08.2026</string>
+    <string name="privacy_last_updated">S letzte mol aktualisiert: 08.12.2026</string>
     <string name="privacy_s10_intro">Wenn du Froga zu derra Datenschutzerklärung hosch, kannsch du üs so erreicha:</string>
     <string name="privacy_s10_title">Kontakt</string>
     <string name="privacy_s1_text">Verantwortlicher im Sinn vo da DSGVO für d Verarbeitung vo dina Data in Schneaggchat isch Florian Lerchenmüller
@@ -195,11 +195,9 @@
     <string name="privacy_s2_item10">App-Einstellunga
                     Einstellunga, die du sealba wählsch, wia Theme, Sproch und Kartastil, synchronisiert uf all dine Geräte.</string>
     <string name="privacy_s2_item11">IP-Adress
-                    Wird kurz zur Missbrauchsabwehr (Rate-Limiting) verwendet, aber ned dauerhaft in da
-                    Datenbank gspeichert.</string>
+                    Wird zur Missbrauchsabwehr (Rate-Limiting) und zur Fehleranalyse verwendet. I da laufenda Server-Protokoll wird se normalerwis noch 31 Täg glöscht. Bei fehlgschlagena Logins und bestimmte Fehler wird se zemma mitm Ereignis ohne fixe Löschfrist gspeichert. Rechtsgrundlage: berechtigts Interesse an Sicherheit und Betrieb (Art. 6 Abs. 1 lit. f DSGVO).</string>
     <string name="privacy_s2_item2">Nochrichta und Media
-                    Text-, Bild- und Sprochnochrichta, Umfroga, Reaktiona und Lesebestätigunga. D Übertragung isch per TLS verschlüsselt,
-                    gspeichert wird ufam Server aber unverschlüsselt. Rechtsgrundlage: Vertragserfüllung.</string>
+                    Text-, Bild- und Sprochnochrichta, Umfroga, Reaktiona und Lesebestätigunga. D Übertragung isch per TLS verschlüsselt, gspeichert wird ufam Server aber unverschlüsselt. Bild- und Sprochdateia werrand 60 Täg nochm Schicka automatisch vom Server glöscht, d Nochricht selber blibt. Rechtsgrundlage: Vertragserfüllung.</string>
     <string name="privacy_s2_item3">Standortdata
                     Nur wenn du d Standortfreigab für einzelne Freunde aktiviersch (Opt-in), zusätzlich optional Gschwindigkeit,
                     Richtung, Höhe und Akkustand, wenn din Gerät des liefert. Rechtsgrundlage: Einwilligung (Art. 6 Abs. 1 lit. a DSGVO),
@@ -209,8 +207,7 @@
                     Zitpunkt vo da Änderung). Für alle User sichtbar. Rechtsgrundlage: berechtigts Interesse an na
                     gmeinsam gpflegta Karta (Art. 6 Abs. 1 lit. f DSGVO).</string>
     <string name="privacy_s2_item5">Gruppa und Events
-                    Gruppamitgliedschaft, und bei Events Titel, Beschreibung, Ort, Zitraum und d igladana User. Als
-                    "öffentlich" markierte Events sind für alle Freunde vom Ersteller sichtbar, o ohne Iladung.</string>
+                    Gruppamitgliedschaft, und bei Events Titel, Beschreibung, Ort, Zitraum und d igladana User. Als "öffentlich" markierte Events sind für alle agmeldeta User sichtbar, o ohne Iladung. User mit passende Tags oda i da Nähe künnand dazua a Benachrichtigung kriaga.</string>
     <string name="privacy_s2_item6">Spiele
                     Erreichte Punkte inklusive Spielmodus und Zit. D Highscores zoagand din Benutzernama öffentlich für
                     andre User.</string>
@@ -231,8 +228,7 @@
                     zuastella. Da eigentliche Nochrichtainhalt wird vor da Übertragung verschlüsselt; da Anbieter und din
                     Gerätehersteller kriagand ean ned im Klartext.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
-                    Wird zum Verschicka vo Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails verwendet und kriagt dafür
-                    dine E-Mail-Adress und da Mailinhalt.</string>
+                    Wird zum Verschicka vo Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails und vo Hinweise uf neue Logins verwendet und kriagt dafür dine E-Mail-Adress und da Mailinhalt (bei Login-Hinweise z. B. Gerätenama, IP-Adress und dine agmeldeta Gerät).</string>
     <string name="privacy_s3_item3">Cloudflare (cdnjs) und Google Fonts
                     Wenn du die Website ufrufsch, werrand Schriftarta und Icons vo deana Anbieter glada. Dabei goht dine
                     IP-Adress an ihre Server (teils ussahalb vo da EU, vor allem in d USA).</string>
@@ -250,7 +246,7 @@
     <string name="privacy_s5_item4">Einschränkung vo da Verarbeitung (Art. 18 DSGVO)</string>
     <string name="privacy_s5_item5">Datenübertragbarkeit (Art. 20 DSGVO)</string>
     <string name="privacy_s5_item6">Widerspruch gega Verarbeitunga, die uf berechtigtam Interesse beruhand (Art. 21 DSGVO)</string>
-    <string name="privacy_s5_item7">Widerruf vo nar Einwilligung, die du gia hosch (z. B. Standortfreigab, Weckerfeature), mit Wirkung für d Zukunft</string>
+    <string name="privacy_s5_item7">Widerruf vo nar Einwilligung, die du gia hosch (z. B. Standortfreigab, Weckerfeature, „Über mi“-Tags), mit Wirkung für d Zukunft</string>
     <string name="privacy_s5_item8">Beschwerde bei na Aufsichtsbehörde, in Österreich bei da Datenschutzbehörde (Art. 77 DSGVO)</string>
     <string name="privacy_s5_title">Dine Rechte</string>
     <string name="privacy_s6_footer">Mir schaffand dra, dass o die restlicha Data in Zukunft automatisch bim Löscha vom Account entfernt bzw. anonymisiert werrand.</string>
@@ -260,9 +256,9 @@
     <string name="privacy_s6_notremoved3">Technische Protokolldata (z. B. Login-Verlauf)</string>
     <string name="privacy_s6_notremoved4">Regelmäßige Datenbank-Backups, bis se im normala Zyklus überschrieba werrand</string>
     <string name="privacy_s6_notremoved_intro">Us technischa Gründ werrand derzit no ned glöscht:</string>
-    <string name="privacy_s6_removed1">Din Account samt Zugangsdata und Login-Sitzunga</string>
+    <string name="privacy_s6_removed1">Din Account samt Zugangsdata, „Über mi“-Tags und Login-Sitzunga</string>
     <string name="privacy_s6_removed2">All dine Freundschafta und Gruppamitgliedschafta</string>
-    <string name="privacy_s6_removed3">All Nochrichta, die du gschickt oda kriagt hosch, samt Bild- und Sprochdateia</string>
+    <string name="privacy_s6_removed3">Da Inhalt vo alla Nochrichta, die du gschickt hosch, samt Bild- und Sprochdateia</string>
     <string name="privacy_s6_removed4">Din Profilbild</string>
     <string name="privacy_s6_title">Was bim Löscha vo dinam Account passiert</string>
     <string name="privacy_s7_footer">Trotz deana Maßnahma kann kua Datenübertragung oda -speicherung als absolut sicher garantiert werra.</string>
