@@ -496,16 +496,6 @@ def settings_rows(friendship_id):
     return mongo(f"print(db.friendship_settings.countDocuments({{friendshipId: ObjectId('{friendship_id}')}}))")
 
 
-# Startup cleanup: run.sh stores settings with and without a friendship before the server starts
-for _ in range(20):
-    old_settings = mongo("print(db.friendship_settings.find({nickName: /^old-/}).toArray().map(x => x.nickName).sort().join())")
-    if old_settings == 'old-kept':
-        break
-    time.sleep(.5)
-check(old_settings == 'old-kept', f'startup cleanup: only the settings without a friendship are gone: {old_settings}')
-mongo("const s = db.friendship_settings.findOne({nickName: 'old-kept'}); if (s) { db.friendships.deleteOne({_id: s.friendshipId}); db.friendship_settings.deleteOne({_id: s._id}); }")
-
-
 def row_status(x, y):
     row = friendship_row(x, y)
     return json.loads(row).get('status') if row.startswith('{') else None

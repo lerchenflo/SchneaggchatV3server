@@ -33,8 +33,6 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `MainController.reclassifyPushFailureLogs` (2026-11-26, recap work): moves old push-failure rows from `EXCEPTION_THROWN` to the new `PUSH_FAILED` log type, so they stop counting toward the recap's beta-tester ranking. Is in 3.1.0, which runs on production: can be removed.
-- [ ] `MainController.deleteOrphanedFriendshipSettings` (2026-12-06): deletes the friendship settings (nickname, sharing, wake permission) that removed friends and deleted accounts left behind. Last step of `onStartup`, after `ChatBasedMigration`. Is in 3.1.0, which runs on production: can be removed, with its seed in `run.sh` (`OLD_SETTINGS_JS`) and its check in `api_test.py`.
 - [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). Remove once it ran on production, with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
 
 ---

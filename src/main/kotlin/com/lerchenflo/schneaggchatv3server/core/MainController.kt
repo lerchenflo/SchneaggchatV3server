@@ -8,11 +8,8 @@ import com.lerchenflo.schneaggchatv3server.feedback.FeedbackSeedService
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSeedService
 import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.user.UserService
-import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
-import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipSetting
 import com.lerchenflo.schneaggchatv3server.util.*
 import com.lerchenflo.schneaggchatv3server.website.faq.FaqSeedService
-import org.bson.types.ObjectId
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
@@ -51,29 +48,6 @@ class MainController(
     @GetMapping("/public/test")
     fun test(): String {
         return "Up and running!"
-    }
-
-    /**
-     * One-shot repair: push failures used to be logged as EXCEPTION_THROWN against the push
-     * recipient, so they counted toward the recap's beta-tester (bugs hit) ranking. Moves those rows
-     * to PUSH_FAILED. A row is a push failure when its message is PushDispatcher's
-     * "<provider> push error: ..." or when it has no message at all and is newer than 2026-05-10
-     * 21:55 (+02:00): since then GlobalExceptionHandler always writes a message, and only the
-     * FCM/APNs services logged without one. Older message-less rows can't be told apart and stay.
-     * Idempotent. Can be removed once it ran on production.
-     */
-    fun reclassifyPushFailureLogs() {
-        val handlerAlwaysWritesMessageSince = 1778442941L // 2026-05-10T21:55:41+02:00, commit 529e4df
-        val query = Query(
-            Criteria.where("logType").`is`(LogType.EXCEPTION_THROWN.name).orOperator(
-                Criteria.where("message").regex("^(FCM|APNS) push error: "),
-                Criteria.where("message").`is`(null).and("timestamp.epochSeconds").gte(handlerAlwaysWritesMessageSince),
-            )
-        )
-        val result = mongoTemplate.updateMulti(query, Update().set("logType", LogType.PUSH_FAILED.name), Log::class.java)
-        if (result.modifiedCount > 0) {
-            AppLogger.info("Reclassified ${result.modifiedCount} push failure logs from EXCEPTION_THROWN to PUSH_FAILED")
-        }
     }
 
     /**
@@ -133,27 +107,6 @@ class MainController(
         }
     }
 
-    /**
-     * One-shot repair: removing a friend or an account used to leave the settings of both sides
-     * (nickname, sharing, wake permission) behind. Deletes every settings row without a friendship.
-     * Idempotent. Can be removed once it ran on production.
-     */
-    fun deleteOrphanedFriendshipSettings() {
-        // Settings before friendships: the server already answers requests, and a friendship is always
-        // saved before its settings, so a new friend's row is never taken for an orphan
-        val referenced = mongoTemplate.findDistinct(Query(), "friendshipId", FriendshipSetting::class.java, ObjectId::class.java)
-        val existing = mongoTemplate.findDistinct(
-            Query(Criteria.where("_id").`in`(referenced)), "_id", Friendship::class.java, ObjectId::class.java
-        ).toSet()
-        val orphaned = referenced.filter { it !in existing }
-        if (orphaned.isEmpty()) return
-
-        val deleted = mongoTemplate.remove(
-            Query(Criteria.where("friendshipId").`in`(orphaned)), FriendshipSetting::class.java
-        ).deletedCount
-        AppLogger.info("Deleted $deleted friendship settings without a friendship")
-    }
-
     @EventListener(ApplicationReadyEvent::class)
     fun onStartup() {
         ensureRefreshTokenIndexes()
@@ -165,15 +118,10 @@ class MainController(
         tagSeedService.seedMissingEntries()
         migrateEventTypes()
 
-        reclassifyPushFailureLogs()
-
         if (debug) {
             //Create test account for google play & Apple
             val testaccount = userService.ensureTestaccount()
         }
-
-        // Last. ChatBasedMigration reads these rows (mutes), it is done before this event
-        deleteOrphanedFriendshipSettings()
 
         AppLogger.success("Server started successfully")
 

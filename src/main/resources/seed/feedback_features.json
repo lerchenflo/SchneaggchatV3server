@@ -328,7 +328,7 @@
   {
     "seedKey": "bottom-navigation",
     "title": "Eigene untere Navigation",
-    "description": "Sortiere die Bildschirme der unteren Navigation per Ziehen selbst und blende Events, Karte oder Spiele aus, wenn du sie nicht brauchst. Auch die Einstellungen können in die Leiste. Chats und mindestens ein weiterer Bildschirm bleiben immer, und die App startet immer in den Chats. Die Reihenfolge gilt auf allen deinen Geräten.",
+    "description": "Sortiere die Bildschirme der unteren Navigation per Ziehen selbst und blende Events, Karte oder Spiele aus, wenn du sie nicht brauchst. Auch die Einstellungen können in die Leiste. Nur die Chats bleiben immer; sind sie als Einziges übrig, verschwindet die Leiste ganz. Die App startet immer in den Chats. Die Reihenfolge gilt auf allen deinen Geräten.",
     "tags": ["UI", "SETTINGS"],
     "location": "Einstellungen → Darstellung → Untere Navigation"
   },
