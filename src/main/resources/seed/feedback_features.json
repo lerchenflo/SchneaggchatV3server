@@ -285,9 +285,9 @@
   {
     "seedKey": "groups",
     "title": "Gruppen mit Admins, Bildern und Lösch-Countdown",
-    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen. Eine Gruppe, die du verlassen hast oder aus der du entfernt wurdest, bleibt in der Chatliste und ihre Nachrichten bleiben lesbar; „Chat löschen“ im ⋮-Menü entfernt sie nur von diesem Gerät.",
+    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen. Eine Gruppe, die du verlassen hast oder aus der du entfernt wurdest, bleibt in der Chatliste und ihre Nachrichten bleiben lesbar; „Chat löschen“ im ⋮-Menü entfernt sie nur von diesem Gerät. Jedes Mitglied kann eine Gruppe forken: Es entsteht eine neue Gruppe mit den Leuten aus der alten, die du auswählst, auch ohne Freundschaft, mindestens zwei außer dir. Die alte Gruppe merkt davon nichts, die neue zeigt, aus welcher Gruppe sie stammt.",
     "tags": ["GROUPS"],
-    "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder"
+    "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder; Gruppendetails → ⋮ → Gruppe forken"
   },
   {
     "seedKey": "group-extensions",
