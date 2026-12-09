@@ -127,7 +127,14 @@ deployment/network setup, which isn't visible in the repo.
 - **Fix**: Derive the FCM key from a **separate** secret (dedicated `FCM_ENCRYPTION_KEY` env), not from the
   JWT secret. Never expose any portion of the signing secret to clients.
 
-### M-3 — APNs private key (`ApnsAuthKey.p8`) is not gitignored
+### M-5 — A password reset link worked again for an hour after it was used  ✅ FIXED (2026-12-08)
+- **Location**: `authentication/EmailService.kt` (`resetPassword`), `core/security/JwtService.kt`
+- **Issue**: The reset token was only checked for signature, type and expiry. Whoever found the link in the mail
+  or the browser history within the hour could set another password.
+- **Fix**: The token carries a fingerprint of the password hash it was made for, so it stops working with any
+  password change. The API test uses a link twice.
+
+### M-3 — APNs private key (`ApnsAuthKey.p8`) is not gitignored  ✅ FIXED (2026-12-08, `*.p8`)
 - **Location**: `.gitignore` (lists `schneaggchatv3-firebase-admin.json` and `.env`, but **not** `ApnsAuthKey.p8`); the key is mounted from repo root in both compose files.
 - **Confidence**: High. Currently **not** committed (`git ls-files` shows no `.p8`), so this is prevention.
 - **Issue**: The Apple push signing key lives (or is expected) in the repo working directory but is not
@@ -166,6 +173,12 @@ deployment/network setup, which isn't visible in the repo.
   internal type/field structure. The catch-all (`:135-151`) correctly returns a generic message — keep that.
 - **Fix**: Return a generic "invalid request body" without the exception detail; keep detailed messages in
   server logs only.
+
+### L-10 — Reset and deletion form told whether an email has an account  ✅ FIXED (2026-12-08)
+- **Location**: `authentication/AuthController.kt` (`/auth/send_reset_email`, `/auth/send_delete_email`)
+- **Issue**: A second request within 15 minutes answered 429 only for an existing account, and sending the mail
+  made the first answer slower.
+- **Fix**: Both routes always answer 200 at once, lookup and mail run in the background.
 
 ### L-2 — `/stats.html` is public
 - **Location**: `core/security/SecurityConfig.kt:65-66` (permitAll), `website/WebsiteController.kt:15-28`

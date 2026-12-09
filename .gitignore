@@ -44,6 +44,7 @@ out/
 .claude
 
 schneaggchatv3-firebase-admin.json
+*.p8
 
 .env
 

@@ -2315,11 +2315,19 @@ check(token_status(T7['accessToken']) == ALIVE, 'tokens: login with the new pass
 
 # Password reset by the email link: every device dies
 now_s = int(time.time())
-reset = sign({'sub': ut, 'type': 'passwordreset', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600})
+
+
+def pw_mark(uid):  # a reset link carries the fingerprint of the password hash it was made for
+    return base64.b64encode(hashlib.sha256(mongo(f"print(db.users.findOne({{_id: ObjectId('{uid}')}}).hashedPassword)").strip().encode()).digest()).decode()
+
+
+reset = sign({'sub': ut, 'type': 'passwordreset', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600, 'pw': pw_mark(ut)})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': reset, 'newPassword': 'TiaReset1234!'}, ok=200)
 check(str(body).strip().lower() == 'true', f'tokens: the signed reset link changes the password: {body}')
 check(token_status(T7['accessToken']) == DEAD, 'tokens: a password reset kills every token at once')
 T8 = login('tia', 'tia 8 - androidId: t8', 'ANDROID', password='TiaReset1234!')
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': reset, 'newPassword': 'TiaNochmal1234!'}, ok=200)
+check(str(body).strip().lower() == 'false' and token_status(T8['accessToken']) == ALIVE, f'tokens: a reset link works only once: {body}')
 
 # Admin logout: every device dies
 call('POST', '/chefdev/api/users/{id}/logout', ta, vars={'id': ut}, ok=200)
@@ -4087,20 +4095,30 @@ deny('Invalid notification token', 'POST', '/auth/logout', None, 'logout: an APN
 call('POST', '/auth/logout', body={'allDevices': False}, ok=200)  # nothing to end: a logout always completes
 for route in ('/auth/send_reset_email', '/auth/send_delete_email'):
     deny('Invalid email', 'POST', route, None, f'{route}: bad email', params={'email': 'keine-mail'})
-    call('POST', route, params={'email': 'niemand@test.local'}, ok=200)  # unknown address: same answer as a known one
+    unknown = call('POST', route, params={'email': 'niemand@test.local'}, ok=200)
+    # A mail went out a moment ago (the test server can't send one, so its log row is written here): still the same answer
+    kind = 'PASSWORD_RESET_EMAIL_SENT' if 'reset' in route else 'ACCOUNT_DELETION_EMAIL_SENT'
+    mongo(f"db.logs.insertOne({{userId: ObjectId('{un}'), logType: '{kind}', timestamp: {{epochSeconds: NumberLong({int(time.time())}), nanosecondsOfSecond: 0}}}})")
+    check(call('POST', route, params={'email': 'noa@test.local'}, ok=200) == unknown, f'{route}: the answer does not tell whether the account exists')
 deny('Invalid token', 'POST', '/auth/confirm_reset_password', None, 'reset: blank token', params={'token': ' ', 'newPassword': 'NeuesPass1234!'})
 deny('Password does not meet requirements', 'POST', '/auth/confirm_reset_password', None, 'reset: weak password', params={'token': 'abc', 'newPassword': 'kurz'})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': 'abc.def.ghi', 'newPassword': 'NeuesPass1234!'}, ok=200)
 check(str(body).strip().lower() == 'false', f'reset: a token that is no reset token changes nothing: {body}')
 now_s = int(time.time())
 for kind, label in (('accountdeletionconfirm', 'a deletion token'), ('access_token', 'an access token')):
-    wrong = sign({'sub': un, 'type': kind, 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600})
+    wrong = sign({'sub': un, 'type': kind, 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600, 'pw': pw_mark(un)})
     code, body = call('POST', '/auth/confirm_reset_password', params={'token': wrong, 'newPassword': 'NeuesPass1234!'}, ok=200)
     check(str(body).strip().lower() == 'false', f'reset: {label} is no reset token: {body}')
-stale = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s - 7200, 'exp': now_s - 3600})
+stale = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s - 7200, 'exp': now_s - 3600, 'pw': pw_mark(un)})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': stale, 'newPassword': 'NeuesPass1234!'}, ok=200)
 check(str(body).strip().lower() == 'false', f'reset: an expired reset token changes nothing: {body}')
-foreign = sign({'sub': um, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600})
+# erin: registered through the API. make_user and the seed users copy one document, so they share one password hash
+check(pw_mark(e) != pw_mark(un), 'reset: the two accounts have different password hashes')
+for extra, label in (({}, 'without'), ({'pw': pw_mark(e)}, "with another user's")):
+    marked = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600, **extra})
+    code, body = call('POST', '/auth/confirm_reset_password', params={'token': marked, 'newPassword': 'NeuesPass1234!'}, ok=200)
+    check(str(body).strip().lower() == 'false', f'reset: a reset token {label} password fingerprint changes nothing: {body}')
+foreign = sign({'sub': um, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600, 'pw': pw_mark(un)})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': foreign, 'newPassword': 'NeuesPass1234!'}, ok=200)
 check(str(body).strip().lower() == 'false', f'reset: a token whose user and email do not belong together changes nothing: {body}')
 check(request('POST', '/auth/login', body={'username': 'noa', 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'ANDROID'})[0] == 200, 'reset: noa still logs in with her old password')

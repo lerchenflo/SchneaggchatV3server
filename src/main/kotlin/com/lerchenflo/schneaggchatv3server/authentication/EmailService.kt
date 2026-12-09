@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService
+import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
@@ -21,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException
 import java.net.InetAddress
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
@@ -44,6 +46,9 @@ class EmailService(
         "https://schneaggchattest.lerchenflo.eu"
     else
         "https://schneaggchat.lerchenflo.eu"
+
+    /** Link mails that are being sent right now, see [sendLinkMail]. */
+    private val mailsInProgress: MutableSet<Pair<LogType, ObjectId>> = ConcurrentHashMap.newKeySet()
 
 
     /**
@@ -117,30 +122,51 @@ class EmailService(
 
 
     /**
-     * Send a delete account email to a client
+     * Mail with the deletion link to the account of [email], if there is one. In the background and
+     * without a result: the answer of the route must not tell whether the account exists, neither by
+     * its content nor by the time it takes.
      */
-    fun sendDelAccEmail(userId: ObjectId, email: String) {
-
-        val lastemailsenttimestamp = getLastEmailTimestamp(userId, LogType.ACCOUNT_DELETION_EMAIL_SENT)
-        if (lastemailsenttimestamp != null &&
-            (lastemailsenttimestamp.plus(Duration.parse("15m")) > Clock.System.now())) {
-            throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "You need to wait 15 minutes before sending the next mail")
+    @Async
+    fun sendDelAccEmail(email: String) {
+        val user = userLookupService.findByEmail(email)
+        if (user == null) {
+            AppLogger.warn("No user to delete found with email $email", tag = "delete_account_email_not_found")
+            return
         }
 
-        val token = jwtService.generateDelAccEmailToken(userId.toHexString(), email)
-        val verificationUrl = "$baseUrl/auth/delete_account?token=$token"
+        sendLinkMail(user, LogType.ACCOUNT_DELETION_EMAIL_SENT, failureTag = "send_account_deletion_mail_failed") {
+            val token = jwtService.generateDelAccEmailToken(user.id.toHexString(), user.email)
+            val verificationUrl = "$baseUrl/auth/delete_account?token=$token"
 
-        val mail = SimpleMailMessage()
-        mail.setTo(email)
-        mail.subject = "Schneaggchat account deletion"
-        mail.text = "Someone requested to delete your account. If this was not you, please ignore this email.\nIf you really want to delete your account, click the link below to confirm:\n$verificationUrl\n\nNote: You will need to confirm the deletion on the website before your account is permanently deleted."
+            subject = "Schneaggchat account deletion"
+            text = "Someone requested to delete your account. If this was not you, please ignore this email.\nIf you really want to delete your account, click the link below to confirm:\n$verificationUrl\n\nNote: You will need to confirm the deletion on the website before your account is permanently deleted."
+        }
+    }
+
+    /** At most one mail of this kind per account in 15 minutes, a request before that does nothing. */
+    private fun sendLinkMail(user: User, logType: LogType, failureTag: String, content: SimpleMailMessage.() -> Unit) {
+        // Two requests at the same moment: the log row that blocks the second one is only written after sending
+        val key = logType to user.id
+        if (!mailsInProgress.add(key)) return
+
         try {
+            val lastSent = getLastEmailTimestamp(user.id, logType)
+            if (lastSent != null && lastSent.plus(Duration.parse("15m")) > Clock.System.now()) {
+                AppLogger.info("No $logType mail: the last one is less than 15 minutes old", user = user.id)
+                return
+            }
+
+            val mail = SimpleMailMessage()
+            mail.setTo(user.email)
+            mail.content()
             mailSender.send(mail)
             ServerMetrics.emailsSent.incrementAndGet()
-            loggingService.log(userId, LogType.ACCOUNT_DELETION_EMAIL_SENT)
+            loggingService.log(user.id, logType)
         } catch (e: Exception) {
-            AppLogger.warn("Account deletion mail to $email not sent: ${e.message}", user = userId, tag = "send_account_deletion_mail_failed")
+            AppLogger.warn("$logType mail to ${user.email} not sent: ${e.message}", user = user.id, tag = failureTag)
             ServerMetrics.emailsFailed.incrementAndGet()
+        } finally {
+            mailsInProgress.remove(key)
         }
     }
 
@@ -173,51 +199,37 @@ class EmailService(
 
 
     /**
-     * Send a password reset email to a client (only if email is verified)
+     * Mail with the reset link to the account of [email], if there is one. Also to an address that is
+     * not verified. In the background and without a result, see [sendDelAccEmail].
      */
-    fun sendPasswordResetEmail(userId: ObjectId, email: String) {
-        val user = userLookupService.findById(userId)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
-
-        // Only send if email is verified
-        if (user.emailVerifiedAt == null) {
-            AppLogger.info("Password reset requested for unverified email $email", user = userId)
-            //return (Allow unverified email passwort resets)
+    @Async
+    fun sendPasswordResetEmail(email: String) {
+        val user = userLookupService.findByEmail(email)
+        if (user == null) {
+            AppLogger.warn("No user found with email $email for password reset", tag = "reset_password_email_not_found")
+            return
         }
 
-        val lastemailsenttimestamp = getLastEmailTimestamp(userId, LogType.PASSWORD_RESET_EMAIL_SENT)
-        if (lastemailsenttimestamp != null &&
-            (lastemailsenttimestamp.plus(Duration.parse("15m")) > Clock.System.now())) {
-            throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "You need to wait 15 minutes before sending the next mail")
-        }
+        sendLinkMail(user, LogType.PASSWORD_RESET_EMAIL_SENT, failureTag = "send_password_reset_mail_failed") {
+            val token = jwtService.generatePasswordResetToken(user.id.toHexString(), user.email, user.hashedPassword)
+            val resetUrl = "$baseUrl/auth/reset_password?token=$token"
 
-        val token = jwtService.generatePasswordResetToken(userId.toHexString(), email)
-        val resetUrl = "$baseUrl/auth/reset_password?token=$token"
-
-        val mail = SimpleMailMessage()
-        mail.setTo(email)
-        mail.subject = "Schneaggchat password reset"
-        mail.text = "Someone requested to reset your password. If this was not you, please ignore this email.\n\nYour Username: ${userLookupService.getUsername(userId)}\nYou can log in with your username or your email address.\n\nTo reset your password, click the link below:\n$resetUrl\n\nThis link is valid for 1 hour."
-        try {
-            mailSender.send(mail)
-            ServerMetrics.emailsSent.incrementAndGet()
-            loggingService.log(userId, LogType.PASSWORD_RESET_EMAIL_SENT)
-        } catch (e: Exception) {
-            AppLogger.warn("Password reset mail to $email not sent: ${e.message}", user = userId, tag = "send_password_reset_mail_failed")
-            ServerMetrics.emailsFailed.incrementAndGet()
+            subject = "Schneaggchat password reset"
+            text = "Someone requested to reset your password. If this was not you, please ignore this email.\n\nYour Username: ${user.username}\nYou can log in with your username or your email address.\n\nTo reset your password, click the link below:\n$resetUrl\n\nThis link is valid for 1 hour and works only once."
         }
     }
 
     /**
-     * Reset the password using a valid token
+     * Reset the password using a valid token. False also for a link whose password was changed since.
      */
     fun resetPassword(token: String, newPassword: String): Boolean {
-        val (email, userId) = jwtService.validatePasswordResetToken(token) ?: return false
+        val claims = jwtService.validatePasswordResetToken(token) ?: return false
 
-        val user = userLookupService.findByEmail(email) ?: return false
-        if (user.id != userId) return false
+        val user = userLookupService.findByEmail(claims.email) ?: return false
+        if (user.id != claims.userId) return false
+        if (jwtService.passwordFingerprint(user.hashedPassword) != claims.passwordFingerprint) return false
 
-        userService.resetPassword(userId, newPassword)
+        userService.resetPassword(user.id, newPassword)
         return true
     }
 

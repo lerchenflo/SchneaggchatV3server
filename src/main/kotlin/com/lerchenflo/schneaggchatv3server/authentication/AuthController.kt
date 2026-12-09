@@ -2,8 +2,6 @@ package com.lerchenflo.schneaggchatv3server.authentication
 
 import com.lerchenflo.schneaggchatv3server.core.security.optionalAuth
 import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.ClientIpResolver
-import com.lerchenflo.schneaggchatv3server.user.UserLookupService
-import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
@@ -23,7 +21,6 @@ import java.util.Locale.getDefault
 class AuthController(
     private val authService: AuthService,
     private val emailService: EmailService,
-    private val userLookupService: UserLookupService,
     private val clientIpResolver: ClientIpResolver,
 ) {
 
@@ -165,14 +162,7 @@ class AuthController(
     ){
         require(ValidationUtils.validateEmail(email)) { "Invalid email" }
 
-        val user = userLookupService.findByEmail(email)
-        if (user == null){
-            AppLogger.warn("No user to delete found with email $email", tag = "delete_account_email_not_found")
-            return
-        }
-
-        AppLogger.info("Email delete request for $email", user = user.id)
-        emailService.sendDelAccEmail(user.id, email)
+        emailService.sendDelAccEmail(email)
     }
 
 
@@ -182,14 +172,7 @@ class AuthController(
     ){
         require(ValidationUtils.validateEmail(email)) { "Invalid email" }
 
-        val user = userLookupService.findByEmail(email)
-        if (user == null){
-            AppLogger.warn("No user found with email $email for password reset", tag = "reset_password_email_not_found")
-            return
-        }
-
-        AppLogger.info("Password reset request for $email", user = user.id)
-        emailService.sendPasswordResetEmail(user.id, email)
+        emailService.sendPasswordResetEmail(email)
     }
 
     @GetMapping("/reset_password")
