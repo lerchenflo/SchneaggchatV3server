@@ -49,6 +49,7 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Feedback seed (from the client changelog)
 
+- [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
 - [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.

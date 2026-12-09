@@ -1,14 +1,14 @@
 plugins {
-    kotlin("jvm") version "2.4.21"
-    kotlin("plugin.spring") version "2.4.21"
-    id("org.springframework.boot") version "4.1.2"
-    id("com.google.devtools.ksp") version "2.3.14"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.spring") version "2.5.0"
+    id("org.springframework.boot") version "4.2.0"
+    id("com.google.devtools.ksp") version "2.3.15"
     id("io.spring.dependency-management") version "1.1.7"
-    kotlin("plugin.lombok") version "2.4.21"
+    kotlin("plugin.lombok") version "2.5.0"
 }
 
 group = "com.lerchenflo"
-version = "3.1.1"
+version = "3.1.2"
 description = "SchneaggchatV3 server"
 
 java {
@@ -56,19 +56,19 @@ dependencies {
 
     //APNs
     implementation("com.eatthepath:pushy:0.15.6")
-    runtimeOnly("io.netty:netty-tcnative-boringssl-static:2.0.85.Final")
+    runtimeOnly("io.netty:netty-tcnative-boringssl-static:2.0.87.Final")
 
 
     implementation("org.springframework.boot:spring-boot-starter-websocket")
 
     //rate limiting
-    implementation("com.bucket4j:bucket4j_jdk17-core:8.22.0")
-    implementation("com.bucket4j:bucket4j_jdk17-lettuce:8.22.0")
+    implementation("com.bucket4j:bucket4j_jdk17-core:8.23.0")
+    implementation("com.bucket4j:bucket4j_jdk17-lettuce:8.23.0")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
 
     //testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("io.mockk:mockk:1.14.12")
+    testImplementation("io.mockk:mockk:1.14.13")
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation(kotlin("test"))
 }
