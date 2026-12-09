@@ -332,7 +332,7 @@
     <string name="stats_active_devices_heading">Active devices</string>
     <string name="stats_contributors_heading">Code contributions</string>
     <string name="stats_contributors_loading">Loading GitHub data…</string>
-    <string name="stats_contributors_note">Fetched live from the GitHub API, combined across the client and server repos.</string>
+    <string name="stats_contributors_note">From GitHub, at most an hour old, combined across the client and server repos.</string>
     <string name="stats_contributors_toggle_lifetime">Lifetime</string>
     <string name="stats_contributors_toggle_recent">Last 2 weeks</string>
     <string name="stats_info_text">Stats are pulled from the server in real time and show every event the server has logged.</string>

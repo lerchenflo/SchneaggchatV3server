@@ -378,6 +378,12 @@ print('server up')
 call('GET', '/public/test', ok=200)
 call('GET', '/public/faq', ok=200)
 call('GET', '/public/donations', ok=200)
+# Contributors: run.sh points the server's GitHub address to a closed port, so GitHub is never asked here
+started = time.time()
+code, contributors = call('GET', '/public/contributors', ok=200)
+check(contributors == {'updatedAt': None, 'contributors': []}, f'contributors: empty list while GitHub can not be reached: {str(contributors)[:200]}')
+call('GET', '/public/contributors', ok=200)
+check(time.time() - started < 5, f'contributors: a failed fetch is not repeated for every visitor ({time.time() - started:.1f} s)')
 call('GET', '/stats.html', ok=200)
 call('GET', '/faq.html', ok=200)
 call('GET', '/donations.html', ok=200)
@@ -396,7 +402,8 @@ for path in ('/', '/privacypolicy.html', '/delete_account.html', '/reset_passwor
         csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()
     rules = dict(r.strip().split(' ', 1) for r in csp.split(';') if ' ' in r.strip())
     check(rules.get('default-src') == "'none'" and rules.get('script-src') == "'self'" and rules.get('frame-ancestors') == "'none'"
-          and len(re.findall('https?://', csp)) == (2 if path == '/stats.html' else 0), f'{path}: CSP allows only own files (statistics: and GitHub): {csp[:300]}')
+          and not re.search('https?://', csp) and rules.get('connect-src') == "'self'"
+          and rules.get('img-src') == ("'self' data:" if path == '/stats.html' else "'self'"), f'{path}: CSP allows only own files (statistics: and data pictures): {csp[:300]}')
     check(not re.search(r'<link[^>]+rel="stylesheet"[^>]+//|<link[^>]+//[^>]+rel="stylesheet"|<img[^>]+src="(https?:)?//', page_html), f'{path}: no styles or pictures from other servers')
     tags = [t for t in re.findall(r'<script\b[^>]*>', page_html) if 'application/ld+json' not in t]
     sources = [re.search(r'src="(/js/[^"]+)"', t) for t in tags]

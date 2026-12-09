@@ -170,6 +170,7 @@ start_server() {
         -e SPRING_DATA_REDIS_HOST="$REDIS_CONTAINER" -e SPRING_DATA_REDIS_PORT=6379 \
         -e JWT_SECRET -e DEFAULTACCOUNT_PASSWORD -e EMAIL -e EMAIL_PASSWORD \
         -e APNS_TEAM_ID -e APNS_KEY_ID -e APNS_BUNDLE_ID -e APNS_DEBUG \
+        -e GITHUB_API_URL=http://127.0.0.1:9 \
         "$@" "$SERVER_IMAGE" >/dev/null
     docker logs -f "$SERVER_CONTAINER" >>"$SERVER_LOG" 2>&1 &
     LOG_FOLLOWER=$!
@@ -240,6 +241,7 @@ run_e2e_test() {
 # (checked in api_test.py). The stored group "gender" is still visible to everyone by default: the startup must
 # limit it to friends and group members, and keep it public for "old-gender-kept", who has a gender tag and never chose
 OLD_TAGS_JS='
+const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
 const tagCreator = new ObjectId();
 db.tags.insertMany([
     {_id: "chess", parentId: "games", nameEn: "Chess", nameDe: "Schach", nameIt: "Scacchi"},

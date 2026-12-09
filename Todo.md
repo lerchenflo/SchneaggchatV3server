@@ -45,7 +45,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Admin website (chefdev)
 
-- [ ] Statistics page: our server fetches the contributor numbers and profile pictures from GitHub instead of the visitor's browser. The page opens at once and loads the list in the background from our server. When the server's copy is older than 1 hour, the visitor waits ("Lade GitHub-Daten") until the new numbers are there; if GitHub fails, the last known list is shown. Then GitHub goes out of the Content-Security-Policy. *(user, 2026-12-08)*
 
 ---
 

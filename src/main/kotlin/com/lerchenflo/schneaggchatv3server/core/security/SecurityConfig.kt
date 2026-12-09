@@ -88,6 +88,9 @@ class SecurityConfig(
                     //Public FAQ entries for the FAQ page
                     .requestMatchers("/public/faq")
                     .permitAll()
+                    //Contributor numbers from GitHub for the statistics page
+                    .requestMatchers("/public/contributors")
+                    .permitAll()
 
                     //Favicon
                     .requestMatchers("/favicon.ico")
@@ -152,15 +155,15 @@ class SecurityConfig(
     private fun writeWebsiteContentSecurityPolicy(request: HttpServletRequest, response: HttpServletResponse) {
         if (response.contentType?.startsWith("text/html") != true || response.containsHeader(CSP_HEADER)) return
 
-        // The statistics page loads the contributor list and its pictures from GitHub
+        // The statistics page shows the contributor pictures as data addresses (ContributorService)
         val isStats = request.requestURI == "/stats.html"
         val policy = listOf(
             "default-src 'none'",
             "script-src 'self'",
             "style-src 'self' 'unsafe-inline'",
             "font-src 'self'",
-            "img-src 'self'" + if (isStats) " https://avatars.githubusercontent.com" else "",
-            "connect-src 'self'" + if (isStats) " https://api.github.com" else "",
+            "img-src 'self'" + if (isStats) " data:" else "",
+            "connect-src 'self'",
             "base-uri 'none'",
             "form-action 'self'",
             "frame-ancestors 'none'",
