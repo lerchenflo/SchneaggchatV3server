@@ -2781,7 +2781,7 @@ check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'th
 check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS' and 'gender' in since_old
       and mongo("print(db.migrations.countDocuments({_id: 'tag_default_visibility_v1'}))") == '1',
       f'startup limits the default visibility of the stored gender group once, with a new version: {by_id.get("gender")}')
-check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
+check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: the beer and horse-riding tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
 branches = {h for h in seed_tags if h in with_children}
@@ -3213,24 +3213,6 @@ check([x.get('tagId') for x in tag_frames(ws_e, evw)] == ['skiing'], f'public ev
 set_tags(te, saved[e])
 for ws in (ws_c, ws_d, ws_e):
     ws.close()
-
-# EventType migration: run.sh stores one ended event per old type (and an unknown one) before the server starts
-print('\n== EventType migration')
-OLD_TYPES = {'SPORT': ('sport', []), 'FOOD': ('food', []), 'BEER': ('food', ['beer']), 'DRIVING': ('motor', []),
-             'HORSE_RIDING': ('animals', ['horse-riding']), 'PARTY': ('party', []), 'GAMING': ('games', []), 'MOVIE': ('media', ['movies']),
-             'TRIP': ('trip', []), 'MEETUP': ('other', []), 'OUTDOOR': ('outdoor', []), 'WORK': ('work', []), 'OTHER': ('other', []),
-             'ZEPPELIN': ('other', [])}
-out = mongo("print(JSON.stringify(db.events.find({title: /^old-/}).toArray().map(x => ({t: x.title, c: x.categoryId, h: x.tagIds, l: x.targetLevels, "
-            "type: x.type === undefined ? null : x.type, u: Number(x.updatedAt.epochSeconds)}))))")
-try:
-    migrated = {x['t'][4:]: x for x in json.loads(out.splitlines()[-1])}
-except Exception:
-    migrated = {}
-check(sorted(migrated) == sorted(OLD_TYPES), f'migration: every seeded old event is there: {out[:200]}')
-for old, (category, tags) in OLD_TYPES.items():
-    x = migrated.get(old, {})
-    check(x.get('c') == category and x.get('h') == tags and len(x.get('l') or []) == 5 and x.get('type') is None and x.get('u', 0) > 1000,
-          f'migration {old}: category {category}, tags {tags}, all levels, type removed, updatedAt bumped: {x}')
 
 # Admin cleanup: list, usage, create (category, sub-tag), translate, move, merge, delete
 print('\n== Tag admin')

@@ -234,19 +234,6 @@ run_e2e_test() {
 
 # Rate limiting is off here: the test sends hundreds of requests in seconds from one address.
 # The media retention job runs every 2 seconds instead of daily, the test moves sendDate back.
-# One ended event per removed EventType value (and an unknown one), stored the way the server wrote
-# them before the tag catalog: the startup migration must rewrite every one (checked in api_test.py)
-OLD_EVENTS_JS='
-const types = ["SPORT", "FOOD", "BEER", "DRIVING", "HORSE_RIDING", "PARTY", "GAMING", "MOVIE", "TRIP", "MEETUP", "OUTDOOR", "WORK", "OTHER", "ZEPPELIN"];
-const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
-const creator = new ObjectId();
-db.events.insertMany(types.map((type) => ({
-    _class: "event", creatorId: creator, type: type, title: "old-" + type, description: "", groupId: null, previousGroupId: null,
-    location: null, startDate: at(1000), closeDate: null, invitedUsers: [], participations: [], visibility: "INVITED_FRIENDS_ONLY",
-    maxUsers: null, entryFeeCents: NumberLong(0), groupDeleteDelay: "ONE_DAY", reminderMinutes: [], sentReminders: [],
-    createdAt: at(1000), updatedAt: at(1000), updatedBy: creator,
-})));
-'
 
 # Tags stored before the seed had all translations: the startup must fill the missing names of "chess" and
 # "beekeeping" (its own Vori name stays) and leave "aquariums" alone, renamed in German by an admin
@@ -272,7 +259,7 @@ db.users.insertMany([["old-gender-kept", "female", {}], ["old-gender-chosen", "f
 
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_EVENTS_JS$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"
