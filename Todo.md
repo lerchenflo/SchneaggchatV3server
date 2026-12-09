@@ -55,8 +55,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
-- [ ] Seed: the own bottom navigation is missing (Settings → Appearance → "Bottom navigation": sort the screens by hand, switch off events, map or games, show settings in the bar; chats and at least one more screen always stay, the app always starts in the chats; applies to all devices) *(client changelog 3.1.1, 2026-12-08)*
-- [ ] Seed: sending with the app closed is missing (a message, picture or voice message written without internet goes out by itself once there is internet again, also when the app is closed: Android at once or within about 15 minutes, in battery saving later; iPhone within about 30 seconds after leaving the app, later only when iOS allows it, at the latest on the next app start) *(client changelog 3.1.1, 2026-12-08)*
 - [ ] Seed update "groups": forking a group is missing (⋮ menu of the group details → "Gruppe forken": a new group with picked members of the old one, friends or not; the old group notices nothing; the fork shows where it comes from) *(client changelog 3.1.1, 2026-12-07)* **Wait** until the fork is on the app's `main` (2026-12-08: only on the app's `beta`, 9 commits), user 2026-12-08.
 - [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.
 

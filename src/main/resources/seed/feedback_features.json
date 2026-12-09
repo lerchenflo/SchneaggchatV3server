@@ -269,6 +269,13 @@
     "location": "Chat → Textfeld"
   },
   {
+    "seedKey": "offline-sending",
+    "title": "Nachrichten senden ohne Internet",
+    "description": "Schreib eine Nachricht oder schick ein Bild oder eine Sprachnachricht auch ohne Internet. Sobald wieder Internet da ist, geht sie von selbst raus, auch wenn die App geschlossen ist: auf Android sofort oder innerhalb von etwa 15 Minuten, im Energiesparmodus später; auf dem iPhone innerhalb von etwa 30 Sekunden nach dem Verlassen der App, danach nur, wenn iOS es erlaubt, spätestens beim nächsten Öffnen der App.",
+    "tags": ["CHAT"],
+    "location": "In jedem Chat"
+  },
+  {
     "seedKey": "nicknames",
     "title": "Spitznamen",
     "description": "Gib deinen Freunden Spitznamen, die nur du siehst.",
@@ -317,6 +324,13 @@
     "description": "Wähle zwischen mehreren Farbdesigns für die ganze App.",
     "tags": ["UI", "SETTINGS"],
     "location": "Einstellungen → Darstellung → Design"
+  },
+  {
+    "seedKey": "bottom-navigation",
+    "title": "Eigene untere Navigation",
+    "description": "Sortiere die Bildschirme der unteren Navigation per Ziehen selbst und blende Events, Karte oder Spiele aus, wenn du sie nicht brauchst. Auch die Einstellungen können in die Leiste. Chats und mindestens ein weiterer Bildschirm bleiben immer, und die App startet immer in den Chats. Die Reihenfolge gilt auf allen deinen Geräten.",
+    "tags": ["UI", "SETTINGS"],
+    "location": "Einstellungen → Darstellung → Untere Navigation"
   },
   {
     "seedKey": "phone-number-sharing",
