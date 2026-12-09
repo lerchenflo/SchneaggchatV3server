@@ -716,6 +716,11 @@ footer {
     transform: translateX(5px);
 }
 
+.footer-version {
+    color: #64748b;
+    font-size: 0.8rem;
+}
+
 /* Responsive Styles */
 @media (max-width: 992px) {
     .hero {
