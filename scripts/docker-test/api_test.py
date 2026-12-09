@@ -2663,7 +2663,8 @@ score(ta, 'TETRIS', 1, millis=-1, ok=400)
 for game, value, millis, why in [('WORDLE', 4, 1000, 'cannot be below 5'), ('WORDLE', 31, 1000, 'cannot exceed 30'),
                                  ('SCHNEAGG_RODEO', 201, 3000, 'points per second'), ('SCHNEAGG_RODEO', 500_001, 10**9, 'cannot exceed 500000'),
                                  ('UNDERCOVER', 0, 1000, 'positive number of wins'), ('UNDERCOVER', 2, 1000, 'cannot exceed 1'),
-                                 ('YATZI', 1001, 1000, 'cannot exceed 1000')]:
+                                 ('YATZI', 1001, 1000, 'cannot exceed 1000'),
+                                 ('HONEYCOMB', 1, 60_000, 'cannot exceed 0'), ('HONEYCOMB', 0, 4_999, 'cannot be below 5000 ms')]:
     rejected_for(score(ta, game, value, millis, ok=400), why, f'{game} score {value}')
 check(isinstance(score(ta, 'SCHNEAGG_RODEO', 200, 3000), dict), 'rodeo: exactly the points per second of the run (plus a second of grace) pass')
 call('GET', '/games/highscores', ta, params={'gameid': 'TETRIS', 'difficulty': 'LOW', 'period': 'FOREVER'}, ok=400)
@@ -2673,6 +2674,11 @@ score(ta, 'WORDLE', 9, 50_000)
 score(tb, 'WORDLE', 5, 90_000)
 wordle = board('WORDLE')
 check(wordle[:2] == [(b, 5), (a, 9)] if isinstance(wordle, list) else False, f'WORDLE board: fewer letters first: {wordle}')
+# HONEYCOMB: score always 0, only the time ranks (lower wins); exactly the floor passes
+score(ta, 'HONEYCOMB', 0, 90_000)
+score(tb, 'HONEYCOMB', 0, 5_000)
+honeycomb = board('HONEYCOMB')
+check(honeycomb[:2] == [(b, 0), (a, 0)] if isinstance(honeycomb, list) else False, f'HONEYCOMB board: faster time first: {honeycomb}')
 # Win-counting games sum the wins of every submission
 for _ in range(3):
     score(tc, 'TIC_TAC_TOE', 2, 10_000)
@@ -4292,6 +4298,7 @@ rejected_for(score(tn, 'UNDERCOVER', 0), 'UNDERCOVER only accepts a positive num
 rejected_for(score(tn, 'WORDLE', 4), 'WORDLE scores cannot be below 5', 'game: score below the minimum')
 rejected_for(score(tn, 'WORDLE', 31), 'WORDLE scores cannot exceed 30', 'game: score above the maximum')
 rejected_for(score(tn, 'SCHNEAGG_RODEO', 5000, millis=10_000), 'SCHNEAGG_RODEO scores cannot exceed 50 points per second of run time', 'game: faster than possible')
+rejected_for(score(tn, 'HONEYCOMB', 0, millis=4_999), 'HONEYCOMB times cannot be below 5000 ms', 'game: time below the minimum')
 call('POST', '/games/upsert', tn, body={'gameId': 'PONG', 'difficulty': 'MEDIUM', 'score': 1, 'timeMillis': 1}, ok=400)
 call('POST', '/games/upsert', tn, body={'gameId': 'TETRIS', 'difficulty': 'IMPOSSIBLE', 'score': 1, 'timeMillis': 1}, ok=400)
 batch = lambda game, scores, ok=400: call('POST', '/games/upsertbatch', tn, body={'gameId': game, 'difficulty': 'MEDIUM', 'scores': scores}, ok=ok)[1]
