@@ -16,6 +16,7 @@
 
 // Hero screenshot stack: one phone in front, the next one behind it.
 // Click (or Enter/Space) cycles through all screens, the dots jump to one.
+// On touch screens a swipe to the left shows the next screen, a swipe to the right the previous one.
 (function () {
     const stack = document.getElementById('hero-stack');
     if (!stack) return;
@@ -46,7 +47,29 @@
         dots.forEach((dot, i) => dot.setAttribute('aria-current', i === current ? 'true' : 'false'));
     }
 
-    stack.addEventListener('click', () => show(current + 1));
+    // Swipe: at least 40 px sideways and more sideways than up/down, so scrolling the page still works
+    const SWIPE_MIN_PX = 40;
+    let touchStart = null;
+    let lastSwipeAt = 0;
+    stack.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) { touchStart = null; return; }
+        touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }, { passive: true });
+    stack.addEventListener('touchend', (e) => {
+        if (!touchStart) return;
+        const dx = e.changedTouches[0].clientX - touchStart.x;
+        const dy = e.changedTouches[0].clientY - touchStart.y;
+        touchStart = null;
+        if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) <= Math.abs(dy)) return;
+        lastSwipeAt = Date.now();
+        show(current + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+
+    stack.addEventListener('click', () => {
+        // A swipe can end in a click on some browsers; it already changed the screen
+        if (Date.now() - lastSwipeAt < 500) return;
+        show(current + 1);
+    });
     stack.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();

@@ -342,7 +342,7 @@ header {
 }
 
 /* Interactive hero screenshot stack - one phone in front, the next one behind
-   it; a click cycles through all screens. The frames keep a fixed aspect-ratio
+   it; a click cycles through all screens, a swipe goes forward (left) or back (right). The frames keep a fixed aspect-ratio
    (screen 600x1339 plus the bezel) so animating `width` also animates height
    smoothly, without transitioning `height`. */
 .hero-stack {
@@ -352,6 +352,8 @@ header {
     aspect-ratio: 0.465;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+    /* sideways swipes belong to the stack, vertical drags still scroll the page */
+    touch-action: pan-y;
 }
 
 .hero-stack:focus-visible {
