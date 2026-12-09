@@ -73,6 +73,11 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+// build-info.properties in the jar: the version for GET /public/version (website footer)
+springBoot {
+    buildInfo()
+}
+
 kotlin {
     compilerOptions {
         freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")

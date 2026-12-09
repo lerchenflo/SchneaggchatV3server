@@ -376,6 +376,9 @@ print('server up')
 
 # Public pages and endpoints
 call('GET', '/public/test', ok=200)
+code, server_version = call('GET', '/public/version', ok=200)
+check(isinstance(server_version, dict) and re.fullmatch(r'\d+\.\d+\.\d+', str(server_version.get('version'))),
+      f'server version: the version from build.gradle.kts without logging in: {server_version}')
 call('GET', '/public/faq', ok=200)
 call('GET', '/public/donations', ok=200)
 # Contributors: run.sh points the server's GitHub address to a closed port, so GitHub is never asked here

@@ -91,6 +91,9 @@ class SecurityConfig(
                     //Contributor numbers from GitHub for the statistics page
                     .requestMatchers("/public/contributors")
                     .permitAll()
+                    //Server version for the website footer
+                    .requestMatchers("/public/version")
+                    .permitAll()
 
                     //Favicon
                     .requestMatchers("/favicon.ico")
