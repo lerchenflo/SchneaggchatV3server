@@ -196,6 +196,10 @@
                     Einstellunga, die du sealba wählsch, wia Theme, Sproch und Kartastil, synchronisiert uf all dine Geräte.</string>
     <string name="privacy_s2_item11">IP-Adress
                     Wird zur Missbrauchsabwehr (Rate-Limiting) und zur Fehleranalyse verwendet. I da laufenda Server-Protokoll wird se normalerwis noch 31 Täg glöscht. Bei fehlgschlagena Logins und bestimmte Fehler wird se zemma mitm Ereignis ohne fixe Löschfrist gspeichert. Rechtsgrundlage: berechtigts Interesse an Sicherheit und Betrieb (Art. 6 Abs. 1 lit. f DSGVO).</string>
+    <string name="privacy_s2_item12">Über mi
+                    Freiwillige Angaba, die du sealba als Tags zu dinam Profil dazuatuasch: Hobbys, Arbeit und andre Interessa (mit Level, Notiz und Favorita), Sprocha, Beziehungsstatus, Geschlecht und Iträg unter „Ich suche“ (z. B. Sportpartner oda Date) mit verknüpfte Tags. Bem Beziehungsstatus kannsch an Freund als Partner verknüpfa; andre seahand da Nama nur, wenn ihr euch gegasitig verknüpfand. „Ich suche“-Iträg seahand andre 30 Täg lang, danoch nur no du sealba, bis du se verlängersch oda entfernsch.</string>
+    <string name="privacy_s2_item12_visibility">Wer dine Tags siaht, legsch du in da App pro Kategorie fest: alle agmeldeta User, Freunde und Gruppamitglieder oda nur Freunde. Ohne eigene Uswahl seahand da Beziehungsstatus nur Freunde, Geschlecht und „Ich suche“ Freunde und Gruppamitglieder, alle andra Kategoria (z. B. Hobbys und Sprocha) alle agmeldeta User. Wenn du bei Geschlecht oda „Ich suche“ scho vor da Umstellung im Dezember 2026 Tags ohne eigene Uswahl ket hosch, bliband die für alle agmeldeta User sichtbar, bis du des ändersch. Wenn du jemandem a Freundschaftsanfrog schicksch, siaht die Person dine Tags unabhängig vo da Uswahl.</string>
+    <string name="privacy_s2_item12_use">Andre User künnand mit da Tags, die für se sichtbar sind, noch Persona suacha. O nutzand mir dine Tags, zum dir Hinweise uf passende öffentliche Events schicka (abschaltbar). Rechtsgrundlage: Einwilligung (Art. 6 Abs. 1 lit. a DSGVO); wenn dine Angaba bsonders gschützte Data zoagand, z. B. sexuelle Orientierung oda politische Meinung, ausdrückliche Einwilligung (Art. 9 Abs. 2 lit. a DSGVO). Du kannsch d Einwilligung jederzit widerrufa, indem du d Tags entfernsch. Speicherdauer: bis du d Tags entfernsch oda din Account löschesch.</string>
     <string name="privacy_s2_item2">Nochrichta und Media
                     Text-, Bild- und Sprochnochrichta, Umfroga, Reaktiona und Lesebestätigunga. D Übertragung isch per TLS verschlüsselt, gspeichert wird ufam Server aber unverschlüsselt. Bild- und Sprochdateia werrand 60 Täg nochm Schicka automatisch vom Server glöscht, d Nochricht selber blibt. Rechtsgrundlage: Vertragserfüllung.</string>
     <string name="privacy_s2_item3">Standortdata
@@ -252,11 +256,14 @@
     <string name="privacy_s6_notremoved2">Spiel-Punktestände, die du scho erreicht hosch</string>
     <string name="privacy_s6_notremoved3">Technische Protokolldata (z. B. Login-Verlauf)</string>
     <string name="privacy_s6_notremoved4">Regelmäßige Datenbank-Backups, bis se im normala Zyklus überschrieba werrand</string>
+    <string name="privacy_s6_notremoved5">Nochrichta, die andre dir gschickt hond (se bliband im Chat vo da andra)</string>
+    <string name="privacy_s6_notremoved6">Tags, die du neu erstellt hosch (nur da Nama; andre User seahand ned, wer se erstellt hot)</string>
     <string name="privacy_s6_notremoved_intro">Us technischa Gründ werrand derzit no ned glöscht:</string>
     <string name="privacy_s6_removed1">Din Account samt Zugangsdata, „Über mi“-Tags und Login-Sitzunga</string>
     <string name="privacy_s6_removed2">All dine Freundschafta und Gruppamitgliedschafta</string>
     <string name="privacy_s6_removed3">Da Inhalt vo alla Nochrichta, die du gschickt hosch, samt Bild- und Sprochdateia</string>
     <string name="privacy_s6_removed4">Din Profilbild</string>
+    <string name="privacy_s6_removed5">Events, die du erstellt hosch</string>
     <string name="privacy_s6_title">Was bim Löscha vo dinam Account passiert</string>
     <string name="privacy_s7_footer">Trotz deana Maßnahma kann kua Datenübertragung oda -speicherung als absolut sicher garantiert werra.</string>
     <string name="privacy_s7_intro">Mir verwendand unter anderem die folgenda technischa Schutzmaßnahma:</string>
@@ -296,6 +303,7 @@
     <string name="resetform_invalid_retry">Neua Link afordra</string>
     <string name="resetform_invalid_text">Da Link isch ungültig oder es fehlt s Token. Bitte forder an neua Reset-Link a.</string>
     <string name="resetform_invalid_title">Ungültiger Link</string>
+    <string name="resetform_login_hint">Zum Amealda kannsch din Benutzernama oda dine E-Mail-Adress verwenda.</string>
     <string name="resetform_new_password_label">Neus Passwort</string>
     <string name="resetform_req_digit">Mindestens ua Zahl</string>
     <string name="resetform_req_length">Mindestens 8 Zeicha</string>
