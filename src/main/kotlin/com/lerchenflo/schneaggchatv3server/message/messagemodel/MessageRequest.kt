@@ -69,7 +69,6 @@ data class AudioMessageRequest(
     @field:Size(max = 24, message = "Chat ID too long")
     val chatId: String,
     val msgType: MessageType,
-    //val content: String,
     @field:Size(max = 24, message = "Answer ID too long")
     val answerId: String?,
     @field:NotBlank(message = "Client message ID must not be blank")

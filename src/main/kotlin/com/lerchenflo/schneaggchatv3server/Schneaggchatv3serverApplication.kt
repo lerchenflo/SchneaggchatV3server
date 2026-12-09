@@ -7,7 +7,6 @@ import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.annotation.EnableScheduling
 
 @SpringBootApplication
-//@ComponentScan(basePackages = ["com.lerchenflo.schneaggchatv3server"])
 @EnableMongoRepositories(basePackages = ["com.lerchenflo.schneaggchatv3server.repository"])
 @EnableScheduling
 // Backs @Async in EmailService: login-alert mails go out on the task executor so SMTP latency

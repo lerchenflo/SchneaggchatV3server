@@ -2,14 +2,10 @@ package com.lerchenflo.schneaggchatv3server.authentication
 
 import com.lerchenflo.schneaggchatv3server.core.security.optionalAuth
 import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.ClientIpResolver
-import com.lerchenflo.schneaggchatv3server.user.UserLookupService
-import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
-import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
-import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -25,7 +21,6 @@ import java.util.Locale.getDefault
 class AuthController(
     private val authService: AuthService,
     private val emailService: EmailService,
-    private val userLookupService: UserLookupService,
     private val clientIpResolver: ClientIpResolver,
 ) {
 
@@ -46,28 +41,6 @@ class AuthController(
         @field:Size(max = 200, message = "Device name too long")
         val deviceName: String,
         val deviceType: DEVICETYPE
-    )
-
-    data class RegisterRequest(
-        @field:NotBlank(message = "Username must not be blank")
-        @field:Size(min = 3, max = 25, message = "Username must be between 3 and 25 characters")
-        val username: String,
-        @field:NotBlank(message = "Password must not be blank")
-        @field:Size(min = 8, max = 128, message = "Password must be between 8 and 128 characters")
-        @field:Pattern(
-            regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}\$",
-            message = "Password must be at least 8 characters long and contain at least one digit, uppercase and lowercase character."
-        )
-        val password: String,
-        @field:NotBlank(message = "Email must not be blank")
-        @field:Size(max = 254, message = "Email too long")
-        @field:Email(message = "Invalid email format.")
-        val email: String,
-        @field:NotBlank(message = "Birth date must not be blank")
-        @field:Size(max = 10, message = "Birth date too long")
-        val birthDate: String,
-        @field:Size(max = 25, message = "Phone number too long")
-        val phoneNumber: String? = null,
     )
 
     data class RefreshRequest(
@@ -189,14 +162,7 @@ class AuthController(
     ){
         require(ValidationUtils.validateEmail(email)) { "Invalid email" }
 
-        val user = userLookupService.findByEmail(email)
-        if (user == null){
-            AppLogger.warn("No user to delete found with email $email", tag = "delete_account_email_not_found")
-            return
-        }
-
-        AppLogger.info("Email delete request for $email", user = user.id)
-        emailService.sendDelAccEmail(user.id, email)
+        emailService.sendDelAccEmail(email)
     }
 
 
@@ -206,14 +172,7 @@ class AuthController(
     ){
         require(ValidationUtils.validateEmail(email)) { "Invalid email" }
 
-        val user = userLookupService.findByEmail(email)
-        if (user == null){
-            AppLogger.warn("No user found with email $email for password reset", tag = "reset_password_email_not_found")
-            return
-        }
-
-        AppLogger.info("Password reset request for $email", user = user.id)
-        emailService.sendPasswordResetEmail(user.id, email)
+        emailService.sendPasswordResetEmail(email)
     }
 
     @GetMapping("/reset_password")

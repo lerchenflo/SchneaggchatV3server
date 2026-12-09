@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatusCode
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
+import java.security.MessageDigest
 import java.util.*
 
 @Service
@@ -20,6 +21,9 @@ class JwtService(
     private companion object {
         /** The device's `refreshTokens` row id. */
         const val SESSION_ID_CLAIM = "sid"
+
+        /** Fingerprint of the password hash a reset token was made for. */
+        const val PASSWORD_CLAIM = "pw"
     }
 
     private val secretKey = Keys.hmacShaKeyFor(jwtSecret.toByteArray())
@@ -127,7 +131,6 @@ class JwtService(
                 .parseSignedClaims(rawToken)
                 .payload
         } catch (e: Exception){
-            //e.printStackTrace()
             null
         }
     }
@@ -239,9 +242,14 @@ class JwtService(
     }
 
 
+    /**
+     * @param hashedPassword the stored hash of the current password. The token carries its fingerprint,
+     * so it stops working as soon as the password changes: a reset link works only once.
+     */
     fun generatePasswordResetToken(
         userId: String,
-        email: String
+        email: String,
+        hashedPassword: String,
     ): String {
 
         val now = Date()
@@ -251,27 +259,27 @@ class JwtService(
             .subject(userId)
             .claim("type", "passwordreset")
             .claim("email", email)
+            .claim(PASSWORD_CLAIM, passwordFingerprint(hashedPassword))
             .issuedAt(now)
             .expiration(expiryDate)
             .signWith(secretKey, Jwts.SIG.HS256)
             .compact()
     }
 
-    /**
-     * Validate a password reset token. returns either null if not valid or the email and userid
-     */
-    fun validatePasswordResetToken(token: String): Pair<String, ObjectId>? {
+    /** The content of a valid reset token, or null. The caller compares [PasswordResetClaims.passwordFingerprint]. */
+    fun validatePasswordResetToken(token: String): PasswordResetClaims? {
         val claims = parseAllClaims(token) ?: return null
-        val tokentype = claims["type"] as? String ?: return null
-        if (tokentype == "passwordreset"
-            && claims["email"] is String){
+        if (claims["type"] != "passwordreset") return null
 
-            val userid = ObjectId(getUserIdFromToken(token))
-            val email = claims["email"] as String
-            return Pair(email, userid)
-        }
-        return null
+        return PasswordResetClaims(
+            email = claims["email"] as? String ?: return null,
+            userId = ObjectId(claims.subject),
+            passwordFingerprint = claims[PASSWORD_CLAIM] as? String ?: return null,
+        )
     }
 
+    data class PasswordResetClaims(val email: String, val userId: ObjectId, val passwordFingerprint: String)
 
+    fun passwordFingerprint(hashedPassword: String): String =
+        Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(hashedPassword.toByteArray()))
 }

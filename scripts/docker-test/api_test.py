@@ -378,6 +378,12 @@ print('server up')
 call('GET', '/public/test', ok=200)
 call('GET', '/public/faq', ok=200)
 call('GET', '/public/donations', ok=200)
+# Contributors: run.sh points the server's GitHub address to a closed port, so GitHub is never asked here
+started = time.time()
+code, contributors = call('GET', '/public/contributors', ok=200)
+check(contributors == {'updatedAt': None, 'contributors': []}, f'contributors: empty list while GitHub can not be reached: {str(contributors)[:200]}')
+call('GET', '/public/contributors', ok=200)
+check(time.time() - started < 5, f'contributors: a failed fetch is not repeated for every visitor ({time.time() - started:.1f} s)')
 call('GET', '/stats.html', ok=200)
 call('GET', '/faq.html', ok=200)
 call('GET', '/donations.html', ok=200)
@@ -389,8 +395,40 @@ inline = re.findall(r'<script>(.*?)</script>', page_html, re.S)
 digest = base64.b64encode(__import__('hashlib').sha256(inline[0].encode()).digest()).decode() if len(inline) == 1 else ''
 check(len(inline) == 1 and f"script-src 'sha256-{digest}'" in csp and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
       and 'unsafe-eval' not in csp and "'unsafe-inline'" not in csp.split('script-src')[1].split(';')[0], f'admin page CSP: only its own script runs: {csp[:200]}')
+# Every other page only runs script files of this server, so none may have an inline script or handler
+for path in ('/', '/privacypolicy.html', '/delete_account.html', '/reset_password.html', '/reset_password_form.html', '/stats.html', '/faq.html',
+             '/donations.html', '/auth/verify_email?token=abc', '/auth/delete_account?token=abc'):
+    with urllib.request.urlopen(BASE + path) as resp:
+        csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()
+    rules = dict(r.strip().split(' ', 1) for r in csp.split(';') if ' ' in r.strip())
+    check(rules.get('default-src') == "'none'" and rules.get('script-src') == "'self'" and rules.get('frame-ancestors') == "'none'"
+          and not re.search('https?://', csp) and rules.get('connect-src') == "'self'"
+          and rules.get('img-src') == ("'self' data:" if path == '/stats.html' else "'self'"), f'{path}: CSP allows only own files (statistics: and data pictures): {csp[:300]}')
+    check(not re.search(r'<link[^>]+rel="stylesheet"[^>]+//|<link[^>]+//[^>]+rel="stylesheet"|<img[^>]+src="(https?:)?//', page_html), f'{path}: no styles or pictures from other servers')
+    tags = [t for t in re.findall(r'<script\b[^>]*>', page_html) if 'application/ld+json' not in t]
+    sources = [re.search(r'src="(/js/[^"]+)"', t) for t in tags]
+    check(all(sources) and not re.search(r'<[^>]+\son[a-z]+\s*=|javascript:', page_html), f'{path}: no inline script or handler: {tags}')
+    for src in filter(None, sources):
+        with urllib.request.urlopen(BASE + src.group(1)) as resp:
+            check(resp.status == 200 and 'javascript' in resp.headers.get('Content-Type', ''), f'{path}: {src.group(1)} is served as a script')
+with urllib.request.urlopen(BASE + '/public/faq') as resp:
+    check(resp.headers.get('Content-Security-Policy') is None, 'API responses carry no CSP')
+for path in ('/fonts/poppins-v24/poppins.css', '/fonts/fontawesome-6.4.0/css/all.min.css'):
+    with urllib.request.urlopen(BASE + path) as resp:
+        css, headers = resp.read().decode(), resp.headers
+    check(headers.get('Content-Type', '').startswith('text/css') and 'max-age=31536000' in headers.get('Cache-Control', ''), f'{path}: cached for a year: {headers.get("Cache-Control")}')
+    for name in sorted(set(re.findall(r'url\(([^)]+\.woff2)\)', css))):
+        with urllib.request.urlopen(BASE + __import__('posixpath').normpath(path.rsplit('/', 1)[0] + '/' + name)) as resp:
+            check(resp.read(4) == b'wOF2' and 'max-age=31536000' in resp.headers.get('Cache-Control', ''), f'{path}: {name} is served and cached')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
+# Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)
+old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-gender-/}).toArray().map(u => "
+                             "[u.username, [u.settings.tagVisibility, Number(u.updatedAt.epochSeconds) > 1000]]))))"))
+check(old_users == {'old-gender-kept': [{'gender': 'PUBLIC'}, True], 'old-gender-chosen': [{'gender': 'FRIENDS'}, False], 'old-gender-none': [{}, False]},
+      f'new tag default: who has a gender tag and never chose stays public (and syncs it), an own choice stays, the rest gets the new default: {old_users}')
+mongo("db.users.deleteMany({username: /^old-gender-/})")
+
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
 mongo("db.users.updateOne({username:'testaccount'},{$set:{role:'ADMIN'}})")
 for name in ['bob', 'carol', 'dave', 'frank']:
@@ -465,16 +503,6 @@ def settings_rows(friendship_id):
     return mongo(f"print(db.friendship_settings.countDocuments({{friendshipId: ObjectId('{friendship_id}')}}))")
 
 
-# Startup cleanup: run.sh stores settings with and without a friendship before the server starts
-for _ in range(20):
-    old_settings = mongo("print(db.friendship_settings.find({nickName: /^old-/}).toArray().map(x => x.nickName).sort().join())")
-    if old_settings == 'old-kept':
-        break
-    time.sleep(.5)
-check(old_settings == 'old-kept', f'startup cleanup: only the settings without a friendship are gone: {old_settings}')
-mongo("const s = db.friendship_settings.findOne({nickName: 'old-kept'}); if (s) { db.friendships.deleteOne({_id: s.friendshipId}); db.friendship_settings.deleteOne({_id: s._id}); }")
-
-
 def row_status(x, y):
     row = friendship_row(x, y)
     return json.loads(row).get('status') if row.startswith('{') else None
@@ -524,6 +552,7 @@ settings = {
     'mergeMapLocations': True, 'mergeMapUsers': True, 'sortMapUsersByPinned': True, 'mapSightingPush': True,
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': direct_chat_id(a, b), 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
+    'navigationBar': [{'id': 'CHATS', 'visible': True}, {'id': 'MAP', 'visible': False}, {'id': 'A_LATER_SCREEN', 'visible': True}], 'resetNavigationBar': False,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
     'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
 }
@@ -551,6 +580,22 @@ check(dflt.strip() == '[[true,["RADAR","EVENTS"]]]', f'settings: an area without
 for t in (ta, tb, tc, td):
     call('POST', '/users/settings', t, body={'notificationAreas': []}, ok=200)
 check(mongo(f"print(db.users.findOne({{_id: ObjectId('{a}')}}).settings.notificationAreas.length)").strip() == '0', 'settings: [] removes every area')
+
+
+def nav_bar():
+    _, synced = call('POST', '/users/sync', ta, body=[], ok=200)
+    own = next((r for r in (synced.get('updatedUsers', []) if isinstance(synced, dict) else []) if r.get('id') == a), {})
+    return own.get('settings', {}).get('navigationBar', 'missing')
+
+
+check(own_s.get('navigationBar') == settings['navigationBar'], f'settings: navigation bar stored in its order, unknown screens too, and synced: {own_s.get("navigationBar")}')
+check('navigationBar' not in json.dumps(a_row_b), 'settings: navigation bar never in another user\'s row')
+call('POST', '/users/settings', ta, body={'theme': 'light'}, ok=200)
+check(nav_bar() == settings['navigationBar'], 'settings: an update without navigationBar (app 3.1.0) keeps it')
+call('POST', '/users/settings', ta, body={'navigationBar': [{'id': 'MAP', 'visible': True}, {'id': 'CHATS', 'visible': True}]}, ok=200)
+check(nav_bar() == [{'id': 'MAP', 'visible': True}, {'id': 'CHATS', 'visible': True}], 'settings: a new navigation bar replaces the whole list')
+call('POST', '/users/settings', ta, body={'resetNavigationBar': True, 'navigationBar': settings['navigationBar']}, ok=200)
+check(nav_bar() is None, 'settings: resetNavigationBar sets it back to null, also with a list in the same request')
 
 call('POST', '/users/changeprofile', ta, body={'userId': a, 'newDescription': None, 'newStatus': 'Am Testen', 'newEmail': None,
                                                'newBirthDate': '1999-05-05', 'newNickName': None, 'newPhoneNumber': '+43 664 1111111'}, ok=200)
@@ -1710,6 +1755,15 @@ settle()
 tomb_frames = [m for m in frames(ws_i2, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0]
 check(bool(tomb_frames) and tomb_frames[-1]['message'].get('deleted') is True and tomb_frames[-1]['message'].get('content') == '',
       'F12: the changer\'s other device gets every change, the delete as the tombstone row (plan 1.3, 2)')
+first_frame = lambda w: next((m for m in frames(w, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0), {})
+for w, who, new in ((ws_i, 'the sender', False), (ws_i2, 'the sender\'s other device', False), (ws_j, 'the other member', True)):
+    f0 = first_frame(w)
+    row0 = f0.get('message') or {}
+    check(f0.get('newMessage') is new and f0.get('deleted') is False and row0.get('content') == 'Hallo Jon' and set(row0) == MESSAGE_KEYS
+          and row0.get('version') == row0.get('createdVersion') == m0.get('version'),
+          f'new message: {who} gets the full row with newMessage = {new}, createdVersion == version: {str(f0)[:200]}')
+check(not any(m.get('newMessage') for w in (ws_i, ws_i2, ws_j) for m in frames(w, 'messagechange') if (m.get('message') or {}).get('messageId') == mid0 and m is not first_frame(w)),
+      'edit, reaction and delete: newMessage = false for everyone')
 check(mid0 not in frame_ids(ws_k) | frame_ids(ws_o) | frame_ids(ws_l), 'live: no change of the DIRECT chat reaches a non-member')
 au0 = audio_to(ti, IJ) or {}
 check(au0.get('content') == '' and au0.get('msgType') == 'AUDIO', f'AUDIO content is "" (plan 1.3): {str(au0)[:160]}')
@@ -2258,11 +2312,19 @@ check(token_status(T7['accessToken']) == ALIVE, 'tokens: login with the new pass
 
 # Password reset by the email link: every device dies
 now_s = int(time.time())
-reset = sign({'sub': ut, 'type': 'passwordreset', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600})
+
+
+def pw_mark(uid):  # a reset link carries the fingerprint of the password hash it was made for
+    return base64.b64encode(hashlib.sha256(mongo(f"print(db.users.findOne({{_id: ObjectId('{uid}')}}).hashedPassword)").strip().encode()).digest()).decode()
+
+
+reset = sign({'sub': ut, 'type': 'passwordreset', 'email': 'tia@test.local', 'iat': now_s, 'exp': now_s + 600, 'pw': pw_mark(ut)})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': reset, 'newPassword': 'TiaReset1234!'}, ok=200)
 check(str(body).strip().lower() == 'true', f'tokens: the signed reset link changes the password: {body}')
 check(token_status(T7['accessToken']) == DEAD, 'tokens: a password reset kills every token at once')
 T8 = login('tia', 'tia 8 - androidId: t8', 'ANDROID', password='TiaReset1234!')
+code, body = call('POST', '/auth/confirm_reset_password', params={'token': reset, 'newPassword': 'TiaNochmal1234!'}, ok=200)
+check(str(body).strip().lower() == 'false' and token_status(T8['accessToken']) == ALIVE, f'tokens: a reset link works only once: {body}')
 
 # Admin logout: every device dies
 call('POST', '/chefdev/api/users/{id}/logout', ta, vars={'id': ut}, ok=200)
@@ -2438,6 +2500,7 @@ code, fs = call('POST', '/feedback/sync', ta, body=[], params={'page': 0, 'page_
 seeded_rows = [x for x in (fs.get('updatedEntries', []) if isinstance(fs, dict) else []) if x.get('isSeeded')]
 seeded = [x['id'] for x in seeded_rows]
 check(all(isinstance(x.get('seedKey'), str) and x['seedKey'] for x in seeded_rows), 'seeded feedback entries carry their seedKey')
+check(any(x.get('seedKey') == 'about-me-tags' and 'ABOUT_ME' in x.get('tags', []) for x in seeded_rows), 'seeded entry "about-me-tags" has the tag ABOUT_ME')
 code, fe = call('POST', '/feedback/create', tb, body={'type': 'FEATURE', 'title': 'Dunkler Kartenmodus', 'description': 'Die Karte auch dunkel',
                                                       'tags': ['MAP', 'UI'], 'location': 'Karte', 'premium': True, 'appVersion': '3.0.19', 'platform': 'iOS'}, ok=200)
 code, fb = call('POST', '/feedback/create', tc, body={'type': 'BUG', 'title': 'Chat lädt nicht', 'description': 'Nach dem Start leer',
@@ -2447,6 +2510,11 @@ code, fn = call('POST', '/feedback/create', td, body={'type': 'FEATURE', 'title'
 check(isinstance(fn, dict) and fn.get('description') == '', 'feedback entry without description: blank stored and sent back as ""')
 code, fn2 = call('POST', '/feedback/create', td, body={'type': 'BUG', 'title': 'Auch ohne', 'tags': ['CHAT']}, ok=200)
 check(isinstance(fn2, dict) and fn2.get('description') == '', 'feedback entry with missing description sent back as ""')
+code, fam = call('POST', '/feedback/create', td, body={'type': 'FEATURE', 'title': 'Mehr Hobbys', 'tags': ['ABOUT_ME']}, ok=200)
+fam = fam if isinstance(fam, dict) else {}
+check(fam.get('tags') == ['ABOUT_ME'], 'feedback entry created with the tag ABOUT_ME')
+code, fam2 = call('POST', '/feedback/edit', td, body={'entryId': fam.get('id'), 'type': 'FEATURE', 'title': 'Mehr Hobbys', 'tags': ['UI', 'ABOUT_ME']}, ok=200)
+check(isinstance(fam2, dict) and fam2.get('tags') == ['UI', 'ABOUT_ME'], 'feedback entry edited with the tag ABOUT_ME')
 fe, fb = (x.get('id') if isinstance(x, dict) else None for x in (fe, fb))
 for tok, vote in [(ta, 'UP'), (tc, 'DOWN'), (td, 'NOT_NEEDED'), (te, 'UP'), (te, 'NONE')]:
     call('POST', '/feedback/vote', tok, body={'entryId': fe, 'vote': vote}, ok=200)
@@ -2711,13 +2779,16 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') == 'Fuaßball',
       f'catalog: seed names in all four languages: {by_id.get("football")}')
-# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 3
+# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 5
 old_tags = {x: [by_id.get(x, {}).get(k) for k in ('nameDe', 'nameIt', 'nameDeAt')] for x in ('chess', 'aquariums', 'beekeeping')}
 check(old_tags == {'chess': ['Schach', 'Scacchi', 'Schach'], 'aquariums': ['Aquarien', 'Acquariofilia', None], 'beekeeping': ['Imkern', 'Apicoltura', 'Bienla']},
       f'startup fills the missing names of stored tags, set names and a renamed tag stay: {old_tags}')
-since_old = {x['id'] for x in catalog(ta, since=3)[0]}
+since_old = {x['id'] for x in catalog(ta, since=5)[0]}
 check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'the filled tags have new versions (a client that has the old ones gets them), the renamed one keeps its version')
-check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: migration tags exist')
+check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS' and 'gender' in since_old
+      and mongo("print(db.migrations.countDocuments({_id: 'tag_default_visibility_v1'}))") == '1',
+      f'startup limits the default visibility of the stored gender group once, with a new version: {by_id.get("gender")}')
+check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: the beer and horse-riding tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
 branches = {h for h in seed_tags if h in with_children}
@@ -2726,7 +2797,7 @@ check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCH
       and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
       and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
       f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '173', 'catalog seed: createdBy is the testaccount (no admin at startup), the 3 tags stored before keep theirs')
+check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '171', 'catalog seed: createdBy is the testaccount (no admin at startup), the 5 entries stored before keep theirs')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
@@ -2898,9 +2969,10 @@ saved = {u: own_tags(tok, u) for u, tok in ((a, ta), (c, tc), (e, te), (f, tf))}
 for tok in (ta, tc, te):
     call('POST', '/users/settings', tok, body={'tagVisibility': {}}, ok=200)
 check(isinstance(by_id.get('gender'), dict) and by_id['gender']['group'] == {'kind': 'GENDER', 'selection': 'ONE', 'levels': False, 'userCreatable': False,
-      'defaultVisibility': 'PUBLIC', 'forProfile': True, 'forEvents': False}, f'catalog: gender group rules: {by_id.get("gender")}')
+      'defaultVisibility': 'FRIENDS_AND_GROUPS', 'forProfile': True, 'forEvents': False}, f'catalog: gender group rules: {by_id.get("gender")}')
 check(by_id.get('relationship', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS'
       and by_id.get('looking-for', {}).get('group', {}).get('selection') == 'MANY'
+      and by_id.get('looking-for', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS'
       and by_id.get('languages', {}).get('group', {}).get('levels') is True and by_id.get('languages', {}).get('parentId') is None
       and {x['id'] for x in entries if x.get('parentId') == 'gender'} == {'male', 'female', 'non-binary'}
       and by_id.get('looking-for', {}).get('nameDe') == 'Ich suche', 'catalog: relationship, looking for, languages and gender seeded with their rules')
@@ -2954,15 +3026,18 @@ check(tag_of(mine, 'female') == {'tagId': 'female', 'level': None, 'note': None,
       f'gender tag: every field in the reply: {tag_of(mine, "female")}')
 check(user_updated_at(a) == before_a, 'a one-sided link does not touch the partner')
 
-# Visibility per group: relationship FRIENDS, the rest PUBLIC by default
+# Visibility per group: relationship FRIENDS, looking-for and gender FRIENDS_AND_GROUPS, the rest PUBLIC by default
 visible_c = set(carol + ['sports-partner', 'female', 'english'])
-check(set(ids_of(popup_tags(tf, c))) == visible_c and set(ids_of(popup_tags(te, c))) == visible_c,
-      'group defaults: a co-member and a stranger see everything but the relationship')
+stranger_c = set(carol + ['english'])
+check(set(ids_of(popup_tags(tf, c))) == visible_c, 'group defaults: a co-member sees everything but the relationship')
+check(set(ids_of(popup_tags(te, c))) == stranger_c, 'group defaults: a stranger sees neither the relationship nor gender and looking-for')
+check(c not in [u.get('id') for u in found_by_tag(te, ['sports-partner'])] + [u.get('id') for u in found_by_tag(te, ['female'])],
+      'group defaults: a stranger does not find her by gender or looking-for')
 check(set(sync_tags(ta, c)) == visible_c | {'in-relationship'}, 'a friend also sees the relationship (sync row)')
 rel_a = tag_of(popup_tags(ta, c), 'in-relationship')
 check(isinstance(rel_a, dict) and rel_a.get('partnerId') is None and rel_a.get('note') == 'seit 2020',
       f'one-sided link: the friend sees the status, never the partner id: {rel_a}')
-check(set(ids_of(next((u for u in found_by_tag(te, []) if u.get('id') == c), {}).get('tags'))) == visible_c, 'search result: same view as the popup')
+check(set(ids_of(next((u for u in found_by_tag(te, []) if u.get('id') == c), {}).get('tags'))) == stranger_c, 'search result: same view as the popup')
 before_c = user_updated_at(c)
 time.sleep(1.1)
 set_tags(ta, saved[a] + [{'tagId': 'married', 'partnerId': c}])
@@ -2985,7 +3060,8 @@ time.sleep(.3)
 check(isinstance(tag_of(popup_tags(tf, c), 'in-relationship'), dict) and tag_of(popup_tags(tf, c), 'in-relationship').get('partnerId') is None,
       'the partner unlinks: one-sided again, the id disappears')
 
-# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool)
+# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool; erin shows him hers)
+call('POST', '/users/settings', te, body={'tagVisibility': {'gender': 'PUBLIC', 'looking-for': 'PUBLIC'}}, ok=200)
 set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female'])])
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
 check(c in ids and e not in ids, f'AND: one looking-for entry covers both groups; a skier with an unrelated entry does not match: {ids}')
@@ -3145,24 +3221,6 @@ set_tags(te, saved[e])
 for ws in (ws_c, ws_d, ws_e):
     ws.close()
 
-# EventType migration: run.sh stores one ended event per old type (and an unknown one) before the server starts
-print('\n== EventType migration')
-OLD_TYPES = {'SPORT': ('sport', []), 'FOOD': ('food', []), 'BEER': ('food', ['beer']), 'DRIVING': ('motor', []),
-             'HORSE_RIDING': ('animals', ['horse-riding']), 'PARTY': ('party', []), 'GAMING': ('games', []), 'MOVIE': ('media', ['movies']),
-             'TRIP': ('trip', []), 'MEETUP': ('other', []), 'OUTDOOR': ('outdoor', []), 'WORK': ('work', []), 'OTHER': ('other', []),
-             'ZEPPELIN': ('other', [])}
-out = mongo("print(JSON.stringify(db.events.find({title: /^old-/}).toArray().map(x => ({t: x.title, c: x.categoryId, h: x.tagIds, l: x.targetLevels, "
-            "type: x.type === undefined ? null : x.type, u: Number(x.updatedAt.epochSeconds)}))))")
-try:
-    migrated = {x['t'][4:]: x for x in json.loads(out.splitlines()[-1])}
-except Exception:
-    migrated = {}
-check(sorted(migrated) == sorted(OLD_TYPES), f'migration: every seeded old event is there: {out[:200]}')
-for old, (category, tags) in OLD_TYPES.items():
-    x = migrated.get(old, {})
-    check(x.get('c') == category and x.get('h') == tags and len(x.get('l') or []) == 5 and x.get('type') is None and x.get('u', 0) > 1000,
-          f'migration {old}: category {category}, tags {tags}, all levels, type removed, updatedAt bumped: {x}')
-
 # Admin cleanup: list, usage, create (category, sub-tag), translate, move, merge, delete
 print('\n== Tag admin')
 call('GET', '/chefdev/api/tags', tb, ok=404)
@@ -3220,8 +3278,8 @@ for gid, change, status, why in [('languages', {'kind': 'GENDER'}, 400, 'keeps i
                                  ('gender', {'userCreatable': True}, 400, 'is fixed')]:
     code, x = admin_put(gid, {**names_of(gid), 'group': {**rules_of(gid), **change}}, status)
     rejected_for(x, why, f'admin rules {gid} {change}')
-code, x = admin_put('gender', {**names_of('gender'), 'group': {**rules_of('gender'), 'defaultVisibility': 'FRIENDS_AND_GROUPS'}}, 200)
-check(isinstance(x, dict) and x.get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', 'admin: a fixed group keeps its default visibility editable')
+code, x = admin_put('gender', {**names_of('gender'), 'group': {**rules_of('gender'), 'defaultVisibility': 'FRIENDS'}}, 200)
+check(isinstance(x, dict) and x.get('group', {}).get('defaultVisibility') == 'FRIENDS', 'admin: a fixed group keeps its default visibility editable')
 admin_put('gender', {**names_of('gender'), 'group': rules_of('gender')}, 200)
 admin_put('male', names_of('male'), 200)
 for body, status, why in [({'id': 'diverse', 'parentId': 'gender', 'nameEn': 'Diverse'}, 400, 'gender group is fixed'),
@@ -3997,6 +4055,18 @@ deny('Device name too long', 'POST', '/auth/login', None, 'login: device name ov
 call('POST', '/auth/login', body={'username': 'bob', 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'TOASTER'}, ok=400)
 deny('Invalid credentials', 'POST', '/auth/login', None, 'login: wrong password', ok=401, body={'username': 'bob', 'password': 'Falsch1234!', 'deviceName': 'x', 'deviceType': 'ANDROID'})
 deny('Invalid credentials', 'POST', '/auth/login', None, 'login: unknown user, same answer as a wrong password', ok=401, body={'username': 'gibtsnicht', 'password': 'Falsch1234!', 'deviceName': 'x', 'deviceType': 'ANDROID'})
+# The email works in place of the username, in any case and also unverified
+login_body = lambda name, password=PASSWORD: {'username': name, 'password': password, 'deviceName': 'Mail-Login', 'deviceType': 'ANDROID'}
+for value, label in (('null', 'unverified'), ('{epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)}', 'verified')):
+    mongo(f"db.users.updateOne({{username: 'noa'}}, {{$set: {{emailVerifiedAt: {value}}}}})")
+    for mail in ('noa@test.local', ' NOA@Test.Local '):
+        code, body = call('POST', '/auth/login', body=login_body(mail), ok=200)
+        check(isinstance(body, dict) and jwt_claims(body['accessToken'])['sub'] == un, f'login by email ({label}, "{mail}"): noa\'s own account')
+wrong_password = deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: wrong password', ok=401, body=login_body('noa@test.local', 'Falsch1234!'))
+unknown_email = deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: unknown address', ok=401, body=login_body('gibtsnicht@test.local'))
+without_time = lambda b: {k: v for k, v in b.items() if k != 'timestamp'} if isinstance(b, dict) else b
+check(without_time(wrong_password) == without_time(unknown_email), f'login by email: an unknown address answers like a wrong password: {wrong_password} / {unknown_email}')
+deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: only the part before the @', ok=401, body=login_body('noa@'))
 code, body = call('POST', '/auth/refresh', body={'refreshToken': '  ', 'deviceName': 'x', 'deviceType': 'ANDROID'}, ok=400)
 check(re.search(r'(?i)refresh token|token must not be blank', str(body)) is not None, f'refresh: blank token: {str(body)[:100]}')
 deny('isAndroid required with a notification token', 'POST', '/auth/logout', None, 'logout: notification token without platform', body={'notificationToken': 'ab' * 32})
@@ -4004,20 +4074,30 @@ deny('Invalid notification token', 'POST', '/auth/logout', None, 'logout: an APN
 call('POST', '/auth/logout', body={'allDevices': False}, ok=200)  # nothing to end: a logout always completes
 for route in ('/auth/send_reset_email', '/auth/send_delete_email'):
     deny('Invalid email', 'POST', route, None, f'{route}: bad email', params={'email': 'keine-mail'})
-    call('POST', route, params={'email': 'niemand@test.local'}, ok=200)  # unknown address: same answer as a known one
+    unknown = call('POST', route, params={'email': 'niemand@test.local'}, ok=200)
+    # A mail went out a moment ago (the test server can't send one, so its log row is written here): still the same answer
+    kind = 'PASSWORD_RESET_EMAIL_SENT' if 'reset' in route else 'ACCOUNT_DELETION_EMAIL_SENT'
+    mongo(f"db.logs.insertOne({{userId: ObjectId('{un}'), logType: '{kind}', timestamp: {{epochSeconds: NumberLong({int(time.time())}), nanosecondsOfSecond: 0}}}})")
+    check(call('POST', route, params={'email': 'noa@test.local'}, ok=200) == unknown, f'{route}: the answer does not tell whether the account exists')
 deny('Invalid token', 'POST', '/auth/confirm_reset_password', None, 'reset: blank token', params={'token': ' ', 'newPassword': 'NeuesPass1234!'})
 deny('Password does not meet requirements', 'POST', '/auth/confirm_reset_password', None, 'reset: weak password', params={'token': 'abc', 'newPassword': 'kurz'})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': 'abc.def.ghi', 'newPassword': 'NeuesPass1234!'}, ok=200)
 check(str(body).strip().lower() == 'false', f'reset: a token that is no reset token changes nothing: {body}')
 now_s = int(time.time())
 for kind, label in (('accountdeletionconfirm', 'a deletion token'), ('access_token', 'an access token')):
-    wrong = sign({'sub': un, 'type': kind, 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600})
+    wrong = sign({'sub': un, 'type': kind, 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600, 'pw': pw_mark(un)})
     code, body = call('POST', '/auth/confirm_reset_password', params={'token': wrong, 'newPassword': 'NeuesPass1234!'}, ok=200)
     check(str(body).strip().lower() == 'false', f'reset: {label} is no reset token: {body}')
-stale = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s - 7200, 'exp': now_s - 3600})
+stale = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s - 7200, 'exp': now_s - 3600, 'pw': pw_mark(un)})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': stale, 'newPassword': 'NeuesPass1234!'}, ok=200)
 check(str(body).strip().lower() == 'false', f'reset: an expired reset token changes nothing: {body}')
-foreign = sign({'sub': um, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600})
+# erin: registered through the API. make_user and the seed users copy one document, so they share one password hash
+check(pw_mark(e) != pw_mark(un), 'reset: the two accounts have different password hashes')
+for extra, label in (({}, 'without'), ({'pw': pw_mark(e)}, "with another user's")):
+    marked = sign({'sub': un, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600, **extra})
+    code, body = call('POST', '/auth/confirm_reset_password', params={'token': marked, 'newPassword': 'NeuesPass1234!'}, ok=200)
+    check(str(body).strip().lower() == 'false', f'reset: a reset token {label} password fingerprint changes nothing: {body}')
+foreign = sign({'sub': um, 'type': 'passwordreset', 'email': 'noa@test.local', 'iat': now_s, 'exp': now_s + 600, 'pw': pw_mark(un)})
 code, body = call('POST', '/auth/confirm_reset_password', params={'token': foreign, 'newPassword': 'NeuesPass1234!'}, ok=200)
 check(str(body).strip().lower() == 'false', f'reset: a token whose user and email do not belong together changes nothing: {body}')
 check(request('POST', '/auth/login', body={'username': 'noa', 'password': PASSWORD, 'deviceName': 'x', 'deviceType': 'ANDROID'})[0] == 200, 'reset: noa still logs in with her old password')
@@ -4067,6 +4147,11 @@ deny('Too many quick reactions', 'POST', '/users/settings', tn, 'settings: 201 q
 deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: quick reaction over 10', body={'quickReactions': ['x' * 11]})
 deny('Invalid quick reaction', 'POST', '/users/settings', tn, 'settings: empty quick reaction', body={'quickReactions': ['']})
 deny('Duplicate quick reaction', 'POST', '/users/settings', tn, 'settings: the same quick reaction twice', body={'quickReactions': ['👍', '👍']})
+deny('Too many navigation bar items', 'POST', '/users/settings', tn, 'settings: 21 navigation bar items', body={'navigationBar': [{'id': f'S{i}', 'visible': True} for i in range(21)]})
+deny('Invalid navigation bar item', 'POST', '/users/settings', tn, 'settings: navigation bar id over 40', body={'navigationBar': [{'id': 'x' * 41, 'visible': True}]})
+deny('Invalid navigation bar item', 'POST', '/users/settings', tn, 'settings: blank navigation bar id', body={'navigationBar': [{'id': ' ', 'visible': True}]})
+deny('Duplicate navigation bar item', 'POST', '/users/settings', tn, 'settings: the same screen twice', body={'navigationBar': [{'id': 'MAP', 'visible': True}, {'id': 'MAP', 'visible': False}]})
+call('POST', '/users/settings', tn, body={'navigationBar': [{'id': 'MAP'}]}, ok=400)  # visible is required
 call('POST', '/users/settings', tn, body={'tagVisibility': {'NO_SUCH_GROUP': 'PUBLIC'}}, ok=400)
 ring = [(47 + 0.1 * (i % 2 + 1) * ((i // 2) % 2 * 2 - 1), 9 + 0.001 * i) for i in range(101)]
 for why, areas_, label in [

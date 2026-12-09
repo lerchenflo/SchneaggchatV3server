@@ -6,23 +6,17 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 ## Next up (one task at a time)
 
-Source: user 2026-12-06: never two tasks at once.
+Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-- [ ] **3.1.0 release**: next is the debug server reset + client test (see "3.1.0 release").
+- [ ] **Next server update** (user): `backup.sh` by hand, merge `beta` into `main`, update. It brings the new default visibility of gender and "Ich suche" (`limitDefaultVisibility` changes user data once) and the privacy policy that describes it, so both go live together.
 
 ---
 
-## 3.1.0 release (chat-based, forced update)
+## 3.1.0 is live: cleanup
 
-Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3 and 4; tag branches, chat extensions and location notifications are built on `beta`.
+Source: user 2026-12-08: 3.1.0 (chat-based, forced update) runs on production.
 
-- [x] Feedback seed: notification areas, tag mentions, radar by area (2ae86a4, 2026-12-06).
-- [ ] Debug server: drop the database (the tag catalog changed shape, the seed only adds missing ids), deploy `beta`, the client tests against it (plan section 3, step 4).
-- [x] Migration test at full volume (2026-12-06, on 6e79110): `scripts/docker-test/migration_test.sh` with `VOLUME` 200 000, 0 problems; the migration took 10 s on the dev machine for 200 049 messages (production hardware differs).
-- [ ] Website privacy policy (`src/main/resources/static/privacypolicy.html`, last updated 26.08.2026): add the "Über mich" tags before 3.1.0 goes live. Missing under "Welche Daten wir verarbeiten": hobbies and other interests (level, note, favourite), languages, relationship (optional partner, shown to others only when both name each other), gender, "Ich suche" entries (linked tags, hidden from others after 30 days). Also say: all of it is optional, who sees it is set per tag group and which groups are public by default, legal basis, deleted with the account. Update the "Zuletzt aktualisiert" date. The start page card (`feature_tags_*`, de/en/Vori) is done. *(client session, user 2026-12-06)*
-- [ ] Production: backup, `server_docker/migration_check.sh` read-only (RESULT OK); the client submits Android and iOS and holds both; merge `beta` into `main` and deploy (the migrations run before serving); release both stores and the desktop build at once; `migration_check.sh` again; smoke test with the new client build (plan section 4).
-- [ ] Optional for this release: GitHub #92 (an email change keeps `emailVerifiedAt`), see "Account emails".
-- [ ] After the release: remove `reclassifyPushFailureLogs` (see "One-shot startup migrations"); the cleanup release removes `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
+- [ ] Cleanup release, after some weeks in production (`docs/E2E_ROADMAP_SERVER_PLAN.md`): remove `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
 
 ---
 
@@ -30,8 +24,7 @@ Source: user 2026-12-06. Steps from `docs/E2E_ROADMAP_SERVER_PLAN.md` sections 3
 
 Source: client session 2026-11-12, plan written on the user's request.
 
-- [ ] **Plan: `docs/E2E_ROADMAP_SERVER_PLAN.md`** (client side: `SchneaggchatV3/plans/E2E_ROADMAP_PLAN.md`). Chat-based addressing (stage 2b) is built on `beta` and ships with 3.1.0 (see "3.1.0 release"). Next stage: E2E Phase 0 (key endpoints, share store, backup store), only after stage 2 is live; nothing approved to build yet, the user starts each stage.
-- [ ] `docs/UNIFIED_NOTIFICATIONS_PLAN.md` names the client plan `DEVICE_AWARE_PUSH_PLAN.md`, which was deleted on 2026-11-12 (superseded by this server plan; text in the client's git history at `ca7d0ee7`). Drop or reword the reference.
+- [ ] **Plan: `docs/E2E_ROADMAP_SERVER_PLAN.md`** (client side: `SchneaggchatV3/plans/E2E_ROADMAP_PLAN.md`). Chat-based addressing (stage 2b) is live with 3.1.0 (2026-12). Next stage: E2E Phase 0 (key endpoints, share store, backup store), possible now that stage 2 is live; nothing approved to build yet, the user starts each stage.
 
 ---
 
@@ -39,8 +32,7 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `MainController.reclassifyPushFailureLogs` (2026-11-26, recap work): moves old push-failure rows from `EXCEPTION_THROWN` to the new `PUSH_FAILED` log type, so they stop counting toward the recap's beta-tester ranking. Remove once it ran on production.
-- [ ] `MainController.deleteOrphanedFriendshipSettings` (2026-12-06): deletes the friendship settings (nickname, sharing, wake permission) that removed friends and deleted accounts left behind. Last step of `onStartup`, after `ChatBasedMigration`. Remove once it ran on production, with its seed in `run.sh` (`OLD_SETTINGS_JS`) and its check in `api_test.py`.
+- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). Remove once it ran on production, with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
 
 ---
 
@@ -52,9 +44,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Admin website (chefdev)
 
-- [ ] Content-Security-Policy for the public website too (the admin page has one since 2026-12-03, `ChefdevPageController`). The static pages and templates have inline scripts (index, reset password, delete account, stats) and load Font Awesome from cdnjs and Google Fonts, so they need script hashes (or the scripts moved to `/js`) plus those origins. No XSS sink with user data was found, so this is a second line only. *(user, 2026-12-03, XSS check)*
-
-- [ ] Show the database id of every entry on the admin website (`src/main/resources/chefdev/chefdev.html` + `chefdev.js`), so an entry can be looked up in the database: game scores and results, users and every other list there. Easy to copy (click to copy or selectable text). *(user, 2026-11-21)*
 
 ---
 
@@ -62,7 +51,7 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
-- [ ] Seed update "groups": forking a group is missing (⋮ menu of the group details → "Gruppe forken": a new group with picked members of the old one, friends or not; the old group notices nothing; the fork shows where it comes from) *(client changelog 3.1.1, 2026-12-07)*
+- [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.
 
 
 ---
@@ -71,11 +60,8 @@ Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the s
 
 Source: open issues of `lerchenflo/SchneaggchatV3server`, read 2026-11-06. Close an issue on GitHub when its item here is done.
 
-- [ ] #278 Website: `static/web_images/screens/02-chat.webp` and `05-umfrage.webp` show the same poll, only scrolled differently. Replace one of them or drop it from the page.
-- [ ] #270 Pushes reach every device without a socket: phases 1-4 are built on `beta`, not on `main` yet. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
-- [ ] #268 Server update script: check the Redis key `schneaggchat:deploy:requested` every 5 minutes and run the update. `POST /server/update` in `website/admin/AdminController.kt` sets the key, but nothing in `scripts/` or `server_docker/` reads it.
-- [ ] Client repo #917: a new login syncs all messages and the server answers with rate limit errors. No cause found yet, re-check against the current server first (comment of 2026-10-17: wait for the server update).
-- [ ] #223 Delete message images older than 1.5 months. The image message stays, only without content to load. `core/DatabaseCleanupTask.kt` does not touch message images today, and clients must handle the missing image.
+- [ ] #270 Pushes reach every device without a socket: phases 1-4 are live with 3.1.0. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
+- [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs the `speedupdate.sh` of the server. Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
 
 ---
 
@@ -133,7 +119,8 @@ Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminde
 
 Source: user bug report (2026-10-21): two accounts with the same email, password reset then threw (`findByEmail` is a single-result query).
 
-- [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Later (user, 2026-11-05). Decide then which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
+- [ ] Login by email (built 2026-12-08, `AuthService.login`): after the deploy the client shows the hint that the email is allowed too (its own to-do is in the client's `plans/Todo.md`).
+- [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Skipped for now (user, 2026-12-08). When building: the app's verification screen calls `/users/verificationemail` itself after a change, so a mail the server has just sent must not make that call answer 429. Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
 
 ---
 

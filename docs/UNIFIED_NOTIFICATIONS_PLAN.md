@@ -1,6 +1,6 @@
 # Unified notification delivery - plan
 
-Status: phases 1-4 built on `beta` (2026-11-06), not deployed yet. Phases 5-8 open. Revised 2026-11-06 after a design review, see [Review](#review). Replaces `plans/DEVICE_AWARE_PUSH_PLAN.md` in the client repo.
+Status: phases 1-4 built on `beta` (2026-11-06), live with 3.1.0 (2026-12). Phases 5-8 open. Revised 2026-11-06 after a design review, see [Review](#review). Replaces the client's old plan `plans/DEVICE_AWARE_PUSH_PLAN.md`, deleted there on 2026-11-15 (`4f29a16f`); its text is in the client's git history (e.g. `ca7d0ee7`).
 
 ## Goal
 

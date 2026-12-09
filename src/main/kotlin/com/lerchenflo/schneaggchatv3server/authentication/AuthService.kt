@@ -119,6 +119,7 @@ class AuthService(
         }
     }
 
+    /** @param username the username or the email address of the account, trimmed and in lower case */
     fun login(
         username: String,
         password: String,
@@ -130,19 +131,24 @@ class AuthService(
 
         val attempt = "Login attempt: username=${username.take(100)} ip=$ip device=$deviceName ($devicetype)"
 
+        //A username never contains '@' (ValidationUtils.validateUsername), so with one it is an email.
+        val user = if ('@' in username) userLookupService.findByEmail(username) else userLookupService.findByUsername(username)
+
+        //Username and email of an account share one throttle, otherwise they would give twice the guesses.
+        val throttledName = user?.username ?: username
+
         try {
-            requireLoginAttemptsRemaining(username)
+            requireLoginAttemptsRemaining(throttledName)
         } catch (e: ResponseStatusException) {
             AppLogger.warn("$attempt | FAILED: ${e.reason}", tag = "login_failed")
             throw e
         }
 
         //A missing user and a wrong password are one path: both are a failed attempt against this
-        //username, and both must answer the same way so the caller can't enumerate accounts.
-        val user = userLookupService.findByUsername(username)
+        //name, and both must answer the same way so the caller can't enumerate accounts.
         if (user == null || !hashEncoder.matches(password, user.hashedPassword)) {
-            AppLogger.warn("$attempt | FAILED: ${if (user == null) "unknown username" else "wrong password"}", tag = "login_failed")
-            recordFailedLogin(username, user?.id, ip)
+            AppLogger.warn("$attempt | FAILED: ${if (user == null) "unknown username or email" else "wrong password"}", tag = "login_failed")
+            recordFailedLogin(throttledName, user?.id, ip)
             throw BadCredentialsException("Invalid credentials")
         }
 

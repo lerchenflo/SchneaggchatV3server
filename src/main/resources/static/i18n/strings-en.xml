@@ -169,7 +169,6 @@
     <string name="hero_shot_games">Daily puzzles, games and high scores.</string>
     <string name="hero_shot_groups">Groups, reactions, polls and more.</string>
     <string name="hero_shot_map">Share your live location – only with friends.</string>
-    <string name="hero_shot_polls">Vote instead of endless discussions.</string>
     <string name="hero_subtitle">Schneaggchat is a free, ad-free messenger for Android, iOS and Desktop – with a live map, events, polls, mini-games and the Vorarlberg dialect as a language option.</string>
     <string name="hero_title">An alternative messenger with lots of features – for you and your friends</string>
     <string name="hero_trust">Free · Open Source · No ads · Great support</string>
@@ -180,7 +179,7 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">We take the protection of your personal data very seriously. Here you can find out what data we process, why, and what rights you have.</string>
     <string name="privacy_header_title">Privacy Policy</string>
-    <string name="privacy_last_updated">Last updated: 26.08.2026</string>
+    <string name="privacy_last_updated">Last updated: 08.12.2026</string>
     <string name="privacy_s10_intro">If you have any questions about this privacy policy, you can contact us as follows:</string>
     <string name="privacy_s10_title">Contact</string>
     <string name="privacy_s1_text">The data controller within the meaning of the GDPR for the processing of your data in Schneaggchat is Florian Lerchenmüller
@@ -196,11 +195,13 @@
     <string name="privacy_s2_item10">App settings
                     Settings you choose, such as theme, language and map style, synced across your devices.</string>
     <string name="privacy_s2_item11">IP address
-                    Used briefly to prevent abuse (rate limiting), but not permanently stored in the
-                    database.</string>
+                    Used to prevent abuse (rate limiting) and to analyse errors. In the running server logs it is usually deleted after 31 days. For failed logins and certain errors it is stored together with the event without a fixed deletion period. Legal basis: legitimate interest in security and operation (Art. 6(1)(f) GDPR).</string>
+    <string name="privacy_s2_item12">About me
+                    Voluntary information that you add to your profile yourself as tags: hobbies, work and other interests (with level, note and favourites), languages, relationship status, gender and “Looking for” entries (e.g. sports partner or date) with linked tags. With the relationship status you can name a friend as your partner; others only see the name if you both name each other. Others see “Looking for” entries for 30 days, after that only you see them until you renew or remove them.</string>
+    <string name="privacy_s2_item12_visibility">You decide in the app for each category who sees your tags: all logged-in users, friends and group members, or only friends. If you have not chosen, only friends see the relationship status, friends and group members see gender and “Looking for”, and all logged-in users see all other categories (e.g. hobbies and languages). If you send someone a friend request, that person sees your tags regardless of your choice.</string>
+    <string name="privacy_s2_item12_use">Other users can search for people by the tags that are visible to them. We also use your tags to notify you about matching public events (can be turned off). Legal basis: consent (Art. 6(1)(a) GDPR); where your information reveals specially protected data, e.g. sexual orientation or political opinions, explicit consent (Art. 9(2)(a) GDPR). You can withdraw your consent at any time by removing the tags. Retention period: until you remove the tags or delete your account.</string>
     <string name="privacy_s2_item2">Messages and media
-                    Text, image and voice messages, polls, reactions and read receipts. Transmission is encrypted via TLS,
-                    but storage on the server is unencrypted. Legal basis: performance of a contract.</string>
+                    Text, image and voice messages, polls, reactions and read receipts. Transmission is encrypted via TLS, but storage on the server is unencrypted. Image and voice files are automatically deleted from the server 60 days after sending, the message itself stays. Legal basis: performance of a contract.</string>
     <string name="privacy_s2_item3">Location data
                     Only if you enable location sharing for individual friends (opt-in); additionally, optionally speed,
                     direction, altitude and battery level, if your device provides this. Legal basis: consent (Art. 6(1)(a) GDPR),
@@ -210,8 +211,7 @@
                     time of the change). Visible to all users. Legal basis: legitimate interest in a
                     collaboratively maintained map (Art. 6(1)(f) GDPR).</string>
     <string name="privacy_s2_item5">Groups and events
-                    Group membership, and for events: title, description, location, time period and invited users. Events marked
-                    as "public" are visible to all of the creator's friends, even without an invitation.</string>
+                    Group membership, and for events: title, description, location, time period and invited users. Events marked as "public" are visible to all logged-in users, even without an invitation. Users with matching tags or nearby can get a notification about them.</string>
     <string name="privacy_s2_item6">Games
                     Scores achieved, including game mode and time. Leaderboards publicly display your username to
                     other users.</string>
@@ -232,11 +232,7 @@
                     The actual message content is encrypted before transmission; the provider and your
                     device manufacturer do not receive it in plain text.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
-                    Used to send verification, password reset and account deletion emails, and for this purpose
-                    receives your email address and the email content.</string>
-    <string name="privacy_s3_item3">Cloudflare (cdnjs) and Google Fonts
-                    When you visit this website, fonts and icons are loaded from these providers, which transmits your
-                    IP address to their servers (partly outside the EU, in particular the USA).</string>
+                    Used to send verification, password reset and account deletion emails as well as alerts about new logins, and for this purpose receives your email address and the email content (for login alerts e.g. device name, IP address and your signed-in devices).</string>
     <string name="privacy_s3_title">Recipients of your data</string>
     <string name="privacy_s4_text">The data is stored on a server in 6850 Dornbirn, Austria. The external service providers
                 mentioned above process data partly outside the EU/EEA.</string>
@@ -251,7 +247,7 @@
     <string name="privacy_s5_item4">Right to restriction of processing (Art. 18 GDPR)</string>
     <string name="privacy_s5_item5">Right to data portability (Art. 20 GDPR)</string>
     <string name="privacy_s5_item6">Right to object to processing based on legitimate interest (Art. 21 GDPR)</string>
-    <string name="privacy_s5_item7">Right to withdraw consent you have given (e.g. location sharing, wake feature) with effect for the future</string>
+    <string name="privacy_s5_item7">Right to withdraw consent you have given (e.g. location sharing, wake feature, “About me” tags) with effect for the future</string>
     <string name="privacy_s5_item8">Right to lodge a complaint with a supervisory authority, in Austria the Datenschutzbehörde (Art. 77 GDPR)</string>
     <string name="privacy_s5_title">Your rights</string>
     <string name="privacy_s6_footer">We are working on automatically removing or anonymizing this remaining data upon account deletion in the future as well.</string>
@@ -260,11 +256,14 @@
     <string name="privacy_s6_notremoved2">Game scores already achieved</string>
     <string name="privacy_s6_notremoved3">Technical log data (e.g. login history)</string>
     <string name="privacy_s6_notremoved4">Regular database backups, until they are overwritten in the normal cycle</string>
+    <string name="privacy_s6_notremoved5">Messages that others sent to you (they stay in the other person's chat)</string>
+    <string name="privacy_s6_notremoved6">Tags you newly created (only the name; other users do not see who created them)</string>
     <string name="privacy_s6_notremoved_intro">For technical reasons, the following is currently not deleted:</string>
-    <string name="privacy_s6_removed1">Your user account, including login credentials and login sessions</string>
+    <string name="privacy_s6_removed1">Your user account, including login credentials, “About me” tags and login sessions</string>
     <string name="privacy_s6_removed2">All your friendships and group memberships</string>
-    <string name="privacy_s6_removed3">All messages you sent or received, including image and voice files</string>
+    <string name="privacy_s6_removed3">The content of all messages you sent, including image and voice files</string>
     <string name="privacy_s6_removed4">Your profile picture</string>
+    <string name="privacy_s6_removed5">Events you created</string>
     <string name="privacy_s6_title">What happens when you delete your account</string>
     <string name="privacy_s7_footer">Despite these measures, no data transmission or storage can be guaranteed to be completely secure.</string>
     <string name="privacy_s7_intro">Among other things, we use the following technical protective measures:</string>
@@ -292,7 +291,7 @@
     <string name="reset_info_1">You'll receive an email with a reset link</string>
     <string name="reset_info_2">Click the link to set a new password</string>
     <string name="reset_subtitle">Enter your email address and we'll send you a link to reset your password.</string>
-    <string name="reset_success_text">If an account with a verified email address exists, we've sent a reset link. Please check your inbox.</string>
+    <string name="reset_success_text">If an account with this email address exists, we've sent a reset link. Please check your inbox.</string>
     <string name="reset_title">Reset password</string>
     <string name="resetform_confirm_label">Confirm password</string>
     <string name="resetform_err_invalid_token">The link is invalid or has expired. Please request a new link.</string>
@@ -301,6 +300,7 @@
     <string name="resetform_invalid_retry">Request a new link</string>
     <string name="resetform_invalid_text">The link is invalid or missing a token. Please request a new reset link.</string>
     <string name="resetform_invalid_title">Invalid link</string>
+    <string name="resetform_login_hint">You can sign in with your username or your email address.</string>
     <string name="resetform_new_password_label">New password</string>
     <string name="resetform_req_digit">At least one number</string>
     <string name="resetform_req_length">At least 8 characters</string>
@@ -332,7 +332,7 @@
     <string name="stats_active_devices_heading">Active devices</string>
     <string name="stats_contributors_heading">Code contributions</string>
     <string name="stats_contributors_loading">Loading GitHub data…</string>
-    <string name="stats_contributors_note">Fetched live from the GitHub API, combined across the client and server repos.</string>
+    <string name="stats_contributors_note">From GitHub, at most an hour old, combined across the client and server repos.</string>
     <string name="stats_contributors_toggle_lifetime">Lifetime</string>
     <string name="stats_contributors_toggle_recent">Last 2 weeks</string>
     <string name="stats_info_text">Stats are pulled from the server in real time and show every event the server has logged.</string>

@@ -21,7 +21,6 @@ class AudioManager {
 
     fun saveAudioMessage(audio: MultipartFile, messageId: ObjectId): String {
         val filename = getAudioMessageFileName(messageId)
-        //val downscaledImage = downscaleIfNeeded(ImageIO.read(image.inputStream))
 
         val audiosDir = File("/app/audio_messages")
         if (!audiosDir.exists()) {

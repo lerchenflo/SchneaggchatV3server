@@ -28,6 +28,11 @@ data class PersonalUserSettings(
     // [com.lerchenflo.schneaggchatv3server.user.UserController.UserSettingsRequest.resetQuickReactions].
     val quickReactions: List<String>? = null,
 
+    // Screens of the app's bottom navigation in their order, the hidden ones included. Null = never
+    // customised, like [quickReactions]. Reset back to null via
+    // [com.lerchenflo.schneaggchatv3server.user.UserController.UserSettingsRequest.resetNavigationBar].
+    val navigationBar: List<NavigationBarItem>? = null,
+
     val developerSettings: Boolean = false,
 
     // Who may see this user's profile picture. Interpreted by the server on every way to the picture
@@ -58,6 +63,12 @@ data class PersonalUserSettings(
 )
 
 enum class PublicEventPush { OFF, HOBBIES, ALL }
+
+/** [id]: name of a screen in the app, opaque to the server, so a later app version can add or drop screens. */
+data class NavigationBarItem(
+    val id: String,
+    val visible: Boolean,
+)
 
 /** [chatId]: hex id of a chat (DIRECT or GROUP) the user is a member of. */
 data class PinnedChat(

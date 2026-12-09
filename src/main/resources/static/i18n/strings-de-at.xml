@@ -169,7 +169,6 @@
     <string name="hero_shot_games">Tägliche Rätsel, Spiele und Highscores.</string>
     <string name="hero_shot_groups">Gruppa, Reaktiona, Umfroga und mehr.</string>
     <string name="hero_shot_map">Live-Standort teila – nur mit Freunden.</string>
-    <string name="hero_shot_polls">Abstimma statt ewig diskutiera.</string>
     <string name="hero_subtitle">Schneaggchat isch a gratis Chat-App ohne Werbung für Android, iOS und Desktop – mit Live-Karta, Events, Umfroga, Minispiele und Vorarlbergerisch als Sproch.</string>
     <string name="hero_title">Die alternative Chat-App mit vielna Features – für di und dine Freunde</string>
     <string name="hero_trust">Kostenlos · Open Source · Ohne Werbung · Guata Support</string>
@@ -180,7 +179,7 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">Mir nehmand da Schutz vo dina persönlicha Data sehr ernst. Do erfahrsch du, welche Data mir verarbeitand, warum, und welche Rechte du hosch.</string>
     <string name="privacy_header_title">Datenschutzerklärung</string>
-    <string name="privacy_last_updated">S letzte mol aktualisiert: 26.08.2026</string>
+    <string name="privacy_last_updated">S letzte mol aktualisiert: 08.12.2026</string>
     <string name="privacy_s10_intro">Wenn du Froga zu derra Datenschutzerklärung hosch, kannsch du üs so erreicha:</string>
     <string name="privacy_s10_title">Kontakt</string>
     <string name="privacy_s1_text">Verantwortlicher im Sinn vo da DSGVO für d Verarbeitung vo dina Data in Schneaggchat isch Florian Lerchenmüller
@@ -196,11 +195,13 @@
     <string name="privacy_s2_item10">App-Einstellunga
                     Einstellunga, die du sealba wählsch, wia Theme, Sproch und Kartastil, synchronisiert uf all dine Geräte.</string>
     <string name="privacy_s2_item11">IP-Adress
-                    Wird kurz zur Missbrauchsabwehr (Rate-Limiting) verwendet, aber ned dauerhaft in da
-                    Datenbank gspeichert.</string>
+                    Wird zur Missbrauchsabwehr (Rate-Limiting) und zur Fehleranalyse verwendet. I da laufenda Server-Protokoll wird se normalerwis noch 31 Täg glöscht. Bei fehlgschlagena Logins und bestimmte Fehler wird se zemma mitm Ereignis ohne fixe Löschfrist gspeichert. Rechtsgrundlage: berechtigts Interesse an Sicherheit und Betrieb (Art. 6 Abs. 1 lit. f DSGVO).</string>
+    <string name="privacy_s2_item12">Über mi
+                    Freiwillige Angaba, die du sealba als Tags zu dinam Profil dazuatuasch: Hobbys, Arbeit und andre Interessa (mit Level, Notiz und Favorita), Sprocha, Beziehungsstatus, Geschlecht und Iträg unter „Ich suche“ (z. B. Sportpartner oda Date) mit verknüpfte Tags. Bem Beziehungsstatus kannsch an Freund als Partner verknüpfa; andre seahand da Nama nur, wenn ihr euch gegasitig verknüpfand. „Ich suche“-Iträg seahand andre 30 Täg lang, danoch nur no du sealba, bis du se verlängersch oda entfernsch.</string>
+    <string name="privacy_s2_item12_visibility">Wer dine Tags siaht, legsch du in da App pro Kategorie fest: alle agmeldeta User, Freunde und Gruppamitglieder oda nur Freunde. Ohne eigene Uswahl seahand da Beziehungsstatus nur Freunde, Geschlecht und „Ich suche“ Freunde und Gruppamitglieder, alle andra Kategoria (z. B. Hobbys und Sprocha) alle agmeldeta User. Wenn du jemandem a Freundschaftsanfrog schicksch, siaht die Person dine Tags unabhängig vo da Uswahl.</string>
+    <string name="privacy_s2_item12_use">Andre User künnand mit da Tags, die für se sichtbar sind, noch Persona suacha. O nutzand mir dine Tags, zum dir Hinweise uf passende öffentliche Events schicka (abschaltbar). Rechtsgrundlage: Einwilligung (Art. 6 Abs. 1 lit. a DSGVO); wenn dine Angaba bsonders gschützte Data zoagand, z. B. sexuelle Orientierung oda politische Meinung, ausdrückliche Einwilligung (Art. 9 Abs. 2 lit. a DSGVO). Du kannsch d Einwilligung jederzit widerrufa, indem du d Tags entfernsch. Speicherdauer: bis du d Tags entfernsch oda din Account löschesch.</string>
     <string name="privacy_s2_item2">Nochrichta und Media
-                    Text-, Bild- und Sprochnochrichta, Umfroga, Reaktiona und Lesebestätigunga. D Übertragung isch per TLS verschlüsselt,
-                    gspeichert wird ufam Server aber unverschlüsselt. Rechtsgrundlage: Vertragserfüllung.</string>
+                    Text-, Bild- und Sprochnochrichta, Umfroga, Reaktiona und Lesebestätigunga. D Übertragung isch per TLS verschlüsselt, gspeichert wird ufam Server aber unverschlüsselt. Bild- und Sprochdateia werrand 60 Täg nochm Schicka automatisch vom Server glöscht, d Nochricht selber blibt. Rechtsgrundlage: Vertragserfüllung.</string>
     <string name="privacy_s2_item3">Standortdata
                     Nur wenn du d Standortfreigab für einzelne Freunde aktiviersch (Opt-in), zusätzlich optional Gschwindigkeit,
                     Richtung, Höhe und Akkustand, wenn din Gerät des liefert. Rechtsgrundlage: Einwilligung (Art. 6 Abs. 1 lit. a DSGVO),
@@ -210,8 +211,7 @@
                     Zitpunkt vo da Änderung). Für alle User sichtbar. Rechtsgrundlage: berechtigts Interesse an na
                     gmeinsam gpflegta Karta (Art. 6 Abs. 1 lit. f DSGVO).</string>
     <string name="privacy_s2_item5">Gruppa und Events
-                    Gruppamitgliedschaft, und bei Events Titel, Beschreibung, Ort, Zitraum und d igladana User. Als
-                    "öffentlich" markierte Events sind für alle Freunde vom Ersteller sichtbar, o ohne Iladung.</string>
+                    Gruppamitgliedschaft, und bei Events Titel, Beschreibung, Ort, Zitraum und d igladana User. Als "öffentlich" markierte Events sind für alle agmeldeta User sichtbar, o ohne Iladung. User mit passende Tags oda i da Nähe künnand dazua a Benachrichtigung kriaga.</string>
     <string name="privacy_s2_item6">Spiele
                     Erreichte Punkte inklusive Spielmodus und Zit. D Highscores zoagand din Benutzernama öffentlich für
                     andre User.</string>
@@ -232,11 +232,7 @@
                     zuastella. Da eigentliche Nochrichtainhalt wird vor da Übertragung verschlüsselt; da Anbieter und din
                     Gerätehersteller kriagand ean ned im Klartext.</string>
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
-                    Wird zum Verschicka vo Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails verwendet und kriagt dafür
-                    dine E-Mail-Adress und da Mailinhalt.</string>
-    <string name="privacy_s3_item3">Cloudflare (cdnjs) und Google Fonts
-                    Wenn du die Website ufrufsch, werrand Schriftarta und Icons vo deana Anbieter glada. Dabei goht dine
-                    IP-Adress an ihre Server (teils ussahalb vo da EU, vor allem in d USA).</string>
+                    Wird zum Verschicka vo Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails und vo Hinweise uf neue Logins verwendet und kriagt dafür dine E-Mail-Adress und da Mailinhalt (bei Login-Hinweise z. B. Gerätenama, IP-Adress und dine agmeldeta Gerät).</string>
     <string name="privacy_s3_title">Empfänger vo dina Data</string>
     <string name="privacy_s4_text">D Data werrand uf nam Server in 6850 Dornbirn, Österreich gspeichert. Die oba gnennta externa
                 Dienstleister verarbeitand Data teilweise außerhalb vo da EU/vom EWR.</string>
@@ -251,7 +247,7 @@
     <string name="privacy_s5_item4">Einschränkung vo da Verarbeitung (Art. 18 DSGVO)</string>
     <string name="privacy_s5_item5">Datenübertragbarkeit (Art. 20 DSGVO)</string>
     <string name="privacy_s5_item6">Widerspruch gega Verarbeitunga, die uf berechtigtam Interesse beruhand (Art. 21 DSGVO)</string>
-    <string name="privacy_s5_item7">Widerruf vo nar Einwilligung, die du gia hosch (z. B. Standortfreigab, Weckerfeature), mit Wirkung für d Zukunft</string>
+    <string name="privacy_s5_item7">Widerruf vo nar Einwilligung, die du gia hosch (z. B. Standortfreigab, Weckerfeature, „Über mi“-Tags), mit Wirkung für d Zukunft</string>
     <string name="privacy_s5_item8">Beschwerde bei na Aufsichtsbehörde, in Österreich bei da Datenschutzbehörde (Art. 77 DSGVO)</string>
     <string name="privacy_s5_title">Dine Rechte</string>
     <string name="privacy_s6_footer">Mir schaffand dra, dass o die restlicha Data in Zukunft automatisch bim Löscha vom Account entfernt bzw. anonymisiert werrand.</string>
@@ -260,11 +256,14 @@
     <string name="privacy_s6_notremoved2">Spiel-Punktestände, die du scho erreicht hosch</string>
     <string name="privacy_s6_notremoved3">Technische Protokolldata (z. B. Login-Verlauf)</string>
     <string name="privacy_s6_notremoved4">Regelmäßige Datenbank-Backups, bis se im normala Zyklus überschrieba werrand</string>
+    <string name="privacy_s6_notremoved5">Nochrichta, die andre dir gschickt hond (se bliband im Chat vo da andra)</string>
+    <string name="privacy_s6_notremoved6">Tags, die du neu erstellt hosch (nur da Nama; andre User seahand ned, wer se erstellt hot)</string>
     <string name="privacy_s6_notremoved_intro">Us technischa Gründ werrand derzit no ned glöscht:</string>
-    <string name="privacy_s6_removed1">Din Account samt Zugangsdata und Login-Sitzunga</string>
+    <string name="privacy_s6_removed1">Din Account samt Zugangsdata, „Über mi“-Tags und Login-Sitzunga</string>
     <string name="privacy_s6_removed2">All dine Freundschafta und Gruppamitgliedschafta</string>
-    <string name="privacy_s6_removed3">All Nochrichta, die du gschickt oda kriagt hosch, samt Bild- und Sprochdateia</string>
+    <string name="privacy_s6_removed3">Da Inhalt vo alla Nochrichta, die du gschickt hosch, samt Bild- und Sprochdateia</string>
     <string name="privacy_s6_removed4">Din Profilbild</string>
+    <string name="privacy_s6_removed5">Events, die du erstellt hosch</string>
     <string name="privacy_s6_title">Was bim Löscha vo dinam Account passiert</string>
     <string name="privacy_s7_footer">Trotz deana Maßnahma kann kua Datenübertragung oda -speicherung als absolut sicher garantiert werra.</string>
     <string name="privacy_s7_intro">Mir verwendand unter anderem die folgenda technischa Schutzmaßnahma:</string>
@@ -293,7 +292,7 @@
     <string name="reset_info_2">Klick auf da Link, um a neus Passwort zum setza</string>
     <string name="reset_subtitle">Gib dine E-Mail-Adresse i und mir schickand dir an Link zum Zurücksetza vo dinem
                     Passwort.</string>
-    <string name="reset_success_text">Falls an Account mit derra verifizierten E-Mail-Adresse existiert, homma an Reset-Link
+    <string name="reset_success_text">Falls an Account mit derra E-Mail-Adresse existiert, homma an Reset-Link
                     verschickt.
                     Bitte prüf din Postfach.</string>
     <string name="reset_title">Passwort zrucksetza</string>
@@ -304,6 +303,7 @@
     <string name="resetform_invalid_retry">Neua Link afordra</string>
     <string name="resetform_invalid_text">Da Link isch ungültig oder es fehlt s Token. Bitte forder an neua Reset-Link a.</string>
     <string name="resetform_invalid_title">Ungültiger Link</string>
+    <string name="resetform_login_hint">Zum Amealda kannsch din Benutzernama oda dine E-Mail-Adress verwenda.</string>
     <string name="resetform_new_password_label">Neus Passwort</string>
     <string name="resetform_req_digit">Mindestens ua Zahl</string>
     <string name="resetform_req_length">Mindestens 8 Zeicha</string>

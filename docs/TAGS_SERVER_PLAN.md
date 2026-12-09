@@ -1,6 +1,7 @@
 # Tags (unified "Über mich") – server plan
 
 Status: built on beta 2026-12-03 (steps 1-8, review cleanup with `TagCatalog`), docker test green (unit, e2e 17/17, API 0 problems, 136 routes). Plan approved by the user 2026-12-03 (search entry-level, gender PUBLIC, expired looking-for hidden + renewable), contract agreed by the client and the user (seed names reviewed).
+Live with 3.1.0. Changed 2026-12-08 (user): gender and looking-for default to FRIENDS_AND_GROUPS; `TagSeedService.limitDefaultVisibility` changes the stored groups once, and users who already had such tags without an own choice get PUBLIC as their own choice.
 Builds on the hobbies feature (`docs/HOBBIES_SERVER_PLAN.md`, on beta, never released).
 Flow: user reviews this plan + DTOs → contract proposal to the client → client "agreed" → build in steps.
 
@@ -67,8 +68,8 @@ Normal groups nest at most one level: group → branch → tag (2026-12-06, `doc
 | trip (event-only; until 2026-12-07 also party and meetup) | NORMAL | MANY | on | no | PUBLIC | no | yes |
 | `languages` (new) | NORMAL | MANY | on | yes | PUBLIC | yes | yes |
 | `relationship` (new) | RELATIONSHIP | ONE | off | no | FRIENDS | yes | no |
-| `looking-for` (new) | LOOKING_FOR | MANY | off | no | PUBLIC | yes | no |
-| `gender` (new) | GENDER | ONE | off | no | PUBLIC | yes | no |
+| `looking-for` (new) | LOOKING_FOR | MANY | off | no | FRIENDS_AND_GROUPS (PUBLIC until 2026-12-08) | yes | no |
+| `gender` (new) | GENDER | ONE | off | no | FRIENDS_AND_GROUPS (PUBLIC until 2026-12-08) | yes | no |
 
 The hobby `languages` (below culture) leaves the seed; the id becomes the new group.
 Levels (client follow-up 2026-12-03): one shared scale for all groups (`TagLevel`, no per-group texts or subsets).

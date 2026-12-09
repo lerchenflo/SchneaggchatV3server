@@ -269,6 +269,13 @@
     "location": "Chat → Textfeld"
   },
   {
+    "seedKey": "offline-sending",
+    "title": "Nachrichten senden ohne Internet",
+    "description": "Schreib eine Nachricht oder schick ein Bild oder eine Sprachnachricht auch ohne Internet. Sobald wieder Internet da ist, geht sie von selbst raus, auch wenn die App geschlossen ist: auf Android sofort oder innerhalb von etwa 15 Minuten, im Energiesparmodus später; auf dem iPhone innerhalb von etwa 30 Sekunden nach dem Verlassen der App, danach nur, wenn iOS es erlaubt, spätestens beim nächsten Öffnen der App.",
+    "tags": ["CHAT"],
+    "location": "In jedem Chat"
+  },
+  {
     "seedKey": "nicknames",
     "title": "Spitznamen",
     "description": "Gib deinen Freunden Spitznamen, die nur du siehst.",
@@ -278,9 +285,9 @@
   {
     "seedKey": "groups",
     "title": "Gruppen mit Admins, Bildern und Lösch-Countdown",
-    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen. Eine Gruppe, die du verlassen hast oder aus der du entfernt wurdest, bleibt in der Chatliste und ihre Nachrichten bleiben lesbar; „Chat löschen“ im ⋮-Menü entfernt sie nur von diesem Gerät.",
+    "description": "Erstelle Gruppen, benenne sie um, ändere das Bild, verwalte Admins und lass eine Gruppe optional nach einem Countdown löschen. Admins können eine Gruppe auch für alle löschen. Mit „Mitglieder dürfen Leute hinzufügen“ (auch schon beim Erstellen) kann jedes Mitglied seine Freunde hinzufügen; in der Gruppe eines Events lädt es sie damit zum Event ein, und sie kommen dazu, sobald sie zusagen. Eine Gruppe, die du verlassen hast oder aus der du entfernt wurdest, bleibt in der Chatliste und ihre Nachrichten bleiben lesbar; „Chat löschen“ im ⋮-Menü entfernt sie nur von diesem Gerät. Jedes Mitglied kann eine Gruppe forken: Es entsteht eine neue Gruppe mit den Leuten aus der alten, die du auswählst, auch ohne Freundschaft, mindestens zwei außer dir. Die alte Gruppe merkt davon nichts, die neue zeigt, aus welcher Gruppe sie stammt.",
     "tags": ["GROUPS"],
-    "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder"
+    "location": "Chatauswahl → neuer Chat → Gruppe erstellen; Gruppenchat → oben auf den Namen tippen → Mitglieder; Gruppendetails → ⋮ → Gruppe forken"
   },
   {
     "seedKey": "group-extensions",
@@ -319,6 +326,13 @@
     "location": "Einstellungen → Darstellung → Design"
   },
   {
+    "seedKey": "bottom-navigation",
+    "title": "Eigene untere Navigation",
+    "description": "Sortiere die Bildschirme der unteren Navigation per Ziehen selbst und blende Events, Karte oder Spiele aus, wenn du sie nicht brauchst. Auch die Einstellungen können in die Leiste. Nur die Chats bleiben immer; sind sie als Einziges übrig, verschwindet die Leiste ganz. Die App startet immer in den Chats. Die Reihenfolge gilt auf allen deinen Geräten.",
+    "tags": ["UI", "SETTINGS"],
+    "location": "Einstellungen → Darstellung → Untere Navigation"
+  },
+  {
     "seedKey": "phone-number-sharing",
     "title": "Telefonnummer optional teilen",
     "description": "Teile deine Telefonnummer mit Freunden, wenn du willst, und ruf sie direkt aus ihrem Profil an.",
@@ -338,6 +352,13 @@
     "description": "Lege Schritt für Schritt fest, wer was sieht und welche Benachrichtigungen du bekommst: deine Tags, Standortfreigabe, Polizei- und Radar-Warnungen, Benachrichtigungsgebiete und wer dein Profilbild sieht, am Handy auch Benachrichtigungen (mit neuen öffentlichen Events und Aufwecken) und das Speichern empfangener Bilder. Jede Änderung wird sofort gespeichert, und du kannst jeden Schritt überspringen. Das Setup steht ganz oben in den Einstellungen, bis du es einmal abgeschlossen hast, und kommt wieder, wenn es neue Schritte gibt.",
     "tags": ["SETTINGS", "NOTIFICATIONS"],
     "location": "Einstellungen → Privatsphäre-Setup (ganz oben) oder Einstellungen → Datenschutz & Sicherheit"
+  },
+  {
+    "seedKey": "login-with-email",
+    "title": "Login mit E-Mail-Adresse",
+    "description": "Beim Einloggen kannst du statt deinem Nutzernamen auch deine E-Mail-Adresse eingeben. Groß- und Kleinschreibung ist dabei egal.",
+    "tags": ["OTHER"],
+    "location": "Login → Feld „Nutzername oder E-Mail“"
   },
   {
     "seedKey": "settings-sync",
@@ -371,7 +392,7 @@
     "seedKey": "about-me-tags",
     "title": "Über mich: Hobbys, Sprachen und mehr",
     "description": "Tagge dich selbst: Hobbys mit Level, Sprachen, Essen, Beziehung mit Partner, Geschlecht und „Ich suche“ mit verknüpften Tags (30 Tage sichtbar). Pro Gruppe legst du fest, wer was sieht. Deine Tags erscheinen als Badges in den Chatdetails und im Userpopup, gemeinsame Tags sind grün. In der Chatliste und der Freundesuche kannst du nach Tags filtern, und Events mit Tags benachrichtigen passende Leute.",
-    "tags": ["SETTINGS", "EVENTS"],
+    "tags": ["ABOUT_ME", "SETTINGS", "EVENTS"],
     "location": "Einstellungen → Über mich"
   },
   {

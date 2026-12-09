@@ -15,7 +15,6 @@ import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import org.bson.types.ObjectId
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
-import kotlin.jvm.optionals.getOrNull
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -144,9 +143,6 @@ class ChatLookupService(
 
     /** The DIRECT chat of two users, deleted or not, or null. */
     fun getDirectChat(a: ObjectId, b: ObjectId): Chat? = chatRepository.findByPairKey(directPairKey(a, b))
-
-    /** For pushes and logs: the GROUP name, `""` for a DIRECT or unknown chat. */
-    fun getChatName(chatId: ObjectId): String = chatRepository.findById(chatId).getOrNull()?.name ?: ""
 
     fun getMembers(chatId: ObjectId): List<ChatMember> = chatMemberRepository.findByChatId(chatId)
 

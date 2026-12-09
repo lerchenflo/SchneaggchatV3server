@@ -8,6 +8,4 @@ interface DonationRepository : MongoRepository<Donation, ObjectId> {
     fun findByDeletedFalseOrderByDonatedAtDesc(): List<Donation>
 
     fun findAllByOrderByDonatedAtDesc(): List<Donation>
-
-    fun countByDeletedFalse(): Long
 }

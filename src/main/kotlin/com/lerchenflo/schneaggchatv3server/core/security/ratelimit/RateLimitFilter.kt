@@ -18,7 +18,7 @@ class RateLimitFilter(
     private val properties: RateLimitProperties
 ) : OncePerRequestFilter() {
 
-    private val staticPrefixes = listOf("/css/", "/js/", "/web_images/", "/i18n/")
+    private val staticPrefixes = listOf("/css/", "/js/", "/fonts/", "/web_images/", "/i18n/")
     private val staticSuffixes = listOf(".html", ".ico", ".png", ".js", ".css", ".xml", ".txt", ".webp")
 
     override fun doFilterInternal(

@@ -37,8 +37,8 @@ class ChefdevPageController {
         listOf(
             "default-src 'none'",
             "script-src 'sha256-$hash'",
-            "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com",
-            "font-src https://cdnjs.cloudflare.com https://fonts.gstatic.com",
+            "style-src 'self' 'unsafe-inline'",
+            "font-src 'self'",
             "img-src 'self' data:",
             "connect-src 'self'",
             "base-uri 'none'",

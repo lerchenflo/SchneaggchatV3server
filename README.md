@@ -20,6 +20,15 @@ There are two docker - setups included: The one in the main structure for Localh
     * Press ok
 * Ready to build!
 
+## Update from the admin page (remote server)
+"Update anfordern" on the admin page only sets a key in Redis. `server_docker/update.sh` on the server picks it up and runs the update script of the server:
+* Copy `update.sh` into the folder with `docker-compose.yml`
+* Set `UPDATE_SCRIPT` at the top of `update.sh` to the script that builds and restarts the server (default `./speedupdate.sh`, not in this repository). It must end on its own and ask nothing
+* Run `bash update.sh` once by hand: no output means it works and there is no request
+* Add the cron line (`crontab -e`, a user who may use docker): `*/5 * * * * bash /path/to/update.sh`
+
+The result is in `update.log` next to the script, including whether the app answers after the update. Nothing is rolled back and no backup is made: run `backup.sh` before a release with a data migration.
+
 ## Fast build without docker (Just for compile errors)
 * On the right side click on Gradle -> Tasks -> application -> bootRun
 * Main Project is now shown in the run config and can be used
@@ -54,7 +63,7 @@ Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/auth/register` | Register a new user | **Multipart/Form-Data**:<br>`username`: String<br>`password`: String (8+ chars, 1 digit, 1 upper, 1 lower)<br>`email`: String<br>`birthDate`: String<br>`profilepic`: File |
-| `POST` | `/auth/login` | Login user. Sends a "new login" alert mail (device, IP, client, active sessions) to the account's verified email, at most once per 10 min | **Body**:<br>`username`: String<br>`password`: String<br>`deviceName`: String<br>`deviceType`: `ANDROID`/`IOS`/`DESKTOP`/`WEB` |
+| `POST` | `/auth/login` | Login user with the username or the email address (any case, also unverified), both in the `username` field. Failed logins count per account, no matter which of the two was used. Sends a "new login" alert mail (device, IP, client, active sessions) to the account's verified email, at most once per 10 min | **Body**:<br>`username`: String<br>`password`: String<br>`deviceName`: String<br>`deviceType`: `ANDROID`/`IOS`/`DESKTOP`/`WEB` |
 | `POST` | `/auth/refresh` | Refresh access token | **Body**:<br>`refreshToken`: String |
 | `POST` | `/auth/logout` | End this device's session (invalidates the refresh token) | **Body**:<br>`refreshToken`: String (optional)<br>`notificationToken`: String (optional)<br>`isAndroid`: Boolean (required with `notificationToken`)<br>`allDevices`: Boolean (default `false`, needs a valid access token when no refresh token is sent) |
 | `GET` | `/auth/verify_email` | Verify email address | **Query**:<br>`token`: String |

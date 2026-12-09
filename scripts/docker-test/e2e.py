@@ -178,6 +178,11 @@ check('T3 fork with bob, no friend of the forker: push for its messages',bool(f2
 c,b=http('POST','/chats/changemembers',de['accessToken'],{'action':'REMOVE_USER','chatId':grp,'userId':bob}); time.sleep(1.5)
 a0=fcm_attempts(); send_to(de['accessToken'],grp,'Ohne Bob'); time.sleep(4)
 check('U removed member: no push for the chat any more (plan 3.3)',c==200 and fcm_attempts()==a0,(c,b[:80],fcm_attempts()-a0))
+def failed_login(name,password='Falsch1234!'): return http('POST','/auth/login',None,{'username':name,'password':password,'deviceName':'x','deviceType':'ANDROID'})
+tries=[failed_login(n)[0] for n in ['pushdan','dan@test.local']*5]
+blocked=[failed_login(n,pw) for n in ('pushdan','dan@test.local')]
+check('V username and email share the 10 failed logins of the account',tries==[401]*10 and all(c==429 and 'for this account' in b for c,b in blocked),(tries,blocked))
+check('V2 the limit does not hit another account',failed_login('bob@test.local',pw)[0]==200)
 wd.close()
 print('RESULT',sum(res),'/',len(res))
 sys.exit(0 if all(res) else 1)

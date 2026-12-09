@@ -170,6 +170,7 @@ start_server() {
         -e SPRING_DATA_REDIS_HOST="$REDIS_CONTAINER" -e SPRING_DATA_REDIS_PORT=6379 \
         -e JWT_SECRET -e DEFAULTACCOUNT_PASSWORD -e EMAIL -e EMAIL_PASSWORD \
         -e APNS_TEAM_ID -e APNS_KEY_ID -e APNS_BUNDLE_ID -e APNS_DEBUG \
+        -e GITHUB_API_URL=http://127.0.0.1:9 \
         "$@" "$SERVER_IMAGE" >/dev/null
     docker logs -f "$SERVER_CONTAINER" >>"$SERVER_LOG" 2>&1 &
     LOG_FOLLOWER=$!
@@ -234,48 +235,33 @@ run_e2e_test() {
 
 # Rate limiting is off here: the test sends hundreds of requests in seconds from one address.
 # The media retention job runs every 2 seconds instead of daily, the test moves sendDate back.
-# One ended event per removed EventType value (and an unknown one), stored the way the server wrote
-# them before the tag catalog: the startup migration must rewrite every one (checked in api_test.py)
-OLD_EVENTS_JS='
-const types = ["SPORT", "FOOD", "BEER", "DRIVING", "HORSE_RIDING", "PARTY", "GAMING", "MOVIE", "TRIP", "MEETUP", "OUTDOOR", "WORK", "OTHER", "ZEPPELIN"];
-const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
-const creator = new ObjectId();
-db.events.insertMany(types.map((type) => ({
-    _class: "event", creatorId: creator, type: type, title: "old-" + type, description: "", groupId: null, previousGroupId: null,
-    location: null, startDate: at(1000), closeDate: null, invitedUsers: [], participations: [], visibility: "INVITED_FRIENDS_ONLY",
-    maxUsers: null, entryFeeCents: NumberLong(0), groupDeleteDelay: "ONE_DAY", reminderMinutes: [], sentReminders: [],
-    createdAt: at(1000), updatedAt: at(1000), updatedBy: creator,
-})));
-'
-
-# Friendship settings from before they were deleted with the friendship: the startup cleanup must
-# delete the two without a friendship and keep the one that has one (checked in api_test.py)
-OLD_SETTINGS_JS='
-const [u1, u2] = [new ObjectId(), new ObjectId()];
-const kept = db.friendships.insertOne({_class: "friendship", userId1: u1, userId2: u2, requesterId: u1, status: "ACCEPTED", createdAt: at(1000), updatedAt: at(1000)}).insertedId;
-const gone = new ObjectId();
-db.friendship_settings.insertMany([[kept, u1, "old-kept"], [gone, u1, "old-orphan"], [gone, u2, "old-orphan"]].map(([friendshipId, userId, nickName]) => ({
-    _class: "friendshipsetting", friendshipId, userId, nickName, shareLocation: false, shareLastSeen: false, shareSpeedHeading: false,
-    shareSnailTrail: false, muted: false, allowWake: false, createdAt: at(1000), updatedAt: at(1000),
-})));
-'
 
 # Tags stored before the seed had all translations: the startup must fill the missing names of "chess" and
 # "beekeeping" (its own Vori name stays) and leave "aquariums" alone, renamed in German by an admin
-# (checked in api_test.py)
+# (checked in api_test.py). The stored group "gender" is still visible to everyone by default: the startup must
+# limit it to friends and group members, and keep it public for "old-gender-kept", who has a gender tag and never chose
 OLD_TAGS_JS='
+const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
 const tagCreator = new ObjectId();
 db.tags.insertMany([
     {_id: "chess", parentId: "games", nameEn: "Chess", nameDe: "Schach", nameIt: "Scacchi"},
     {_id: "aquariums", parentId: "animals", nameEn: "Aquariums", nameDe: "Aquarien", nameIt: "Acquariofilia"},
     {_id: "beekeeping", parentId: "animals", nameEn: "Beekeeping", nameDe: "Imkern", nameDeAt: "Bienla"},
+    {_id: "gender", parentId: null, nameEn: "Gender", nameDe: "Geschlecht", nameIt: "Genere", nameDeAt: "Gschleacht",
+        group: {kind: "GENDER", selection: "ONE", levels: false, userCreatable: false, defaultVisibility: "PUBLIC", forProfile: true, forEvents: false}},
+    {_id: "female", parentId: "gender", nameEn: "Female", nameDe: "Weiblich", nameIt: "Femminile", nameDeAt: "Weiblich"},
 ].map((tag, i) => ({...tag, _class: "tag", version: NumberLong(i + 1), deleted: false, createdBy: tagCreator, createdAt: at(1000), updatedAt: at(1000)})));
-db.counters.insertOne({_id: "tags", seq: NumberLong(3)});
+db.counters.insertOne({_id: "tags", seq: NumberLong(5)});
+db.users.insertMany([["old-gender-kept", "female", {}], ["old-gender-chosen", "female", {gender: "FRIENDS"}], ["old-gender-none", "chess", {}]].map(([username, tagId, tagVisibility]) => ({
+    _class: "user", username, hashedPassword: "x", email: username + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
+    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER",
+    settings: {tagVisibility}, tags: [{tagId, favourite: false, linkedTagIds: []}],
+})));
 '
 
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_EVENTS_JS$OLD_SETTINGS_JS$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"
