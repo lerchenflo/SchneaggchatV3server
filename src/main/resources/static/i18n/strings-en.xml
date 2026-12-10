@@ -160,6 +160,7 @@
     <string name="footer_nav_heading">Navigation</string>
     <string name="footer_reset_password">Reset password</string>
     <string name="footer_support_heading">Support</string>
+    <string name="footer_server_version">Server version</string>
     <string name="hero_cta_compare">Why Schneaggchat?</string>
     <string name="hero_cta_download">Download now</string>
     <string name="hero_cta_features">See all features</string>

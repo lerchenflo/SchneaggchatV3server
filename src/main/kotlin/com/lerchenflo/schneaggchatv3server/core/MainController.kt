@@ -7,7 +7,9 @@ import com.lerchenflo.schneaggchatv3server.tags.TagSeedService
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.*
 import com.lerchenflo.schneaggchatv3server.website.faq.FaqSeedService
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.info.BuildProperties
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.data.domain.Sort
@@ -37,12 +39,22 @@ class MainController(
 
     @Value("\${apns.debug}") private val debug: Boolean,
 
+    // Missing when the server runs without build-info.properties (e.g. straight from the IDE)
+    private val buildProperties: ObjectProvider<BuildProperties>,
+
     ){
 
     @GetMapping("/public/test")
     fun test(): String {
         return "Up and running!"
     }
+
+    data class ServerVersionResponse(val version: String?)
+
+    /** Server version from build.gradle.kts for the website footer; null without build info. */
+    @GetMapping("/public/version")
+    fun version(): ServerVersionResponse =
+        ServerVersionResponse(buildProperties.ifAvailable?.version)
 
     @EventListener(ApplicationReadyEvent::class)
     fun onStartup() {

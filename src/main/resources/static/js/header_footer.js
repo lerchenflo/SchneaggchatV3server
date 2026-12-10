@@ -46,6 +46,9 @@ const footerHTML = `
                         <a href="/reset_password.html" data-i18n="footer_reset_password">Passwort zurücksetzen</a>
                     </div>
                 </div>
+                <p class="footer-version" id="footer-version" hidden>
+                    <span data-i18n="footer_server_version">Server-Version</span> <span id="server-version"></span>
+                </p>
             </footer>
         `;
 
@@ -68,6 +71,16 @@ const langBarHTML = `
 // Inject header and footer into containers
 document.getElementById('header-container').innerHTML = headerHTML;
 document.getElementById('footer-container').innerHTML = footerHTML;
+
+// Server version at the bottom of the footer; the line stays hidden when it cannot be loaded
+fetch('/public/version')
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => {
+        if (!data || !data.version) return;
+        document.getElementById('server-version').textContent = data.version;
+        document.getElementById('footer-version').hidden = false;
+    })
+    .catch(() => {});
 
 /* ---------------------------------------------------------------------- */
 /* i18n: loads /i18n/strings-<lang>.xml (Android strings.xml style) and   */

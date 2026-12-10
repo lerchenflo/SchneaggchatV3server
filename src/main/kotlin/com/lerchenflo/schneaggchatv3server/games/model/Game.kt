@@ -20,6 +20,9 @@ enum class Game(
     // Most points a run can earn per second of its reported timeMillis (plus one second of grace);
     // for endless games whose ceiling depends on how long the run lasted. null = no rate limit.
     val maxPointsPerSecond: Long? = null,
+    // Shortest timeMillis a real run can take. Only matters for games ranked by time alone,
+    // where a forged tiny time would otherwise top the board. 0 = no floor.
+    val minTimeMillis: Long = 0,
     // Online games whose client may also submit a score for a friend of the player through
     // /games/upsertbatch (Schneagg Rodeo: a lassoed friend rides along and gets the run's score),
     // even though the game counts for the global ranking.
@@ -79,7 +82,12 @@ enum class Game(
     // Feature quiz without a difficulty (always MEDIUM): score = correct answers of a round, timeMillis
     // = the round's answering time (paused while the player votes on feedback entries). No upper cap,
     // so the client can change the round size without a server change.
-    FEATURE_QUIZ(higherScoreWins = true, lowerTimeWins = true);
+    FEATURE_QUIZ(higherScoreWins = true, lowerTimeWins = true),
+
+    // Solo logic puzzle generated on the device; difficulty is the board size (three separate boards).
+    // Score is always 0, so only the time ranks: solve time plus 30 s per hint, lower wins. Sent once
+    // per solved puzzle. Even the smallest board (19 cells) cannot be solved in under 5 seconds.
+    HONEYCOMB(higherScoreWins = true, lowerTimeWins = true, maxScore = 0, minTimeMillis = 5_000);
 
     /** Best result first: score, then time as tiebreaker, earliest submission wins full ties. */
     fun leaderboardSort(): Sort = Sort.by(

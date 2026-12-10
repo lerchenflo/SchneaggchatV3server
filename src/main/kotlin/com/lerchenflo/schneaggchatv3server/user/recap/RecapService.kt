@@ -56,16 +56,31 @@ import org.springframework.data.mongodb.core.aggregation.Aggregation
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.ZonedDateTime
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.number
+import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.todayIn
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.time.ExperimentalTime
 
 private const val LEADERBOARD_SIZE = 20
 private const val GAMES_LEADERBOARD_SIZE = 10
-private val RECAP_ZONE: ZoneId = ZoneId.of("Europe/Vienna")
+internal val RECAP_ZONE: TimeZone = TimeZone.of("Europe/Vienna")
+
+/**
+ * The recap season of [year] in epoch seconds, end exclusive: 15 Dec of the year before, 00:00, up to
+ * 15 Dec of [year], 00:00, Vienna time (so the last day counted is 14 Dec). 15 Dec is the recap day:
+ * from then on nothing in the recap changes, so nobody can watch other users' counts go up live.
+ */
+internal fun recapWindow(year: Int): Pair<Long, Long> = recapDay(year - 1) to recapDay(year)
+
+private fun recapDay(year: Int): Long = LocalDate(year, 12, 15).atStartOfDayIn(RECAP_ZONE).epochSeconds
 
 /**
  * The recap reads every message as "from a user, to a GROUP chat or to a DIRECT partner". [forRecap]
@@ -101,8 +116,7 @@ class RecapService(
 ) {
 
     fun buildRecap(requesterId: ObjectId, year: Int): RecapResponse {
-        val yearStart = ZonedDateTime.of(year, 1, 1, 0, 0, 0, 0, RECAP_ZONE).toEpochSecond()
-        val yearEnd = ZonedDateTime.of(year + 1, 1, 1, 0, 0, 0, 0, RECAP_ZONE).toEpochSecond()
+        val [yearStart, yearEnd] = recapWindow(year)
 
         val self = requireNotNull(userLookupService.findById(requesterId)) { "Requesting user not found" }
         // System messages (group changes, friend accepted, wakes) are server-authored, not
@@ -176,29 +190,28 @@ class RecapService(
         return mongoTemplate.count(Query(criteria), Log::class.java)
     }
 
-    private fun kotlin.time.Instant.zoned() =
-        Instant.ofEpochSecond(epochSeconds, nanosecondsOfSecond.toLong()).atZone(RECAP_ZONE)
+    private fun Instant.local(): LocalDateTime = toLocalDateTime(RECAP_ZONE)
 
     // One session per WebSocket connection. Parallel sessions (phone + desktop) are deliberately
     // NOT merged - each device's online time counts on its own. A session is attributed to the
     // day/month/hour it started in.
     private fun buildUsageTimeRecap(requesterId: ObjectId, yearStart: Long, yearEnd: Long): UsageTimeRecap {
         val sessions = connectionTimeLogger.getUserSessions(requesterId)
-            .map { it.startTime to (it.endTime - it.startTime).inWholeMilliseconds }
-            .filter { (_, millis) -> millis > 0 }
-        val yearSessions = sessions.filter { (start, _) -> start.epochSeconds in yearStart until yearEnd }
+            .map { (val startTime, val endTime) -> startTime to (endTime - startTime).inWholeMilliseconds }
+            .filter { [_, millis] -> millis > 0 }
+        val yearSessions = sessions.filter { [start, _] -> start.epochSeconds in yearStart until yearEnd }
 
         val totalThisYear = yearSessions.sumOf { it.second }
         val longest = yearSessions.maxByOrNull { it.second }
 
         val busiestDay = yearSessions
-            .groupBy({ it.first.zoned().toLocalDate() }, { it.second })
+            .groupBy({ it.first.local().date }, { it.second })
             .mapValues { it.value.sum() }
             .maxByOrNull { it.value }
             ?.let { DurationDayCount(date = it.key.toString(), millis = it.value) }
 
         val busiestHour = yearSessions
-            .groupBy({ it.first.zoned().hour }, { it.second })
+            .groupBy({ it.first.local().hour }, { it.second })
             .mapValues { it.value.sum() }
             .maxByOrNull { it.value }
             ?.key
@@ -206,7 +219,7 @@ class RecapService(
         val perMonth = (1..12).map { month ->
             DurationMonthCount(
                 month = month,
-                millis = yearSessions.filter { it.first.zoned().monthValue == month }.sumOf { it.second },
+                millis = yearSessions.filter { it.first.local().month.number == month }.sumOf { it.second },
             )
         }
 
@@ -222,8 +235,8 @@ class RecapService(
             perMonth = perMonth,
             // Coarsened to the first of the month: the exact value is one real user's connect time
             trackingSince = connectionTimeLogger.getTrackingStart()?.let {
-                Instant.ofEpochSecond(it.epochSeconds).atZone(RECAP_ZONE).toLocalDate().withDayOfMonth(1)
-                    .atStartOfDay(RECAP_ZONE).toInstant().toEpochMilli()
+                val day = it.local().date
+                LocalDate(day.year, day.month, 1).atStartOfDayIn(RECAP_ZONE).toEpochMilliseconds()
             },
         )
     }
@@ -247,10 +260,8 @@ class RecapService(
         )
     }
 
-    // kotlin.time.Instant is stored as a nested {epochSeconds, nanosecondsOfSecond} doc rather than a
-    // native date - rebuild a zoned java.time value locally for calendar/hour bucketing.
-    private fun Message.sentZoned() =
-        Instant.ofEpochSecond(sendDate.epochSeconds, sendDate.nanosecondsOfSecond.toLong()).atZone(RECAP_ZONE)
+    // Vienna wall-clock time of the send date, for calendar/hour bucketing.
+    private fun Message.sentLocal(): LocalDateTime = sendDate.local()
 
     private fun buildMessagingRecap(
         allMessages: List<Message>,
@@ -282,24 +293,24 @@ class RecapService(
             )
         }
 
-        val dayCounts = sentYearMessages.groupingBy { it.sentZoned().toLocalDate() }.eachCount()
+        val dayCounts = sentYearMessages.groupingBy { it.sentLocal().date }.eachCount()
         val busiestDay = dayCounts.entries.maxByOrNull { it.value }
             ?.let { DayCount(date = it.key.toString(), count = it.value.toLong()) }
 
-        val hourCounts = sentYearMessages.groupingBy { it.sentZoned().hour }.eachCount()
+        val hourCounts = sentYearMessages.groupingBy { it.sentLocal().hour }.eachCount()
         val busiestHour = hourCounts.entries.maxByOrNull { it.value }?.key
 
         val perMonth = (1..12).map { month ->
-            MonthCount(month = month, count = sentYearMessages.count { it.sentZoned().monthValue == month }.toLong())
+            MonthCount(month = month, count = sentYearMessages.count { it.sentLocal().month.number == month }.toLong())
         }
         val mostActiveMonth = perMonth.filter { it.count > 0 }.maxByOrNull { it.count }
 
-        val sentDates = sentAllTimeMessages.map { it.sentZoned().toLocalDate() }.toSortedSet()
+        val sentDates = sentAllTimeMessages.map { it.sentLocal().date }.toSortedSet()
         var longestStreak = 0
         var currentStreak = 0
         var previous: LocalDate? = null
         for (date in sentDates) {
-            currentStreak = if (previous != null && date == previous.plusDays(1)) currentStreak + 1 else 1
+            currentStreak = if (previous != null && date == previous.plus(1, DateTimeUnit.DAY)) currentStreak + 1 else 1
             longestStreak = maxOf(longestStreak, currentStreak)
             previous = date
         }
@@ -536,9 +547,10 @@ class RecapService(
     }
 
     // Reuses the public global ranking from the games screen. It can only rank from a start date up to
-    // now, so the current year uses YEARLY and an older recap year falls back to ALL_TIME.
+    // now, so the current year uses YEARLY and an older recap year falls back to ALL_TIME. It does not
+    // follow recapWindow: the same ranking is visible live on the games screen anyway.
     private fun buildGamesLeaderboard(requesterId: ObjectId, year: Int): GamesLeaderboardRecap {
-        val period = if (year == ZonedDateTime.now(RECAP_ZONE).year) LeaderboardPeriod.YEARLY else LeaderboardPeriod.ALL_TIME
+        val period = if (year == Clock.System.todayIn(RECAP_ZONE).year) LeaderboardPeriod.YEARLY else LeaderboardPeriod.ALL_TIME
         val entries = gamesService.getGlobalRanking(period, requesterId).entries
         val requesterHex = requesterId.toHexString()
         val mine = entries.find { it.userId == requesterHex }
@@ -562,12 +574,14 @@ class RecapService(
 
     private data class UserExceptionCount(val userId: ObjectId, val count: Long)
 
-    // All-time (not year-scoped) ranking of exceptions thrown per user - the "betatester" stat.
+    // Ranking of exceptions thrown per user over all years up to the recap window's end (not year-scoped,
+    // but frozen on the recap day like the other rankings) - the "betatester" stat.
     // The population that ever hit an exception is small, so the full list ships, not just a top-N.
     private fun buildBetaTesterRecap(requesterId: ObjectId, yearStart: Long, yearEnd: Long): BetaTesterRecap {
         val aggregation = Aggregation.newAggregation(
             Aggregation.match(
                 Criteria.where("logType").`is`(LogType.EXCEPTION_THROWN.name).and("userId").ne(null)
+                    .and("timestamp.epochSeconds").lt(yearEnd)
             ),
             Aggregation.group("userId")
                 .count().`as`("count")
