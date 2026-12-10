@@ -17,6 +17,7 @@ import com.lerchenflo.schneaggchatv3server.user.recap.forRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.recapGroup
 import com.lerchenflo.schneaggchatv3server.user.recap.recapSender
 import com.lerchenflo.schneaggchatv3server.user.recap.recapTarget
+import com.lerchenflo.schneaggchatv3server.user.recap.recapWindow
 import com.lerchenflo.schneaggchatv3server.user.recap.median
 import com.lerchenflo.schneaggchatv3server.user.recap.model.EmojiCount
 import com.lerchenflo.schneaggchatv3server.user.recap.model.NamedCount
@@ -26,7 +27,9 @@ import com.lerchenflo.schneaggchatv3server.util.LogType
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -174,6 +177,19 @@ class RecapStatsTest {
         assertEquals(3L, recap.wakesReceivedThisYear)
         assertEquals(NamedCount(friend.toHexString(), "Friend", false, 2L), recap.topWaker)
         assertEquals(1L, recap.groupWakesThisYear)
+    }
+
+    @Test
+    fun `recap window runs from 15 December of the year before to 15 December, Vienna time`() {
+        val (start, end) = recapWindow(2026)
+        // Winter time, UTC+1: midnight in Vienna is 23:00 UTC of the day before
+        assertEquals(Instant.parse("2025-12-14T23:00:00Z").epochSeconds, start)
+        assertEquals(Instant.parse("2026-12-14T23:00:00Z").epochSeconds, end)
+        val window = start until end
+        assertTrue(start in window, "15 Dec 00:00 of last year counts")
+        assertTrue(Instant.parse("2026-12-14T22:59:59Z").epochSeconds in window, "14 Dec 23:59:59 Vienna counts")
+        assertFalse(end in window, "15 Dec 00:00 Vienna belongs to the next recap")
+        assertEquals(end, recapWindow(2027).first, "seasons follow each other without a gap")
     }
 
     @Test

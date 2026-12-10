@@ -31,6 +31,8 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
+    // Calendar math in the year recap (same version as the app)
+    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
 
     //Email sending
     implementation("org.springframework.boot:spring-boot-starter-mail")

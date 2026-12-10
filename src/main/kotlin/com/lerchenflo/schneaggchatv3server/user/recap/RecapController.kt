@@ -6,8 +6,8 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
-import java.time.Year
-import java.time.ZoneId
+import kotlinx.datetime.todayIn
+import kotlin.time.Clock
 
 private const val FIRST_RECAP_YEAR = 2024
 
@@ -20,9 +20,9 @@ class RecapController(
     @GetMapping
     fun getRecap(@RequestParam(required = false) year: Int?): RecapResponse {
         val requesterId = requireAuth()
-        val currentYear = Year.now(ZoneId.of("Europe/Vienna")).value
+        val currentYear = Clock.System.todayIn(RECAP_ZONE).year
         val resolvedYear = year ?: currentYear
-        // Out-of-range years made ZonedDateTime throw (500, logged as an exception against the requester)
+        // Out-of-range years made the date math throw (500, logged as an exception against the requester)
         require(resolvedYear in FIRST_RECAP_YEAR..currentYear) { "Invalid recap year" }
         return recapService.buildRecap(requesterId, resolvedYear)
     }
