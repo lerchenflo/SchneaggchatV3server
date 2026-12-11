@@ -55,4 +55,14 @@ class WebsiteController(
     @GetMapping("/privacypolicy.html")
     fun getPrivacyPolicy(): String = "privacypolicy"
 
+    @GetMapping("/delete_account.html")
+    fun getDeleteAccount(): String = "delete_account"
+
+    @GetMapping("/reset_password.html")
+    fun getResetPassword(): String = "reset_password"
+
+    // The link in the reset mail carries the token as query parameter; reset_password_form.js reads it
+    @GetMapping("/reset_password_form.html")
+    fun getResetPasswordForm(): String = "reset_password_form"
+
 }
