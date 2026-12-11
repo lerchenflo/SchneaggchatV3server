@@ -42,14 +42,14 @@
     <string name="compare_markdown_whatsapp">Nur fett, kursiv, durchgestrichen</string>
     <string name="compare_mentions_own">Verlinkt User, Karta-Orte, Spiele und Events direkt im Text</string>
     <string name="compare_mentions_whatsapp">Nur @-Erwähnunga von Usern in Gruppa</string>
-    <string name="compare_note">Stand: September 2026. Alle Angaben ohne Gewähr.</string>
+    <string name="compare_note">Stand: Dezember 2026. Alle Angaben ohne Gewähr.</string>
     <string name="compare_pill_recommended">Empfohla</string>
     <string name="compare_pin_own">Unbegrenzt</string>
     <string name="compare_pin_snapchat">Nur mit Snapchat+ (kostet)</string>
     <string name="compare_pin_whatsapp">Maximal 3 Chats</string>
     <string name="compare_polls_own">Eigene Optiona, Limit pro Antwort, Unterumfroga, Optiona löschbar</string>
     <string name="compare_polls_snapchat">Nur Story-Sticker</string>
-    <string name="compare_polls_whatsapp">Nur einfache Umfroga</string>
+    <string name="compare_polls_whatsapp">Eigene Optiona, susch nur einfache Umfroga</string>
     <string name="compare_reactions_own">Freitext bis zu 10 Zeicha, ned nur Emojis</string>
     <string name="compare_reactions_snapchat">Nur feste Emoji-Auswahl</string>
     <string name="compare_reactions_whatsapp">Nur feste Emoji-Auswahl</string>

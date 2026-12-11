@@ -35,6 +35,7 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 | 12 | Privacy policy name | From `.env` too: sentence split into `privacy_s1_text_before`/`_after` (de, en, de-at) with the server-rendered name between | User wants no name in the repo, but named directly in the policy | 2026-12-11 |
 | 13 | Privacy policy date | "Zuletzt aktualisiert" 11.12.2026 | The controller sentence changed | 2026-12-11 |
 | 14 | Server place in privacy policy | `privacy_s4_text` split like s1, full place "town, country" from `.env` (`IMPRESSUM_RESIDENCE`, user wants both in one value), sentence rephrased to end with the place, postcode dropped | Same town as the Impressum | 2026-12-11 |
+| 15 | Comparison table recheck | No web recheck; user says only WhatsApp changed: polls with custom options. WhatsApp cell "Eigene Optionen, sonst nur einfache Umfragen" (en/Vori too), date "Dezember 2026" | User knows the competitors; saves the research | 2026-12-11 |
 
 ## Reuse
 - `website/WebsiteController.kt:11` - already renders faq/stats/donations; gets the new page routes.
@@ -84,8 +85,9 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
    (two reviews, max 5 files each).
 5c. [x] Privacy policy name from `.env` - `templates/privacypolicy.html`, `WebsiteController.kt`, `strings-de.xml`,
    `strings-en.xml`, `strings-de-at.xml` (only own lines; the user's uncommitted line stays out of the commit).
-6. Comparison table - web recheck of every competitor cell, `templates/index.html`, `strings-de.xml`,
-   `strings-en.xml`, `strings-de-at.xml` (`compare_note` date only), `sitemap.xml` (lastmod of `/`) - check: user reviews the changed cells.
+6. [x] Comparison table - no web recheck (decision 15): only the WhatsApp poll cell and the date, `templates/index.html`,
+   `strings-de.xml`, `strings-en.xml`, `strings-de-at.xml` (`compare_polls_whatsapp`, `compare_note`); lastmod of `/`
+   already 2026-12-11 - check: user reviews the changed cells.
 7. After deploy (no code, with the user's OK): sitemap already resubmitted 11.12.2026; request indexing
    for `/`, then check the sitemap status a few days later.
 
