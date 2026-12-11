@@ -390,6 +390,9 @@ check(time.time() - started < 5, f'contributors: a failed fetch is not repeated 
 call('GET', '/stats.html', ok=200)
 call('GET', '/faq.html', ok=200)
 call('GET', '/donations.html', ok=200)
+# Pages without data are templates too (shared header/footer fragment), each with its own route
+for page in ('/', '/privacypolicy.html', '/impressum.html', '/delete_account.html', '/reset_password.html', '/reset_password_form.html'):
+    call('GET', page, ok=200)
 call('GET', '/chefdev.html', ok=200)
 # The admin page only runs its own inlined script: the CSP names exactly that script's hash
 with urllib.request.urlopen(BASE + '/chefdev.html') as resp:
@@ -399,7 +402,7 @@ digest = base64.b64encode(__import__('hashlib').sha256(inline[0].encode()).diges
 check(len(inline) == 1 and f"script-src 'sha256-{digest}'" in csp and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
       and 'unsafe-eval' not in csp and "'unsafe-inline'" not in csp.split('script-src')[1].split(';')[0], f'admin page CSP: only its own script runs: {csp[:200]}')
 # Every other page only runs script files of this server, so none may have an inline script or handler
-for path in ('/', '/privacypolicy.html', '/delete_account.html', '/reset_password.html', '/reset_password_form.html', '/stats.html', '/faq.html',
+for path in ('/', '/privacypolicy.html', '/impressum.html', '/delete_account.html', '/reset_password.html', '/reset_password_form.html', '/stats.html', '/faq.html',
              '/donations.html', '/auth/verify_email?token=abc', '/auth/delete_account?token=abc'):
     with urllib.request.urlopen(BASE + path) as resp:
         csp, page_html = resp.headers.get('Content-Security-Policy') or '', resp.read().decode()

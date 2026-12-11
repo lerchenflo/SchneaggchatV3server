@@ -67,10 +67,10 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 2. [x] Move start page + privacy (`7d7b757`) - `templates/index.html`, `templates/privacypolicy.html` (moved from
    static), `WebsiteController.kt` (`/`, `/privacypolicy.html`), `UnauthenticatedEntryPoint.kt` (doc example
    `/impressum.html` -> `/missing.html`) - check: compile, API test, `/index.html` 301.
-3. [x] Move account pages - `templates/delete_account.html`, `reset_password.html`, `reset_password_form.html`,
+3. [x] Move account pages (`9dd2f11`) - `templates/delete_account.html`, `reset_password.html`, `reset_password_form.html`,
    `WebsiteController.kt`, `js/header_footer.js` (remove inject code) - check: API test, reset/delete flow.
-4. Impressum page - `templates/impressum.html`, `WebsiteController.kt`, `SecurityConfig.kt`,
-   `robots.txt`, `scripts/docker-test/api_test.py` (page list at :402) - check: API test.
+4. [x] Impressum page - `templates/impressum.html`, `WebsiteController.kt`, `SecurityConfig.kt`,
+   `robots.txt`, `scripts/docker-test/api_test.py` (page list at :402 + a `call()` per page route for coverage) - check: API test.
 5. Footer link + texts + sitemap - `fragments/layout.html`, `strings-de.xml`, `strings-en.xml`,
    `sitemap.xml` (stats, impressum, lastmod), `CLAUDE.md` (lastmod rule) - check: XML valid, footer link.
 6. Comparison table - web recheck of every competitor cell, `templates/index.html`, `strings-de.xml`,

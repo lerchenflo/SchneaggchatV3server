@@ -7,6 +7,7 @@ Allow: /$
 Allow: /sitemap.xml
 Allow: /faq.html
 Allow: /privacypolicy.html
+Allow: /impressum.html
 Allow: /donations.html
 Allow: /stats.html
 Allow: /delete_account.html
