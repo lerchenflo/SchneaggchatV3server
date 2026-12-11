@@ -179,13 +179,13 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">Mir nehmand da Schutz vo dina persönlicha Data sehr ernst. Do erfahrsch du, welche Data mir verarbeitand, warum, und welche Rechte du hosch.</string>
     <string name="privacy_header_title">Datenschutzerklärung</string>
-    <string name="privacy_last_updated">S letzte mol aktualisiert: 08.12.2026</string>
+    <string name="privacy_last_updated">S letzte mol aktualisiert: 11.12.2026</string>
     <string name="privacy_s10_intro">Wenn du Froga zu derra Datenschutzerklärung hosch, kannsch du üs so erreicha:</string>
     <string name="privacy_s10_title">Kontakt</string>
-    <string name="privacy_s1_text">Verantwortlicher im Sinn vo da DSGVO für d Verarbeitung vo dina Data in Schneaggchat isch Florian Lerchenmüller
-                (Kontakt: schneaggchat@gmail.com).
+    <string name="privacy_s1_text_after">(Kontakt: schneaggchat@gmail.com).
                 Schneaggchat isch a privats Projekt ohne kommerzielle Verwertung vo dina Data; an Datenschutzbeauftragta bruchts
                 gemäß Art. 37 DSGVO ned.</string>
+    <string name="privacy_s1_text_before">Verantwortlicher im Sinn vo da DSGVO für d Verarbeitung vo dina Data in Schneaggchat isch</string>
     <string name="privacy_s1_title">Verantwortlicher</string>
     <string name="privacy_s2_footer">Es werrand kua Data für Werbung oda Analysa verarbeitet und kua Data verkoft.</string>
     <string name="privacy_s2_item1">Kontodata

@@ -194,13 +194,13 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">Wir nehmen den Schutz Ihrer persönlichen Daten sehr ernst. Hier erfahren Sie, welche Daten wir verarbeiten, warum, und welche Rechte Sie haben.</string>
     <string name="privacy_header_title">Datenschutzerklärung</string>
-    <string name="privacy_last_updated">Zuletzt aktualisiert: 08.12.2026</string>
+    <string name="privacy_last_updated">Zuletzt aktualisiert: 11.12.2026</string>
     <string name="privacy_s10_intro">Wenn Sie Fragen zu dieser Datenschutzrichtlinie haben, können Sie uns wie folgt kontaktieren:</string>
     <string name="privacy_s10_title">Kontakt</string>
-    <string name="privacy_s1_text">Verantwortlicher im Sinne der DSGVO für die Verarbeitung Ihrer Daten in Schneaggchat ist Florian Lerchenmüller
-                (Kontakt: schneaggchat@gmail.com).
+    <string name="privacy_s1_text_after">(Kontakt: schneaggchat@gmail.com).
                 Schneaggchat ist ein privates Projekt ohne kommerzielle Verwertung Ihrer Daten; die Benennung eines Datenschutzbeauftragten
                 ist gemäß Art. 37 DSGVO nicht erforderlich.</string>
+    <string name="privacy_s1_text_before">Verantwortlicher im Sinne der DSGVO für die Verarbeitung Ihrer Daten in Schneaggchat ist</string>
     <string name="privacy_s1_title">Verantwortlicher</string>
     <string name="privacy_s2_footer">Es werden keine Daten zu Werbe- oder Analysezwecken verarbeitet und keine Daten verkauft.</string>
     <string name="privacy_s2_item1">Kontodaten

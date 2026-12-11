@@ -34,6 +34,7 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 | 11 | End check | Start the site locally for the user to look at, plus the Docker API test | User request | 2026-12-11 |
 | 12 | Privacy policy name | From `.env` too: sentence split into `privacy_s1_text_before`/`_after` (de, en, de-at) with the server-rendered name between | User wants no name in the repo, but named directly in the policy | 2026-12-11 |
 | 13 | Privacy policy date | "Zuletzt aktualisiert" 11.12.2026 | The controller sentence changed | 2026-12-11 |
+| 14 | Server place in privacy policy | `privacy_s4_text` split like s1, place from `.env` (`IMPRESSUM_RESIDENCE`), postcode dropped | Same town as the Impressum | 2026-12-11 |
 
 ## Reuse
 - `website/WebsiteController.kt:11` - already renders faq/stats/donations; gets the new page routes.
@@ -81,7 +82,7 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 5b. [x] Impressum values from `.env` - `templates/impressum.html` (`th:text`), `WebsiteController.kt` (`@Value`),
    `application.properties`; then `docker-compose.yml`, `server_docker/docker-compose.yml`, `.env.example`, `.env`
    (two reviews, max 5 files each).
-5c. Privacy policy name from `.env` - `templates/privacypolicy.html`, `WebsiteController.kt`, `strings-de.xml`,
+5c. [x] Privacy policy name from `.env` - `templates/privacypolicy.html`, `WebsiteController.kt`, `strings-de.xml`,
    `strings-en.xml`, `strings-de-at.xml` (only own lines; the user's uncommitted line stays out of the commit).
 6. Comparison table - web recheck of every competitor cell, `templates/index.html`, `strings-de.xml`,
    `strings-en.xml`, `strings-de-at.xml` (`compare_note` date only), `sitemap.xml` (lastmod of `/`) - check: user reviews the changed cells.

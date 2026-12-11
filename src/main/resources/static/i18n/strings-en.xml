@@ -189,13 +189,13 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">We take the protection of your personal data very seriously. Here you can find out what data we process, why, and what rights you have.</string>
     <string name="privacy_header_title">Privacy Policy</string>
-    <string name="privacy_last_updated">Last updated: 08.12.2026</string>
+    <string name="privacy_last_updated">Last updated: 11.12.2026</string>
     <string name="privacy_s10_intro">If you have any questions about this privacy policy, you can contact us as follows:</string>
     <string name="privacy_s10_title">Contact</string>
-    <string name="privacy_s1_text">The data controller within the meaning of the GDPR for the processing of your data in Schneaggchat is Florian Lerchenmüller
-                (contact: schneaggchat@gmail.com).
+    <string name="privacy_s1_text_after">(contact: schneaggchat@gmail.com).
                 Schneaggchat is a private project with no commercial use of your data; appointing a data protection officer
                 is not required under Art. 37 GDPR.</string>
+    <string name="privacy_s1_text_before">The data controller within the meaning of the GDPR for the processing of your data in Schneaggchat is</string>
     <string name="privacy_s1_title">Data Controller</string>
     <string name="privacy_s2_footer">No data is processed for advertising or analytics purposes, and no data is sold.</string>
     <string name="privacy_s2_item1">Account data

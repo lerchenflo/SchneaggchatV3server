@@ -15,7 +15,7 @@ class WebsiteController(
     private val loggingService: LoggingService,
     private val faqLookupService: FaqLookupService,
     private val donationLookupService: DonationLookupService,
-    // Media owner's name and place of residence for the Impressum, from .env so they stay out of the repository
+    // Media owner's name and place of residence (Impressum, privacy policy), from .env so they stay out of the repository
     @param:Value("\${impressum.name}") private val impressumName: String,
     @param:Value("\${impressum.residence}") private val impressumResidence: String,
 ) {
@@ -57,7 +57,10 @@ class WebsiteController(
     fun getIndex(): String = "index"
 
     @GetMapping("/privacypolicy.html")
-    fun getPrivacyPolicy(): String = "privacypolicy"
+    fun getPrivacyPolicy(model: Model): String {
+        model.addAttribute("impressumName", impressumName)
+        return "privacypolicy"
+    }
 
     @GetMapping("/impressum.html")
     fun getImpressum(model: Model): String {
