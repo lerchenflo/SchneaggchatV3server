@@ -31,7 +31,7 @@ Current work: `docs/website-seo-plan.md`.
 | 2026-12-11 | Checked an outside SEO list (Gemini): HTTPS, mixed content, robots, sitemap, CSR, JSON-LD, store links | all already fine, see "Ruled out" |
 | 2026-12-11 | Search Console reading (details below); live test of `/sitemap.xml` | live test: "URL ist für Google verfügbar", so the old "couldn't fetch" status was stale |
 | 2026-12-11 | Sitemap resubmitted in Search Console (via Safari) | "Sitemap wurde eingereicht"; status pending |
-| 2026-12-11 | `7ff3954` header/footer as server-rendered Thymeleaf fragment on faq/stats/donations (rest follows, see plan) | - |
+| 2026-12-11 | `305e34a`..`f03c7f4` (beta, not deployed yet): header/footer as server-rendered Thymeleaf fragment on all 9 pages (links visible without JS); Impressum `/impressum.html` (name and place from `.env`: `IMPRESSUM_NAME`, `IMPRESSUM_RESIDENCE`); sitemap with stats + impressum and `lastmod` | local stack: every page 200 with header/footer, `/index.html` 301; Docker API test PASS (0 problems) |
 
 ## Search Console on 2026-12-11
 - 0 indexed, 11 not indexed (whole Domain property, last update 07.12.26).
@@ -49,6 +49,8 @@ Current work: `docs/website-seo-plan.md`.
 
 ## Open / next checks
 - A few days after 2026-12-11: sitemap status should be "Erfolgreich" with the discovered pages.
+- Before deploying: production `.env` (server_docker) needs `IMPRESSUM_NAME` and `IMPRESSUM_RESIDENCE`, otherwise
+  the Impressum and privacy policy show empty fields.
 - After deploying `docs/website-seo-plan.md`: request indexing for `/` (URL inspection), then check the pages report.
 - Off-page links (by hand, not code): GitHub "About → Website" of both repos, store website/marketing URLs,
   Instagram bio. Google currently knows no page linking to the site.
