@@ -68,9 +68,11 @@ const langBarHTML = `
             </div>
         `;
 
-// Inject header and footer into containers
-document.getElementById('header-container').innerHTML = headerHTML;
-document.getElementById('footer-container').innerHTML = footerHTML;
+// Pages not yet on the shared fragment (templates/fragments/layout.html) still get header and footer here
+const headerContainer = document.getElementById('header-container');
+if (headerContainer) headerContainer.innerHTML = headerHTML;
+const footerContainer = document.getElementById('footer-container');
+if (footerContainer) footerContainer.innerHTML = footerHTML;
 
 // Server version at the bottom of the footer; the line stays hidden when it cannot be loaded
 fetch('/public/version')

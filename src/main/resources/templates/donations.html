@@ -14,7 +14,7 @@
 
 <body>
     <!-- Header -->
-    <div id="header-container"></div>
+    <div th:replace="~{fragments/layout :: header}"></div>
 
     <!-- Donations Section -->
     <section class="donations">
@@ -65,7 +65,7 @@
     </section>
 
     <!-- Footer -->
-    <div id="footer-container"></div>
+    <div th:replace="~{fragments/layout :: footer}"></div>
 
     <!-- Script to populate header and footer -->
     <script src="/js/header_footer.js"></script>
