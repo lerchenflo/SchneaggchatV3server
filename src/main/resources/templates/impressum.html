@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="de" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0a100a">
+    <title>Impressum - Schneaggchat</title>
+    <link rel="canonical" href="https://schneaggchat.lerchenflo.eu/impressum.html">
+    <meta name="description" content="Impressum und Offenlegung gemäß § 25 Mediengesetz für die Website der Chat-App Schneaggchat.">
+    <link rel="stylesheet" href="/fonts/fontawesome-6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/fonts/poppins-v24/poppins.css">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <!-- Header -->
+    <div th:replace="~{fragments/layout :: header}"></div>
+
+    <!-- Offenlegung for a small private website (§ 25 Abs. 5 MedienG): name and place of residence -->
+    <main class="privacy-policy">
+        <div class="privacy-header">
+            <h1 data-i18n="impressum_title">Impressum</h1>
+            <p data-i18n="impressum_intro">Offenlegung gemäß § 25 Mediengesetz.</p>
+        </div>
+
+        <div class="policy-section">
+            <h2><i class="fas fa-user"></i> <span data-i18n="impressum_owner_title">Medieninhaber</span></h2>
+            <!-- Name and place of residence come from .env (IMPRESSUM_NAME, IMPRESSUM_RESIDENCE) -->
+            <p th:text="${impressumName}"></p>
+            <p><span data-i18n="impressum_residence_label">Wohnort:</span> <span th:text="${impressumResidence}"></span></p>
+        </div>
+
+        <div class="policy-section">
+            <h2><i class="fas fa-envelope"></i> <span data-i18n="impressum_contact_title">Kontakt</span></h2>
+            <p><a href="mailto:schneaggchat@gmail.com">schneaggchat@gmail.com</a></p>
+        </div>
+
+        <div class="policy-section">
+            <h2><i class="fas fa-info-circle"></i> <span data-i18n="impressum_purpose_title">Zweck der Website</span></h2>
+            <p data-i18n="impressum_purpose_text">Informationen über die kostenlose Chat-App Schneaggchat, ein privates Projekt ohne kommerzielle Absicht.</p>
+        </div>
+
+        <div class="policy-section">
+            <h2><i class="fas fa-user-shield"></i> <span data-i18n="nav_privacy">Datenschutz</span></h2>
+            <p><a href="/privacypolicy.html" data-i18n="impressum_privacy_link">Zur Datenschutzerklärung</a></p>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <div th:replace="~{fragments/layout :: footer}"></div>
+
+    <!--script to populate header and footer-->
+    <script src="/js/header_footer.js"></script>
+</body>
+</html>

@@ -53,6 +53,10 @@ class SecurityConfig(
                     .requestMatchers("/privacypolicy.html")
                     .permitAll()
 
+                    //Impressum (Offenlegung nach MedienG)
+                    .requestMatchers("/impressum.html")
+                    .permitAll()
+
                     //Account löschen
                     .requestMatchers("/delete_account.html")
                     .permitAll()

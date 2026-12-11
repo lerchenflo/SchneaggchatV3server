@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- lastmod: date of the page's last visible change (see CLAUDE.md "Website sitemap"); pages filled from the
+     database (FAQ, donations, statistics) have none, a hand-kept date would be wrong there. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-    <url><loc>https://schneaggchat.lerchenflo.eu/</loc></url>
+    <url><loc>https://schneaggchat.lerchenflo.eu/</loc><lastmod>2026-12-11</lastmod></url>
     <url><loc>https://schneaggchat.lerchenflo.eu/faq.html</loc></url>
-    <url><loc>https://schneaggchat.lerchenflo.eu/privacypolicy.html</loc></url>
+    <url><loc>https://schneaggchat.lerchenflo.eu/privacypolicy.html</loc><lastmod>2026-12-11</lastmod></url>
+    <url><loc>https://schneaggchat.lerchenflo.eu/impressum.html</loc><lastmod>2026-12-11</lastmod></url>
     <url><loc>https://schneaggchat.lerchenflo.eu/donations.html</loc></url>
+    <url><loc>https://schneaggchat.lerchenflo.eu/stats.html</loc></url>
 </urlset>

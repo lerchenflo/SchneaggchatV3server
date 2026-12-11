@@ -42,14 +42,14 @@
     <string name="compare_markdown_whatsapp">Only bold, italic, strikethrough</string>
     <string name="compare_mentions_own">Links users, map locations, events and more right in the text</string>
     <string name="compare_mentions_whatsapp">Only @-mentions of users in groups</string>
-    <string name="compare_note">As of September 2026. All information without guarantee.</string>
+    <string name="compare_note">As of December 2026. All information without guarantee.</string>
     <string name="compare_pill_recommended">Recommended</string>
     <string name="compare_pin_own">Unlimited</string>
     <string name="compare_pin_snapchat">Only with Snapchat+ (paid)</string>
     <string name="compare_pin_whatsapp">Maximum 3 chats</string>
     <string name="compare_polls_own">Custom options, limit per answer, sub polls, options deletable</string>
     <string name="compare_polls_snapchat">Only story stickers</string>
-    <string name="compare_polls_whatsapp">Only simple polls</string>
+    <string name="compare_polls_whatsapp">Custom options, otherwise only simple polls</string>
     <string name="compare_reactions_own">Free text up to 10 characters, not just emojis</string>
     <string name="compare_reactions_snapchat">Fixed emoji selection only</string>
     <string name="compare_reactions_whatsapp">Fixed emoji selection only</string>
@@ -173,20 +173,29 @@
     <string name="hero_subtitle">Schneaggchat is a free, ad-free messenger for Android, iOS and Desktop – with a live map, events, polls, mini-games and the Vorarlberg dialect as a language option.</string>
     <string name="hero_title">An alternative messenger with lots of features – for you and your friends</string>
     <string name="hero_trust">Free · Open Source · No ads · Great support</string>
+    <string name="impressum_contact_title">Contact</string>
+    <string name="impressum_intro">Disclosure under § 25 of the Austrian Media Act (Mediengesetz).</string>
+    <string name="impressum_owner_title">Media owner</string>
+    <string name="impressum_privacy_link">To the privacy policy</string>
+    <string name="impressum_purpose_text">Information about the free chat app Schneaggchat, a private project with no commercial intent.</string>
+    <string name="impressum_purpose_title">Purpose of this website</string>
+    <string name="impressum_residence_label">Place of residence:</string>
+    <string name="impressum_title">Legal notice</string>
     <string name="nav_donate">Donate</string>
     <string name="nav_faq">FAQ</string>
     <string name="nav_home">Home</string>
+    <string name="nav_impressum">Legal notice</string>
     <string name="nav_privacy">Privacy</string>
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">We take the protection of your personal data very seriously. Here you can find out what data we process, why, and what rights you have.</string>
     <string name="privacy_header_title">Privacy Policy</string>
-    <string name="privacy_last_updated">Last updated: 08.12.2026</string>
+    <string name="privacy_last_updated">Last updated: 11.12.2026</string>
     <string name="privacy_s10_intro">If you have any questions about this privacy policy, you can contact us as follows:</string>
     <string name="privacy_s10_title">Contact</string>
-    <string name="privacy_s1_text">The data controller within the meaning of the GDPR for the processing of your data in Schneaggchat is Florian Lerchenmüller
-                (contact: schneaggchat@gmail.com).
+    <string name="privacy_s1_text_after">(contact: schneaggchat@gmail.com).
                 Schneaggchat is a private project with no commercial use of your data; appointing a data protection officer
                 is not required under Art. 37 GDPR.</string>
+    <string name="privacy_s1_text_before">The data controller within the meaning of the GDPR for the processing of your data in Schneaggchat is</string>
     <string name="privacy_s1_title">Data Controller</string>
     <string name="privacy_s2_footer">No data is processed for advertising or analytics purposes, and no data is sold.</string>
     <string name="privacy_s2_item1">Account data
@@ -235,8 +244,9 @@
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
                     Used to send verification, password reset and account deletion emails as well as alerts about new logins, and for this purpose receives your email address and the email content (for login alerts e.g. device name, IP address and your signed-in devices).</string>
     <string name="privacy_s3_title">Recipients of your data</string>
-    <string name="privacy_s4_text">The data is stored on a server in 6850 Dornbirn, Austria. The external service providers
+    <string name="privacy_s4_text_after">. The external service providers
                 mentioned above process data partly outside the EU/EEA.</string>
+    <string name="privacy_s4_text_before">The data is stored on a server in</string>
     <string name="privacy_s4_title">Storage location</string>
     <string name="privacy_s5_footer">You can delete your account yourself at any time via the app or via
                 this page. For all other matters, please contact us

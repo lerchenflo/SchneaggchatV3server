@@ -12,6 +12,12 @@
 - When adding new `data-i18n` strings, only translate them into `strings-de.xml` and `strings-en.xml`. Skip `strings-de-at.xml` (Vorarlbergerisch) for new strings — the loader already falls back to the inline German text in the HTML when a key is missing from a locale file, so this is safe.
 - Only touch `strings-de-at.xml` when a key is being deleted from `strings-de.xml`/`strings-en.xml` — remove its `de-at` entry too, so no orphaned keys are left behind.
 
+## Website sitemap and indexing
+
+- `src/main/resources/static/sitemap.xml`: when a page's visible content changes (its template, its strings, or the shared `templates/fragments/layout.html`, which changes every page), set that page's `<lastmod>` to the date of the change. Pages filled from the database (FAQ, donations, statistics) have no `<lastmod>`.
+- A new public page needs a route in `WebsiteController`, a `permitAll` in `SecurityConfig`, an `Allow` in `robots.txt`, a `<url>` in the sitemap and its calls in `api_test.py`.
+- Every attempt to get the site indexed (and every Search Console reading) gets a dated line in `docs/website-indexing-log.md`.
+
 ## Time values
 
 - Always use `kotlin.time.Instant` / `kotlin.time.Clock` (or plain `Long` epoch millis, e.g. in API responses). Never `java.time.*`, `java.util.Date`, BSON Date or time strings.

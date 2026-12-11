@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -12,7 +12,7 @@
 </head>
 <body>
     <!-- Header -->
-    <div id="header-container"></div>
+    <div th:replace="~{fragments/layout :: header}"></div>
 
     <main class="privacy-policy">
 
@@ -31,17 +31,19 @@
             <h1 data-i18n="privacy_header_title">Datenschutzerklärung</h1>
             <p data-i18n="privacy_header_intro">Wir nehmen den Schutz Ihrer persönlichen Daten sehr ernst. Hier erfahren Sie, welche Daten wir verarbeiten, warum, und welche Rechte Sie haben.</p>
             <div class="last-updated">
-                <i class="fas fa-sync-alt"></i> <span data-i18n="privacy_last_updated">Zuletzt aktualisiert: 08.12.2026</span>
+                <i class="fas fa-sync-alt"></i> <span data-i18n="privacy_last_updated">Zuletzt aktualisiert: 11.12.2026</span>
             </div>
         </div>
 
         <div class="policy-section">
             <h2><i class="fas fa-user-shield"></i> <span data-i18n="privacy_s1_title">Verantwortlicher</span></h2>
-            <p data-i18n="privacy_s1_text">
-                Verantwortlicher im Sinne der DSGVO für die Verarbeitung Ihrer Daten in Schneaggchat ist Florian Lerchenmüller
-                (Kontakt: <a href="mailto:schneaggchat@gmail.com">schneaggchat@gmail.com</a>).
+            <!-- The name comes from .env (IMPRESSUM_NAME), like on the Impressum; the texts around it are translated -->
+            <p>
+                <span data-i18n="privacy_s1_text_before">Verantwortlicher im Sinne der DSGVO für die Verarbeitung Ihrer Daten in Schneaggchat ist</span>
+                <span th:text="${impressumName}"></span>
+                <span data-i18n="privacy_s1_text_after">(Kontakt: <a href="mailto:schneaggchat@gmail.com">schneaggchat@gmail.com</a>).
                 Schneaggchat ist ein privates Projekt ohne kommerzielle Verwertung Ihrer Daten; die Benennung eines Datenschutzbeauftragten
-                ist gemäß Art. 37 DSGVO nicht erforderlich.
+                ist gemäß Art. 37 DSGVO nicht erforderlich.</span>
             </p>
         </div>
 
@@ -136,9 +138,11 @@
 
         <div class="policy-section">
             <h2><i class="fa-solid fa-location-crosshairs"></i> <span data-i18n="privacy_s4_title">Speicherort</span></h2>
-            <p data-i18n="privacy_s4_text">
-                Die Daten werden auf einem Server in 6850 Dornbirn, Österreich gespeichert. Die oben genannten externen
-                Dienstleister verarbeiten Daten teilweise außerhalb der EU/des EWR.
+            <!-- The place (town, country) comes from .env (IMPRESSUM_RESIDENCE); the next span starts with ".", so no space before it -->
+            <p>
+                <span data-i18n="privacy_s4_text_before">Gespeichert werden die Daten auf einem Server in</span>
+                <span th:text="${impressumResidence}"></span><span data-i18n="privacy_s4_text_after">. Die oben genannten externen
+                Dienstleister verarbeiten Daten teilweise außerhalb der EU/des EWR.</span>
             </p>
         </div>
 
@@ -230,7 +234,7 @@
 
 
     <!-- Footer -->
-    <div id="footer-container"></div>
+    <div th:replace="~{fragments/layout :: footer}"></div>
 
     <!--script to populate header and footer-->
     <script src="/js/header_footer.js"></script>

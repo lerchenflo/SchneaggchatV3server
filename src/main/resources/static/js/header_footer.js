@@ -1,56 +1,5 @@
-// Create header.html content as a string
-const headerHTML = `
-            <header>
-                <div class="logo">
-                    <img src="/web_images/Icon.png" alt="Schneaggchat Icon" style="height:1em; vertical-align:middle;">
-                    <span>Schneaggchat</span>
-                </div>
-                <nav class="nav-links">
-                    <a href="/" data-i18n="nav_home">Home</a>
-                    <a href="/stats.html" data-i18n="nav_stats">Stats</a>
-                    <a href="/faq.html" data-i18n="nav_faq">FAQ</a>
-                    <a href="/privacypolicy.html" data-i18n="nav_privacy">Datenschutz</a>
-                    <a href="/donations.html" data-i18n="nav_donate">Spenden</a>
-                    <div class="lang-select-wrap">
-                        <select id="lang-select" aria-label="Sprache">
-                            <option value="de">🇩🇪 Deutsch</option>
-                            <option value="de-at">🇦🇹 Vorarlbergerisch</option>
-                            <option value="en">🇬🇧 English</option>
-                        </select>
-                    </div>
-                </nav>
-                <button class="mobile-toggle">
-                    <i class="fas fa-bars"></i>
-                </button>
-            </header>
-        `;
-
-// Create footer.html content as a string
-const footerHTML = `
-            <footer>
-                <div class="footer-columns">
-                    <div class="footer-column">
-                        <h4 data-i18n="footer_nav_heading">Navigation</h4>
-                        <a href="/" data-i18n="nav_home">Home</a>
-                        <a href="/stats.html" data-i18n="nav_stats">Stats</a>
-                        <a href="/faq.html" data-i18n="nav_faq">FAQ</a>
-                    </div>
-                    <div class="footer-column">
-                        <h4 data-i18n="footer_legal_heading">Rechtliches</h4>
-                        <a href="/privacypolicy.html" data-i18n="nav_privacy">Datenschutz</a>
-                    </div>
-                    <div class="footer-column">
-                        <h4 data-i18n="footer_support_heading">Support</h4>
-                        <a href="/donations.html" data-i18n="nav_donate">Spenden</a>
-                        <a href="/delete_account.html" data-i18n="footer_delete_account">Account löschen</a>
-                        <a href="/reset_password.html" data-i18n="footer_reset_password">Passwort zurücksetzen</a>
-                    </div>
-                </div>
-                <p class="footer-version" id="footer-version" hidden>
-                    <span data-i18n="footer_server_version">Server-Version</span> <span id="server-version"></span>
-                </p>
-            </footer>
-        `;
+// Header and footer come from the server (templates/fragments/layout.html); this file translates
+// them, wires the language select and the mobile menu, and adds the language bar.
 
 // Bottom language bar - shown to every visitor until dismissed (closed, or
 // a language picked), offering Deutsch, Vorarlbergerisch and English.
@@ -67,10 +16,6 @@ const langBarHTML = `
                 </button>
             </div>
         `;
-
-// Inject header and footer into containers
-document.getElementById('header-container').innerHTML = headerHTML;
-document.getElementById('footer-container').innerHTML = footerHTML;
 
 // Server version at the bottom of the footer; the line stays hidden when it cannot be loaded
 fetch('/public/version')

@@ -42,14 +42,14 @@
     <string name="compare_markdown_whatsapp">Nur fett, kursiv, durchgestrichen</string>
     <string name="compare_mentions_own">Verlinkt User, Karta-Orte, Spiele und Events direkt im Text</string>
     <string name="compare_mentions_whatsapp">Nur @-Erwähnunga von Usern in Gruppa</string>
-    <string name="compare_note">Stand: September 2026. Alle Angaben ohne Gewähr.</string>
+    <string name="compare_note">Stand: Dezember 2026. Alle Angaben ohne Gewähr.</string>
     <string name="compare_pill_recommended">Empfohla</string>
     <string name="compare_pin_own">Unbegrenzt</string>
     <string name="compare_pin_snapchat">Nur mit Snapchat+ (kostet)</string>
     <string name="compare_pin_whatsapp">Maximal 3 Chats</string>
     <string name="compare_polls_own">Eigene Optiona, Limit pro Antwort, Unterumfroga, Optiona löschbar</string>
     <string name="compare_polls_snapchat">Nur Story-Sticker</string>
-    <string name="compare_polls_whatsapp">Nur einfache Umfroga</string>
+    <string name="compare_polls_whatsapp">Eigene Optiona, susch nur einfache Umfroga</string>
     <string name="compare_reactions_own">Freitext bis zu 10 Zeicha, ned nur Emojis</string>
     <string name="compare_reactions_snapchat">Nur feste Emoji-Auswahl</string>
     <string name="compare_reactions_whatsapp">Nur feste Emoji-Auswahl</string>
@@ -179,13 +179,13 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">Mir nehmand da Schutz vo dina persönlicha Data sehr ernst. Do erfahrsch du, welche Data mir verarbeitand, warum, und welche Rechte du hosch.</string>
     <string name="privacy_header_title">Datenschutzerklärung</string>
-    <string name="privacy_last_updated">S letzte mol aktualisiert: 08.12.2026</string>
+    <string name="privacy_last_updated">S letzte mol aktualisiert: 11.12.2026</string>
     <string name="privacy_s10_intro">Wenn du Froga zu derra Datenschutzerklärung hosch, kannsch du üs so erreicha:</string>
     <string name="privacy_s10_title">Kontakt</string>
-    <string name="privacy_s1_text">Verantwortlicher im Sinn vo da DSGVO für d Verarbeitung vo dina Data in Schneaggchat isch Florian Lerchenmüller
-                (Kontakt: schneaggchat@gmail.com).
+    <string name="privacy_s1_text_after">(Kontakt: schneaggchat@gmail.com).
                 Schneaggchat isch a privats Projekt ohne kommerzielle Verwertung vo dina Data; an Datenschutzbeauftragta bruchts
                 gemäß Art. 37 DSGVO ned.</string>
+    <string name="privacy_s1_text_before">Verantwortlicher im Sinn vo da DSGVO für d Verarbeitung vo dina Data in Schneaggchat isch</string>
     <string name="privacy_s1_title">Verantwortlicher</string>
     <string name="privacy_s2_footer">Es werrand kua Data für Werbung oda Analysa verarbeitet und kua Data verkoft.</string>
     <string name="privacy_s2_item1">Kontodata
@@ -234,8 +234,9 @@
     <string name="privacy_s3_item2">Google Mail (Gmail SMTP)
                     Wird zum Verschicka vo Verifizierungs-, Passwort-Reset- und Kontolöschungs-E-Mails und vo Hinweise uf neue Logins verwendet und kriagt dafür dine E-Mail-Adress und da Mailinhalt (bei Login-Hinweise z. B. Gerätenama, IP-Adress und dine agmeldeta Gerät).</string>
     <string name="privacy_s3_title">Empfänger vo dina Data</string>
-    <string name="privacy_s4_text">D Data werrand uf nam Server in 6850 Dornbirn, Österreich gspeichert. Die oba gnennta externa
+    <string name="privacy_s4_text_after">. Die oba gnennta externa
                 Dienstleister verarbeitand Data teilweise außerhalb vo da EU/vom EWR.</string>
+    <string name="privacy_s4_text_before">Gspeichert werrand d Data uf nam Server in</string>
     <string name="privacy_s4_title">Speicherort</string>
     <string name="privacy_s5_footer">Du kannsch din Account jederzit sealbsch über d App oda über
                 dia Sitta löscha. Für alles andre schrieb üs
