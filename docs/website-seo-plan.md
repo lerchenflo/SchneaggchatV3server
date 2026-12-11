@@ -29,6 +29,9 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 | 6 | Missing sitemap URLs | Add `/stats.html` and `/impressum.html` | Already allowed in robots.txt / new page | 2026-12-11 |
 | 7 | Vori `compare_note` | Update the date in `strings-de-at.xml` too (only that line) | Vori visitors would keep the old date | 2026-12-11 |
 | 8 | Sitemap resubmit | Done before deploy, 11.12.2026 via Safari | Live test fetches it; old status was stale | 2026-12-11 |
+| 9 | Impressum name + place | From `.env` (`IMPRESSUM_NAME`, `IMPRESSUM_RESIDENCE`) via compose and `application.properties`, not in the repo | User request | 2026-12-11 |
+| 10 | lastmod on DB pages | None for faq, donations, stats | Content comes from the database, a hand-kept date would be wrong | 2026-12-11 |
+| 11 | End check | Start the site locally for the user to look at, plus the Docker API test | User request | 2026-12-11 |
 
 ## Reuse
 - `website/WebsiteController.kt:11` - already renders faq/stats/donations; gets the new page routes.
@@ -69,10 +72,13 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
    `/impressum.html` -> `/missing.html`) - check: compile, API test, `/index.html` 301.
 3. [x] Move account pages (`9dd2f11`) - `templates/delete_account.html`, `reset_password.html`, `reset_password_form.html`,
    `WebsiteController.kt`, `js/header_footer.js` (remove inject code) - check: API test, reset/delete flow.
-4. [x] Impressum page - `templates/impressum.html`, `WebsiteController.kt`, `SecurityConfig.kt`,
+4. [x] Impressum page (`24c3738`) - `templates/impressum.html`, `WebsiteController.kt`, `SecurityConfig.kt`,
    `robots.txt`, `scripts/docker-test/api_test.py` (page list at :402 + a `call()` per page route for coverage) - check: API test.
-5. Footer link + texts + sitemap - `fragments/layout.html`, `strings-de.xml`, `strings-en.xml`,
+5. [x] Footer link + texts + sitemap - `fragments/layout.html`, `strings-de.xml`, `strings-en.xml`,
    `sitemap.xml` (stats, impressum, lastmod), `CLAUDE.md` (lastmod rule) - check: XML valid, footer link.
+5b. Impressum values from `.env` - `templates/impressum.html` (`th:text`), `WebsiteController.kt` (`@Value`),
+   `application.properties`; then `docker-compose.yml`, `server_docker/docker-compose.yml`, `.env.example`, `.env`
+   (two reviews, max 5 files each).
 6. Comparison table - web recheck of every competitor cell, `templates/index.html`, `strings-de.xml`,
    `strings-en.xml`, `strings-de-at.xml` (`compare_note` date only), `sitemap.xml` (lastmod of `/`) - check: user reviews the changed cells.
 7. After deploy (no code, with the user's OK): sitemap already resubmitted 11.12.2026; request indexing
