@@ -47,4 +47,12 @@ class WebsiteController(
         return "donations"
     }
 
+    // Pages without data are templates too, so they share the header and footer of fragments/layout.html
+
+    @GetMapping("/")
+    fun getIndex(): String = "index"
+
+    @GetMapping("/privacypolicy.html")
+    fun getPrivacyPolicy(): String = "privacypolicy"
+
 }

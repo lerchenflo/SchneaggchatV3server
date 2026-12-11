@@ -15,7 +15,7 @@ import org.springframework.web.util.ServletRequestPathUtils
  * Answer for a request without a valid token on a path that is not public.
  *
  * - `/index.html` redirects (301) to `/`, the only address of the start page.
- * - A file-like path (`/impressum.html`) that no controller handles answers 404, so a missing
+ * - A file-like path (`/missing.html`) that no controller handles answers 404, so a missing
  *   website page is "not found" for browsers and search engines instead of "unauthorized".
  * - Everything else answers 401 as before. API routes, `/ws` and actuator have no file extension,
  *   and clients refresh their token on that 401, so it must stay.

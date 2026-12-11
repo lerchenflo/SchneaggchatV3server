@@ -7,6 +7,7 @@ read 2026-12-11): 0 pages indexed; `/` is "Gecrawlt – zurzeit nicht indexiert"
 indexing allowed, canonical correct, no referring page, no referring sitemap). Sitemap submitted 01.12.2026
 shows "Konnte nicht abgerufen werden", never read; the live test on 11.12.2026 fetches it fine, so the
 status is stale. Google only knows `/`: faq, privacy and donations were never discovered.
+History of every indexing attempt: `docs/website-indexing-log.md` (add a line per new attempt).
 
 ## Scope / non-goals
 - In scope: shared server-rendered header/footer, Impressum page, sitemap (missing URLs + lastmod),
@@ -60,11 +61,12 @@ status is stale. Google only knows `/`: faq, privacy and donations were never di
   `Allow`. CSP unchanged (no inline script). The Impressum publishes name + town + email (user decision).
 
 ## Steps
-1. Fragment + existing templates - `templates/fragments/layout.html` (new), `js/header_footer.js` (inject
+1. [x] Fragment + existing templates (`7ff3954`) - `templates/fragments/layout.html` (new), `js/header_footer.js` (inject
    only if container exists), `templates/faq.html`, `stats.html`, `donations.html` - check: Docker API
    test, pages look as before, language switch + mobile menu work - rollback: revert files.
-2. Move start page + privacy - `templates/index.html`, `templates/privacypolicy.html` (moved from
-   static), `WebsiteController.kt` (`/`, `/privacypolicy.html`) - check: compile, API test, `/index.html` 301.
+2. [x] Move start page + privacy - `templates/index.html`, `templates/privacypolicy.html` (moved from
+   static), `WebsiteController.kt` (`/`, `/privacypolicy.html`), `UnauthenticatedEntryPoint.kt` (doc example
+   `/impressum.html` -> `/missing.html`) - check: compile, API test, `/index.html` 301.
 3. Move account pages - `templates/delete_account.html`, `reset_password.html`, `reset_password_form.html`,
    `WebsiteController.kt`, `js/header_footer.js` (remove inject code) - check: API test, reset/delete flow.
 4. Impressum page - `templates/impressum.html`, `WebsiteController.kt`, `SecurityConfig.kt`,
@@ -77,7 +79,8 @@ status is stale. Google only knows `/`: faq, privacy and donations were never di
    for `/`, then check the sitemap status a few days later.
 
 ## Done criteria + verification
-- Docker `scripts/docker-test/run.sh api` green after steps 1-4 (run only on the user's OK).
+- At the end (user asked 2026-12-11): Docker `scripts/docker-test/run.sh api` green and every page renders
+  with header, footer, language switch and mobile menu.
 - View-source of every page shows header and footer links without JS.
 - Search Console: sitemap status "Erfolgreich" with 6 discovered pages; later pages move to "Indexiert".
 

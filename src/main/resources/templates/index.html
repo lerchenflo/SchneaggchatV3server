@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -43,7 +43,7 @@
 </head>
 <body>
     <!-- Header -->
-    <div id="header-container"></div>
+    <div th:replace="~{fragments/layout :: header}"></div>
 
     <!-- Hero Section -->
     <section class="hero">
@@ -646,7 +646,7 @@
     </section>
 
     <!-- Footer -->
-    <div id="footer-container"></div>
+    <div th:replace="~{fragments/layout :: footer}"></div>
 
     <!--script to populate header and footer-->
     <script src="/js/header_footer.js"></script>
