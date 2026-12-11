@@ -59,6 +59,7 @@ class WebsiteController(
     @GetMapping("/privacypolicy.html")
     fun getPrivacyPolicy(model: Model): String {
         model.addAttribute("impressumName", impressumName)
+        model.addAttribute("impressumResidence", impressumResidence)
         return "privacypolicy"
     }
 

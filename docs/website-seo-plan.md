@@ -34,7 +34,7 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 | 11 | End check | Start the site locally for the user to look at, plus the Docker API test | User request | 2026-12-11 |
 | 12 | Privacy policy name | From `.env` too: sentence split into `privacy_s1_text_before`/`_after` (de, en, de-at) with the server-rendered name between | User wants no name in the repo, but named directly in the policy | 2026-12-11 |
 | 13 | Privacy policy date | "Zuletzt aktualisiert" 11.12.2026 | The controller sentence changed | 2026-12-11 |
-| 14 | Server place in privacy policy | `privacy_s4_text` split like s1, place from `.env` (`IMPRESSUM_RESIDENCE`), postcode dropped | Same town as the Impressum | 2026-12-11 |
+| 14 | Server place in privacy policy | `privacy_s4_text` split like s1, full place "town, country" from `.env` (`IMPRESSUM_RESIDENCE`, user wants both in one value), sentence rephrased to end with the place, postcode dropped | Same town as the Impressum | 2026-12-11 |
 
 ## Reuse
 - `website/WebsiteController.kt:11` - already renders faq/stats/donations; gets the new page routes.
