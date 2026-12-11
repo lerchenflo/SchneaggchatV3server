@@ -78,6 +78,10 @@ services:
       APNS_BUNDLE_ID: ${APNS_BUNDLE_ID}
       APNS_DEBUG: true
 
+      # Impressum: media owner's name and place of residence, shown on /impressum.html
+      IMPRESSUM_NAME: ${IMPRESSUM_NAME}
+      IMPRESSUM_RESIDENCE: ${IMPRESSUM_RESIDENCE}
+
       SPRING_DATA_REDIS_HOST: schneaggchat_redis
       SPRING_DATA_REDIS_PORT: "6379"
 
