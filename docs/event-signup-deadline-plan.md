@@ -1,5 +1,5 @@
 # Event sign-up deadline (Anmeldeschluss) - Plan
-Status: in progress · Date: 2026-12-12
+Status: done · Date: 2026-12-12
 
 ## Goal
 The host can close sign-up for an event before it starts. After the deadline only the creator and
@@ -70,7 +70,7 @@ client session for 3.1.2 (client plan `SchneaggchatV3/plans/event-signup-deadlin
    test socket answers pings), `SchedulingPoolTest.kt` - compileKotlin + run.sh unit + Docker API test.
 5. [x] 1-day reminder push - `NotificationService.kt`, `NotificationResponse.kt`, `SocketConnectionMessage.kt`,
    `EventService.kt`, `EventsLookupService.kt` - compileKotlin.
-6. [ ] Test for step 5 + reply to client - `api_test.py` (deadline 1 day + ~20 s ahead) - Docker API test.
+6. [x] Test for step 5 + reply to client - `api_test.py` (deadline 1 day + ~20 s ahead) - Docker API test.
 
 ## Done criteria + verification
 - Docker API test PASS with: validation refusals, keep-when-missing, access + sync removal after the

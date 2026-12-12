@@ -3679,6 +3679,21 @@ for tok, eid, status in [(tc, res_solo, 'MAYBE'), (tb, res_solo, 'MAYBE'), (td, 
     call('POST', '/events/participation', tok, body={'eventId': eid, 'status': status}, ok=200)
     time.sleep(.05)  # the maybes' order is their answer time
 ws_res_b, ws_res_c = WS(tb), WS(tc)
+# Sign-up reminder one day before the deadline, checked at the end: due about 20 s from now
+rem_at = int(time.time() * 1000) + DAY + 20_000
+rem = upsert_event(ta, {**dl_body, 'title': 'Erinnerung Anmeldeschluss', 'signupDeadline': rem_at}, 200)[1] or {}
+rem_id = rem.get('id', '0' * 24)
+call('POST', '/events/participation', tc, body={'eventId': rem_id, 'status': 'MAYBE'}, ok=200)  # carol maybe, bob no answer
+call('POST', '/events/join', td, body={'eventId': rem_id}, ok=200)  # dave going
+rem_short = (upsert_event(ta, {**dl_body, 'title': 'Anmeldeschluss bald', 'signupDeadline': int(time.time() * 1000) + DAY - HOUR}, 200)[1] or {}).get('id', '0' * 24)
+
+
+def reminder_handled(eid):
+    return mongo(f"var e = db.events.findOne({{_id: ObjectId('{eid}')}}); print(e && e.signupReminderSentFor ? 1 : 0)").strip() == '1'
+
+
+check(reminder_handled(rem_short) and not reminder_handled(rem_id), 'sign-up reminder: a deadline set less than a day ahead is marked done at once, one further ahead stays open')
+ws_rem = {u: WS(tok) for u, tok in ((a, ta), (b, tb), (c, tc), (d, td))}
 # Unknown and malformed ids, bad values
 for label, (method, path, kw, ok) in {
     'join an unknown event': ('POST', '/events/join', {'body': {'eventId': '0' * 24}}, 404),
@@ -5199,6 +5214,25 @@ check(got_change(ws_res_b, res_solo), 'resolution: the dismissed maybe still get
 check(event_for(tb, res_solo) is None and event_for(tc, res_solo) is not None, 'resolution: the dismissed maybe loses the event, the signed up one keeps it')
 ws_res_b.close()
 ws_res_c.close()
+print('\n== Sign-up reminder')
+
+
+def reminders(u, eid):
+    return [(m.get('leadMinutes'), m.get('signupDeadline')) for m in ws_rem[u].messages if m.get('_class') == 'eventreminder' and m.get('eventId') == eid]
+
+
+for _ in range(150):
+    if reminder_handled(rem_id):
+        break
+    time.sleep(1)
+check(reminder_handled(rem_id), 'sign-up reminder: sent by the scheduler within 150 s')
+time.sleep(1)
+check(reminders(b, rem_id) == [(1440, rem_at)] and reminders(c, rem_id) == [(1440, rem_at)],
+      f'sign-up reminder: once to the maybe and to the invitee without an answer, with the deadline: bob {reminders(b, rem_id)}, carol {reminders(c, rem_id)}')
+check(not reminders(a, rem_id) and not reminders(d, rem_id), 'sign-up reminder: not to the creator or the going user')
+check(not any(reminders(u, rem_short) for u in ws_rem), 'sign-up reminder: none for a deadline set less than a day ahead')
+for w in ws_rem.values():
+    w.close()
 print('\n== Name fields replaced by user ids')
 
 
