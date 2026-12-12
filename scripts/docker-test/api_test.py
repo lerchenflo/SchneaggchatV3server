@@ -723,9 +723,11 @@ for tok in (ta, tb):
 # ─── Events (also make the group chat) ────────────────────────────────────────
 event_a = {'eventId': None, 'categoryId': 'sport', 'title': 'Kicken am See', 'description': 'Ball mitnehmen', 'location': {'lat': 47.5, 'long': 9.7},
            'startDate': NOW + 2 * DAY, 'closeDate': NOW + 2 * DAY + 3 * HOUR, 'invitedUsers': [b, c, d], 'visibility': 'INVITED_FRIENDS_ONLY',
-           'maxUsers': 10, 'entryFeeCents': 1250, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': True, 'reminderMinutes': [60, 1440], 'membersCanAdd': False}
+           'maxUsers': 10, 'entryFeeCents': 1250, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': True, 'reminderMinutes': [60, 1440], 'membersCanAdd': False,
+           'signupDeadline': NOW + DAY + 22 * HOUR}
 code, ev = call('POST', '/events/upsert', ta, ok=200, **dict(zip(('data', 'ctype'), multipart([json_part('request', event_a), ('profilepic', PNG, 'event.png', 'image/png')]))))
 ev_a, group = ev.get('id'), ev.get('chatId')
+check(ev.get('signupDeadline') == event_a['signupDeadline'], f'event sign-up deadline stored: {ev.get("signupDeadline")}')
 check(ev.get('entryFeeCents') == 1250, f'event entry fee stored: {ev.get("entryFeeCents")}')
 # Both are required (hard cut): a missing one, a null one or a fee out of range is a 400 and changes nothing
 # A null required field fails while the body is read ("Cannot map `null` into type ..."), a missing one too (below)
@@ -3621,6 +3623,33 @@ roomy_now = event_for(ta, roomy_id)
 check(status_of(roomy_now, c) == 'ACCEPTED' and status_of(roomy_now, b) == 'ACCEPTED', f'maybe: join and admin add both turn it into ACCEPTED: {roomy_now}')
 rejected_for(call('POST', '/events/participation', tc, body={'eventId': roomy_id, 'status': 'MAYBE'}, ok=400)[1],
              'leave the group chat first', 'member says maybe to the event he is in')
+# Sign-up deadline (client 3.1.2): before the start, null or not sent = none. Once passed only the creator and
+# the going users keep the event (every visibility); join, ACCEPTED and MAYBE are closed, stepping out stays
+dl_body = {**ev_secret, 'title': 'Anmeldeschluss', 'invitedUsers': [b, c, d], 'maxUsers': None, 'createGroup': True}
+dl_body['signupDeadline'] = dl_body['startDate'] - HOUR
+rejected_for(upsert_event(ta, {**dl_body, 'signupDeadline': dl_body['startDate']}, 400)[1], 'must be before the start', 'deadline: at the start')
+dl = upsert_event(ta, dl_body, 200)[1] or {}
+dl_id, dl_chat = dl.get('id', '0' * 24), dl.get('chatId')
+check(dl.get('signupDeadline') == dl_body['signupDeadline'], f'deadline: stored and returned: {dl.get("signupDeadline")}')
+rejected_for(upsert_event(ta, {**dl_body, 'eventId': dl_id, 'startDate': dl_body['signupDeadline']}, 400)[1],
+             'must be before the start', 'deadline: start moved onto the deadline')
+check((upsert_event(ta, {**{k: v for k, v in dl_body.items() if k != 'signupDeadline'}, 'eventId': dl_id}, 200)[1] or {}).get('signupDeadline') is None,
+      'deadline: not sent = none (old apps are cut off)')
+call('POST', '/events/join', tb, body={'eventId': dl_id}, ok=200)  # bob is going, carol and dave have not answered
+# A deadline in the past is allowed: it closes sign-up at once
+upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': int(time.time() * 1000) - MIN}, 200)
+check(event_for(tc, dl_id) is None and event_for(td, dl_id) is None, 'deadline passed: invitees who are not going no longer get the event')
+code, synced = call('POST', '/events/sync', tc, body=[{'id': dl_id, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+check(dl_id in (synced or {}).get('deletedEvents', []), 'deadline passed: sync removes it from the invitee')
+check(event_for(tb, dl_id) is not None and event_for(ta, dl_id) is not None, 'deadline passed: the going user and the creator keep it')
+for status in ('ACCEPTED', 'MAYBE'):
+    rejected_for(call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': status}, ok=400)[1], 'Sign-up is closed', f'deadline passed: {status}')
+rejected_for(call('POST', '/events/join', tc, body={'eventId': dl_id}, ok=400)[1], 'Sign-up is closed', 'deadline passed: join')
+call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': 'DISMISSED'}, ok=200)  # stepping out stays
+add_member(ta, dl_chat, c, 200)
+check(status_of(event_for(tc, dl_id), c) == 'ACCEPTED', 'deadline passed: an admin add still works, carol is going and has the event again')
+upsert_event(ta, {**dl_body, 'eventId': dl_id}, 200)  # moved later again
+check(event_for(td, dl_id) is not None, 'deadline moved later: open again for the invitees')
 # Unknown and malformed ids, bad values
 for label, (method, path, kw, ok) in {
     'join an unknown event': ('POST', '/events/join', {'body': {'eventId': '0' * 24}}, 404),
@@ -4319,6 +4348,11 @@ deny('You created this event, you are always going', 'POST', '/events/participat
 full_solo = (ev_upsert(tm, {**ev_ok, 'maxUsers': 1}, 200) or {}).get('id', NO_CHAT)
 deny('Event is full', 'POST', '/events/participation', tn, 'accept a full groupless event', body={'eventId': full_solo, 'status': 'ACCEPTED'})
 deny('Event is full', 'POST', '/events/participation', tn, 'say maybe to a full event', body={'eventId': full_solo, 'status': 'MAYBE'})
+rejected_for(ev_upsert(tm, {**ev_ok, 'signupDeadline': ev_ok['startDate']}, 400), 'Sign-up deadline must be before the start', 'event: sign-up deadline at the start')
+closed = (ev_upsert(tm, {**ev_ok, 'createGroup': True, 'signupDeadline': NOW - HOUR}, 200) or {}).get('id', NO_CHAT)
+for status in ('ACCEPTED', 'MAYBE'):
+    deny('Sign-up is closed', 'POST', '/events/participation', tn, f'{status} after the sign-up deadline', body={'eventId': closed, 'status': status})
+deny('Sign-up is closed', 'POST', '/events/join', tn, 'join after the sign-up deadline', body={'eventId': closed})
 deny('Event not found', 'POST', '/events/participation', tn, 'participation in an unknown event', ok=404, body={'eventId': '0' * 24, 'status': 'ACCEPTED'})
 deny('Invalid page number', 'POST', '/events/sync', tn, 'event sync: page -1', params={'page': -1}, body=[])
 deny('Invalid page size', 'POST', '/events/sync', tn, 'event sync: page size 0', params={'page_size': 0}, body=[])

@@ -17,6 +17,8 @@ data class EventResponse(
     val location: LatLong?,
     val startDate: Long,
     val closeDate: Long?,
+    /** Sign-up deadline in epoch millis, null = none. */
+    val signupDeadline: Long? = null,
     /** User ids. Names are resolved on the client (its user rows, else `/users/lookup`), as for every user id here. */
     val invitedUsers: List<String>,
     val participations: List<EventParticipationResponse> = emptyList(),

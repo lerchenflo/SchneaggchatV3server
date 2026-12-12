@@ -25,6 +25,8 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toDurationOrNull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
@@ -625,10 +627,10 @@ class EventService(
         val event = eventsLookupService.findById(eventJoinRequest.eventId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found")
 
-        //Check if can access event
+        //Check if can access event (the deadline is checked below, with its own answer)
         requireOrLog(
             "join_event_no_access",
-            canAccessEvent(requesterId = joiningUser, event = event),
+            canSeeByVisibility(requesterId = joiningUser, event = event),
             { "Unauthorized event action - user: ${userLookupService.getUsername(joiningUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
 
@@ -642,6 +644,9 @@ class EventService(
                 event = event.toResponse()
             )
         }
+
+        //After the deadline nobody signs up any more. An admin can still add someone to the group chat
+        require(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
 
         //Add to group, under the optional participant cap (checked under the chat's lock)
         try {
@@ -703,9 +708,13 @@ class EventService(
 
         requireOrLog(
             "set_event_participation_no_access",
-            canAccessEvent(requesterId = requestingUser, event = event),
+            canSeeByVisibility(requesterId = requestingUser, event = event),
             { "Unauthorized event action - user: ${userLookupService.getUsername(requestingUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
+
+        //After the deadline nobody signs up or answers maybe any more; stepping out (DISMISSED) and SEEN stay
+        val signingUp = request.status == EventParticipationStatus.ACCEPTED || request.status == EventParticipationStatus.MAYBE
+        require(!(signingUp && event.isSignupClosed(Clock.System.now()))) { "Sign-up is closed" }
 
         //Being in the event group IS the accept, so the group member list decides for a group event:
         //a member can not dismiss it or answer maybe (they have to leave the group), and anything weaker
@@ -774,13 +783,16 @@ class EventService(
     }
 
 
-    private fun canAccessEvent(requesterId: ObjectId, event: Event): Boolean {
-        //Get all this users friends for the privacy sync of the events
-        val friends = friendsLookupService.getFriends(requesterId)
-        return canAccessEvent(requesterId, event, friends)
-    }
+    /** The visibility rule alone: join and answers check the sign-up deadline themselves, with their own answer. */
+    private fun canSeeByVisibility(requesterId: ObjectId, event: Event): Boolean =
+        canSeeByVisibility(requesterId, event, friendsLookupService.getFriends(requesterId))
 
-    private fun canAccessEvent(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
+    /** Who gets the event: the visibility rule, and once sign-up is closed only the creator and the going users (every visibility). */
+    private fun canAccessEvent(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
+        canSeeByVisibility(requesterId, event, friends) &&
+            (!event.isSignupClosed(Clock.System.now()) || event.isGoing(requesterId))
+
+    private fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
         if (event.creatorId == requesterId) return true
         return when (event.visibility) {
             EventVisibility.PUBLIC -> true //Public events all get synched

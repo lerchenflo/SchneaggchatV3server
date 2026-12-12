@@ -15,6 +15,7 @@ fun Event.toResponse(): EventResponse {
         location = location,
         startDate = startDate.toEpochMilliseconds(),
         closeDate = closeDate?.toEpochMilliseconds(),
+        signupDeadline = signupDeadline?.toEpochMilliseconds(),
         invitedUsers = invitedUsers.map { it.toHexString() },
         participations = participations.map { it.toResponse() },
         visibility = visibility,

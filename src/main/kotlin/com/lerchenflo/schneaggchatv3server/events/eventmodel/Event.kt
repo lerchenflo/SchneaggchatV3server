@@ -102,3 +102,10 @@ fun Event.isReminderHandled(leadMinutes: Int): Boolean =
  * sync with the query in [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.getActiveEvents].
  */
 fun Event.hasEnded(now: Instant): Boolean = (closeDate ?: startDate) <= now
+
+/** True once sign-up is closed: [Event.signupDeadline] is set and has passed. */
+fun Event.isSignupClosed(now: Instant): Boolean = signupDeadline?.let { it <= now } ?: false
+
+/** True for the creator (always going) and for users with an ACCEPTED entry. */
+fun Event.isGoing(userId: ObjectId): Boolean =
+    userId == creatorId || participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }
