@@ -85,7 +85,7 @@
     <string name="compare_subscription_own">All features free</string>
     <string name="compare_subscription_snapchat">Snapchat+ needed for many extras (pin limit, app icons, etc.)</string>
     <string name="compare_subscription_whatsapp">No paywall, all core features free</string>
-    <string name="compare_support_own">Bugfixes in the next update (max. 2 weeks), individual users' wishes get implemented, in-app "app broken" button</string>
+    <string name="compare_support_own">Bugfixes in the next update (usually about 2 weeks), individual users' wishes get implemented, in-app "app broken" button</string>
     <string name="compare_support_snapchat">No direct contact with the developers</string>
     <string name="compare_support_whatsapp">No direct contact with the developers</string>
     <string name="compare_theme_own">Free, including user-created themes</string>
