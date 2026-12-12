@@ -1,5 +1,5 @@
 # Event participation MAYBE - Plan
-Status: in progress · Date: 2026-12-12
+Status: done · Date: 2026-12-12
 
 ## Goal
 Client 3.1.2 (answer wall) lets a user answer an event with "maybe". The server stores it as a new
@@ -52,7 +52,7 @@ participation status `MAYBE` next to `SEEN`, `ACCEPTED`, `DISMISSED`.
    full event (group and groupless) refuses `MAYBE`, a stored `MAYBE` stays when the event fills up, a going user may step back;
    `MAYBE` on a group event does not add to the chat, join and admin add turn it into `ACCEPTED`;
    creator, uninvited/stranger and member `MAYBE` refused (refusal matrix lines for creator, member, full).
-2. [ ] Reply to the client session with the contract; tick the `Todo.md` item.
+2. [x] Reply to the client session with the contract; tick the `Todo.md` item.
 
 ## Done criteria + verification
 - `compileKotlin` OK, Docker API test PASS with the new checks.
