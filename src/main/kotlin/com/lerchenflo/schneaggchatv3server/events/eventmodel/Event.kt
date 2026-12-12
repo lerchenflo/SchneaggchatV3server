@@ -47,6 +47,12 @@ data class Event(
     val startDate: Instant,
     val closeDate: Instant?,
 
+    /**
+     * Sign-up deadline, before [startDate], null = none. After it only the creator and the going
+     * users can access the event. Default keeps documents stored before this field existed loadable.
+     */
+    val signupDeadline: Instant? = null,
+
     val invitedUsers: List<ObjectId>,
 
     /** One entry per user at most - see [EventParticipation]. Default keeps documents written before this field existed loadable. */

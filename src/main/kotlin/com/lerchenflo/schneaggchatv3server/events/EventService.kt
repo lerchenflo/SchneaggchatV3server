@@ -52,7 +52,7 @@ import kotlin.time.Instant
 /** Every creator-editable field of an event: exactly what [EventsLookupService.updateContent] writes. */
 private val CONTENT_FIELDS: List<KProperty1<Event, *>> = listOf(
     Event::categoryId, Event::tagIds, Event::targetLevels, Event::title, Event::description,
-    Event::location, Event::startDate, Event::closeDate, Event::invitedUsers, Event::visibility,
+    Event::location, Event::startDate, Event::closeDate, Event::signupDeadline, Event::invitedUsers, Event::visibility,
     Event::maxUsers, Event::entryFeeCents, Event::groupDeleteDelay, Event::reminderMinutes,
 )
 
@@ -148,6 +148,11 @@ class EventService(
 
         val startDate = Instant.fromEpochMilliseconds(eventRequest.startDate)
         val closeDate = eventRequest.closeDate?.let { Instant.fromEpochMilliseconds(it) }
+        //Apps before 3.1.2 do not send it, so their edit removes it (hard cut, user 2026-12-12)
+        val signupDeadline = eventRequest.signupDeadline?.let { Instant.fromEpochMilliseconds(it) }
+        //Checked on every save, so moving the start before a stored deadline is refused too.
+        //A past deadline is allowed: it closes sign-up at once
+        require(signupDeadline == null || signupDeadline < startDate) { "Sign-up deadline must be before the start" }
         //Group expiry stays in sync with the event: closeDate (or startDate if there's no closeDate) plus the
         //creator-chosen delay. NEVER means the group must not auto-expire.
         val groupExpiresAt = eventRequest.groupDeleteDelay.toDurationOrNull()?.let { (closeDate ?: startDate) + it }
@@ -175,6 +180,7 @@ class EventService(
             location = eventRequest.location,
             startDate = startDate,
             closeDate = closeDate,
+            signupDeadline = signupDeadline,
             invitedUsers = invitedUsers,
             participations = existing?.participations
                 ?: listOf(EventParticipation(userId = upsertingUser, status = EventParticipationStatus.ACCEPTED, updatedAt = now)),

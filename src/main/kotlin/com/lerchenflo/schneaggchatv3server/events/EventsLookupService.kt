@@ -132,6 +132,7 @@ class EventsLookupService(
                 .set("location", edited.location)
                 .set("startDate", edited.startDate)
                 .set("closeDate", edited.closeDate)
+                .set("signupDeadline", edited.signupDeadline)
                 .set("invitedUsers", edited.invitedUsers)
                 .set("visibility", edited.visibility)
                 .set("maxUsers", edited.maxUsers)
