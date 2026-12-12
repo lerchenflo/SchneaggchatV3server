@@ -687,8 +687,8 @@ class EventService(
 
 
     /**
-     * Records how [requestingUser] responded to an event: SEEN when they opened it, ACCEPTED or
-     * DISMISSED when they answered it. Returns the current event either way, so a caller whose
+     * Records how [requestingUser] responded to an event: SEEN when they opened it, ACCEPTED,
+     * MAYBE or DISMISSED when they answered it. Returns the current event either way, so a caller whose
      * write was a no-op (SEEN on an event they already responded to) still gets fresh state.
      */
     fun setParticipation(requestingUser: ObjectId, request: EventParticipationRequest): EventResponse {
@@ -702,12 +702,20 @@ class EventService(
         ) { "You can not access this event" }
 
         //Being in the event group IS the accept, so the group member list decides for a group event:
-        //a member can not dismiss it (they have to leave the group), and anything weaker than
-        //ACCEPTED becomes ACCEPTED. That second rule also repairs members who joined before
+        //a member can not dismiss it or answer maybe (they have to leave the group), and anything weaker
+        //than ACCEPTED becomes ACCEPTED. That second rule also repairs members who joined before
         //participations existed - their first open writes the entry they should have had.
         val isGroupMember = event.chatId != null && chatLookupService.isMember(requestingUser, event.chatId)
 
-        require(!(isGroupMember && request.status == EventParticipationStatus.DISMISSED)) {
+        //The creator counts as going for as long as the event exists, so a stored maybe would contradict that
+        require(!(request.status == EventParticipationStatus.MAYBE && event.creatorId == requestingUser)) {
+            "You created this event, you are always going"
+        }
+
+        //Refused explicitly: a member already marked ACCEPTED keeps the requested status below,
+        //so without this a MAYBE would be stored for someone who is in the group
+        val notGoing = request.status == EventParticipationStatus.DISMISSED || request.status == EventParticipationStatus.MAYBE
+        require(!(isGroupMember && notGoing)) {
             "You joined this event, leave the group chat first"
         }
 
@@ -717,12 +725,12 @@ class EventService(
             ?.status == EventParticipationStatus.ACCEPTED
         val status = if (isGroupMember && !alreadyAccepted) EventParticipationStatus.ACCEPTED else request.status
 
-        //Groupless events have no member list, so their cap can only be enforced through the accepts
-        if (status == EventParticipationStatus.ACCEPTED && event.chatId == null) {
-            event.maxUsers?.let { max ->
-                val accepted = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }
-                require(accepted.any { it.userId == requestingUser } || accepted.size < max) { "Event is full" }
-            }
+        //Groupless events have no member list, so their cap can only be enforced through the accepts.
+        //A maybe is refused on a full event like a join, on every event: nobody can say maybe to what they
+        //could not join. A maybe that is already stored stays when the event fills up
+        val capped = (status == EventParticipationStatus.ACCEPTED && event.chatId == null) || status == EventParticipationStatus.MAYBE
+        if (capped) {
+            event.maxUsers?.let { max -> require(!isFullFor(event, requestingUser, max)) { "Event is full" } }
         }
 
         //null = the write was a no-op (SEEN on an already answered event); nothing changed, nothing to push
@@ -742,6 +750,21 @@ class EventService(
         )
 
         return response
+    }
+
+
+    /**
+     * The same "full" as joining: [max] is reached and [userId] is not going yet. Someone already
+     * going keeps their place, so they may still step back to MAYBE (which frees it). A group event
+     * counts its group's members (as [ChatService.addMember] does on join), a groupless one its accepts.
+     */
+    private fun isFullFor(event: Event, userId: ObjectId, max: Int): Boolean {
+        val chatId = event.chatId
+        if (chatId != null) {
+            return !chatLookupService.isMember(userId, chatId) && chatLookupService.getMembers(chatId).size >= max
+        }
+        val accepted = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }
+        return accepted.none { it.userId == userId } && accepted.size >= max
     }
 
 

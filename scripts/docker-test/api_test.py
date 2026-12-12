@@ -3550,7 +3550,7 @@ ev_s, group_s = ev_s.get('id', '0' * 24), ev_s.get('chatId')
 for tok, who in [(tc, 'an uninvited friend'), (tf, 'a stranger')]:
     check(event_for(tok, ev_s) is None, f'INVITED_FRIENDS_ONLY: {who} never syncs it')
     rejected_for(call('POST', '/events/join', tok, body={'eventId': ev_s}, ok=400)[1], 'You can not access this event', f'{who} joins it')
-    for status in ('ACCEPTED', 'SEEN', 'DISMISSED'):
+    for status in ('ACCEPTED', 'SEEN', 'DISMISSED', 'MAYBE'):
         rejected_for(call('POST', '/events/participation', tok, body={'eventId': ev_s, 'status': status}, ok=400)[1],
                      'You can not access this event', f'{who} sets {status} on it')
     # Sending its id along: told it is gone, nothing of it comes back
@@ -3588,6 +3588,39 @@ solo = upsert_event(ta, {**ev_secret, 'title': 'Allein', 'invitedUsers': [b, c],
 rejected_for(call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'accept a full groupless event')
 call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'SEEN'}, ok=200)
 rejected_for(call('POST', '/events/join', tb, body={'eventId': solo.get('id')}, ok=400)[1], 'no group to join', 'join an event without a chat')
+# MAYBE (client 3.1.2): an answer that counts nowhere as going. The creator is always going, so no maybe for them
+def status_of(event, uid):
+    return next((x.get('status') for x in (event or {}).get('participations', []) if x.get('userId') == uid), None)
+for eid, kind in [(solo.get('id'), 'groupless'), (ev_s, 'group')]:
+    rejected_for(call('POST', '/events/participation', ta, body={'eventId': eid, 'status': 'MAYBE'}, ok=400)[1],
+                 'you are always going', f'creator says maybe to an own {kind} event')
+# Full is full for a maybe too: the group event (alice + bob) and the groupless one (alice holds the place)
+rejected_for(call('POST', '/events/participation', tc, body={'eventId': ev_s, 'status': 'MAYBE'}, ok=400)[1], 'Event is full', 'maybe on a full group event')
+rejected_for(call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'MAYBE'}, ok=400)[1], 'Event is full', 'maybe on a full groupless event')
+# Room for two (alice holds one): carol's maybe takes no place and SEEN keeps it; bob takes the last place, carol's maybe stays
+pair = (upsert_event(ta, {**ev_secret, 'title': 'Zu zweit', 'invitedUsers': [b, c], 'maxUsers': 2, 'createGroup': False}, 200)[1] or {}).get('id', '0' * 24)
+check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': 'MAYBE'}, ok=200)[1], c) == 'MAYBE', 'maybe: stored')
+check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': 'SEEN'}, ok=200)[1], c) == 'MAYBE', 'maybe: SEEN afterwards changes nothing')
+call('POST', '/events/participation', tb, body={'eventId': pair, 'status': 'ACCEPTED'}, ok=200)
+check(status_of(event_for(ta, pair), c) == 'MAYBE', 'maybe: stays when the event fills up')
+for status in ('ACCEPTED', 'MAYBE'):
+    rejected_for(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': status}, ok=400)[1], 'Event is full', f'maybe user sets {status} on the now full event')
+# A going user may still step back to maybe, which frees the place; then carol goes, says no, and maybe again
+check(status_of(call('POST', '/events/participation', tb, body={'eventId': pair, 'status': 'MAYBE'}, ok=200)[1], b) == 'MAYBE', 'maybe: a going user steps back on a full event')
+for status in ('ACCEPTED', 'DISMISSED', 'MAYBE'):
+    check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': status}, ok=200)[1], c) == status, f'maybe: carol switches to {status}')
+# A group event with room: a maybe does not get into the chat; joining (or an admin add) turns it into ACCEPTED, a member can not say maybe
+roomy = upsert_event(ta, {**ev_secret, 'title': 'Mit Platz', 'invitedUsers': [b, c], 'maxUsers': 5, 'createGroup': True}, 200)[1] or {}
+roomy_id, roomy_chat = roomy.get('id', '0' * 24), roomy.get('chatId')
+for tok in (tb, tc):
+    call('POST', '/events/participation', tok, body={'eventId': roomy_id, 'status': 'MAYBE'}, ok=200)
+check(b not in members_of(roomy_chat) and c not in members_of(roomy_chat), 'maybe: nobody got into the event chat')
+call('POST', '/events/join', tc, body={'eventId': roomy_id}, ok=200)
+add_member(ta, roomy_chat, b, 200)
+roomy_now = event_for(ta, roomy_id)
+check(status_of(roomy_now, c) == 'ACCEPTED' and status_of(roomy_now, b) == 'ACCEPTED', f'maybe: join and admin add both turn it into ACCEPTED: {roomy_now}')
+rejected_for(call('POST', '/events/participation', tc, body={'eventId': roomy_id, 'status': 'MAYBE'}, ok=400)[1],
+             'leave the group chat first', 'member says maybe to the event he is in')
 # Unknown and malformed ids, bad values
 for label, (method, path, kw, ok) in {
     'join an unknown event': ('POST', '/events/join', {'body': {'eventId': '0' * 24}}, 404),
@@ -4281,6 +4314,11 @@ deny('Event not found', 'POST', '/events/join', tn, 'join an unknown event', ok=
 with_group = (ev_upsert(tm, {**ev_ok, 'createGroup': True}, 200) or {}).get('id', NO_CHAT)
 call('POST', '/events/join', tn, body={'eventId': with_group}, ok=200)
 deny('You joined this event, leave the group chat first', 'POST', '/events/participation', tn, 'dismiss an event whose group one is in', body={'eventId': with_group, 'status': 'DISMISSED'})
+deny('You joined this event, leave the group chat first', 'POST', '/events/participation', tn, 'say maybe to an event whose group one is in', body={'eventId': with_group, 'status': 'MAYBE'})
+deny('You created this event, you are always going', 'POST', '/events/participation', tm, 'creator says maybe to an own event', body={'eventId': with_group, 'status': 'MAYBE'})
+full_solo = (ev_upsert(tm, {**ev_ok, 'maxUsers': 1}, 200) or {}).get('id', NO_CHAT)
+deny('Event is full', 'POST', '/events/participation', tn, 'accept a full groupless event', body={'eventId': full_solo, 'status': 'ACCEPTED'})
+deny('Event is full', 'POST', '/events/participation', tn, 'say maybe to a full event', body={'eventId': full_solo, 'status': 'MAYBE'})
 deny('Event not found', 'POST', '/events/participation', tn, 'participation in an unknown event', ok=404, body={'eventId': '0' * 24, 'status': 'ACCEPTED'})
 deny('Invalid page number', 'POST', '/events/sync', tn, 'event sync: page -1', params={'page': -1}, body=[])
 deny('Invalid page size', 'POST', '/events/sync', tn, 'event sync: page size 0', params={'page_size': 0}, body=[])
