@@ -17,6 +17,7 @@ import org.springframework.data.mongodb.core.query.Update
 import org.springframework.stereotype.Service
 import kotlin.jvm.optionals.getOrNull
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -141,7 +142,11 @@ class EventsLookupService(
                 .set("reminderMinutes", edited.reminderMinutes)
                 .set("sentReminders", edited.sentReminders)
                 .set("updatedAt", edited.updatedAt)
-                .set("updatedBy", edited.updatedBy),
+                .set("updatedBy", edited.updatedBy)
+                // Only set to mark a new deadline's 1-day reminder as skipped, in the same write as the
+                // deadline, so the scheduler never sees it open. Otherwise left as it is: the scheduler
+                // may have just claimed it.
+                .apply { edited.signupReminderSentFor?.let { set("signupReminderSentFor", it) } },
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
         )
@@ -258,20 +263,42 @@ class EventsLookupService(
      *
      * @return the event as it is now, to resolve from, or null when there is nothing to claim.
      */
-    fun claimSignupResolution(event: Event): Event? {
+    fun claimSignupResolution(event: Event): Event? = claimForDeadline(event, "signupResolvedFor")
+
+    /**
+     * Events whose sign-up deadline is at most a day ahead and not passed yet. Whether the reminder
+     * was already handled for the current deadline is checked by the caller and by [claimSignupReminder].
+     */
+    fun getEventsDueForSignupReminder(now: Instant): List<Event> {
+        val query = Query(
+            Criteria.where("signupDeadline.epochSeconds").gt(now.epochSeconds).lte((now + 1.days).epochSeconds)
+        )
+        return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /**
+     * Marks the reminder one day before [event]'s current deadline as sent, with the same rules as
+     * [claimSignupResolution], so it goes out once per deadline value.
+     *
+     * @return the event as it is now, to pick the recipients from, or null when there is nothing to claim.
+     */
+    fun claimSignupReminder(event: Event): Event? = claimForDeadline(event, "signupReminderSentFor")
+
+    /** Sets the marker [field] to [event]'s deadline while that deadline is unchanged and the marker does not hold it yet. */
+    private fun claimForDeadline(event: Event, field: String): Event? {
         val deadline = event.signupDeadline ?: return null
         val query = Query(
             Criteria.where("_id").`is`(event.id)
                 .and("signupDeadline.epochSeconds").`is`(deadline.epochSeconds)
                 .and("signupDeadline.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
                 .norOperator(
-                    Criteria.where("signupResolvedFor.epochSeconds").`is`(deadline.epochSeconds)
-                        .and("signupResolvedFor.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
+                    Criteria.where("$field.epochSeconds").`is`(deadline.epochSeconds)
+                        .and("$field.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
                 )
         )
         return mongoTemplate.findAndModify(
             query,
-            Update().set("signupResolvedFor", deadline),
+            Update().set(field, deadline),
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
         )

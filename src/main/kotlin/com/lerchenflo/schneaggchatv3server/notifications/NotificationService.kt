@@ -493,20 +493,31 @@ class NotificationService(
         return audience.filter { it in going }.toSet()
     }
 
-    fun notifyEventReminder(recipients: Collection<ObjectId>, eventId: String, eventTitle: String, startDate: Instant, leadMinutes: Int) {
+    /** Tells [recipients] that an event starts in [leadMinutes], or with [signupDeadline] that its sign-up closes then. */
+    fun notifyEventReminder(
+        recipients: Collection<ObjectId>,
+        eventId: String,
+        eventTitle: String,
+        startDate: Instant,
+        leadMinutes: Int,
+        signupDeadline: Instant? = null,
+    ) {
         val socket = SocketConnectionMessage.EventReminder(
             eventId = eventId,
             eventTitle = eventTitle,
             startDate = startDate.toEpochMilliseconds(),
             leadMinutes = leadMinutes,
+            signupDeadline = signupDeadline?.toEpochMilliseconds(),
         )
         val push = NotificationResponse.EventReminderNotificationResponse(
             eventId = eventId,
             eventTitle = eventTitle,
             startDate = startDate.toEpochMilliseconds(),
             leadMinutes = leadMinutes,
+            signupDeadline = signupDeadline?.toEpochMilliseconds(),
         )
-        val options = PushOptions(ttlSeconds = secondsUntil(startDate))
+        // A sign-up reminder is worthless once sign-up closed
+        val options = PushOptions(ttlSeconds = secondsUntil(signupDeadline ?: startDate))
         deliveryService.sendAll(recipients.distinct()) { Delivery.Alert(socket, push, options = options) }
     }
 

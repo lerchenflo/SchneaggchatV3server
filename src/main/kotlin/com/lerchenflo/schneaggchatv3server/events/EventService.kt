@@ -47,9 +47,13 @@ import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.server.ResponseStatusException
 import kotlin.reflect.KProperty1
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+
+/** How long before the sign-up deadline its reminder goes out. */
+private val SIGNUP_REMINDER_LEAD = 1.days
 
 /** Every creator-editable field of an event: exactly what [EventsLookupService.updateContent] writes. */
 private val CONTENT_FIELDS: List<KProperty1<Event, *>> = listOf(
@@ -155,6 +159,10 @@ class EventService(
         //Checked on every save, so moving the start before a stored deadline is refused too.
         //A past deadline is allowed: it closes sign-up at once
         require(signupDeadline == null || signupDeadline < startDate) { "Sign-up deadline must be before the start" }
+        //A new or moved deadline less than a day ahead gets no reminder (decisions 9 and 14): marked as
+        //handled. An unchanged deadline keeps its open reminder, the scheduler sends it.
+        val signupReminderSkipped = signupDeadline
+            ?.takeIf { it != existing?.signupDeadline && it - SIGNUP_REMINDER_LEAD <= now }
         //Group expiry stays in sync with the event: closeDate (or startDate if there's no closeDate) plus the
         //creator-chosen delay. NEVER means the group must not auto-expire.
         val groupExpiresAt = eventRequest.groupDeleteDelay.toDurationOrNull()?.let { (closeDate ?: startDate) + it }
@@ -183,6 +191,7 @@ class EventService(
             startDate = startDate,
             closeDate = closeDate,
             signupDeadline = signupDeadline,
+            signupReminderSentFor = signupReminderSkipped,
             invitedUsers = invitedUsers,
             participations = existing?.participations
                 ?: listOf(EventParticipation(userId = upsertingUser, status = EventParticipationStatus.ACCEPTED, updatedAt = now)),
@@ -505,13 +514,19 @@ class EventService(
     private fun reminderRecipients(event: Event): Set<ObjectId> =
         (event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId } + event.creatorId).toSet()
 
+    /** Sends every due start reminder and sign-up reminder. */
+    fun sendDueReminders(now: Instant = Clock.System.now()) {
+        sendDueStartReminders(now)
+        sendDueSignupReminders(now)
+    }
+
     /**
      * Sends every due reminder of the upcoming events, see [Event.reminderMinutes]. When several
      * reminders of one event are due at once (the server was down), only the one with the
      * shortest lead time is sent and the others are marked handled with it. An event with a group
      * chat also gets an [SystemEventType.EVENT_REMINDER] system message there, once per sent reminder.
      */
-    fun sendDueReminders(now: Instant = Clock.System.now()) {
+    private fun sendDueStartReminders(now: Instant) {
         eventsLookupService.getUpcomingEventsWithReminders(now).forEach { event ->
             runCatching {
                 val due = event.reminderMinutes.filter { event.reminderDueAt(it) <= now && !event.isReminderHandled(it) }
@@ -543,6 +558,46 @@ class EventService(
                 AppLogger.error("Event reminder for ${event.id.toHexString()} failed: ${e.message}", tag = "send_event_reminder_failed", error = e)
             }
         }
+    }
+
+    /**
+     * Sends the reminder one day before the sign-up deadline, once per deadline value, see
+     * [signupReminderRecipients]. A deadline set less than a day ahead was marked handled on save and
+     * gets none. Late after a server downtime, but never after the deadline. No group chat message:
+     * the members are going already.
+     */
+    private fun sendDueSignupReminders(now: Instant) {
+        eventsLookupService.getEventsDueForSignupReminder(now).forEach { candidate ->
+            runCatching {
+                val deadline = candidate.signupDeadline ?: return@forEach
+                if (deadline <= now || deadline - SIGNUP_REMINDER_LEAD > now || candidate.signupReminderSentFor == deadline) return@forEach
+                val event = eventsLookupService.claimSignupReminder(candidate) ?: return@forEach
+
+                notificationService.notifyEventReminder(
+                    recipients = signupReminderRecipients(event),
+                    eventId = event.id.toHexString(),
+                    eventTitle = event.title,
+                    startDate = event.startDate,
+                    leadMinutes = SIGNUP_REMINDER_LEAD.inWholeMinutes.toInt(),
+                    signupDeadline = deadline,
+                )
+            }.onFailure { e ->
+                AppLogger.error("Sign-up reminder for ${candidate.id.toHexString()} failed: ${e.message}", tag = "send_signup_reminder_failed", error = e)
+            }
+        }
+    }
+
+    /**
+     * Who still has to decide: every MAYBE (invited or not) and the invitees who did not answer (no
+     * entry or SEEN). Not the creator, and not members of the event's group chat: they count as going.
+     */
+    private fun signupReminderRecipients(event: Event): Set<ObjectId> {
+        val members = event.chatId?.let { id -> chatLookupService.getMembers(id).map { it.userId }.toSet() }.orEmpty()
+        val answered = event.participations.filter { it.status != EventParticipationStatus.SEEN }.map { it.userId }.toSet()
+        val maybes = event.participations.filter { it.status == EventParticipationStatus.MAYBE }.map { it.userId }
+        return (maybes + event.invitedUsers.filter { it !in answered })
+            .filter { it != event.creatorId && it !in members }
+            .toSet()
     }
 
     /**

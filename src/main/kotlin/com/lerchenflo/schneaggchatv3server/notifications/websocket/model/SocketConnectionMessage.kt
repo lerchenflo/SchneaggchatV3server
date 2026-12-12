@@ -68,12 +68,16 @@ sealed interface SocketConnectionMessage {
      */
     data class EventChange(val event: EventResponse, val newEntry: Boolean, val deleted: Boolean, val inviterId: String? = null) : SocketConnectionMessage
 
-    /** OUTBOUND: socket twin of the `event_reminder` push. [startDate] is epoch millis. */
+    /**
+     * OUTBOUND: socket twin of the `event_reminder` push. [startDate] is epoch millis. With
+     * [signupDeadline] (epoch millis) it is the reminder one day before sign-up closes, null on start reminders.
+     */
     data class EventReminder(
         val eventId: String,
         val eventTitle: String,
         val startDate: Long,
         val leadMinutes: Int,
+        val signupDeadline: Long? = null,
     ) : SocketConnectionMessage
 
     /**
