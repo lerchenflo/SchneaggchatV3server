@@ -237,6 +237,80 @@ class EventsLookupService(
         return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids)), Event::class.java)
     }
 
+    /**
+     * Events whose sign-up deadline passed and that have not ended. Whether the resolution already ran
+     * for the current deadline is checked by the caller and by [claimSignupResolution].
+     */
+    fun getEventsDueForSignupResolution(now: Instant): List<Event> {
+        val query = Query(
+            Criteria.where("signupDeadline.epochSeconds").lte(now.epochSeconds).orOperator(
+                Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
+                Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt(now.epochSeconds),
+            )
+        )
+        return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /**
+     * Marks the sign-up resolution of [event]'s current deadline as done, in one atomic write. Only
+     * succeeds while the deadline is still the one [event] was read with and was not resolved yet, so
+     * two scheduler runs (or a run and an edit that moved the deadline) never resolve it twice.
+     *
+     * @return the event as it is now, to resolve from, or null when there is nothing to claim.
+     */
+    fun claimSignupResolution(event: Event): Event? {
+        val deadline = event.signupDeadline ?: return null
+        val query = Query(
+            Criteria.where("_id").`is`(event.id)
+                .and("signupDeadline.epochSeconds").`is`(deadline.epochSeconds)
+                .and("signupDeadline.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
+                .norOperator(
+                    Criteria.where("signupResolvedFor.epochSeconds").`is`(deadline.epochSeconds)
+                        .and("signupResolvedFor.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
+                )
+        )
+        return mongoTemplate.findAndModify(
+            query,
+            Update().set("signupResolvedFor", deadline),
+            FindAndModifyOptions.options().returnNew(true),
+            Event::class.java
+        )
+    }
+
+    /**
+     * Sets [userId]'s answer to [status], but only while it is still one of [from]; with SEEN in [from]
+     * a user without any entry counts too and gets one. So an answer that changed meanwhile (an admin
+     * add, a dismiss) is never overwritten.
+     *
+     * @return the updated event, or null when the answer was no longer one of [from].
+     */
+    fun changeParticipationIf(eventId: ObjectId, userId: ObjectId, from: Set<EventParticipationStatus>, status: EventParticipationStatus): Event? {
+        val now = Clock.System.now()
+        val returnNew = FindAndModifyOptions.options().returnNew(true)
+        val changed = mongoTemplate.findAndModify(
+            Query(
+                Criteria.where("_id").`is`(eventId).and("participations").elemMatch(
+                    Criteria.where("userId").`is`(userId).and("status").`in`(from.map { it.name })
+                )
+            ),
+            Update()
+                .set("participations.\$.status", status)
+                .set("participations.\$.updatedAt", now)
+                .set("updatedAt", now),
+            returnNew,
+            Event::class.java
+        )
+        if (changed != null || EventParticipationStatus.SEEN !in from) return changed
+        return mongoTemplate.findAndModify(
+            Query(Criteria.where("_id").`is`(eventId).and("participations.userId").ne(userId)),
+            Update()
+                .push("participations", EventParticipation(userId = userId, status = status, updatedAt = now))
+                .set("updatedAt", now),
+            returnNew,
+            Event::class.java
+        )
+    }
+
     fun findParticipation(event: Event, userId: ObjectId): EventParticipation? {
         return event.participations.firstOrNull { it.userId == userId }
     }

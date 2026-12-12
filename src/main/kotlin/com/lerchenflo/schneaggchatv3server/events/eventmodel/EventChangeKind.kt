@@ -5,4 +5,6 @@ enum class EventChangeKind {
     START,     // the start date moved
     LOCATION,  // the location was set, moved or removed
     CANCELLED, // the event was deleted before it ended
+    SIGNED_UP,     // sign-up deadline: the recipient's maybe became going
+    NOT_SIGNED_UP, // sign-up deadline: the event was full, the recipient's maybe became dismissed
 }

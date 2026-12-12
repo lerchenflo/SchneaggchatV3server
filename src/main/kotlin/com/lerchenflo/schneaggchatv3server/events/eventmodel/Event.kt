@@ -53,6 +53,19 @@ data class Event(
      */
     val signupDeadline: Instant? = null,
 
+    /**
+     * The [signupDeadline] the sign-up resolution already ran for; a moved deadline makes it stale, so
+     * a later deadline gets resolved again. Only written by
+     * [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.claimSignupResolution].
+     */
+    val signupResolvedFor: Instant? = null,
+
+    /**
+     * The [signupDeadline] the reminder one day before it was already handled for (sent, or skipped
+     * because the deadline was set less than a day ahead). Same staleness rule as [signupResolvedFor].
+     */
+    val signupReminderSentFor: Instant? = null,
+
     val invitedUsers: List<ObjectId>,
 
     /** One entry per user at most - see [EventParticipation]. Default keeps documents written before this field existed loadable. */
@@ -109,3 +122,12 @@ fun Event.isSignupClosed(now: Instant): Boolean = signupDeadline?.let { it <= no
 /** True for the creator (always going) and for users with an ACCEPTED entry. */
 fun Event.isGoing(userId: ObjectId): Boolean =
     userId == creatorId || participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }
+
+/**
+ * True when [userId] still gets the event once sign-up closed: going, or a MAYBE the resolution has
+ * not reached yet (it runs up to about a minute after the deadline), so the event does not vanish
+ * and come back for them.
+ */
+fun Event.keepsAccessAfterDeadline(userId: ObjectId): Boolean =
+    isGoing(userId) || (signupResolvedFor != signupDeadline &&
+        participations.any { it.userId == userId && it.status == EventParticipationStatus.MAYBE })

@@ -25,7 +25,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toDurationOrNull
@@ -545,6 +545,96 @@ class EventService(
     }
 
     /**
+     * Resolves every passed sign-up deadline once per deadline value: the MAYBEs become going in the
+     * order they answered (earliest first) until the event is full, by the same count as "Event is full"
+     * (group event: they are added to its chat); the other MAYBEs and the invitees who never answered
+     * (no entry or SEEN) become DISMISSED. The former MAYBEs get a SIGNED_UP or NOT_SIGNED_UP alert.
+     */
+    fun resolveSignups(now: Instant = Clock.System.now()) {
+        eventsLookupService.getEventsDueForSignupResolution(now).forEach { candidate ->
+            runCatching {
+                if (!candidate.isSignupClosed(now) || candidate.signupResolvedFor == candidate.signupDeadline) return@forEach
+                val event = eventsLookupService.claimSignupResolution(candidate) ?: return@forEach
+                resolveSignup(event)
+            }.onFailure { e ->
+                AppLogger.error("Sign-up resolution for ${candidate.id.toHexString()} failed: ${e.message}", tag = "event_signup_resolution_failed", error = e)
+            }
+        }
+    }
+
+    private fun resolveSignup(event: Event) {
+        val groupId = event.chatId
+        //Group members always count as going; this also repairs members without an entry (joined before participations existed)
+        val members = groupId?.let { id -> chatLookupService.getMembers(id).map { it.userId }.toSet() }.orEmpty()
+        var going = event.participations.count { it.status == EventParticipationStatus.ACCEPTED }
+        var changed = false
+        val signedUp = mutableListOf<ObjectId>()
+        val notSignedUp = mutableListOf<ObjectId>()
+
+        val maybes = event.participations
+            .filter { it.status == EventParticipationStatus.MAYBE && it.userId != event.creatorId }
+            .sortedBy { it.updatedAt }
+            .map { it.userId }
+        for (userId in maybes) {
+            val gotPlace = if (groupId != null) addToEventGroup(groupId, userId, event.maxUsers) else event.maxUsers?.let { going < it } ?: true
+            val status = if (gotPlace) EventParticipationStatus.ACCEPTED else EventParticipationStatus.DISMISSED
+            //Skipped when the answer changed meanwhile (stepped out at the same moment)
+            eventsLookupService.changeParticipationIf(event.id, userId, setOf(EventParticipationStatus.MAYBE), status) ?: continue
+            changed = true
+            if (gotPlace) {
+                going++
+                signedUp += userId
+            } else {
+                notSignedUp += userId
+            }
+        }
+
+        val answered = event.participations.filter { it.status != EventParticipationStatus.SEEN }.map { it.userId }.toSet()
+        event.invitedUsers.filter { it != event.creatorId && it !in answered }.forEach { userId ->
+            val status = if (userId in members) EventParticipationStatus.ACCEPTED else EventParticipationStatus.DISMISSED
+            if (eventsLookupService.changeParticipationIf(event.id, userId, setOf(EventParticipationStatus.SEEN), status) != null) changed = true
+        }
+
+        if (!changed) return
+        val resolved = eventsLookupService.findById(event.id) ?: return
+        notificationService.notifyEventUpdate(eventResponse = resolved.toResponse(), newEntry = false, deleted = false)
+        for ((recipients, kind) in listOf(signedUp to EventChangeKind.SIGNED_UP, notSignedUp to EventChangeKind.NOT_SIGNED_UP)) {
+            //Nobody triggered it, so the alert names the creator
+            notificationService.notifyEventChangeAlert(
+                recipients = recipients,
+                eventId = resolved.id.toHexString(),
+                eventTitle = resolved.title,
+                changes = listOf(kind),
+                startDate = resolved.startDate,
+                endDate = resolved.closeDate ?: resolved.startDate,
+                actorId = resolved.creatorId,
+            )
+        }
+    }
+
+    /**
+     * Puts [userId] into the event's group [groupId] for the sign-up resolution, like a join.
+     * @return true when they are in it now, false when the group is full.
+     */
+    private fun addToEventGroup(groupId: ObjectId, userId: ObjectId, maxUsers: Int?): Boolean {
+        if (chatLookupService.isMember(userId, groupId)) return true
+        try {
+            chatService.addMember(chatId = groupId, memberId = userId, maxMembers = maxUsers)
+        } catch (e: IllegalArgumentException) {
+            //Full, unless an admin added them at the same moment
+            return chatLookupService.isMember(userId, groupId)
+        }
+        chatService.touchChat(groupId)
+        notifyChat(groupId)
+        systemMessageService.chatEvent(
+            chatId = groupId,
+            eventType = SystemEventType.GROUP_MEMBER_JOINED_EVENT,
+            actorId = userId,
+        )
+        return true
+    }
+
+    /**
      * Break the event <-> group link. Both flags false = detach only: the event survives with
      * groupId = null and the group survives (keeping its expiresAt). The event remembers that chat
      * as previousGroupId, so a later createGroup reconnects it. Each true flag deletes that side.
@@ -790,7 +880,7 @@ class EventService(
     /** Who gets the event: the visibility rule, and once sign-up is closed only the creator and the going users (every visibility). */
     private fun canAccessEvent(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
         canSeeByVisibility(requesterId, event, friends) &&
-            (!event.isSignupClosed(Clock.System.now()) || event.isGoing(requesterId))
+            (!event.isSignupClosed(Clock.System.now()) || event.keepsAccessAfterDeadline(requesterId))
 
     private fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
         if (event.creatorId == requesterId) return true

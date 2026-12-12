@@ -26,6 +26,7 @@ client session for 3.1.2 (client plan `SchneaggchatV3/plans/event-signup-deadlin
 | 11 | Resolution timing | Scheduled job every 60 s (like reminders): up to ~1 min after the deadline; refusals are exact | design | 2026-12-12 |
 | 12 | EventChange audience | Filtered by the access rule; on an edit: whoever could access before or after the save (so a deadline moved into the past reaches the devices that must hide it) | privacy | 2026-12-12 |
 | 13 | MAYBE users between the deadline and the resolution (up to ~1 min) | Keep access (sync, event fetch); join stays refused | client, user: no vanish-and-return | 2026-12-12 |
+| 14 | Deadline moved after the 1-day push went out, now less than a day ahead | No new push (same rule as a deadline set less than a day ahead); the app shows the new time through the event update | user | 2026-12-12 |
 
 ## Reuse
 - `EventReminderScheduler` (60 s job) calls the new resolution and the deadline reminder.
@@ -62,7 +63,7 @@ client session for 3.1.2 (client plan `SchneaggchatV3/plans/event-signup-deadlin
    `EventsLookupService.kt` (`updateContent`) - compileKotlin.
 2. [x] Response field + access rule + "Sign-up is closed" - `EventResponse.kt`, `EventMapper.kt`, `Event.kt`
    (`isSignupClosed`, `isGoing`), `EventService.kt`, `api_test.py` (steps 1+2, refusal matrix) - compileKotlin + Docker API test.
-3. [ ] Resolution job + alert kinds + MAYBE access window (decision 13) - `Event.kt` (markers), `EventsLookupService.kt`,
+3. [x] Resolution job + alert kinds + MAYBE access window (decision 13) - `Event.kt` (markers), `EventsLookupService.kt`,
    `EventService.kt`, `EventReminderScheduler.kt`, `EventChangeKind.kt` - compileKotlin.
 4. [ ] EventChange audience (decision 12) + test for step 3 - `NotificationService.kt`, `EventService.kt`, `api_test.py`
    (deadline ~30 s ahead, checked at the end) - compileKotlin + Docker API test.
