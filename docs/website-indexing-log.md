@@ -32,6 +32,7 @@ Current work: `docs/website-seo-plan.md`.
 | 2026-12-11 | Search Console reading (details below); live test of `/sitemap.xml` | live test: "URL ist für Google verfügbar", so the old "couldn't fetch" status was stale |
 | 2026-12-11 | Sitemap resubmitted in Search Console (via Safari) | "Sitemap wurde eingereicht"; status pending |
 | 2026-12-11 | `305e34a`..`f03c7f4` (beta, not deployed yet): header/footer as server-rendered Thymeleaf fragment on all 9 pages (links visible without JS); Impressum `/impressum.html` (name and place from `.env`: `IMPRESSUM_NAME`, `IMPRESSUM_RESIDENCE`); sitemap with stats + impressum and `lastmod` | local stack: every page 200 with header/footer, `/index.html` 301; Docker API test PASS (0 problems) |
+| 2026-12-12 | `ee05249` (beta, not deployed yet): start page texts rewritten without slogans; headline "Die Chat-App aus Vorarlberg", title "Schneaggchat - Chat-App aus Vorarlberg für Android, iOS und Desktop", description and JSON-LD description to match; `lastmod` of `/` 2026-12-12 | - |
 
 ## Search Console on 2026-12-11
 - 0 indexed, 11 not indexed (whole Domain property, last update 07.12.26).

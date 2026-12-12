@@ -2336,13 +2336,6 @@ header.scrolled {
     padding: 8rem 5% 4rem;
 }
 
-.compare-subtitle {
-    text-align: center;
-    color: #9fb8a8;
-    margin: -3.5rem auto 3rem;
-    max-width: 640px;
-}
-
 .compare-scroll {
     position: relative;
     overflow-x: auto;
@@ -2513,10 +2506,6 @@ header.scrolled {
 @media (max-width: 768px) {
     .compare {
         padding: 4rem 5% 2rem;
-    }
-
-    .compare-subtitle {
-        margin-top: -2.5rem;
     }
 
     .compare-table th,
