@@ -239,7 +239,8 @@ class EventService(
             notificationService.notifyEventUpdate(
                 eventResponse = response,
                 newEntry = false,
-                deleted = false
+                deleted = false,
+                previous = existing.toResponse(),
             )
         }
 
@@ -597,8 +598,8 @@ class EventService(
 
         if (!changed) return
         val resolved = eventsLookupService.findById(event.id) ?: return
-        notificationService.notifyEventUpdate(eventResponse = resolved.toResponse(), newEntry = false, deleted = false)
-        for ((recipients, kind) in listOf(signedUp to EventChangeKind.SIGNED_UP, notSignedUp to EventChangeKind.NOT_SIGNED_UP)) {
+        notificationService.notifyEventUpdate(eventResponse = resolved.toResponse(), newEntry = false, deleted = false, alsoNotify = signedUp + notSignedUp)
+        for ([recipients, kind] in listOf(signedUp to EventChangeKind.SIGNED_UP, notSignedUp to EventChangeKind.NOT_SIGNED_UP)) {
             //Nobody triggered it, so the alert names the creator
             notificationService.notifyEventChangeAlert(
                 recipients = recipients,

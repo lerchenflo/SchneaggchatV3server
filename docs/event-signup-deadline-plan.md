@@ -65,8 +65,9 @@ client session for 3.1.2 (client plan `SchneaggchatV3/plans/event-signup-deadlin
    (`isSignupClosed`, `isGoing`), `EventService.kt`, `api_test.py` (steps 1+2, refusal matrix) - compileKotlin + Docker API test.
 3. [x] Resolution job + alert kinds + MAYBE access window (decision 13) - `Event.kt` (markers), `EventsLookupService.kt`,
    `EventService.kt`, `EventReminderScheduler.kt`, `EventChangeKind.kt` - compileKotlin.
-4. [ ] EventChange audience (decision 12) + test for step 3 - `NotificationService.kt`, `EventService.kt`, `api_test.py`
-   (deadline ~30 s ahead, checked at the end) - compileKotlin + Docker API test.
+4. [x] EventChange audience (decision 12) + test for step 3 + scheduler pool test - `NotificationService.kt` (also the
+   invite push's copy of the audience rule), `EventService.kt`, `api_test.py` (deadline ~30 s ahead, checked at the end;
+   test socket answers pings), `SchedulingPoolTest.kt` - compileKotlin + run.sh unit + Docker API test.
 5. [ ] 1-day reminder push - `NotificationService.kt`, `NotificationResponse.kt`, `SocketConnectionMessage.kt`,
    `EventService.kt`, `EventsLookupService.kt` - compileKotlin.
 6. [ ] Test for step 5 + reply to client - `api_test.py` (deadline 1 day + ~20 s ahead) - Docker API test.

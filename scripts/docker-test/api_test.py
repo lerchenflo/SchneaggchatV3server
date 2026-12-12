@@ -255,6 +255,8 @@ class WS:
                                 pass
                     elif op == 8:
                         s.closed = True
+                    elif op == 9:  # answer the server's ping, so a socket kept open for minutes is not dropped
+                        s.send_raw(payload, opcode=10)
         except Exception:
             pass
         s.closed = True
@@ -3636,8 +3638,26 @@ rejected_for(upsert_event(ta, {**dl_body, 'eventId': dl_id, 'startDate': dl_body
 check((upsert_event(ta, {**{k: v for k, v in dl_body.items() if k != 'signupDeadline'}, 'eventId': dl_id}, 200)[1] or {}).get('signupDeadline') is None,
       'deadline: not sent = none (old apps are cut off)')
 call('POST', '/events/join', tb, body={'eventId': dl_id}, ok=200)  # bob is going, carol and dave have not answered
-# A deadline in the past is allowed: it closes sign-up at once
-upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': int(time.time() * 1000) - MIN}, 200)
+ws_dl_b, ws_dl_d = WS(tb), WS(td)
+time.sleep(.4)
+
+
+def got_change(ws, eid):
+    return any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == eid for m in ws.messages)
+
+
+# A deadline in the past is allowed: it closes sign-up at once. Dave could see the event before this edit, so it still reaches him
+dl_past = int(time.time() * 1000) - MIN
+upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past}, 200)
+time.sleep(.6)
+check(got_change(ws_dl_d, dl_id), 'deadline moved into the past: the edit still reaches dave, so his app can hide the event')
+ws_dl_b.messages.clear()
+ws_dl_d.messages.clear()
+upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past, 'description': 'Anmeldung geschlossen'}, 200)
+time.sleep(.6)
+check(got_change(ws_dl_b, dl_id) and not got_change(ws_dl_d, dl_id), 'deadline passed: an edit reaches the going user, not the invitee without access')
+ws_dl_b.close()
+ws_dl_d.close()
 check(event_for(tc, dl_id) is None and event_for(td, dl_id) is None, 'deadline passed: invitees who are not going no longer get the event')
 code, synced = call('POST', '/events/sync', tc, body=[{'id': dl_id, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
 check(dl_id in (synced or {}).get('deletedEvents', []), 'deadline passed: sync removes it from the invitee')
@@ -3650,6 +3670,15 @@ add_member(ta, dl_chat, c, 200)
 check(status_of(event_for(tc, dl_id), c) == 'ACCEPTED', 'deadline passed: an admin add still works, carol is going and has the event again')
 upsert_event(ta, {**dl_body, 'eventId': dl_id}, 200)  # moved later again
 check(event_for(td, dl_id) is not None, 'deadline moved later: open again for the invitees')
+# Resolution by the scheduler, checked at the end: the going users keep their places, then the maybes earliest first until full
+res_at = int(time.time() * 1000) + 30_000
+res_solo = (upsert_event(ta, {**dl_body, 'title': 'Auflösung ohne Gruppe', 'createGroup': False, 'maxUsers': 3, 'signupDeadline': res_at}, 200)[1] or {}).get('id', '0' * 24)
+res_grp = upsert_event(ta, {**dl_body, 'title': 'Auflösung mit Gruppe', 'createGroup': True, 'signupDeadline': res_at}, 200)[1] or {}
+res_grp_id, res_grp_chat = res_grp.get('id', '0' * 24), res_grp.get('chatId')
+for tok, eid, status in [(tc, res_solo, 'MAYBE'), (tb, res_solo, 'MAYBE'), (td, res_solo, 'ACCEPTED'), (tb, res_grp_id, 'MAYBE'), (td, res_grp_id, 'SEEN')]:
+    call('POST', '/events/participation', tok, body={'eventId': eid, 'status': status}, ok=200)
+    time.sleep(.05)  # the maybes' order is their answer time
+ws_res_b, ws_res_c = WS(tb), WS(tc)
 # Unknown and malformed ids, bad values
 for label, (method, path, kw, ok) in {
     'join an unknown event': ('POST', '/events/join', {'body': {'eventId': '0' * 24}}, 404),
@@ -5142,6 +5171,34 @@ if sent.strip() in ('', '0'):
 else:
     print(f'ok   event reminder sent ({sent.strip()} entry)')
 time.sleep(1.5)
+print('\n== Sign-up deadline resolution')
+
+
+def resolved(eid):
+    return mongo(f"var e = db.events.findOne({{_id: ObjectId('{eid}')}}); print(e && e.signupResolvedFor ? 1 : 0)").strip() == '1'
+
+
+def alert_kinds(ws, eid):
+    return [m.get('changes') for m in ws.messages if m.get('_class') == 'eventupdatealert' and m.get('eventId') == eid]
+
+
+for _ in range(150):
+    if resolved(res_solo) and resolved(res_grp_id):
+        break
+    time.sleep(1)
+check(resolved(res_solo) and resolved(res_grp_id), 'sign-up resolution ran for both events within 150 s')
+time.sleep(1)
+solo_now, grp_now = event_for(ta, res_solo), event_for(ta, res_grp_id)
+check([status_of(solo_now, u) for u in (d, c, b)] == ['ACCEPTED', 'ACCEPTED', 'DISMISSED'],
+      f'resolution without a group: the going user first, then the earliest maybe, the other one dismissed: {(solo_now or {}).get("participations")}')
+check(status_of(grp_now, b) == 'ACCEPTED' and b in members_of(res_grp_chat), 'resolution with a group: the maybe is going and in the chat')
+check(status_of(grp_now, c) == 'DISMISSED' and status_of(grp_now, d) == 'DISMISSED', 'resolution: invitees without an answer or with SEEN are dismissed')
+check(alert_kinds(ws_res_c, res_solo) == [['SIGNED_UP']] and alert_kinds(ws_res_b, res_solo) == [['NOT_SIGNED_UP']] and alert_kinds(ws_res_b, res_grp_id) == [['SIGNED_UP']],
+      f'resolution alerts: carol {alert_kinds(ws_res_c, res_solo)}, bob {alert_kinds(ws_res_b, res_solo)} / {alert_kinds(ws_res_b, res_grp_id)}')
+check(got_change(ws_res_b, res_solo), 'resolution: the dismissed maybe still gets the event update with the new answer')
+check(event_for(tb, res_solo) is None and event_for(tc, res_solo) is not None, 'resolution: the dismissed maybe loses the event, the signed up one keeps it')
+ws_res_b.close()
+ws_res_c.close()
 print('\n== Name fields replaced by user ids')
 
 
