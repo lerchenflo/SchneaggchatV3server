@@ -1204,30 +1204,50 @@ call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': ''}, ok=
 call('POST', '/messages/edit', ta, body={'messageId': '0' * 24, 'newContent': 'Weg'}, ok=404)
 code, edited = call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': 'Einmal (bearbeitet)'}, ok=200)
 check(isinstance(edited, dict) and edited.get('edited') is True and edited.get('content') == 'Einmal (bearbeitet)', f'edit: content and edited flag: {str(edited)[:160]}')
+code, x = call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': 'Einmal (bearbeitet)'}, ok=200)
+check(isinstance(x, dict) and x.get('content') == 'Einmal (bearbeitet)' and x.get('version') == (edited or {}).get('version'),
+      f'edit with the same text again (offline resend): 200, nothing saved, same version: {str(x)[:160]}')
 seen_b = synced_messages(tb)[0].get(mx, {})
 check(seen_b.get('content') == 'Einmal (bearbeitet)' and seen_b.get('edited') is True, 'edit: the other member gets the new content')
 code, x = call('POST', '/messages/edit', tb, body={'messageId': in_group.get('messageId', mx), 'newContent': 'Gruppe neu'}, ok=200)
 check(isinstance(x, dict) and x.get('content') == 'Gruppe neu', 'edit of an own group message')
 
-# Reactions: toggle per emoji, several emojis per user, members only
+# Reactions: add / remove per emoji (add required, apps without it are cut off), several emojis per user, members only
 reactions_of = lambda body: sorted((r.get('userId'), r.get('content')) for r in body.get('reactions', [])) if isinstance(body, dict) else body
-rejected_for(call('POST', '/messages/react', tc, body={'messageId': mx, 'content': '👍'}, ok=403)[1], 'CHAT_NOT_MEMBER', 'react to a chat of others')
-rejected_for(call('POST', '/messages/react', td, body={'messageId': in_group.get('messageId', mx), 'content': '👍'}, ok=403)[1],
+rejected_for(call('POST', '/messages/react', tc, body={'messageId': mx, 'content': '👍', 'add': True}, ok=403)[1], 'CHAT_NOT_MEMBER', 'react to a chat of others')
+rejected_for(call('POST', '/messages/react', td, body={'messageId': in_group.get('messageId', mx), 'content': '👍', 'add': True}, ok=403)[1],
              'CHAT_NOT_MEMBER', 'react in a group dave is not in')
 for content in ('', 'x' * 11):
-    call('POST', '/messages/react', tb, body={'messageId': mx, 'content': content}, ok=400)
-call('POST', '/messages/react', tb, body={'messageId': '0' * 24, 'content': '👍'}, ok=404)
-code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂'}, ok=200)
+    call('POST', '/messages/react', tb, body={'messageId': mx, 'content': content, 'add': True}, ok=400)
+call('POST', '/messages/react', tb, body={'messageId': '0' * 24, 'content': '👍', 'add': True}, ok=404)
+call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂'}, ok=400)  # without add (apps 3.1.1, the old toggle)
+code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂', 'add': True}, ok=200)
 check(reactions_of(x) == [(b, '😂')], f'react: the reaction is on the message: {reactions_of(x)}')
-code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '❤️'}, ok=200)
+code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '❤️', 'add': True}, ok=200)
 check(reactions_of(x) == sorted([(b, '😂'), (b, '❤️')]), f'a second emoji of the same user is added: {reactions_of(x)}')
-code, x = call('POST', '/messages/react', ta, body={'messageId': mx, 'content': '😂'}, ok=200)
+code, x = call('POST', '/messages/react', ta, body={'messageId': mx, 'content': '😂', 'add': True}, ok=200)
 check(len(reactions_of(x)) == 3, f'the sender may react too: {reactions_of(x)}')
-code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂'}, ok=200)
-check(reactions_of(x) == sorted([(a, '😂'), (b, '❤️')]), f'the same emoji again takes it back (only that user): {reactions_of(x)}')
-code, x = call('POST', '/messages/react', tc, body={'messageId': in_group.get('messageId', mx), 'content': '🎉'}, ok=200)
+code, x = call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '😂', 'add': False}, ok=200)
+check(reactions_of(x) == sorted([(a, '😂'), (b, '❤️')]), f'add=false takes it back (only that user): {reactions_of(x)}')
+code, x = call('POST', '/messages/react', tc, body={'messageId': in_group.get('messageId', mx), 'content': '🎉', 'add': True}, ok=200)
 check(reactions_of(x) == [(c, '🎉')], 'a group member reacts to a group message')
 check(reactions_of(synced_messages(ta)[0].get(mx, {})) == sorted([(a, '😂'), (b, '❤️')]), 'reactions reach the other member through the sync')
+
+# Reactions resent (offline queue, 3.1.2): the repeat changes nothing, no new version
+def react(tok, mid, content, add):
+    return call('POST', '/messages/react', tok, body={'messageId': mid, 'content': content, 'add': add}, ok=200)[1] or {}
+
+
+r_on, r_again = react(tb, mx, '👍', add=True), react(tb, mx, '👍', add=True)
+check((b, '👍') in reactions_of(r_on) and reactions_of(r_again) == reactions_of(r_on) and r_again.get('version') == r_on.get('version'),
+      f'react add=true twice: the reaction stays, the repeat saves nothing: {reactions_of(r_again)}')
+r_off, r_again = react(tb, mx, '👍', add=False), react(tb, mx, '👍', add=False)
+check((b, '👍') not in reactions_of(r_off) and r_off.get('version', 0) > r_on.get('version', 0) and r_again.get('version') == r_off.get('version'),
+      f'react add=false twice: the reaction is gone, the repeat saves nothing: {reactions_of(r_again)}')
+x = react(tb, mx, ' ❤️', add=True)
+check(reactions_of(x).count((b, '❤️')) == 1 and x.get('version') == r_off.get('version'), f'react: " ❤️" finds the stored "❤️" (no second one): {reactions_of(x)}')
+x = react(tb, mx, '❤️ ', add=False)
+check((b, '❤️') not in reactions_of(x), f'react: add=false with "❤️ " removes the stored "❤️": {reactions_of(x)}')
 
 # Delete: only the sender, then gone for edits and reactions, and marked in every member's sync
 rejected_for(call('DELETE', '/messages/delete', tb, params={'messageid': mx}, ok=400)[1], 'Only the sender can delete', 'delete')
@@ -1238,7 +1258,7 @@ check(isinstance(tomb, dict) and tomb.get('messageId') == mx and tomb.get('delet
       and tomb.get('reactions') == [] and tomb.get('version', 0) > (edited or {}).get('version', 0),
       f'delete answers the tombstone: deleted, content "", no poll, no reactions, a higher version (plan 2): {str(tomb)[:200]}')
 rejected_for(call('POST', '/messages/edit', ta, body={'messageId': mx, 'newContent': 'Nach dem Löschen'}, ok=400)[1], 'deleted message', 'edit deleted')
-rejected_for(call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '👍'}, ok=400)[1], 'deleted message', 'react deleted')
+rejected_for(call('POST', '/messages/react', tb, body={'messageId': mx, 'content': '👍', 'add': True}, ok=400)[1], 'deleted message', 'react deleted')
 found_b, deleted_b, _ = synced_messages(tb)
 check(not deleted_b and found_b.get(mx, {}).get('deleted') is True and found_b.get(mx, {}).get('content') == '',
       f'delete: the other member gets the tombstone row in updatedMessages, no deletedMessages (plan 2): {str(found_b.get(mx))[:120]}')
@@ -1296,7 +1316,7 @@ before_removal = send_text(tc, GM, 'Bevor ich rausfliege') or {}
 add_member(tb, gm, c, 200, action='REMOVE_USER')
 check(members_of(gm) == {a: True, b: True} and system_messages(gm, 'GROUP_MEMBER_REMOVED', b) == 1, 'admin removes carol: one GROUP_MEMBER_REMOVED by bob')
 rejected_for(send_text(tc, GM, 'Noch da?', ok=403), 'CHAT_NOT_MEMBER', 'removed member writes')
-rejected_for(call('POST', '/messages/react', tc, body={'messageId': before_removal.get('messageId', '0' * 24), 'content': '👍'}, ok=403)[1],
+rejected_for(call('POST', '/messages/react', tc, body={'messageId': before_removal.get('messageId', '0' * 24), 'content': '👍', 'add': True}, ok=403)[1],
              'CHAT_NOT_MEMBER', 'removed member reacts')
 rejected_for(call('POST', '/messages/edit', tc, body={'messageId': before_removal.get('messageId', '0' * 24), 'newContent': 'x'}, ok=403)[1],
              'CHAT_NOT_MEMBER', 'removed member edits her old message')
@@ -1499,7 +1519,7 @@ expired = synced_message(tb, old_img)
 check(expired.get('mediaExpired') is True and expired.get('version', 0) > version_before,
       f"retention: sync delivers mediaExpired with a new version ({version_before} -> {expired.get('version')})")
 check(expired.get('content') == 'Altes Bild' and expired.get('deleted') is False, 'retention: caption kept, message not deleted')
-call('POST', '/messages/react', tb, body={'messageId': old_img, 'content': '👍'}, ok=200)
+call('POST', '/messages/react', tb, body={'messageId': old_img, 'content': '👍', 'add': True}, ok=200)
 call('POST', '/messages/edit', ta, body={'messageId': old_img, 'newContent': 'Altes Bild (bearbeitet)'}, ok=200)
 version_after = stored_field(old_img, 'version')
 time.sleep(2.5)
@@ -1543,8 +1563,8 @@ edited = poll('Umfrage PUBLIC (geändert)', 'PUBLIC', sub=False)
 edited['voteOptions'] = [{'text': 'Ja, sicher', 'maxVoters': 6, 'id': options.get('Ja')}, {'text': 'Nein', 'id': options.get('Nein')}, {'text': 'Neu'}]
 call('POST', '/messages/edit/poll', ta, body={'messageId': pid, 'poll': edited, 'deletedOptionIds': []}, ok=200)
 call('POST', '/messages/edit', ta, body={'messageId': m1, 'newContent': 'Hallo Bob (bearbeitet)'}, ok=200)
-call('POST', '/messages/react', tb, body={'messageId': m1, 'content': '👍'}, ok=200)
-call('POST', '/messages/react', tc, body={'messageId': m3, 'content': 'super'}, ok=200)
+call('POST', '/messages/react', tb, body={'messageId': m1, 'content': '👍', 'add': True}, ok=200)
+call('POST', '/messages/react', tc, body={'messageId': m3, 'content': 'super', 'add': True}, ok=200)
 call('POST', '/messages/setread', tb, params={'chatid': direct_chat_id(a, b), 'timestamp': int(time.time() * 1000)}, ok=200)
 call('POST', '/messages/setread', tb, params={'chatid': group, 'timestamp': int(time.time() * 1000)}, ok=200)
 call('GET', '/messages/sync', ta, params={'since': 0, 'page_size': 400}, ok=200)
@@ -1576,7 +1596,7 @@ for tok, mid in [(tc, dm_id), (td, dm_id), (td, group_id_msg)]:
     for label, (method, path, kw) in {
         'edit': ('POST', '/messages/edit', {'body': {'messageId': mid, 'newContent': 'gekapert'}}),
         'edit through send': ('POST', '/messages/send/text', {'body': {**message_body(ta, AB, content='gekapert'), 'messageId': mid}}),
-        'react': ('POST', '/messages/react', {'body': {'messageId': mid, 'content': '👀'}}),
+        'react': ('POST', '/messages/react', {'body': {'messageId': mid, 'content': '👀', 'add': True}}),
         'delete': ('DELETE', '/messages/delete', {'params': {'messageid': mid}}),
         'image': ('GET', '/messages/images/{id}', {'vars': {'id': mid}}),
         'audio': ('GET', '/messages/audios/{id}', {'vars': {'id': mid}}),
@@ -1813,7 +1833,7 @@ mid0, versions = m0.get('messageId', NO_CHAT), [m0.get('version', 0)]
 code, x = call('POST', '/messages/edit', ti, body={'messageId': mid0, 'newContent': 'Hallo Jon!'}, ok=200)
 versions.append((x or {}).get('version', 0) if isinstance(x, dict) else 0)
 check(isinstance(x, dict) and set(x) == MESSAGE_KEYS and x.get('createdVersion') == m0.get('createdVersion'), f'edit answers the full row, createdVersion kept: {str(x)[:160]}')
-code, x = call('POST', '/messages/react', tj, body={'messageId': mid0, 'content': '👍'}, ok=200)
+code, x = call('POST', '/messages/react', tj, body={'messageId': mid0, 'content': '👍', 'add': True}, ok=200)
 versions.append((x or {}).get('version', 0) if isinstance(x, dict) else 0)
 check(isinstance(x, dict) and set(x) == MESSAGE_KEYS and x.get('createdVersion') == m0.get('createdVersion'), f'react answers the full row, createdVersion kept: {str(x)[:160]}')
 read_chat(tj, IJ)
@@ -1842,7 +1862,7 @@ check(au0.get('content') == '' and au0.get('msgType') == 'AUDIO', f'AUDIO conten
 # Parallel changes to one message: version-guarded writes never lose one
 emojis = ['😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '🙃', '😉', '😊']
 target = (send_to(tj, IJ, 'Viele Reaktionen') or {}).get('messageId', NO_CHAT)
-threads = [threading.Thread(target=call, args=('POST', '/messages/react', ti), kwargs={'body': {'messageId': target, 'content': em}, 'ok': 200}) for em in emojis]
+threads = [threading.Thread(target=call, args=('POST', '/messages/react', ti), kwargs={'body': {'messageId': target, 'content': em, 'add': True}, 'ok': 200}) for em in emojis]
 threads += [threading.Thread(target=read_chat, args=(ti, IJ)), threading.Thread(target=call, args=('POST', '/messages/edit', tj),
                                                                                kwargs={'body': {'messageId': target, 'newContent': 'Viele Reaktionen!'}, 'ok': 200})]
 for t_ in threads:
@@ -1908,7 +1928,7 @@ secret_pre = pre[GS].get('content', 'Vor Lea')
 pre_id, poll_id = pre[GS].get('messageId', NO_CHAT), pre_poll.get('messageId', NO_CHAT)
 poll_opt = next(iter(o['id'] for o in find_all(pre_poll, lambda o: 'id' in o and 'text' in o and isinstance(o.get('text'), str))), NO_CHAT)
 for label, (method, path, kw) in {
-    'react': ('POST', '/messages/react', {'body': {'messageId': pre_id, 'content': '👀'}}),
+    'react': ('POST', '/messages/react', {'body': {'messageId': pre_id, 'content': '👀', 'add': True}}),
     'edit': ('POST', '/messages/edit', {'body': {'messageId': pre_id, 'newContent': 'x'}}),
     'delete': ('DELETE', '/messages/delete', {'params': {'messageid': pre_id}}),
     'vote': ('POST', '/messages/pollvote', {'body': {'messageId': poll_id, 'id': poll_opt, 'text': None, 'maxAllowedAnswers': None, 'selected': True}}),
@@ -1920,7 +1940,7 @@ for label, (method, path, kw) in {
     code, x = call(method, path, tl, ok=(403, 404), **kw)
     check(secret_pre not in str(x) and 'Vor Lea' not in str(x), f'SINCE_JOIN {label} of a pre-join message: refused without content (plan 3.3): {code} {str(x)[:100]}')
 # Later changes to the old messages do not make them visible (createdVersion decides, plan 1.3)
-call('POST', '/messages/react', tk, body={'messageId': pre_id, 'content': '🎉'}, ok=200)
+call('POST', '/messages/react', tk, body={'messageId': pre_id, 'content': '🎉', 'add': True}, ok=200)
 call('POST', '/messages/edit', tj, body={'messageId': pre_id, 'newContent': 'Vor Lea (neu)'}, ok=200)
 call('POST', '/messages/pollvote', tk, body={'messageId': poll_id, 'id': poll_opt, 'text': None, 'maxAllowedAnswers': None, 'selected': True}, ok=200)
 read_chat(tk, GS)
@@ -1950,7 +1970,7 @@ for label, (method, path, kw) in {
     'image of a message she saw': ('GET', '/messages/images/{id}', {'vars': {'id': lea_img}}),
     'send': ('POST', '/messages/send/text', {'body': {'messageId': None, 'chatId': GS, 'msgType': 'TEXT', 'content': 'x', 'answerId': None,
                                                       'clientMessageId': str(uuid.uuid4())}}),
-    'react to a message she saw': ('POST', '/messages/react', {'body': {'messageId': seen_by_lea or NO_CHAT, 'content': '👀'}}),
+    'react to a message she saw': ('POST', '/messages/react', {'body': {'messageId': seen_by_lea or NO_CHAT, 'content': '👀', 'add': True}}),
     'setread': ('POST', '/messages/setread', {'params': {'chatid': GS, 'timestamp': int(time.time() * 1000)}}),
     'settings': ('POST', '/chats/settings', {'body': {'chatId': GS, 'muted': True}}),
     'wake': ('POST', '/wake/send', {'body': {'chatId': GS, 'reason': 'x'}}),
@@ -2153,7 +2173,7 @@ check(not chat_frames(ws_i, IJ) and not chat_frames(ws_j, IJ), 'unfriend: no cha
 for tok, who in ((ti, 'ina'), (tj, 'jon')):
     rejected_for(send_to(tok, IJ, 'Noch da?', ok=403), 'CHAT_NOT_FRIENDS', f'unfriended: {who} sends')
     for label, (method, path, kw) in {
-        'react': ('POST', '/messages/react', {'body': {'messageId': last_ij, 'content': '👀'}}),
+        'react': ('POST', '/messages/react', {'body': {'messageId': last_ij, 'content': '👀', 'add': True}}),
         'edit': ('POST', '/messages/edit', {'body': {'messageId': last_ij, 'newContent': 'x'}}),
         'delete': ('DELETE', '/messages/delete', {'params': {'messageid': last_ij}}),
         'wake': ('POST', '/wake/send', {'body': {'chatId': IJ, 'reason': 'x'}}),
@@ -4082,8 +4102,14 @@ rejected_for(vote(tn, pm_, None, 'Zu viel', ok=400), 'This poll has reached the 
 p_list = send_poll(tm, G3, mpoll(showCheckboxes=False, customAnswersEnabled=True)) or {}
 rejected_for(vote(tn, p_list.get('messageId'), opt_ids(p_list).get('A'), ok=400), 'This poll does not accept votes', 'vote on a list poll')
 p_closing = send_poll(tm, G3, mpoll(closeDate=int(time.time() * 1000) + 2500, allowDeleteOptions=True)) or {}
+pcl, pcl_o = p_closing.get('messageId', NO_CHAT), opt_ids(p_closing)
+vote(tn, pcl, pcl_o.get('A'))
+v_closing = version_of(pcl)
 time.sleep(3)
-rejected_for(vote(tn, p_closing.get('messageId'), opt_ids(p_closing).get('A'), ok=400), 'Poll is closed', 'vote on a closed poll')
+rejected_for(vote(tn, pcl, pcl_o.get('B'), ok=400), 'Poll is closed', 'vote on a closed poll')
+rejected_for(vote(tn, pcl, pcl_o.get('A'), selected=False, ok=400), 'Poll is closed', 'unvote on a closed poll')
+vote(tn, pcl, pcl_o.get('A'))
+check(version_of(pcl) == v_closing, 'vote: a resent vote that already counted is a 200 no-op after the close too (offline resend)')
 
 # Delete a poll option
 po_c = opt_ids(call('POST', '/messages/pollvote', tq, body={'messageId': pc, 'id': None, 'text': 'Von Ole', 'maxAllowedAnswers': None, 'selected': True}, ok=200)[1])
@@ -4133,19 +4159,19 @@ code, fake = call('POST', '/messages/send/text', tm, body=text_body(MN, 'Ich bin
 check(code == 400 or (isinstance(fake, dict) and fake.get('msgType') == 'TEXT'), f'send: msgType SYSTEM from a client never makes a system message: {code} {str(fake)[:80]}')
 check(mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{MN}'), msgType: 'SYSTEM', senderId: ObjectId('{um}')}}))").strip() == '0', 'send: no system message carries a user as sender')
 deny('Only the sender can edit a message', 'POST', '/messages/edit', tn, 'edit the partner\'s message', body={'messageId': first.get('messageId'), 'newContent': 'x'})
-deny('Reaction content must not be blank', 'POST', '/messages/react', tn, 'react: blank', body={'messageId': first.get('messageId'), 'content': ''})
-deny('Reaction content too long', 'POST', '/messages/react', tn, 'react: over 10 characters', body={'messageId': first.get('messageId'), 'content': 'x' * 11})
-deny('Cannot react to a system message', 'POST', '/messages/react', tn, 'react to a system message', body={'messageId': sysmsg, 'content': '👍'})
-deny('Invalid message ID', 'POST', '/messages/react', tn, 'react: message id not an id', body={'messageId': 'nope', 'content': '👍'})
-on = call('POST', '/messages/react', tn, body={'messageId': first.get('messageId'), 'content': '👍'}, ok=200)[1] or {}
-off = call('POST', '/messages/react', tn, body={'messageId': first.get('messageId'), 'content': '👍'}, ok=200)[1] or {}
-check(len(on.get('reactions', [])) == 1 and off.get('reactions') == [] and off.get('version', 0) > on.get('version', 0), 'react: the same reaction twice takes it back, with a new version')
+deny('Reaction content must not be blank', 'POST', '/messages/react', tn, 'react: blank', body={'messageId': first.get('messageId'), 'content': '', 'add': True})
+deny('Reaction content too long', 'POST', '/messages/react', tn, 'react: over 10 characters', body={'messageId': first.get('messageId'), 'content': 'x' * 11, 'add': True})
+deny('Cannot react to a system message', 'POST', '/messages/react', tn, 'react to a system message', body={'messageId': sysmsg, 'content': '👍', 'add': True})
+deny('Invalid message ID', 'POST', '/messages/react', tn, 'react: message id not an id', body={'messageId': 'nope', 'content': '👍', 'add': True})
+on = call('POST', '/messages/react', tn, body={'messageId': first.get('messageId'), 'content': '👍', 'add': True}, ok=200)[1] or {}
+off = call('POST', '/messages/react', tn, body={'messageId': first.get('messageId'), 'content': '👍', 'add': False}, ok=200)[1] or {}
+check(len(on.get('reactions', [])) == 1 and off.get('reactions') == [] and off.get('version', 0) > on.get('version', 0), 'react: add then remove, with a new version')
 deny('Cannot delete a system message', 'DELETE', '/messages/delete', tm, 'delete a system message', params={'messageid': sysmsg})
 deny('Only the sender can delete a message', 'DELETE', '/messages/delete', tn, 'delete the partner\'s message', params={'messageid': first.get('messageId')})
 deny('Invalid message ID', 'DELETE', '/messages/delete', tn, 'delete: message id not an id', params={'messageid': 'nope'})
 gone = call('DELETE', '/messages/delete', tm, params={'messageid': first.get('messageId')}, ok=200)[1] or {}
 deny('You can not edit a deleted message', 'POST', '/messages/edit', tm, 'edit a deleted message', body={'messageId': first.get('messageId'), 'newContent': 'x'})
-deny('Cannot react to deleted message', 'POST', '/messages/react', tn, 'react to a deleted message', body={'messageId': first.get('messageId'), 'content': '👍'})
+deny('Cannot react to deleted message', 'POST', '/messages/react', tn, 'react to a deleted message', body={'messageId': first.get('messageId'), 'content': '👍', 'add': True})
 again = call('DELETE', '/messages/delete', tm, params={'messageid': first.get('messageId')}, ok=200)[1] or {}
 check(again.get('version') == gone.get('version') and again.get('deleted') is True, 'delete twice: the same tombstone, no new version')
 call('DELETE', '/messages/delete', tm, params={'messageid': pp}, ok=200)

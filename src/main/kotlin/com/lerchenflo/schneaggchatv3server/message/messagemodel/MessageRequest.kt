@@ -59,6 +59,10 @@ data class ReactionRequest(
     @field:NotBlank(message = "Reaction content must not be blank")
     @field:Size(max = 10, message = "Reaction content too long (max 10)")
     val content: String,
+
+    // true: the caller's reaction exists afterwards, false: it is gone afterwards, both a no-op when
+    // already so (a resent offline request can't undo itself)
+    val add: Boolean,
 )
 
 data class AudioMessageRequest(
