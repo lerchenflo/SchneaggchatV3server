@@ -507,6 +507,43 @@ f, tf = jwt_claims(F['accessToken'])['sub'], F['accessToken']
 code, refreshed = call('POST', '/auth/refresh', body={'refreshToken': A2['refreshToken'], 'deviceName': 'iPhone 16 - vendorId: a2', 'deviceType': 'IOS'}, ok=200)
 A2 = refreshed if isinstance(refreshed, dict) else A2
 
+# Phone requests with the headers the real clients send. The apps (Ktor: OkHttp on Android, Darwin on iOS) ask for JSON on
+# every request and send their token once logged in: they never get the website's error page, a missing or bad token stays a
+# bare 401 (their token refresh runs on it). Phone browsers (Safari on iOS, Chrome on Android) get the pages, and the 404
+# page for every path that is not public, API routes included.
+ANDROID_APP = {'Accept': 'application/json', 'Accept-Charset': 'UTF-8', 'User-Agent': 'okhttp/4.12.0'}
+IOS_APP = {'Accept': 'application/json', 'Accept-Charset': 'UTF-8', 'User-Agent': 'Schneaggchat/1 CFNetwork/1568.200.51 Darwin/24.1.0'}
+SAFARI_IOS = {'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'}
+CHROME_ANDROID = {'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+                  'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'}
+def as_client(method, path, headers, tok=None):
+    headers = headers | ({'Authorization': 'Bearer ' + tok} if tok else {})
+    try:
+        with urllib.request.urlopen(urllib.request.Request(BASE + path, method=method, headers=headers), timeout=20) as r:
+            return r.status, r.headers.get('Content-Type', ''), r.read().decode(errors='replace')
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get('Content-Type', ''), e.read().decode(errors='replace')
+for app, headers, tok in (('android app', ANDROID_APP, ta), ('ios app', IOS_APP, A2['accessToken'])):
+    for method, path, want, want_type in (('GET', '/users/availableusers', 200, 'application/json'),  # logged in: data
+                                          ('GET', f'/users/profilepic/{a}', 404, ''),               # logged in, no picture uploaded yet
+                                          ('GET', '/users/does-not-exist', 404, ''),                # logged in, unknown route
+                                          ('POST', '/users/availableusers', 405, '')):              # logged in, wrong method
+        status, ctype, body = as_client(method, path, headers, tok)
+        check(status == want and ctype.startswith(want_type) and '<html' not in body.lower(), f'{app}: {method} {path} -> {want} without a page: {status} {ctype}')
+    for label, bad in (('logged out', None), ('a token with a wrong signature', forged_token()), ('garbage token', 'abc')):
+        for path in ('/users/availableusers', '/does-not-exist', '/does-not-exist.html', '/ws'):
+            status, ctype, body = as_client('GET', path, headers, bad)
+            want = 404 if path.endswith('.html') else 401  # a missing file-like page is 404, with or without a token
+            check(status == want and '<html' not in body.lower(), f'{app}, {label}: GET {path} -> {want} without a page: {status} {ctype}')
+for browser, headers in (('safari ios', SAFARI_IOS), ('chrome android', CHROME_ANDROID)):
+    for path in ('/', '/faq.html', '/impressum.html', '/reset_password.html', '/auth/verify_email?token=abc'):
+        status, ctype, body = as_client('GET', path, headers)
+        check(status == 200 and ctype.startswith('text/html') and 'error_404_title' not in body, f'{browser}: GET {path} is the page itself: {status} {ctype}')
+    for path in ('/does-not-exist', '/does-not-exist.html', '/users/availableusers', f'/users/profilepic/{a}', '/ws', '/chefdev'):
+        status, ctype, body = as_client('GET', path, headers)
+        check(status == 404 and ctype.startswith('text/html') and 'data-i18n="error_404_title"' in body, f'{browser}: GET {path} -> the 404 page: {status} {ctype}')
+
 # Friendships: alice-bob, alice-carol, bob-carol, alice-dave, bob-frank accepted; erin -> alice pending; carol -> dave denied
 for x, y, tx, ty in [(a, b, ta, tb), (a, c, ta, tc), (b, c, tb, tc), (a, d, ta, td), (b, f, tb, tf)]:
     call('POST', '/users/addfriend/{id}', tx, vars={'id': y}, ok=200)
