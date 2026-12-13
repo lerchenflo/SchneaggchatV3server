@@ -181,6 +181,12 @@
     <string name="impressum_intro">Offenlegung gemäß § 25 Mediengesetz.</string>
     <string name="impressum_owner_title">Medieninhaber</string>
     <string name="impressum_privacy_link">Zur Datenschutzerklärung</string>
+
+    <!-- Error pages (templates/error/404.html, templates/error.html) -->
+    <string name="error_404_title">Seite nicht gefunden</string>
+    <string name="error_404_text">Diese Seite gibt es nicht oder nicht mehr.</string>
+    <string name="error_generic_title">Etwas ist schiefgelaufen</string>
+    <string name="error_back_home">Zur Startseite</string>
     <string name="impressum_purpose_text">Informationen über die kostenlose Chat-App Schneaggchat, ein privates Projekt ohne kommerzielle Absicht.</string>
     <string name="impressum_purpose_title">Zweck der Website</string>
     <string name="impressum_residence_label">Wohnort:</string>

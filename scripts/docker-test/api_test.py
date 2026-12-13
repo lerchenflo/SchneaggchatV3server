@@ -429,6 +429,31 @@ for path in ('/fonts/poppins-v24/poppins.css', '/fonts/fontawesome-6.4.0/css/all
         with urllib.request.urlopen(BASE + __import__('posixpath').normpath(path.rsplit('/', 1)[0] + '/' + name)) as resp:
             check(resp.read(4) == b'wOF2' and 'max-age=31536000' in resp.headers.get('Cache-Control', ''), f'{path}: {name} is served and cached')
 
+# Error pages: a browser (asks for HTML, no token) gets the website's 404 page for a missing page and for every path that
+# needs a login, API routes included; the apps (ask for JSON, or send a token, an expired one too) keep the 401 without a
+# page, so their token refresh still runs, and a missing page without an HTML Accept stays a 404 without a page
+def page_get(path, accept, tok=None):
+    headers = {'Accept': accept} | ({'Authorization': 'Bearer ' + tok} if tok else {})
+    try:
+        with urllib.request.urlopen(urllib.request.Request(BASE + path, headers=headers), timeout=20) as r:
+            return r.status, r.headers.get('Content-Type', ''), r.read().decode(errors='replace')
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get('Content-Type', ''), e.read().decode(errors='replace')
+BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+for path in ('/does-not-exist', '/does-not-exist.html', '/users/availableusers'):
+    status, ctype, page_html = page_get(path, BROWSER_ACCEPT)
+    check(status == 404 and ctype.startswith('text/html') and 'data-i18n="error_404_title"' in page_html and 'name="robots" content="noindex"' in page_html
+          and "default-src 'none'" in page_html and 'does-not-exist' not in page_html, f'{path}: browser gets the 404 page (noindex, CSP, no request data): {status} {ctype}')
+    tags = re.findall(r'<script\b[^>]*>', page_html)
+    check(all(re.search(r'src="/js/[^"]+"', t) for t in tags) and not re.search(r'<[^>]+\son[a-z]+\s*=|javascript:', page_html), f'{path}: 404 page has no inline script or handler: {tags}')
+for path in ('/does-not-exist', '/users/availableusers'):
+    status, ctype, page_html = page_get(path, 'application/json')
+    check(status == 401 and '<html' not in page_html, f'{path}: app without token keeps 401 without a page: {status} {ctype}')
+    status, ctype, page_html = page_get(path, BROWSER_ACCEPT, tok='abc')
+    check(status == 401 and '<html' not in page_html, f'{path}: a request with a token keeps 401 without a page, even asking for HTML: {status} {ctype}')
+status, ctype, page_html = page_get('/does-not-exist.html', 'application/json')
+check(status == 404 and '<html' not in page_html, f'missing page asked for as JSON: 404 without a page: {status} {ctype}')
+
 # ─── Users ────────────────────────────────────────────────────────────────────
 # Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)
 old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-gender-/}).toArray().map(u => "
