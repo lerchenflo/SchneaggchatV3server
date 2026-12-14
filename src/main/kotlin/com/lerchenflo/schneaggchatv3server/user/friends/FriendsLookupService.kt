@@ -274,6 +274,16 @@ class FriendsLookupService(
             Friendship::class.java,
         )
 
+    /**
+     * Deletes a PENDING row in one step. False when it is not PENDING any more: an accept from
+     * another device at the same moment must not be deleted with it.
+     */
+    fun deleteIfPending(friendshipId: ObjectId): Boolean =
+        mongoTemplate.remove(
+            Query(Criteria.where("_id").`is`(friendshipId).and("status").`is`(FriendshipStatus.PENDING)),
+            Friendship::class.java,
+        ).deletedCount > 0
+
     fun deleteFriendshipEntry(friendship: Friendship) {
 
         friendshipRepository.delete(friendship)

@@ -167,18 +167,16 @@ class FriendsService(
     }
 
     /**
-     * Decline a pending friend request
-     * Sets expiration to 30 days from now
+     * Decline a pending friend request (received), or cancel one the caller sent: the row is deleted.
+     * Without a pending request (already declined or cancelled, so a resent offline deny) nothing
+     * changes and nothing is sent.
      * @param decliningUserId the user which declines the request
-     * @param requesterId the chat for which the friend request is declined (the one who sent the request)
+     * @param requesterId the other user of the request
+     * @throws ResponseStatusException 409 when the two are friends (accepted in the meantime)
      */
     fun declineFriendRequest(decliningUserId: ObjectId, requesterId: ObjectId) {
         val friendship = friendsLookupService.findFriendship(decliningUserId, requesterId)
-            ?: throw IllegalArgumentException("Friend request not found")
-
-        require(friendship.status == FriendshipStatus.PENDING) {
-            "Cannot decline - friendship status is ${friendship.status}"
-        }
+        if (friendship?.status != FriendshipStatus.PENDING) return refuseUnlessNoRequest(friendship)
 
         //You can only deny friend requests from the other user, or cancel your own
         requireOrLog(
@@ -188,8 +186,28 @@ class FriendsService(
             { "Unauthorized friend request action - user: ${userLookupService.getUsername(decliningUserId)}, action: DECLINE, requester: ${userLookupService.getUsername(requesterId)}: Not the recipient" }
         ) { "Only the recipient can decline a friend request" }
 
-        //Delete friendship (there is none)
-        removeFriend(decliningUserId, requesterId)
+        // Only while still pending: an accept at the same moment keeps the friendship
+        if (!friendsLookupService.deleteIfPending(friendship.id)) {
+            val now = friendsLookupService.findFriendship(decliningUserId, requesterId)
+            if (now?.status == FriendshipStatus.PENDING) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "The friendship changed at the same moment")
+            }
+            return refuseUnlessNoRequest(now)
+        }
+        friendsSettingsService.deleteFriendshipSettings(friendship.id)
+
+        //No row left, so both sides get the other user as deleted
+        notificationService.notifyRelationChange(recipientId = decliningUserId, otherUserId = requesterId)
+        notificationService.notifyRelationChange(recipientId = requesterId, otherUserId = decliningUserId)
+    }
+
+    /** A deny that found no pending row: none left (or an old DECLINED one) is a no-op, friends and a block are refused. */
+    private fun refuseUnlessNoRequest(friendship: Friendship?) {
+        when (friendship?.status) {
+            null, FriendshipStatus.DECLINED, FriendshipStatus.PENDING -> Unit
+            FriendshipStatus.ACCEPTED -> throw ResponseStatusException(HttpStatus.CONFLICT, "Already friends")
+            FriendshipStatus.BLOCKED -> throw IllegalArgumentException("Cannot decline - friendship status is BLOCKED")
+        }
     }
 
     /**
