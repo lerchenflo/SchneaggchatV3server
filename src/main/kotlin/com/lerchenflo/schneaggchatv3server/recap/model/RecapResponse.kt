@@ -25,6 +25,7 @@ data class RecapResponse(
     val events: EventsRecap,
     // At most 3, most in common first, empty when there are none.
     val commonHobbies: List<CommonHobbiesRow>,
+    val global: GlobalRecap,
 )
 
 data class TextCount(val text: String, val count: Long)
@@ -332,6 +333,16 @@ data class CommonHobbiesRow(
     val name: String,
     val count: Long,
     val tagIds: List<String>,
+)
+
+// App-wide totals, the same for every requester. Counts accounts that still exist, by when they
+// were created: a deleted account is gone from both years.
+data class GlobalRecap(
+    val newUsersThisYear: Long,
+    val newUsersLastYear: Long,
+    // Change from last year to this one in whole percent (50 = half more, -20 = a fifth less).
+    // Null when nobody joined last year.
+    val newUsersGrowthPercent: Int?,
 )
 
 // Wakes (alarm ringtone). Sent: from the server log. Received: direct wakes to the requester.

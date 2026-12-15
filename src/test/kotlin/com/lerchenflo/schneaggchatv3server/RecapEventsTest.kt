@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationS
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.recap.FriendTags
 import com.lerchenflo.schneaggchatv3server.recap.buildEventsRecap
+import com.lerchenflo.schneaggchatv3server.recap.growthPercent
 import com.lerchenflo.schneaggchatv3server.recap.model.BiggestEventRecap
 import com.lerchenflo.schneaggchatv3server.recap.model.CategoryCount
 import com.lerchenflo.schneaggchatv3server.recap.model.CommonHobbiesRow
@@ -132,6 +133,15 @@ class RecapEventsTest {
 
         val empty = recap(emptyList())
         assertEquals(EventsRecap(0, 0, 0, 0, null, null, null, 0), empty)
+    }
+
+    @Test
+    fun `growth in whole percent, none without a year before`() {
+        assertEquals(50, growthPercent(now = 120, before = 80))
+        assertEquals(-33, growthPercent(now = 2, before = 3))
+        assertEquals(-100, growthPercent(now = 0, before = 5))
+        assertEquals(0, growthPercent(now = 5, before = 5))
+        assertNull(growthPercent(now = 5, before = 0))
     }
 
     @Test

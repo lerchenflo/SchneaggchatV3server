@@ -24,6 +24,7 @@ import com.lerchenflo.schneaggchatv3server.recap.model.EmojiCount
 import com.lerchenflo.schneaggchatv3server.recap.model.EventsRecap
 import com.lerchenflo.schneaggchatv3server.recap.model.GamesLeaderboardRecap
 import com.lerchenflo.schneaggchatv3server.recap.model.GamesLeaderboardRow
+import com.lerchenflo.schneaggchatv3server.recap.model.GlobalRecap
 import com.lerchenflo.schneaggchatv3server.recap.model.GroupActivity
 import com.lerchenflo.schneaggchatv3server.recap.model.GroupsRecap
 import com.lerchenflo.schneaggchatv3server.recap.model.LeaderboardRecap
@@ -67,6 +68,7 @@ import kotlinx.datetime.number
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.ExperimentalTime
@@ -81,6 +83,10 @@ internal val RECAP_ZONE: TimeZone = TimeZone.of("Europe/Vienna")
  * from then on nothing in the recap changes, so nobody can watch other users' counts go up live.
  */
 internal fun recapWindow(year: Int): Pair<Long, Long> = recapDay(year - 1) to recapDay(year)
+
+/** Change from [before] to [now] in whole percent, null when there is nothing to compare with. */
+internal fun growthPercent(now: Long, before: Long): Int? =
+    if (before == 0L) null else ((now - before) * 100.0 / before).roundToInt()
 
 private fun recapDay(year: Int): Long = LocalDate(year, 12, 15).atStartOfDayIn(RECAP_ZONE).epochSeconds
 
@@ -179,6 +185,22 @@ class RecapService(
             ),
             events = loadEventsRecap(requesterId, yearStart, yearEnd),
             commonHobbies = recapCommonHobbiesBuilder.build(self),
+            global = buildGlobalRecap(year),
+        )
+    }
+
+    private fun buildGlobalRecap(year: Int): GlobalRecap {
+        fun newUsers(season: Int): Long {
+            val [start, end] = recapWindow(season)
+            return userLookupService.countCreatedBetween(start, end)
+        }
+
+        val thisYear = newUsers(year)
+        val lastYear = newUsers(year - 1)
+        return GlobalRecap(
+            newUsersThisYear = thisYear,
+            newUsersLastYear = lastYear,
+            newUsersGrowthPercent = growthPercent(now = thisYear, before = lastYear),
         )
     }
 

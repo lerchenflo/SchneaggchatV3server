@@ -3534,6 +3534,25 @@ for tok in (t_rita, t_sven, t_tilo):
     set_tags(tok, [])
 call('DELETE', '/events/delete', t_rita, params={'eventid': upcoming, 'deleteevent': 'true'}, ok=200)
 
+# New users of the season and the one before (a season ends on 14 Dec, 24:00 in Vienna = 23:00 UTC)
+def season_end(year):
+    return calendar.timegm((year, 12, 14, 23, 0, 0))
+
+
+def joined_in(year):
+    return int(mongo(f"print(db.users.countDocuments({{'createdAt.epochSeconds': {{$gte: {season_end(year - 1)}, $lt: {season_end(year)}}}}}))"))
+
+
+mongo(f"db.users.updateOne({{_id: ObjectId('{rita}')}}, {{$set: {{createdAt: {mongo_instant(RECAP_PAST)}}}}})")
+for uid in (sven, tilo):
+    mongo(f"db.users.updateOne({{_id: ObjectId('{uid}')}}, {{$set: {{createdAt: {mongo_instant((season_end(RECAP_YEAR - 1) - 1) * 1000)}}}}})")
+joined, joined_before = joined_in(RECAP_YEAR), joined_in(RECAP_YEAR - 1)
+growth = int((joined - joined_before) * 100 / joined_before + 0.5) if joined >= joined_before else None
+glob = recap_of(t_rita).get('global') or {}
+check(joined >= 1 and joined_before >= 2 and glob.get('newUsersThisYear') == joined and glob.get('newUsersLastYear') == joined_before
+      and (glob.get('newUsersGrowthPercent') == growth if growth is not None else (glob.get('newUsersGrowthPercent') or 0) < 0),
+      f'recap global: new users {joined}, the year before {joined_before}: {glob}')
+
 # The chat's delete timer (every 60 s) soft-deletes the ended event too, checked at the end
 timed, timed_chat = recap_event(t_rita, 'Recap Timer')
 move_event(timed, RECAP_PAST, RECAP_PAST + HOUR)
