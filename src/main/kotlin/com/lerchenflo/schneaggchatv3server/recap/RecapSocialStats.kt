@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.lerchenflo.schneaggchatv3server.user.recap
+package com.lerchenflo.schneaggchatv3server.recap
 
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
@@ -10,11 +10,11 @@ import com.lerchenflo.schneaggchatv3server.user.ProfileAccessService
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
-import com.lerchenflo.schneaggchatv3server.user.recap.model.BiggestEventRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.CategoryCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.CommonHobbiesRow
-import com.lerchenflo.schneaggchatv3server.user.recap.model.EventsRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.NamedCount
+import com.lerchenflo.schneaggchatv3server.recap.model.BiggestEventRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.CategoryCount
+import com.lerchenflo.schneaggchatv3server.recap.model.CommonHobbiesRow
+import com.lerchenflo.schneaggchatv3server.recap.model.EventsRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.NamedCount
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import org.bson.types.ObjectId
 import org.springframework.stereotype.Component

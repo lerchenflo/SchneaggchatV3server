@@ -1,13 +1,13 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.lerchenflo.schneaggchatv3server.user.recap
+package com.lerchenflo.schneaggchatv3server.recap
 
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
-import com.lerchenflo.schneaggchatv3server.user.recap.model.NamedCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.TextCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.WakeRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.NamedCount
+import com.lerchenflo.schneaggchatv3server.recap.model.TextCount
+import com.lerchenflo.schneaggchatv3server.recap.model.WakeRecap
 import com.lerchenflo.schneaggchatv3server.util.Log
 import org.bson.types.ObjectId
 import kotlin.time.ExperimentalTime
