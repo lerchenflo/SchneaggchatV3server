@@ -790,7 +790,7 @@ class EventService(
 
 
     /**
-     * Account deletion (F8): the user's own events are deleted, and the user is taken off every
+     * Account deletion (F8): the user's own events are erased, and the user is taken off every
      * other event's invite list and participations. The audience learns it through the event update.
      * Runs before the friendships are deleted, so an event's audience (the creator's friends) is
      * still known. The chats of deleted events stay as plain groups for the remaining members.
@@ -798,8 +798,11 @@ class EventService(
     fun removeUser(userId: ObjectId) {
         eventsLookupService.findByCreator(userId).forEach { event ->
             runCatching {
-                eventsLookupService.deleteEvent(event)
-                notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+                eventsLookupService.eraseEvent(event)
+                // The audience of a soft-deleted event already learned it when it was deleted
+                if (event.deletedAt == null) {
+                    notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+                }
             }.onFailure { AppLogger.warn("Deleting event ${event.id} on account deletion failed: ${it.message}", user = userId) }
         }
         eventsLookupService.removeUserFromEvents(userId).forEach { event ->

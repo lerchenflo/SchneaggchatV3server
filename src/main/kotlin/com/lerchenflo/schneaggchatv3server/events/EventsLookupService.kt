@@ -25,6 +25,10 @@ class EventsLookupService(
     private val eventRepository: EventRepository,
     private val mongoTemplate: MongoTemplate,
 ) {
+    /** The event [eventId] while it is not soft-deleted: the base of every write to an event. */
+    private fun live(eventId: ObjectId): Criteria =
+        Criteria.where("_id").`is`(eventId).and("deletedAt").`is`(null)
+
     /**
      * Events that have not started yet and have at least one reminder. The scheduler picks the due
      * reminders from these in memory: there are few future events, and the due time depends on
@@ -32,7 +36,8 @@ class EventsLookupService(
      */
     fun getUpcomingEventsWithReminders(now: Instant): List<Event> {
         val query = Query(
-            Criteria.where("reminderMinutes.0").exists(true)
+            Criteria.where("deletedAt").`is`(null)
+                .and("reminderMinutes.0").exists(true)
                 .and("startDate.epochSeconds").gt(now.epochSeconds)
         )
         return mongoTemplate.find(query, Event::class.java)
@@ -49,7 +54,7 @@ class EventsLookupService(
     fun claimReminders(event: Event, claimedLead: Int, leadMinutes: Collection<Int>): Boolean {
         val entries = leadMinutes.distinct().map { SentReminder(leadMinutes = it, startDate = event.startDate) }
         val query = Query(
-            Criteria.where("_id").`is`(event.id)
+            live(event.id)
                 .and("startDate.epochSeconds").`is`(event.startDate.epochSeconds)
                 .and("startDate.nanosecondsOfSecond").`is`(event.startDate.nanosecondsOfSecond)
                 .and("sentReminders").not().elemMatch(
@@ -71,7 +76,7 @@ class EventsLookupService(
     fun getActiveEvents(): List<Event> {
         val now = Clock.System.now()
         val query = Query(
-            Criteria().orOperator(
+            Criteria.where("deletedAt").`is`(null).orOperator(
                 Criteria.where("closeDate").gt(now),
                 Criteria.where("closeDate").`is`(null).and("startDate").gt(now),
             )
@@ -79,8 +84,9 @@ class EventsLookupService(
         return mongoTemplate.find(query, Event::class.java)
     }
 
+    /** Null for a soft-deleted event too. */
     fun findById(eventId: ObjectId): Event? {
-        return eventRepository.findById(eventId).getOrNull()
+        return eventRepository.findById(eventId).getOrNull()?.takeIf { it.deletedAt == null }
     }
 
     fun findById(eventId: String): Event? {
@@ -122,7 +128,7 @@ class EventsLookupService(
      */
     fun updateContent(edited: Event): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(edited.id)),
+            Query(live(edited.id)),
             Update()
                 .set("categoryId", edited.categoryId)
                 .set("tagIds", edited.tagIds)
@@ -154,7 +160,7 @@ class EventsLookupService(
      */
     fun linkChat(eventId: ObjectId, chatId: ObjectId, updatedBy: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(null)),
+            Query(live(eventId).and("chatId").`is`(null)),
             Update()
                 .set("chatId", chatId)
                 .set("previousChatId", null)
@@ -179,7 +185,7 @@ class EventsLookupService(
             .set("updatedAt", Clock.System.now())
         updatedBy?.let { update.set("updatedBy", it) }
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(chatId)),
+            Query(live(eventId).and("chatId").`is`(chatId)),
             update,
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
@@ -194,7 +200,7 @@ class EventsLookupService(
      */
     fun clearPreviousChat(eventId: ObjectId, chatId: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("previousChatId").`is`(chatId)),
+            Query(live(eventId).and("previousChatId").`is`(chatId)),
             Update()
                 .set("previousChatId", null)
                 .set("updatedAt", Clock.System.now()),
@@ -203,17 +209,36 @@ class EventsLookupService(
         )
     }
 
+    /**
+     * Soft delete: every read and write of this service then treats the event as gone. It also
+     * loses its chat links, so neither the chat nor a reconnect finds it any more.
+     */
     fun deleteEvent(event: Event) {
+        val now = Clock.System.now()
+        mongoTemplate.updateFirst(
+            Query(live(event.id)),
+            Update()
+                .set("deletedAt", now)
+                .set("chatId", null)
+                .set("previousChatId", null)
+                .set("updatedAt", now),
+            Event::class.java
+        )
+    }
+
+    /** Removes the document for good. Only for account deletion. */
+    fun eraseEvent(event: Event) {
         eventRepository.delete(event)
     }
 
-    /** Every event [userId] created (account deletion). */
+    /** Every event [userId] created, soft-deleted ones included (account deletion). */
     fun findByCreator(userId: ObjectId): List<Event> =
         mongoTemplate.find(Query(Criteria.where("creatorId").`is`(userId)), Event::class.java)
 
     /**
-     * Account deletion: takes [userId] off every other event's invite list and participations.
-     * @return the changed events, for the event update to their audience.
+     * Account deletion: takes [userId] off every other event's invite list and participations,
+     * soft-deleted events included.
+     * @return the changed events that are not deleted, for the event update to their audience.
      */
     fun removeUserFromEvents(userId: ObjectId): List<Event> {
         val query = Query(
@@ -233,7 +258,7 @@ class EventsLookupService(
                 .set("updatedAt", Clock.System.now()),
             Event::class.java
         )
-        return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids)), Event::class.java)
+        return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids).and("deletedAt").`is`(null)), Event::class.java)
     }
 
     fun findParticipation(event: Event, userId: ObjectId): EventParticipation? {
@@ -250,7 +275,7 @@ class EventsLookupService(
     fun setParticipationIfPresent(eventId: ObjectId, userId: ObjectId, status: EventParticipationStatus): Event? {
         val now = Clock.System.now()
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("participations.userId").`is`(userId)),
+            Query(live(eventId).and("participations.userId").`is`(userId)),
             Update()
                 .set("participations.\$.status", status)
                 .set("participations.\$.updatedAt", now)
@@ -271,7 +296,7 @@ class EventsLookupService(
     fun addInvitedUser(eventId: ObjectId, userId: ObjectId): Event? {
         val now = Clock.System.now()
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("invitedUsers").ne(userId)),
+            Query(live(eventId).and("invitedUsers").ne(userId)),
             Update()
                 .addToSet("invitedUsers", userId)
                 .set("updatedAt", now),
@@ -301,7 +326,7 @@ class EventsLookupService(
         val returnNew = FindAndModifyOptions.options().returnNew(true)
 
         val insertQuery = Query(
-            Criteria.where("_id").`is`(eventId).and("participations.userId").ne(userId)
+            live(eventId).and("participations.userId").ne(userId)
         )
         val insert = Update()
             .push("participations", EventParticipation(userId = userId, status = status, updatedAt = now))
@@ -312,7 +337,7 @@ class EventsLookupService(
         }
 
         val replaceQuery = Query(
-            Criteria.where("_id").`is`(eventId).and("participations.userId").`is`(userId)
+            live(eventId).and("participations.userId").`is`(userId)
         )
         val replace = Update()
             .set("participations.\$.status", status)

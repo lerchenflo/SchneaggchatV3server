@@ -75,6 +75,12 @@ data class Event(
     val createdAt: Instant,
     val updatedAt: Instant,
     val updatedBy: ObjectId,
+
+    /**
+     * Soft delete: set = the event is gone for every client and every route, only the recap still
+     * reads it (see [tookPlace]). Account deletion erases the document instead.
+     */
+    val deletedAt: Instant? = null,
 )
 
 /** One handled reminder of an [Event], see [Event.sentReminders]. */
@@ -96,3 +102,6 @@ fun Event.isReminderHandled(leadMinutes: Int): Boolean =
  * sync with the query in [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.getActiveEvents].
  */
 fun Event.hasEnded(now: Instant): Boolean = (closeDate ?: startDate) <= now
+
+/** False for an event that was deleted before its end: it counts as cancelled. */
+fun Event.tookPlace(): Boolean = deletedAt?.let { hasEnded(it) } ?: true
