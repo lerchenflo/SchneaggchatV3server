@@ -96,7 +96,7 @@ class EventService(
 
         //Filter for all events this user can sync
         val availableEvents = serverEvents.filter {
-            canAccessEvent(requesterId = requesterId, event = it, friends = friends)
+            eventsLookupService.canAccess(requesterId = requesterId, event = it, friends = friends)
         }
 
         //Remove all events the user has but are not available anymore
@@ -771,17 +771,7 @@ class EventService(
     private fun canAccessEvent(requesterId: ObjectId, event: Event): Boolean {
         //Get all this users friends for the privacy sync of the events
         val friends = friendsLookupService.getFriends(requesterId)
-        return canAccessEvent(requesterId, event, friends)
-    }
-
-    private fun canAccessEvent(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
-        if (event.creatorId == requesterId) return true
-        return when (event.visibility) {
-            EventVisibility.PUBLIC -> true //Public events all get synched
-            //The creator's friends, plus whoever got invited (a group member may invite their own friends)
-            EventVisibility.FRIENDS_ONLY -> event.creatorId in friends || requesterId in event.invitedUsers
-            EventVisibility.INVITED_FRIENDS_ONLY -> requesterId in event.invitedUsers //Only explicitly invited users can access
-        }
+        return eventsLookupService.canAccess(requesterId, event, friends)
     }
 
 

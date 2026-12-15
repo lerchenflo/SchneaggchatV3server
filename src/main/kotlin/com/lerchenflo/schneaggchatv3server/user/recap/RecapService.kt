@@ -5,6 +5,7 @@ package com.lerchenflo.schneaggchatv3server.user.recap
 import com.lerchenflo.schneaggchatv3server.games.GamesService
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.events.EventsLookupService
 import com.lerchenflo.schneaggchatv3server.chat.directPartnerOf
 import com.lerchenflo.schneaggchatv3server.chat.model.Chat
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
@@ -20,6 +21,7 @@ import com.lerchenflo.schneaggchatv3server.user.recap.model.DayCount
 import com.lerchenflo.schneaggchatv3server.user.recap.model.DurationDayCount
 import com.lerchenflo.schneaggchatv3server.user.recap.model.DurationMonthCount
 import com.lerchenflo.schneaggchatv3server.user.recap.model.EmojiCount
+import com.lerchenflo.schneaggchatv3server.user.recap.model.EventsRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.model.GamesLeaderboardRecap
 import com.lerchenflo.schneaggchatv3server.user.recap.model.GamesLeaderboardRow
 import com.lerchenflo.schneaggchatv3server.user.recap.model.GroupActivity
@@ -112,6 +114,8 @@ class RecapService(
     private val mapEntryVersionRepository: MapEntryVersionRepository,
     private val connectionTimeLogger: ConnectionTimeLogger,
     private val recapFeedbackBuilder: RecapFeedbackBuilder,
+    private val recapCommonHobbiesBuilder: RecapCommonHobbiesBuilder,
+    private val eventsLookupService: EventsLookupService,
     private val mongoTemplate: MongoTemplate,
 ) {
 
@@ -173,6 +177,20 @@ class RecapService(
                 yearEnd = yearEnd,
                 nameFor = { id, group -> wakeNameFor(id, group, chatsById) },
             ),
+            events = loadEventsRecap(requesterId, yearStart, yearEnd),
+            commonHobbies = recapCommonHobbiesBuilder.build(self),
+        )
+    }
+
+    private fun loadEventsRecap(requesterId: ObjectId, yearStart: Long, yearEnd: Long): EventsRecap {
+        val friends = friendsLookupService.getFriends(requesterId)
+        return buildEventsRecap(
+            events = eventsLookupService.findStartedGoing(requesterId, Clock.System.now()),
+            requesterId = requesterId,
+            yearStart = yearStart,
+            yearEnd = yearEnd,
+            canAccess = { eventsLookupService.canAccess(requesterId, it, friends) },
+            nameFor = { userLookupService.findById(it)?.username ?: "Unknown" },
         )
     }
 

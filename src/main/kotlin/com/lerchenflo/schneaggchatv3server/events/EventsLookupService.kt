@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.repository.EventRepository
 import org.bson.types.ObjectId
@@ -82,6 +83,34 @@ class EventsLookupService(
             )
         )
         return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /**
+     * Recap only: every event [userId] created or accepted that started by [now], soft-deleted ones
+     * included (the caller drops the cancelled ones, see [com.lerchenflo.schneaggchatv3server.events.eventmodel.tookPlace]).
+     */
+    fun findStartedGoing(userId: ObjectId, now: Instant): List<Event> {
+        val query = Query(
+            Criteria.where("startDate.epochSeconds").lte(now.epochSeconds).orOperator(
+                Criteria.where("creatorId").`is`(userId),
+                Criteria.where("participations").elemMatch(
+                    Criteria.where("userId").`is`(userId)
+                        .and("status").`is`(EventParticipationStatus.ACCEPTED.name)
+                ),
+            )
+        )
+        return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /** Who may see [event]. [friends] are the accepted friends of [requesterId]. */
+    fun canAccess(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
+        if (event.creatorId == requesterId) return true
+        return when (event.visibility) {
+            EventVisibility.PUBLIC -> true //Public events all get synched
+            //The creator's friends, plus whoever got invited (a group member may invite their own friends)
+            EventVisibility.FRIENDS_ONLY -> event.creatorId in friends || requesterId in event.invitedUsers
+            EventVisibility.INVITED_FRIENDS_ONLY -> requesterId in event.invitedUsers //Only explicitly invited users can access
+        }
     }
 
     /** Null for a soft-deleted event too. */

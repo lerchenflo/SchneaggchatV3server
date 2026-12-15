@@ -22,6 +22,9 @@ data class RecapResponse(
     val feedback: FeedbackRecap,
     val chatHabits: ChatHabitsRecap,
     val wakes: WakeRecap,
+    val events: EventsRecap,
+    // At most 3, most in common first, empty when there are none.
+    val commonHobbies: List<CommonHobbiesRow>,
 )
 
 data class TextCount(val text: String, val count: Long)
@@ -297,6 +300,38 @@ data class ChatHabitsRecap(
     val longestMonologue: MonologueRecap?,
     // Emoji typed in message text (not reactions), all chats. Most used first, at most 5.
     val topEmojiTyped: List<EmojiCount>,
+)
+
+data class BiggestEventRecap(val title: String, val goingCount: Long, val startDate: Long)
+data class CategoryCount(val categoryId: String, val count: Long)
+
+// Events by their start date. Going = the creator and everyone who accepted. Created = the requester
+// is the creator, joined = the requester accepted someone else's event. An event deleted before its
+// end counts as cancelled and is left out everywhere, one deleted after its end counts.
+// All time = every event that has started.
+data class EventsRecap(
+    val eventsCreatedThisYear: Long,
+    val eventsCreatedAllTime: Long,
+    val eventsJoinedThisYear: Long,
+    val eventsJoinedAllTime: Long,
+    // Most people going (the requester included, so at least 2), only of events the requester may still see.
+    val biggestEvent: BiggestEventRecap?,
+    // Other user who was going to most of the events the requester was going to, this year.
+    val topBuddy: NamedCount?,
+    // Category id only, the client has the catalog. It may be deleted or merged there by now.
+    val favouriteCategory: CategoryCount?,
+    // People going to the requester's own events of this year, without the requester. Someone at
+    // three events counts three times.
+    val guestsThisYear: Long,
+)
+
+// A friend and the tags they have in common with the requester (same tag, any level, NORMAL groups
+// only, as far as the requester may see them). Current state, not year-scoped: tags have no history.
+data class CommonHobbiesRow(
+    val id: String,
+    val name: String,
+    val count: Long,
+    val tagIds: List<String>,
 )
 
 // Wakes (alarm ringtone). Sent: from the server log. Received: direct wakes to the requester.
