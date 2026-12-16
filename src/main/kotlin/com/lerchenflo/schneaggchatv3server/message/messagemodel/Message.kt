@@ -38,7 +38,7 @@ data class Message(
 
     /**
      * Null for SYSTEM messages: the chat "speaks for itself", so sync, delete permission and
-     * [com.lerchenflo.schneaggchatv3server.user.recap.RecapService] stats are not affected by who
+     * [com.lerchenflo.schneaggchatv3server.recap.RecapService] stats are not affected by who
      * performed the action. The actor is in `systemEvent.actorId`
      * (see [com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService]).
      */

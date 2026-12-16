@@ -1,10 +1,11 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.lerchenflo.schneaggchatv3server.user.recap
+package com.lerchenflo.schneaggchatv3server.recap
 
 import com.lerchenflo.schneaggchatv3server.games.GamesService
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
+import com.lerchenflo.schneaggchatv3server.events.EventsLookupService
 import com.lerchenflo.schneaggchatv3server.chat.directPartnerOf
 import com.lerchenflo.schneaggchatv3server.chat.model.Chat
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
@@ -13,33 +14,35 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.PollMessage
 import com.lerchenflo.schneaggchatv3server.notifications.websocket.connectiontimelogger.ConnectionTimeLogger
-import com.lerchenflo.schneaggchatv3server.user.recap.model.AccountRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.BetaTesterRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.BetaTesterRow
-import com.lerchenflo.schneaggchatv3server.user.recap.model.DayCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.DurationDayCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.DurationMonthCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.EmojiCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.GamesLeaderboardRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.GamesLeaderboardRow
-import com.lerchenflo.schneaggchatv3server.user.recap.model.GroupActivity
-import com.lerchenflo.schneaggchatv3server.user.recap.model.GroupsRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.LeaderboardRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.LeaderboardRow
-import com.lerchenflo.schneaggchatv3server.user.recap.model.LongestMessageRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.MapLeaderboardRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.MapLeaderboardRow
-import com.lerchenflo.schneaggchatv3server.user.recap.model.MapRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.MessagingRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.MonthCount
-import com.lerchenflo.schneaggchatv3server.user.recap.model.MostReactedMessage
-import com.lerchenflo.schneaggchatv3server.user.recap.model.PartnerRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.PasswordResetRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.PollsRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.ReactionsRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.RecapResponse
-import com.lerchenflo.schneaggchatv3server.user.recap.model.SocialRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.UsageTimeRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.AccountRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.BetaTesterRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.BetaTesterRow
+import com.lerchenflo.schneaggchatv3server.recap.model.DayCount
+import com.lerchenflo.schneaggchatv3server.recap.model.DurationDayCount
+import com.lerchenflo.schneaggchatv3server.recap.model.DurationMonthCount
+import com.lerchenflo.schneaggchatv3server.recap.model.EmojiCount
+import com.lerchenflo.schneaggchatv3server.recap.model.EventsRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.GamesLeaderboardRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.GamesLeaderboardRow
+import com.lerchenflo.schneaggchatv3server.recap.model.GlobalRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.GroupActivity
+import com.lerchenflo.schneaggchatv3server.recap.model.GroupsRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.LeaderboardRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.LeaderboardRow
+import com.lerchenflo.schneaggchatv3server.recap.model.LongestMessageRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.MapLeaderboardRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.MapLeaderboardRow
+import com.lerchenflo.schneaggchatv3server.recap.model.MapRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.MessagingRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.MonthCount
+import com.lerchenflo.schneaggchatv3server.recap.model.MostReactedMessage
+import com.lerchenflo.schneaggchatv3server.recap.model.PartnerRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.PasswordResetRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.PollsRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.ReactionsRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.RecapResponse
+import com.lerchenflo.schneaggchatv3server.recap.model.SocialRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.UsageTimeRecap
 import com.lerchenflo.schneaggchatv3server.repository.LogRepository
 import com.lerchenflo.schneaggchatv3server.repository.MapEntryVersionRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.MapChangeType
@@ -65,6 +68,7 @@ import kotlinx.datetime.number
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.ExperimentalTime
@@ -79,6 +83,10 @@ internal val RECAP_ZONE: TimeZone = TimeZone.of("Europe/Vienna")
  * from then on nothing in the recap changes, so nobody can watch other users' counts go up live.
  */
 internal fun recapWindow(year: Int): Pair<Long, Long> = recapDay(year - 1) to recapDay(year)
+
+/** Change from [before] to [now] in whole percent, null when there is nothing to compare with. */
+internal fun growthPercent(now: Long, before: Long): Int? =
+    if (before == 0L) null else ((now - before) * 100.0 / before).roundToInt()
 
 private fun recapDay(year: Int): Long = LocalDate(year, 12, 15).atStartOfDayIn(RECAP_ZONE).epochSeconds
 
@@ -112,6 +120,8 @@ class RecapService(
     private val mapEntryVersionRepository: MapEntryVersionRepository,
     private val connectionTimeLogger: ConnectionTimeLogger,
     private val recapFeedbackBuilder: RecapFeedbackBuilder,
+    private val recapCommonHobbiesBuilder: RecapCommonHobbiesBuilder,
+    private val eventsLookupService: EventsLookupService,
     private val mongoTemplate: MongoTemplate,
 ) {
 
@@ -173,6 +183,36 @@ class RecapService(
                 yearEnd = yearEnd,
                 nameFor = { id, group -> wakeNameFor(id, group, chatsById) },
             ),
+            events = loadEventsRecap(requesterId, yearStart, yearEnd),
+            commonHobbies = recapCommonHobbiesBuilder.build(self),
+            global = buildGlobalRecap(year),
+        )
+    }
+
+    private fun buildGlobalRecap(year: Int): GlobalRecap {
+        fun newUsers(season: Int): Long {
+            val [start, end] = recapWindow(season)
+            return userLookupService.countCreatedBetween(start, end)
+        }
+
+        val thisYear = newUsers(year)
+        val lastYear = newUsers(year - 1)
+        return GlobalRecap(
+            newUsersThisYear = thisYear,
+            newUsersLastYear = lastYear,
+            newUsersGrowthPercent = growthPercent(now = thisYear, before = lastYear),
+        )
+    }
+
+    private fun loadEventsRecap(requesterId: ObjectId, yearStart: Long, yearEnd: Long): EventsRecap {
+        val friends = friendsLookupService.getFriends(requesterId)
+        return buildEventsRecap(
+            events = eventsLookupService.findStartedGoing(requesterId, Clock.System.now()),
+            requesterId = requesterId,
+            yearStart = yearStart,
+            yearEnd = yearEnd,
+            canAccess = { eventsLookupService.canAccess(requesterId, it, friends) },
+            nameFor = { userLookupService.findById(it)?.username ?: "Unknown" },
         )
     }
 

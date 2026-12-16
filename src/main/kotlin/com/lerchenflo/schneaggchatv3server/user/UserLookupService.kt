@@ -75,6 +75,10 @@ class UserLookupService(
         }else null
     }
 
+    /** Existing accounts created from [startSeconds] up to [endSeconds] (epoch seconds, end exclusive). */
+    fun countCreatedBetween(startSeconds: Long, endSeconds: Long): Long =
+        mongoTemplate.count(Query(Criteria.where("createdAt.epochSeconds").gte(startSeconds).lt(endSeconds)), User::class.java)
+
     fun findAllById(ids: List<ObjectId>): List<User> {
         return userRepository.findAllById(ids).toList()
     }

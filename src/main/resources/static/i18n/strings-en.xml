@@ -194,7 +194,7 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">We take the protection of your personal data very seriously. Here you can find out what data we process, why, and what rights you have.</string>
     <string name="privacy_header_title">Privacy Policy</string>
-    <string name="privacy_last_updated">Last updated: 11.12.2026</string>
+    <string name="privacy_last_updated">Last updated: 15.12.2026</string>
     <string name="privacy_s10_intro">If you have any questions about this privacy policy, you can contact us as follows:</string>
     <string name="privacy_s10_title">Contact</string>
     <string name="privacy_s1_text_after">(contact: schneaggchat@gmail.com).
@@ -226,7 +226,7 @@
                     time of the change). Visible to all users. Legal basis: legitimate interest in a
                     collaboratively maintained map (Art. 6(1)(f) GDPR).</string>
     <string name="privacy_s2_item5">Groups and events
-                    Group membership, and for events: title, description, location, time period and invited users. Events marked as "public" are visible to all logged-in users, even without an invitation. Users with matching tags or nearby can get a notification about them.</string>
+                    Group membership, and for events: title, description, location, time period and invited users. Events marked as "public" are visible to all logged-in users, even without an invitation. Users with matching tags or nearby can get a notification about them. Past and deleted events are no longer visible to others, but stay stored for your personal yearly recap until the person who created the event deletes their account.</string>
     <string name="privacy_s2_item6">Games
                     Scores achieved, including game mode and time. Leaderboards publicly display your username to
                     other users.</string>

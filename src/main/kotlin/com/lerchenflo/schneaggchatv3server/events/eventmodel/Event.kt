@@ -94,6 +94,12 @@ data class Event(
     val createdAt: Instant,
     val updatedAt: Instant,
     val updatedBy: ObjectId,
+
+    /**
+     * Soft delete: set = the event is gone for every client and every route, only the recap still
+     * reads it (see [tookPlace]). Account deletion erases the document instead.
+     */
+    val deletedAt: Instant? = null,
 )
 
 /** One handled reminder of an [Event], see [Event.sentReminders]. */
@@ -131,3 +137,6 @@ fun Event.isGoing(userId: ObjectId): Boolean =
 fun Event.keepsAccessAfterDeadline(userId: ObjectId): Boolean =
     isGoing(userId) || (signupResolvedFor != signupDeadline &&
         participations.any { it.userId == userId && it.status == EventParticipationStatus.MAYBE })
+
+/** False for an event that was deleted before its end: it counts as cancelled. */
+fun Event.tookPlace(): Boolean = deletedAt?.let { hasEnded(it) } ?: true

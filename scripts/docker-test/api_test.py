@@ -14,7 +14,7 @@ information, not a failure: it shows where the test (or the data model) leaves f
 Firebase and APNs are not configured, so pushes are attempted, never delivered. Mail sending
 fails the same way and only logs a WARN.
 """
-import base64, hashlib, hmac, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import base64, calendar, hashlib, hmac, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 
 LOG, MONGO_CONTAINER, PORT, PASSWORD, ROOT, SERVER_CONTAINER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 BASE = f'http://127.0.0.1:{PORT}'
@@ -2283,6 +2283,10 @@ zed_ev = {'eventId': None, 'categoryId': 'sport', 'title': 'Zeds Lauf', 'descrip
           'invitedUsers': [ui], 'visibility': 'FRIENDS_ONLY', 'maxUsers': 10, 'entryFeeCents': 0, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': True,
           'reminderMinutes': [], 'membersCanAdd': False}
 code, zev = upsert_event(tz, zed_ev, 200)
+# A soft-deleted event of his must be erased with the account too
+code, zold = upsert_event(tz, {**zed_ev, 'title': 'Zeds alter Lauf', 'createGroup': False}, 200)
+call('DELETE', '/events/delete', tz, params={'eventid': (zold or {}).get('id', NO_CHAT), 'deleteevent': 'true'}, ok=200)
+check(mongo(f"print(db.events.countDocuments({{creatorId: ObjectId('{uz}')}}))") == '2', 'event delete keeps the document')
 ina_ev = {**zed_ev, 'title': 'Inas Lauf', 'invitedUsers': [uz]}
 code, iev = upsert_event(ti, ina_ev, 200)
 zev_id, iev_id = (zev or {}).get('id', NO_CHAT), (iev or {}).get('id', NO_CHAT)
@@ -2316,6 +2320,7 @@ gs_row = chat_row(ti, GS) or {}
 check(uz not in {m.get('userId') for m in gs_row.get('members', [])} and gs_row.get('membershipVersion') == mv_before + 1,
       f'F8: the user left the GROUP chat, membershipVersion +1 (plan 1.2): {mv_before} -> {gs_row.get("membershipVersion")}')
 check(event_for(ti, zev_id) is None and (not zev_chat or chat_row(ti, zev_chat) is not None), 'F8: his own event is gone, its chat stays a GROUP chat')
+check(mongo(f"print(db.events.countDocuments({{creatorId: ObjectId('{uz}')}}))") == '0', 'F8: his events are erased for good, the soft-deleted one too')
 ie = event_for(ti, iev_id) or {}
 check(uz not in ie.get('invitedUsers', []) and uz not in {p.get('userId') for p in ie.get('participations', [])}, f'F8: removed from the invite and participant lists of other events: {str(ie)[:160]}')
 code, _ = call('POST', '/chats/sync', tz, body=[], ok=(200, 401, 403))
@@ -3514,6 +3519,135 @@ for event in (ev_bare, ev_dup, ev_push, ev_fo, ev_blocked, ev_merge, ev_trip):
     if isinstance(event, dict) and event.get('id'):
         call('DELETE', '/events/delete', tf, params={'eventid': event['id'], 'deletegroup': 'false', 'deleteevent': 'true'}, ok=200)
 call('DELETE', '/chats/delete', tb, params={'chatid': tag_group.get('id') if isinstance(tag_group, dict) else 'x'}, ok=200)
+
+# ─── Recap: event numbers, soft delete, common hobbies ─────────────────────────
+# Own users, so every number is known. An event can only be created for later, so it is moved into the
+# past in the database. The recap season ends on 14 Dec, so a run after that uses a date inside it.
+print('\n== Recap: events and common hobbies')
+RECAP_YEAR = time.gmtime(NOW / 1000).tm_year
+RECAP_PAST = min(NOW - 2 * DAY, calendar.timegm((RECAP_YEAR, 12, 14, 10, 0, 0)) * 1000) // 1000 * 1000
+rita, t_rita = make_user('rita')
+sven, t_sven = make_user('sven')
+tilo, t_tilo = make_user('tilo')
+befriend(rita, t_rita, sven, t_sven)
+befriend(rita, t_rita, tilo, t_tilo)
+
+
+def mongo_instant(ms):
+    return f"{{epochSeconds: NumberLong('{ms // 1000}'), nanosecondsOfSecond: NumberInt(0)}}"
+
+
+def move_event(eid, start, close):
+    mongo(f"db.events.updateOne({{_id: ObjectId('{eid}')}}, {{$set: {{startDate: {mongo_instant(start)}, closeDate: {mongo_instant(close)}}}}})")
+
+
+def stored_event(eid):
+    """What the database still holds of an event, null when the document is gone."""
+    return json.loads(mongo(f"var e = db.events.findOne({{_id: ObjectId('{eid}')}}); print(JSON.stringify(e ? {{deleted: !!e.deletedAt, chatId: e.chatId ? e.chatId.toString() : null, "
+                            "participations: Object.fromEntries(e.participations.map(p => [p.userId.toString(), p.status]))} : null))"))
+
+
+def recap_of(tok, **params):
+    code, body = call('GET', '/recap', tok, params=params, ok=200)
+    return body if isinstance(body, dict) else {}
+
+
+def recap_event(tok, title, **changed):
+    code, body = upsert_event(tok, {'eventId': None, 'categoryId': 'sport', 'title': title, 'description': '', 'location': None, 'startDate': NOW + 5 * DAY,
+                                    'closeDate': NOW + 5 * DAY + HOUR, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY', 'maxUsers': None, 'entryFeeCents': 0,
+                                    'groupDeleteDelay': 'ONE_DAY', 'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': False, **changed}, 200)
+    return (body or {}).get('id', NO_CHAT), (body or {}).get('chatId')
+
+
+empty = recap_of(t_rita)
+check(empty.get('events') == {'eventsCreatedThisYear': 0, 'eventsCreatedAllTime': 0, 'eventsJoinedThisYear': 0, 'eventsJoinedAllTime': 0,
+                              'biggestEvent': None, 'topBuddy': None, 'favouriteCategory': None, 'guestsThisYear': 0}, f'recap without events: {empty.get("events")}')
+
+# rita's event that took place, with sven and tilo. Leaving its chat afterwards keeps the accept.
+big, big_chat = recap_event(t_rita, 'Recap gross', invitedUsers=[sven])
+for tok in (t_sven, t_tilo):
+    call('POST', '/events/join', tok, body={'eventId': big}, ok=200)
+move_event(big, RECAP_PAST, RECAP_PAST + 3 * HOUR)
+call('POST', '/chats/changemembers', t_sven, body={'action': 'REMOVE_USER', 'chatId': big_chat, 'userId': sven}, ok=200)
+check(stored_event(big)['participations'].get(sven) == 'ACCEPTED', f'leaving the chat after the event ended keeps the accept: {stored_event(big)}')
+
+# Cancelled: deleted while it was running. Leaving the chat before the end takes the accept back.
+cancelled, cancelled_chat = recap_event(t_rita, 'Recap abgesagt')
+for tok in (t_sven, t_tilo):
+    call('POST', '/events/join', tok, body={'eventId': cancelled}, ok=200)
+call('POST', '/chats/changemembers', t_tilo, body={'action': 'REMOVE_USER', 'chatId': cancelled_chat, 'userId': tilo}, ok=200)
+check(stored_event(cancelled)['participations'].get(tilo) == 'DISMISSED', f'leaving the chat before the end takes the accept back: {stored_event(cancelled)}')
+move_event(cancelled, RECAP_PAST, NOW + DAY)
+call('DELETE', '/events/delete', t_rita, params={'eventid': cancelled, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+
+# sven's event without a chat, accepted by rita; and one of rita that has not started
+svens, _ = recap_event(t_sven, 'Recap geheim', visibility='INVITED_FRIENDS_ONLY', invitedUsers=[rita], createGroup=False)
+call('POST', '/events/participation', t_rita, body={'eventId': svens, 'status': 'ACCEPTED'}, ok=200)
+move_event(svens, RECAP_PAST - DAY, RECAP_PAST - DAY + HOUR)
+upcoming, _ = recap_event(t_rita, 'Recap kommt noch', createGroup=False)
+call('POST', '/events/participation', t_sven, body={'eventId': upcoming, 'status': 'ACCEPTED'}, ok=200)
+
+# Deleted after its end: gone for every route, but still in the database and in the recap
+call('DELETE', '/events/delete', t_rita, params={'eventid': big, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+check(stored_event(big) == {'deleted': True, 'chatId': None, 'participations': {rita: 'ACCEPTED', sven: 'ACCEPTED', tilo: 'ACCEPTED'}},
+      f'event delete is a soft delete without the chat link: {stored_event(big)}')
+rejected_for(call('POST', '/events/join', t_sven, body={'eventId': big}, ok=404)[1], 'Event not found', 'join a deleted event')
+rejected_for(call('POST', '/events/participation', t_sven, body={'eventId': big, 'status': 'DISMISSED'}, ok=404)[1], 'Event not found', 'answer a deleted event')
+rejected_for(call('DELETE', '/events/delete', t_rita, params={'eventid': big, 'deleteevent': 'true'}, ok=404)[1], 'Event not found', 'delete a deleted event')
+rejected_for(upsert_event(t_rita, {**event_p, 'eventId': big}, 404)[1], 'Existing event not found', 'edit a deleted event')
+
+numbers = recap_of(t_rita).get('events')
+check(numbers == {'eventsCreatedThisYear': 1, 'eventsCreatedAllTime': 1, 'eventsJoinedThisYear': 1, 'eventsJoinedAllTime': 1,
+                  'biggestEvent': {'title': 'Recap gross', 'goingCount': 3, 'startDate': RECAP_PAST},
+                  'topBuddy': {'id': sven, 'name': 'sven', 'group': False, 'count': 2},
+                  'favouriteCategory': {'categoryId': 'sport', 'count': 2}, 'guestsThisYear': 2},
+      f'recap events: deleted after the end counts, cancelled and upcoming ones do not: {numbers}')
+before = recap_of(t_rita, year=RECAP_YEAR - 1).get('events') or {}
+check((before.get('eventsCreatedThisYear'), before.get('eventsCreatedAllTime'), before.get('biggestEvent')) == (0, 1, None), f'recap events of the year before: {before}')
+
+# Common hobbies: same tag at any level, NORMAL groups only (no gender), friends only, most first
+set_tags(t_rita, [hob('karting', 'PRO'), hob('fishing', 'PRO'), hob('camping', 'PRO'), hob('female', None)])
+set_tags(t_sven, [hob('camping', 'INTERESTED'), hob('fishing', 'BEGINNER'), hob('female', None)])
+set_tags(t_tilo, [hob('karting', 'PRO'), hob('female', None)])
+row_sven = {'id': sven, 'name': 'sven', 'count': 2, 'tagIds': ['fishing', 'camping']}
+row_tilo = {'id': tilo, 'name': 'tilo', 'count': 1, 'tagIds': ['karting']}
+common = recap_of(t_rita).get('commonHobbies')
+check(common == [row_sven, row_tilo], f'recap common hobbies: {common}')
+
+# A lost friendship: the title of rita's FRIENDS_ONLY event is no longer sent to tilo, the numbers stay
+seen = recap_of(t_tilo).get('events') or {}
+check((seen.get('biggestEvent') or {}).get('title') == 'Recap gross', f'recap: a friend gets the title of the event: {seen}')
+call('POST', '/users/removefriend/{id}', t_tilo, vars={'id': rita}, ok=200)
+seen = recap_of(t_tilo).get('events') or {}
+check(seen.get('biggestEvent') is None and seen.get('eventsJoinedThisYear') == 1, f'recap: no title of an event without access, it still counts: {seen}')
+check(recap_of(t_rita).get('commonHobbies') == [row_sven] and recap_of(t_tilo).get('commonHobbies') == [], 'recap common hobbies: only current friends')
+for tok in (t_rita, t_sven, t_tilo):
+    set_tags(tok, [])
+call('DELETE', '/events/delete', t_rita, params={'eventid': upcoming, 'deleteevent': 'true'}, ok=200)
+
+# New users of the season and the one before (a season ends on 14 Dec, 24:00 in Vienna = 23:00 UTC)
+def season_end(year):
+    return calendar.timegm((year, 12, 14, 23, 0, 0))
+
+
+def joined_in(year):
+    return int(mongo(f"print(db.users.countDocuments({{'createdAt.epochSeconds': {{$gte: {season_end(year - 1)}, $lt: {season_end(year)}}}}}))"))
+
+
+mongo(f"db.users.updateOne({{_id: ObjectId('{rita}')}}, {{$set: {{createdAt: {mongo_instant(RECAP_PAST)}}}}})")
+for uid in (sven, tilo):
+    mongo(f"db.users.updateOne({{_id: ObjectId('{uid}')}}, {{$set: {{createdAt: {mongo_instant((season_end(RECAP_YEAR - 1) - 1) * 1000)}}}}})")
+joined, joined_before = joined_in(RECAP_YEAR), joined_in(RECAP_YEAR - 1)
+growth = int((joined - joined_before) * 100 / joined_before + 0.5) if joined >= joined_before else None
+glob = recap_of(t_rita).get('global') or {}
+check(joined >= 1 and joined_before >= 2 and glob.get('newUsersThisYear') == joined and glob.get('newUsersLastYear') == joined_before
+      and (glob.get('newUsersGrowthPercent') == growth if growth is not None else (glob.get('newUsersGrowthPercent') or 0) < 0),
+      f'recap global: new users {joined}, the year before {joined_before}: {glob}')
+
+# The chat's delete timer (every 60 s) soft-deletes the ended event too, checked at the end
+timed, timed_chat = recap_event(t_rita, 'Recap Timer')
+move_event(timed, RECAP_PAST, RECAP_PAST + HOUR)
+mongo(f"db.chats.updateOne({{_id: ObjectId('{timed_chat}')}}, {{$set: {{expiresAt: {mongo_instant(NOW - HOUR)}}}}})")
 
 # ─── Admin panel API ──────────────────────────────────────────────────────────
 call('GET', '/chefdev/api/users', ta, ok=200)
@@ -5326,6 +5460,17 @@ check(not reminders(a, rem_id) and not reminders(d, rem_id), 'sign-up reminder: 
 check(not any(reminders(u, rem_short) for u in ws_rem), 'sign-up reminder: none for a deadline set less than a day ahead')
 for w in ws_rem.values():
     w.close()
+print('\n== Event chat timer')
+for _ in range(90):
+    if stored_event(timed)['deleted']:
+        break
+    time.sleep(1)
+timed_left = stored_event(timed)
+check(timed_left == {'deleted': True, 'chatId': None, 'participations': {rita: 'ACCEPTED'}}
+      and mongo(f"print(db.chats.findOne({{_id: ObjectId('{timed_chat}')}}).deleted)") == 'true', f'the chat timer soft-deletes the ended event with its chat: {timed_left}')
+# Her access token may have expired by now (15 min)
+t_rita = login('rita', 'rita phone - androidId: rita1', 'ANDROID')['accessToken']
+check((recap_of(t_rita).get('events') or {}).get('eventsCreatedThisYear') == 2, 'recap: an event the chat timer deleted still counts')
 print('\n== Name fields replaced by user ids')
 
 

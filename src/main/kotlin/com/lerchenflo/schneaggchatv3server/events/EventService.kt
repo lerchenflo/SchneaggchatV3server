@@ -25,7 +25,6 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toDurationOrNull
@@ -102,7 +101,7 @@ class EventService(
 
         //Filter for all events this user can sync
         val availableEvents = serverEvents.filter {
-            canAccessEvent(requesterId = requesterId, event = it, friends = friends)
+            eventsLookupService.canAccess(requesterId = requesterId, event = it, friends = friends)
         }
 
         //Remove all events the user has but are not available anymore
@@ -931,22 +930,7 @@ class EventService(
 
     /** The visibility rule alone: join and answers check the sign-up deadline themselves, with their own answer. */
     private fun canSeeByVisibility(requesterId: ObjectId, event: Event): Boolean =
-        canSeeByVisibility(requesterId, event, friendsLookupService.getFriends(requesterId))
-
-    /** Who gets the event: the visibility rule, and once sign-up is closed only the creator and the going users (every visibility). */
-    private fun canAccessEvent(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
-        canSeeByVisibility(requesterId, event, friends) &&
-            (!event.isSignupClosed(Clock.System.now()) || event.keepsAccessAfterDeadline(requesterId))
-
-    private fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
-        if (event.creatorId == requesterId) return true
-        return when (event.visibility) {
-            EventVisibility.PUBLIC -> true //Public events all get synched
-            //The creator's friends, plus whoever got invited (a group member may invite their own friends)
-            EventVisibility.FRIENDS_ONLY -> event.creatorId in friends || requesterId in event.invitedUsers
-            EventVisibility.INVITED_FRIENDS_ONLY -> requesterId in event.invitedUsers //Only explicitly invited users can access
-        }
-    }
+        eventsLookupService.canSeeByVisibility(requesterId, event, friendsLookupService.getFriends(requesterId))
 
 
 
@@ -954,7 +938,7 @@ class EventService(
 
 
     /**
-     * Account deletion (F8): the user's own events are deleted, and the user is taken off every
+     * Account deletion (F8): the user's own events are erased, and the user is taken off every
      * other event's invite list and participations. The audience learns it through the event update.
      * Runs before the friendships are deleted, so an event's audience (the creator's friends) is
      * still known. The chats of deleted events stay as plain groups for the remaining members.
@@ -962,8 +946,11 @@ class EventService(
     fun removeUser(userId: ObjectId) {
         eventsLookupService.findByCreator(userId).forEach { event ->
             runCatching {
-                eventsLookupService.deleteEvent(event)
-                notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+                eventsLookupService.eraseEvent(event)
+                // The audience of a soft-deleted event already learned it when it was deleted
+                if (event.deletedAt == null) {
+                    notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+                }
             }.onFailure { AppLogger.warn("Deleting event ${event.id} on account deletion failed: ${it.message}", user = userId) }
         }
         eventsLookupService.removeUserFromEvents(userId).forEach { event ->

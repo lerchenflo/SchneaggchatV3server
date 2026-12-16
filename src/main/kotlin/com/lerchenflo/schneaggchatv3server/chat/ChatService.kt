@@ -485,7 +485,9 @@ class ChatService(
                 }
                 // The creator counts as going for as long as the event exists, so their own entry
                 // is never taken back - leaving the chat is not cancelling the event.
-                eventsLookupService.findByChatId(chatId)?.takeIf { targetUserId != it.creatorId }?.let { event ->
+                // After the event ended the accept stays too: whoever was there was there, leaving
+                // the chat then is only tidying up (the recap counts the accepts).
+                eventsLookupService.findByChatId(chatId)?.takeIf { targetUserId != it.creatorId && !it.hasEnded(now) }?.let { event ->
                     eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)?.let { updated ->
                         notificationService.notifyEventUpdate(
                             eventResponse = updated.toResponse(),
