@@ -97,7 +97,10 @@ spots still missing. Removed with the other migrations in the cleanup release.
 - `since` and `page_size` are checked; one call reads at most one page instead of the whole collection.
 
 ## Steps
-0. Send the contract to the client session, build after it confirmed it.
+0. Done 2026-12-16: the client session checked the contract against the app code, it fits. The app empties its
+   spots when it starts from 0 or gets a `newVersion` below its `since`. Its question whether a page can
+   pass a save that is still running found a gap in `VersionCounterService.safeWatermark`, which messages
+   and tags had too. Fixed on its own, before this plan.
 1. Version on edit and delete: `util/SyncCollection.kt`, `schneaggmap/model/MapEntry.kt`, new
    `schneaggmap/MapEntryLookupService.kt`, `schneaggmap/SchneaggmapService.kt` (decisions 4, 5, 7),
    `MapSightingTest.kt` (constructor). Check: compile. Risk: edits that clash are retried, not lost.
