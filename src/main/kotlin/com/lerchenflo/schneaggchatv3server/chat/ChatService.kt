@@ -271,6 +271,19 @@ class ChatService(
         )
     }
 
+    /** One chat as [syncChats] sees it for [userId] right now: the answer of a member change. */
+    fun syncChat(userId: ObjectId, chatId: ObjectId): ChatSyncResponse {
+        val chat = chatLookupService.getChat(chatId)
+        val members = if (chat == null) emptyList() else chatLookupService.getMembers(chatId)
+        val isMember = members.any { it.userId == userId }
+
+        return ChatSyncResponse(
+            updatedChats = if (chat != null && isMember) listOf(chat.toChatResponse(members, userId)) else emptyList(),
+            leftChats = if (chat != null && !isMember) listOf(chatId.toHexString()) else emptyList(),
+            deletedChats = if (chat == null) listOf(chatId.toHexString()) else emptyList(),
+        )
+    }
+
 
     // ---- Picture and settings ----
 
