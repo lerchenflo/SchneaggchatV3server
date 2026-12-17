@@ -9,6 +9,15 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 - [ ] **Next server update** (user): `backup.sh` by hand, merge `beta` into `main`, update. It brings the new default visibility of gender and "Ich suche" (`limitDefaultVisibility` changes user data once) and the privacy policy that describes it, so both go live together.
+  - User and chat changes now answer with the changed row (client session 2026-12-17, `sync-4` there). App 3.1.1 very likely shows an error on them although the change worked, and the new app can not read the old empty answers: deploy the server first, together with the forced update to 3.1.2.
+
+---
+
+## New map style value NIGHT_CITY
+
+Source: client session 2026-12-10, approved by the user ("tell the server about the new enum").
+
+- [ ] Info, no code change expected: the client gets a sixth map style, sent in `mapStyle` (settings sync, `PUT` user settings) as the enum name `"NIGHT_CITY"`. Existing values stay `LIBERTY`, `BRIGHT`, `POSITRON`, `DARK`, `FIORD`; default stays `"LIBERTY"`. The server keeps treating `mapStyle` as an opaque string (`PersonalUserSettings.mapStyle`): store and return it unchanged, no validation against a list. Older clients that receive `"NIGHT_CITY"` fall back to Liberty locally and only upload `mapStyle` when their user picks a style, so they don't overwrite it. Check only: nothing on the server (website, admin, docs/domain-model.html) lists the allowed values; if something does, add `NIGHT_CITY`. Reply to the client with what you found.
 
 ---
 
@@ -49,7 +58,9 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Feedback seed (from the client changelog)
 
+- [ ] Seed new "map-style-night-city": new map style "Nachtstadt" (Night city): dark map with grey roads, plain white place symbols (blue for sport, nature and going out) and events as a big letter (the creator's first letter; blue own, green joined, orange others); Einstellungen → Schneaggmap → Kartenstil *(client changelog 3.1.2, 2026-12-10)*
 - [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
+- [ ] Seed update "image-messages": in the fullscreen picture you can now swipe left / right through all pictures of the chat (a picture not on the phone yet loads by itself); also in chat details → shared content → Images, older not-downloaded pictures now show with a download sign and load on tap. Description does not mention the viewer yet. *(client changelog 3.1.2, 2026-12-11)*
 Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
 
 - [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.

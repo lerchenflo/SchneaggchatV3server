@@ -4072,6 +4072,169 @@ for mail in ('bob@test.local', 'BOB@Test.Local', ' bob@test.local '):
 check(mongo("print(db.users.countDocuments({email: /^\\s*bob@test\\.local\\s*$/i}))") == '1', 'bob\'s email stays his alone')
 check(mongo(f"print(db.users.findOne({{_id: ObjectId('{f}')}}).email)") == 'frank@test.local', 'frank keeps his own email')
 
+# ─── Answers of user and chat changes: the changed row, exactly as the next sync would send it ──
+# Own users: nele, piet and quin. The app stores the answer instead of running a sync.
+print('\n== Changed rows as answers')
+u_nele, t_nele = make_user('nele')
+u_piet, t_piet = make_user('piet')
+u_quin, t_quin = make_user('quin')
+
+
+def same_row(tok, row, uid, kind, label):
+    """row: the fresh sync row of uid, of this kind (_class), and nothing the next sync would send again."""
+    row = row if isinstance(row, dict) else {}
+    check(row.get('_class') == kind and row.get('id') == uid and row == sync_row(tok, uid), f'{label}: the answer is the {kind} row of the sync: {str(row)[:200]}')
+    again = call('POST', '/users/sync', tok, body=[{'id': uid, 'timeStamp': str(row.get('updatedAt', 0))}], ok=200)[1]
+    check(uid not in [r.get('id') for r in again.get('updatedUsers', [])], f'{label}: the next sync does not send the row again')
+
+
+def same_chat(tok, row, cid, label):
+    check(isinstance(row, dict) and row.get('id') == cid and row == chat_row(tok, cid), f'{label}: the answer is the chat of the sync: {str(row)[:200]}')
+
+
+def user_answer(method_route, tok, uid, kind, label, **kw):
+    row = call('POST', method_route, tok, ok=200, **kw)[1]
+    same_row(tok, row, uid, kind, label)
+    return row if isinstance(row, dict) else {}
+
+
+def user_changes(ws, uid):
+    return [m for m in frames(ws, 'userchange') if (m.get('user') or {}).get('id') == uid]
+
+
+picture = lambda field='profilepic', extra=(): dict(zip(('data', 'ctype'), multipart([*extra, (field, PNG, 'p.png', 'image/png')])))
+
+# The own row
+row = user_answer('/users/changeusername', t_nele, u_nele, 'self', 'username', text='nelly')
+check(row.get('username') == 'nelly', f'username: the new name is in the answer: {row.get("username")}')
+pic_before = row.get('profilePicUpdatedAt') or 0
+row = user_answer('/users/setprofilepic', t_nele, u_nele, 'self', 'own picture', **picture())
+check(row.get('profilePicUpdatedAt', 0) > pic_before, 'own picture: new profilePicUpdatedAt')
+for on in (False, True, True):
+    row = user_answer('/users/setwakeglobal', t_nele, u_nele, 'self', f'wake master switch {on}', body={'enabled': on})
+    check(row.get('allowWakeGlobal') is on, f'wake master switch {on}: in the answer, also when nothing changed')
+row = user_answer('/users/settings', t_nele, u_nele, 'self', 'settings', body={'theme': 'nele-thema'})
+check((row.get('settings') or {}).get('theme') == 'nele-thema', f'settings: the new theme is in the answer: {str(row.get("settings"))[:120]}')
+user_answer('/users/settings', t_nele, u_nele, 'self', 'settings without a change', body={})
+row = user_answer('/users/changeprofile', t_nele, u_nele, 'self', 'own profile', body=profile(u_nele, newStatus='Am See', newPhoneNumber='+43 664 3333333'))
+check((row.get('userStatus'), row.get('phoneNumber')) == ('Am See', '+43 664 3333333'), f'own profile: the new values are in the answer: {str(row)[:200]}')
+row = user_answer('/users/changeprofile', t_nele, u_nele, 'self', 'own profile without a change', body=profile(u_nele))
+check(row.get('phoneNumber') == '+43 664 3333333', 'own profile: a missing phone number leaves it as it is')
+row = user_answer('/users/changeprofile', t_nele, u_nele, 'self', 'phone number cleared', body=profile(u_nele, newPhoneNumber=''))
+check(row.get('phoneNumber') is None, f'own profile: an empty phone number clears it: {row.get("phoneNumber")}')
+
+# The other user's row: request, accept, and a request between friends
+row = user_answer('/users/addfriend/{id}', t_nele, u_piet, 'simple', 'friend request', vars={'id': u_piet})
+check((row.get('friendShipStatus'), row.get('requesterId')) == ('PENDING', u_nele), f'friend request: pending, sent by the caller: {str(row)[:200]}')
+user_answer('/users/addfriend/{id}', t_nele, u_piet, 'simple', 'friend request again', vars={'id': u_piet})
+user_answer('/users/addfriend/{id}', t_piet, u_nele, 'friend', 'friend request accepted', vars={'id': u_nele})
+user_answer('/users/addfriend/{id}', t_piet, u_nele, 'friend', 'friend request between friends', vars={'id': u_nele})
+befriend(u_nele, t_nele, u_quin, t_quin)
+row = user_answer('/users/changeprofile', t_nele, u_piet, 'friend', 'nickname and description of a friend', body=profile(u_piet, newNickName='Pit', newDescription='Segelt'))
+check((row.get('nickName'), row.get('userDescription')) == ('Pit', 'Segelt'), f'friend\'s profile: the new values are in the answer: {str(row)[:200]}')
+for on in (True, True, False):
+    row = user_answer('/users/setwakepermission', t_nele, u_piet, 'friend', f'wake permission {on}', body={'friendId': u_piet, 'allowWake': on})
+    check(row.get('allowWake') is on, f'wake permission {on}: in the answer')
+
+# Location sharing: the own row only when its locationShared flips (first friend on, last friend off)
+for friend, on, speed, own in [(u_piet, True, True, True), (u_piet, True, False, False), (u_piet, True, False, False), (u_quin, True, True, False),
+                               (u_piet, False, False, False), (u_quin, False, False, True)]:
+    label = f'share location {"piet" if friend == u_piet else "quin"} on={on} speed={speed}'
+    body = share(t_nele, friend, on, speed=speed, trail=False)[1]
+    rows = {r.get('id'): r for r in body.get('updatedUsers', [])} if isinstance(body, dict) else {}
+    check(set(rows) == ({friend, u_nele} if own else {friend}) and body.get('deletedUsers') == [], f'{label}: rows in the answer: {list(rows)}')
+    same_row(t_nele, rows.get(friend), friend, 'friend', label)
+    check(rows.get(friend, {}).get('shareLocation') is on, f'{label}: shareLocation in the answer')
+    if own:
+        check(rows.get(u_nele) == sync_row(t_nele, u_nele) and rows.get(u_nele, {}).get('locationShared') is on, f'{label}: the own row with the new locationShared')
+
+# Decline: the id without a shared chat, the simple row with one; the push to both sides says the same
+ws_piet, ws_quin = WS(t_piet), WS(t_quin)
+time.sleep(.4)
+call('POST', '/users/addfriend/{id}', t_piet, vars={'id': u_quin}, ok=200)
+settle()
+for w in (ws_piet, ws_quin):
+    w.messages.clear()
+for label in ('decline', 'decline again (no row left)'):
+    body = call('POST', '/users/denyfriend/{id}', t_quin, vars={'id': u_piet}, ok=200)[1]
+    check(body == {'updatedUsers': [], 'deletedUsers': [u_piet]}, f'{label} without a shared chat: the id in deletedUsers: {str(body)[:200]}')
+settle()
+for w, other, who in ((ws_piet, u_quin, 'piet'), (ws_quin, u_piet, 'quin')):
+    check([m.get('deleted') for m in user_changes(w, other)] == [True], f'decline without a shared chat: {who} gets one userchange, deleted')
+chat_answers = create_chat(t_nele, 'Antworten', [u_piet, u_quin]).get('id', NO_CHAT)
+call('POST', '/users/addfriend/{id}', t_piet, vars={'id': u_quin}, ok=200)
+pending = sync_row(t_piet, u_quin) or {}
+settle()
+for w in (ws_piet, ws_quin):
+    w.messages.clear()
+body = call('POST', '/users/denyfriend/{id}', t_quin, vars={'id': u_piet}, ok=200)[1]
+check(body.get('deletedUsers') == [] and len(body.get('updatedUsers', [])) == 1, f'decline with a shared chat: the row in updatedUsers: {str(body)[:200]}')
+same_row(t_quin, (body.get('updatedUsers') or [None])[0], u_piet, 'simple', 'decline with a shared chat')
+settle()
+for w, tok, other, who in ((ws_piet, t_piet, u_quin, 'piet'), (ws_quin, t_quin, u_piet, 'quin')):
+    got = user_changes(w, other)
+    check(len(got) == 1 and got[0].get('deleted') is False and got[0].get('user') == sync_row(tok, other) and got[0]['user'].get('friendShipStatus') is None,
+          f'decline with a shared chat: {who} gets the simple row, not deleted: {str(got)[:200]}')
+body = call('POST', '/users/sync', t_piet, body=[{'id': u_quin, 'timeStamp': str(pending.get('updatedAt', 0))}], ok=200)[1]
+check([r.get('friendShipStatus') for r in body.get('updatedUsers', []) if r.get('id') == u_quin] == [None], 'declined while offline: the next sync replaces the pending row')
+
+# Unfriend: the DIRECT chat stays, so both keep the simple row; a device that was offline learns it too
+befriend(u_piet, t_piet, u_quin, t_quin)
+as_friend = sync_row(t_quin, u_piet) or {}
+settle()
+for w in (ws_piet, ws_quin):
+    w.messages.clear()
+body = call('POST', '/users/removefriend/{id}', t_piet, vars={'id': u_quin}, ok=200)[1]
+check(body.get('deletedUsers') == [] and len(body.get('updatedUsers', [])) == 1, f'unfriend: the row in updatedUsers: {str(body)[:200]}')
+same_row(t_piet, (body.get('updatedUsers') or [None])[0], u_quin, 'simple', 'unfriend')
+settle()
+for w, tok, other, who in ((ws_piet, t_piet, u_quin, 'piet'), (ws_quin, t_quin, u_piet, 'quin')):
+    got = user_changes(w, other)
+    check(bool(got) and all(m.get('deleted') is False for m in got) and got[-1].get('user') == sync_row(tok, other), f'unfriend: {who} gets the simple row, not deleted: {str(got)[:200]}')
+body = call('POST', '/users/sync', t_quin, body=[{'id': u_piet, 'timeStamp': str(as_friend.get('updatedAt', 0))}], ok=200)[1]
+check([r.get('_class') for r in body.get('updatedUsers', []) if r.get('id') == u_piet] == ['simple'], 'unfriended while offline: the next sync replaces the friend row')
+for w in (ws_piet, ws_quin):
+    w.close()
+
+# Chats: picture and settings answer with the chat, member changes like /chats/sync
+before = chat_row(t_nele, chat_answers) or {}
+row = call('POST', '/chats/setprofilepic', t_nele, ok=200, **picture(extra=[('chatid', chat_answers, None, None)]))[1]
+same_chat(t_nele, row, chat_answers, 'chat picture')
+check(isinstance(row, dict) and (row.get('profilePicUpdatedAt') or 0) > (before.get('profilePicUpdatedAt') or 0), 'chat picture: new profilePicUpdatedAt')
+for label, fields, key, want in [('name', {'name': 'Antworten zwei'}, 'name', 'Antworten zwei'), ('mute', {'muted': True}, 'ownMuted', True),
+                                 ('mute again', {'muted': True}, 'ownMuted', True), ('nothing', {}, 'name', 'Antworten zwei')]:
+    row = call('POST', '/chats/settings', t_nele, body={'chatId': chat_answers, **fields}, ok=200)[1]
+    same_chat(t_nele, row, chat_answers, f'chat settings, {label}')
+    check(isinstance(row, dict) and row.get(key) == want, f'chat settings, {label}: {key} in the answer')
+
+
+def member_change(tok, action, uid, cid, kind, label):
+    """kind: the only list of the answer that holds something, and that is this chat."""
+    body = call('POST', '/chats/changemembers', tok, body={'action': action, 'userId': uid, 'chatId': cid}, ok=200)[1]
+    body = body if isinstance(body, dict) else {}
+    ids = {k: [x.get('id') if isinstance(x, dict) else x for x in v] for k, v in body.items()}
+    check(ids == {'updatedChats': [], 'leftChats': [], 'deletedChats': [], kind: [cid]}, f'{label}: the chat in {kind}: {ids}')
+    if kind == 'updatedChats':
+        same_chat(tok, (body.get(kind) or [None])[0], cid, label)
+
+
+member_change(t_nele, 'MAKE_ADMIN', u_piet, chat_answers, 'updatedChats', 'make admin')
+member_change(t_nele, 'REMOVE_ADMIN', u_piet, chat_answers, 'updatedChats', 'remove admin')
+member_change(t_nele, 'REMOVE_USER', u_piet, chat_answers, 'updatedChats', 'remove a member')
+member_change(t_nele, 'ADD_USER', u_piet, chat_answers, 'updatedChats', 'add a member')
+member_change(t_quin, 'REMOVE_USER', u_quin, chat_answers, 'leftChats', 'leave')
+member_change(t_piet, 'REMOVE_USER', u_piet, chat_answers, 'leftChats', 'leave as the second last')
+member_change(t_nele, 'REMOVE_USER', u_nele, chat_answers, 'deletedChats', 'leave as the last member')
+# A member of an event chat only invites: the chat is unchanged and still the answer
+befriend(u_piet, t_piet, u_quin, t_quin)
+answer_event = upsert_event(t_nele, {**event_p, 'title': 'Antworten Lauf'}, 200)[1] or {}
+call('POST', '/events/join', t_piet, body={'eventId': answer_event.get('id')}, ok=200)
+event_chat = answer_event.get('chatId') or NO_CHAT
+before = chat_row(t_piet, event_chat)
+member_change(t_piet, 'ADD_USER', u_quin, event_chat, 'updatedChats', 'invite to the event of the chat')
+check(before is not None and chat_row(t_piet, event_chat) == before, 'invite to the event of the chat: the chat is unchanged')
+call('DELETE', '/events/delete', t_nele, params={'eventid': answer_event.get('id'), 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+
 # ─── Refusal matrix: every refusal of the message and chat routes, with its status and reason ──
 # One call per rule in MessageController, MessageService, PollMapper, ChatController and ChatService:
 # the call must be refused for exactly that reason, and a refused call changes nothing.
