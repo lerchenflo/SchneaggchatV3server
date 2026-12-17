@@ -16,6 +16,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
+import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
 import com.lerchenflo.schneaggchatv3server.util.RequestLogContext
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import jakarta.validation.Valid
@@ -36,6 +37,7 @@ import org.springframework.web.server.ResponseStatusException
 class UserController(
     private val userService: UserService,
     private val friendshipsService: FriendsService,
+    private val profileAccessService: ProfileAccessService,
     private val emailService: EmailService,
 
     private val deviceDirectory: DeviceDirectory,
@@ -71,13 +73,15 @@ class UserController(
     }
 
 
+    /** Answers with the caller's own row. */
     @PostMapping("/changeusername")
     fun changeUsername(
         @RequestBody(required = true) newUsername: String,
-    ){
+    ): UserResponse {
         val requestingUserId = requireAuth()
 
         userService.changeUsername(requestingUserId, newUsername.trim().lowercase(getDefault()))
+        return profileAccessService.getUserRow(requestingUserId, requestingUserId)
     }
 
     @PostMapping("/changepassword")
@@ -148,29 +152,33 @@ class UserController(
         }
     }
 
+    /** Answers with the caller's own row (new `profilePicUpdatedAt`). */
     @PostMapping("/setprofilepic")
     fun setProfilePic(
         @RequestParam("profilepic") multipartFile: MultipartFile
-    ) {
+    ): UserResponse {
         val requestingUserId = requireAuth()
 
         userService.changeProfilepic(
             requestingUserId = requestingUserId,
             newPic = multipartFile
         )
+        return profileAccessService.getUserRow(requestingUserId, requestingUserId)
     }
 
 
+    /** Answers with the row of the changed user: the own one, or the friend's as the caller sees it. */
     @PostMapping("/changeprofile")
     fun changeProfile(
         @Valid @RequestBody request: UserRequest
-    ) {
+    ): UserResponse {
         val requestingUserId = requireAuth()
 
         userService.changeUserProfile(
             changingUserId = requestingUserId,
             userRequest = request
         )
+        return profileAccessService.getUserRow(requestingUserId, ObjectId(request.userId))
     }
 
 
@@ -207,12 +215,12 @@ class UserController(
     /**
      * Set whether a single friend is allowed to wake the requesting user.
      * The setting always belongs to the caller, so a user can only ever change who may wake
-     * themselves - never who may wake someone else.
+     * themselves - never who may wake someone else. Answers with the friend's row.
      */
     @PostMapping("/setwakepermission")
     fun setWakePermission(
         @RequestBody request: WakePermissionRequest
-    ) {
+    ): UserResponse {
         require(ValidationUtils.validateObjectId(request.friendId)) { "Invalid friend ID" }
         val requestingUserId = requireAuth()
 
@@ -221,6 +229,7 @@ class UserController(
             friendId = ObjectId(request.friendId),
             allowWake = request.allowWake,
         )
+        return profileAccessService.getUserRow(requestingUserId, ObjectId(request.friendId))
     }
 
 
@@ -230,14 +239,15 @@ class UserController(
 
     /**
      * Master switch for the wake feature. While off, nobody can wake the requesting user
-     * regardless of the per-friend permissions.
+     * regardless of the per-friend permissions. Answers with the caller's own row.
      */
     @PostMapping("/setwakeglobal")
     fun setWakeGlobal(
         @RequestBody request: WakeGlobalRequest
-    ) {
+    ): UserResponse {
         val requestingUserId = requireAuth()
         userService.setWakeGlobal(requestingUserId, request.enabled)
+        return profileAccessService.getUserRow(requestingUserId, requestingUserId)
     }
 
 
@@ -284,10 +294,11 @@ class UserController(
         val lastDismissedAnnouncementId: Long? = null,
     )
 
+    /** Answers with the caller's own row. */
     @PostMapping("/settings")
     fun updateSettings(
         @Valid @RequestBody request: UserSettingsRequest
-    ) {
+    ): UserResponse {
         val requestingUserId = requireAuth()
 
         userService.updateSettings(
@@ -314,6 +325,7 @@ class UserController(
             lastContributePopupShown = request.lastContributePopupShown,
             lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
         )
+        return profileAccessService.getUserRow(requestingUserId, requestingUserId)
     }
 
 
@@ -339,10 +351,11 @@ class UserController(
     }
 
 
+    /** Answers with the other user's row as the caller sees it: pending, or the friend row when this accepted a request. */
     @PostMapping("/addfriend/{id}")
     fun sendFriendRequest(
         @PathVariable("id") touserId: String
-    ) {
+    ): UserResponse {
         require(ValidationUtils.validateObjectId(touserId)) { "Invalid user ID" }
         val requestingUserId = requireAuth()
 
@@ -350,6 +363,7 @@ class UserController(
             fromUserId = requestingUserId,
             toUserId = ObjectId(touserId)
         )
+        return profileAccessService.getUserRow(requestingUserId, ObjectId(touserId))
     }
 
     @PostMapping("/denyfriend/{id}")

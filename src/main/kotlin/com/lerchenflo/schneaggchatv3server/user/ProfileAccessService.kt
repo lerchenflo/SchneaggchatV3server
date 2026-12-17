@@ -12,9 +12,14 @@ import kotlin.time.Instant
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
+import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
+import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
+import com.lerchenflo.schneaggchatv3server.user.usermodel.toUserResponseFor
 import org.bson.types.ObjectId
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.web.server.ResponseStatusException
 
 /**
  * The single place that decides whether a viewer may see a user's profile picture, by the owner's
@@ -23,7 +28,7 @@ import org.springframework.stereotype.Service
  * the user rows of `/users/sync` and the socket `userchange`, the search results and `/users/lookup`.
  *
  * The tags follow the same rule per tag group, by the owner's own `tagVisibility` or the group
- * default, see [visibleTags].
+ * default, see [visibleTags]. [findUserRow] builds a whole user row with both rules applied.
  */
 @Service
 class ProfileAccessService(
@@ -154,6 +159,36 @@ class ProfileAccessService(
             owner.id in chatLookupService.getGroupCoMemberIds(viewerId)
         }
     }
+
+    /**
+     * [viewerId]'s row of [userId] as `/users/sync` would hand it out right now: the own row for
+     * themselves, the friend row for an accepted friendship, otherwise the simple row. Null when the
+     * sync would not keep the user: no friendship row and no shared chat, or the account is gone.
+     */
+    fun findUserRow(viewerId: ObjectId, userId: ObjectId): UserResponse? {
+        val user = userLookupService.findById(userId) ?: return null
+        if (viewerId == userId) {
+            return user.toSelfUserResponse(locationShared = friendsLookupService.hasActiveLocationSharing(userId))
+        }
+
+        val interaction = friendsLookupService.getInteraction(viewerId = viewerId, otherUserId = userId)
+        if (interaction == null && userId !in chatLookupService.getCoMemberIds(viewerId)) return null
+
+        // Loaded once for both checks, and only if one of them depends on a shared group
+        val groupCoMembers by lazy { coMemberIds(viewerId) }
+        return user.toUserResponseFor(
+            interaction = interaction,
+            profilePicVisible = canSee(viewerId, user, interaction) { userId in groupCoMembers },
+            tags = visibleTags(viewerId, user, interaction, tagViewContext(listOf(user))) { userId in groupCoMembers },
+        )
+    }
+
+    /**
+     * [findUserRow] as the answer of a request that changed [userId], so the client stores it instead
+     * of running a sync. No row: something else changed the user at the same moment.
+     */
+    fun getUserRow(viewerId: ObjectId, userId: ObjectId): UserResponse = findUserRow(viewerId, userId)
+        ?: throw ResponseStatusException(HttpStatus.CONFLICT, "The user changed at the same moment")
 
     /** Everyone who shares a GROUP chat with [userId] (DIRECT chats do not count), for [canSee] batches. */
     fun coMemberIds(userId: ObjectId): Set<ObjectId> = chatLookupService.getGroupCoMemberIds(userId)
