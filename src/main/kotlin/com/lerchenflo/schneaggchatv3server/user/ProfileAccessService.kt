@@ -190,6 +190,18 @@ class ProfileAccessService(
     fun getUserRow(viewerId: ObjectId, userId: ObjectId): UserResponse = findUserRow(viewerId, userId)
         ?: throw ResponseStatusException(HttpStatus.CONFLICT, "The user changed at the same moment")
 
+    /**
+     * [findUserRow] for each of [userIds] in the shape of `/users/sync`: a user the sync would not keep
+     * goes into `deletedUsers`. The answer of requests that can change several rows or remove one.
+     */
+    fun getUserRows(viewerId: ObjectId, userIds: List<ObjectId>): UserService.UserSyncResponse {
+        val rows = userIds.associateWith { findUserRow(viewerId, it) }
+        return UserService.UserSyncResponse(
+            updatedUsers = rows.values.filterNotNull(),
+            deletedUsers = rows.filterValues { it == null }.keys.map { it.toHexString() },
+        )
+    }
+
     /** Everyone who shares a GROUP chat with [userId] (DIRECT chats do not count), for [canSee] batches. */
     fun coMemberIds(userId: ObjectId): Set<ObjectId> = chatLookupService.getGroupCoMemberIds(userId)
 }

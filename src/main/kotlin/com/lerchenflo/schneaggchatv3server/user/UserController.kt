@@ -190,19 +190,24 @@ class UserController(
         val shareSnailTrail: Boolean = false,    // share snail trail (full 24h history)
     )
 
+    /** Answers with the friend's row, plus the caller's own row when its `locationShared` flipped. */
     @PostMapping("/sharelocation")
     fun setLocationSharing(
         @RequestBody request: LocationShareRequest
-    ) {
+    ): UserService.UserSyncResponse {
         require(ValidationUtils.validateObjectId(request.friendId)) { "Invalid friend ID" }
         val requestingUserId = requireAuth()
 
-        friendshipsService.setLocationSharing(
+        val ownRowChanged = friendshipsService.setLocationSharing(
             userId = requestingUserId,
             friendId = ObjectId(request.friendId),
             share = request.share,
             shareSpeedHeading = request.shareSpeedHeading,
             shareSnailTrail = request.shareSnailTrail,
+        )
+        return profileAccessService.getUserRows(
+            viewerId = requestingUserId,
+            userIds = listOfNotNull(ObjectId(request.friendId), requestingUserId.takeIf { ownRowChanged }),
         )
     }
 
@@ -366,10 +371,11 @@ class UserController(
         return profileAccessService.getUserRow(requestingUserId, ObjectId(touserId))
     }
 
+    /** Answers with the other user in `deletedUsers`, or their simple row in `updatedUsers` while the two share a chat. */
     @PostMapping("/denyfriend/{id}")
     fun denyFriendRequest(
         @PathVariable("id") touserId: String
-    ) {
+    ): UserService.UserSyncResponse {
         require(ValidationUtils.validateObjectId(touserId)) { "Invalid user ID" }
         val requestingUserId = requireAuth()
 
@@ -378,12 +384,14 @@ class UserController(
             requestingUserId,
             ObjectId(touserId)
         )
+        return profileAccessService.getUserRows(requestingUserId, listOf(ObjectId(touserId)))
     }
 
+    /** Answers like `/users/denyfriend`. */
     @PostMapping("/removefriend/{id}")
     fun removeFriend(
         @PathVariable("id") removedfriend: String
-    ) {
+    ): UserService.UserSyncResponse {
         require(ValidationUtils.validateObjectId(removedfriend)) { "Invalid user ID" }
         val requestingUserId = requireAuth()
 
@@ -392,6 +400,7 @@ class UserController(
             userId = requestingUserId,
             friendId = ObjectId(removedfriend)
         )
+        return profileAccessService.getUserRows(requestingUserId, listOf(ObjectId(removedfriend)))
     }
 
 }
