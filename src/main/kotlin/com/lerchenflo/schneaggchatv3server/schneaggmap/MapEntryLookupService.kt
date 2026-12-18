@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.util.SyncCollection
 import com.lerchenflo.schneaggchatv3server.util.VersionCounterService
 import org.bson.types.ObjectId
 import org.springframework.dao.OptimisticLockingFailureException
+import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
@@ -25,7 +26,27 @@ class MapEntryLookupService(
     /** Null for an unknown id. Deleted entries are returned too, callers check [MapEntry.deleted]. */
     fun findById(id: ObjectId): MapEntry? = mapEntryRepository.findById(id).orElse(null)
 
+    /** Deleted entries included. */
+    fun findAllById(ids: Collection<ObjectId>): List<MapEntry> = mapEntryRepository.findAllById(ids)
+
     fun findAllLive(): List<MapEntry> = mapEntryRepository.findByDeletedFalse()
+
+    /** Entries of the seed, deleted ones included (a deleted seed must not be inserted again). */
+    fun findSeeded(): List<MapEntry> = mapEntryRepository.findBySeedKeyNotNull()
+
+    /**
+     * Entries with a version in (since, watermark], oldest change first, at most [limit] of them.
+     * With [includeDeleted] false (a first sync) tombstones are left out: there is nothing to delete yet.
+     */
+    fun findChangedSince(since: Long, watermark: Long, limit: Int, includeDeleted: Boolean): List<MapEntry> {
+        val criteria = Criteria.where("version").gt(since).lte(watermark)
+        if (!includeDeleted) criteria.and("deleted").`is`(false)
+
+        val query = Query(criteria)
+            .with(Sort.by(Sort.Direction.ASC, "version"))
+            .limit(limit)
+        return mongoTemplate.find(query, MapEntry::class.java)
+    }
 
     fun insertAll(entries: List<MapEntry>): List<MapEntry> {
         if (entries.isEmpty()) return emptyList()

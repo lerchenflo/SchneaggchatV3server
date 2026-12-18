@@ -2,7 +2,6 @@ package com.lerchenflo.schneaggchatv3server.schneaggmap
 
 import tools.jackson.core.type.TypeReference
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
-import com.lerchenflo.schneaggchatv3server.repository.MapEntryRepository
 import com.lerchenflo.schneaggchatv3server.repository.MapEntryVersionRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.FieldChange
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
@@ -62,7 +61,7 @@ data class MapChangeLogEditor(
 @Service
 class MapEntryVersionService(
     private val mapEntryVersionRepository: MapEntryVersionRepository,
-    private val mapEntryRepository: MapEntryRepository,
+    private val mapEntryLookupService: MapEntryLookupService,
     private val userLookupService: UserLookupService,
     private val mongoTemplate: MongoTemplate,
     private val notificationService: NotificationService,
@@ -108,9 +107,8 @@ class MapEntryVersionService(
         }
 
         withOptimisticRetry {
-            val existing = mapEntryRepository.findById(version.entryId).orElseThrow {
-                ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
-            }
+            val existing = mapEntryLookupService.findById(version.entryId)
+                ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
 
             var name = existing.name
             var description = existing.description
@@ -204,7 +202,7 @@ class MapEntryVersionService(
      */
     private fun revertEntryTo(entryId: ObjectId, at: Instant, requesterId: ObjectId, note: String): Boolean {
         return withOptimisticRetry {
-            val existing = mapEntryRepository.findById(entryId).orElse(null) ?: return@withOptimisticRetry false
+            val existing = mapEntryLookupService.findById(entryId) ?: return@withOptimisticRetry false
             val toUndo = mapEntryVersionRepository.findByEntryIdOrderByEditedAtDesc(entryId)
                 .filter { it.editedAt >= at }
             if (toUndo.isEmpty()) return@withOptimisticRetry false
@@ -278,7 +276,7 @@ class MapEntryVersionService(
             updatedBy = requesterId,
             updatedAt = now,
         )
-        val saved = mapEntryRepository.save(updated)
+        val saved = mapEntryLookupService.saveIfUnchanged(read = existing, changed = updated)
 
         val changeType = when {
             !existing.deleted && deleted -> MapChangeType.DELETE
@@ -362,7 +360,7 @@ class MapEntryVersionService(
         }
 
         // One batched lookup for the whole page instead of one per row.
-        val entryNames = mapEntryRepository
+        val entryNames = mapEntryLookupService
             .findAllById(result.content.map { it.entryId }.distinct())
             .associate { it.id to it.name }
 
