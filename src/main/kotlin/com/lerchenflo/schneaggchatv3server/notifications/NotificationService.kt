@@ -240,52 +240,33 @@ class NotificationService(
 
     /**
      * Push [recipientId]'s current view of [otherUserId] to every device of [recipientId], read
-     * from the database the way `/users/sync` builds it: the friend row for an accepted friendship,
-     * the simple row for a pending one, and a deleted [SocketConnectionMessage.UserChange] once no
-     * friendship row is left (request declined, friend removed).
+     * from the database the way `/users/sync` builds it ([ProfileAccessService.findUserRow]): the
+     * friend row for an accepted friendship, the simple row for a pending one or when the two only
+     * share a chat (friend removed, the DIRECT chat stays), and a deleted
+     * [SocketConnectionMessage.UserChange] once neither is left.
      *
      * Call it for each side whose view changed after every friendship mutation - the acting user
      * included, because the client no longer syncs after its own change and its other devices
      * would not learn about it at all.
      */
     fun notifyRelationChange(recipientId: ObjectId, otherUserId: ObjectId) {
-        val interaction = friendsLookupService.getInteraction(viewerId = recipientId, otherUserId = otherUserId)
+        val row = profileAccessService.findUserRow(viewerId = recipientId, userId = otherUserId)
 
-        val socketMessage = if (interaction == null) {
-            SocketConnectionMessage.UserChange(
-                //No relationship left, so no user data either: the client only reads the id of a
-                //deleted user. requesterId must still be non-null - the client declares it so and
-                //would drop the whole message as unparsable.
-                user = UserResponse.SimpleUserResponse(
-                    id = otherUserId.toHexString(),
-                    username = "",
-                    updatedAt = 0,
-                    profilePicUpdatedAt = null,
-                    tags = emptyList(),
-                    friendShipStatus = null,
-                    requesterId = recipientId.toHexString(),
-                ),
-                deleted = true
-            )
-        } else {
-            val otherUser = userLookupService.findById(otherUserId) ?: return
-            // Loaded once for both checks, and only if one of them depends on a shared group
-            val coMembers by lazy { profileAccessService.coMemberIds(recipientId) }
-            SocketConnectionMessage.UserChange(
-                user = otherUser.toUserResponseFor(
-                    interaction = interaction,
-                    profilePicVisible = profileAccessService.canSee(recipientId, otherUser, interaction) {
-                        otherUserId in coMembers
-                    },
-                    tags = profileAccessService.visibleTags(
-                        recipientId, otherUser, interaction, profileAccessService.tagViewContext(listOf(otherUser)),
-                    ) {
-                        otherUserId in coMembers
-                    },
-                ),
-                deleted = false
-            )
-        }
+        val socketMessage = SocketConnectionMessage.UserChange(
+            //No row left, so no user data either: the client only reads the id of a deleted user.
+            //requesterId must still be non-null - the client declares it so and would drop the
+            //whole message as unparsable.
+            user = row ?: UserResponse.SimpleUserResponse(
+                id = otherUserId.toHexString(),
+                username = "",
+                updatedAt = 0,
+                profilePicUpdatedAt = null,
+                tags = emptyList(),
+                friendShipStatus = null,
+                requesterId = recipientId.toHexString(),
+            ),
+            deleted = row == null
+        )
 
         deliveryService.send(recipientId, Delivery.Live(socketMessage))
     }

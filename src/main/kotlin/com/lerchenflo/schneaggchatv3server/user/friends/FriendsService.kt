@@ -195,8 +195,9 @@ class FriendsService(
             return refuseUnlessNoRequest(now)
         }
         friendsSettingsService.deleteFriendshipSettings(friendship.id)
+        touchBoth(decliningUserId, requesterId)
 
-        //No row left, so both sides get the other user as deleted
+        //No friendship left: the other user is deleted, or a simple row while the two share a chat
         notificationService.notifyRelationChange(recipientId = decliningUserId, otherUserId = requesterId)
         notificationService.notifyRelationChange(recipientId = requesterId, otherUserId = decliningUserId)
     }
@@ -218,12 +219,24 @@ class FriendsService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Friendship not found")
 
         deleteFriendship(friendship)
+        touchBoth(userId, friendId)
         // A partner must be a friend: the shown link breaks on both sides
         tagService.breakPartnerLink(userId, friendId)
 
-        //No row left, so both sides get the other user as deleted
+        //No friendship left: the other user is deleted, or a simple row while the two share a chat
         notificationService.notifyRelationChange(recipientId = userId, otherUserId = friendId)
         notificationService.notifyRelationChange(recipientId = friendId, otherUserId = userId)
+    }
+
+    /**
+     * The friendship row between the two is gone, and with it its timestamp. While they share a chat
+     * `/users/sync` goes on with the users' own `updatedAt`, so it has to move: otherwise a device
+     * that was offline keeps the old friend or request row.
+     */
+    private fun touchBoth(userA: ObjectId, userB: ObjectId) {
+        val now = Clock.System.now()
+        userLookupService.touchUpdatedAt(userA, now)
+        userLookupService.touchUpdatedAt(userB, now)
     }
 
     /**
@@ -279,6 +292,7 @@ class FriendsService(
      * @param share whether userId shares their location with friendId
      * @param shareSpeedHeading whether userId shares live speed + heading with friendId
      * @param shareSnailTrail whether userId shares their snail trail (full 24h history) with friendId
+     * @return whether the own row of [userId] changed too (its derived `locationShared` flipped)
      * @throws ResponseStatusException NOT_FOUND if there is no friendship between the two users
      * @throws IllegalArgumentException if the friendship is not currently ACCEPTED
      */
@@ -288,16 +302,16 @@ class FriendsService(
         share: Boolean,
         shareSpeedHeading: Boolean = false,
         shareSnailTrail: Boolean = false,
-    ) {
-        val friendship = friendsLookupService.findFriendship(userId, friendId)
+    ): Boolean {
+        (val id, val status) = friendsLookupService.findFriendship(userId, friendId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Friendship not found")
 
-        require(friendship.status == FriendshipStatus.ACCEPTED) {
-            "Cannot change location sharing - friendship status is ${friendship.status}"
+        require(status == FriendshipStatus.ACCEPTED) {
+            "Cannot change location sharing - friendship status is $status"
         }
 
-        val existingSetting = friendsSettingsService.getFriendshipSetting(friendship.id, userId)
-            ?: FriendshipSetting(friendshipId = friendship.id, userId = userId)
+        val existingSetting = friendsSettingsService.getFriendshipSetting(id, userId)
+            ?: FriendshipSetting(friendshipId = id, userId = userId)
 
         val updatedSetting = existingSetting.copy(
             shareLocation = share,
@@ -307,7 +321,7 @@ class FriendsService(
         )
 
         //No-op if nothing actually changed (ignoring the bumped updatedAt)
-        if (updatedSetting.copy(updatedAt = existingSetting.updatedAt) == existingSetting) return
+        if (updatedSetting.copy(updatedAt = existingSetting.updatedAt) == existingSetting) return false
 
         val sharedBefore = friendsLookupService.hasActiveLocationSharing(userId)
         friendsSettingsService.saveFriendshipSetting(updatedSetting)
@@ -318,9 +332,11 @@ class FriendsService(
 
         //The own row's locationShared is derived from all friendships, so it flips with the first
         //friend shared with and the last one stopped
-        if (friendsLookupService.hasActiveLocationSharing(userId) != sharedBefore) {
+        val ownRowChanged = friendsLookupService.hasActiveLocationSharing(userId) != sharedBefore
+        if (ownRowChanged) {
             userLookupService.findById(userId)?.let { notificationService.notifyOwnUserUpdate(it) }
         }
+        return ownRowChanged
     }
 
     /**

@@ -99,22 +99,23 @@ fun User.toSimpleUserResponse(
 
 /**
  * This user as seen by the viewer whose [interaction] it is - the shape `/users/sync` hands out:
- * the friend row for an accepted friendship, the simple row for anything else. `updatedAt` is the
+ * the friend row for an accepted friendship, the simple row for anything else, also without a
+ * friendship row (null [interaction]: the two only share a chat). `updatedAt` is the
  * newer of the user's and the friendship's last change, so a client that stores it does not get
  * the same row again on its next sync. [profilePicVisible] is the viewer's access to this user's
  * picture (only matters for the simple row), [tags] the viewer's view of the tags (ProfileAccessService).
  */
 fun User.toUserResponseFor(
-    interaction: FriendsLookupService.UserInteraction,
+    interaction: FriendsLookupService.UserInteraction?,
     profilePicVisible: Boolean,
     tags: List<UserTagResponse>,
 ): UserResponse {
     val lastChangedAt = maxOf(
         updatedAt.toEpochMilliseconds(),
-        interaction.lastChanged?.toEpochMilliseconds() ?: 0,
+        interaction?.lastChanged?.toEpochMilliseconds() ?: 0,
     )
 
-    return if (interaction.status == FriendshipStatus.ACCEPTED) {
+    return if (interaction?.status == FriendshipStatus.ACCEPTED) {
         toFriendUserResponse(
             tags = tags,
             requesterId = interaction.requesterId,
@@ -128,8 +129,8 @@ fun User.toUserResponseFor(
         )
     } else {
         toSimpleUserResponse(
-            friendShipStatus = interaction.status,
-            requesterId = interaction.requesterId,
+            friendShipStatus = interaction?.status,
+            requesterId = interaction?.requesterId,
             profilePicVisible = profilePicVisible,
             tags = tags,
             updatedAt = lastChangedAt,

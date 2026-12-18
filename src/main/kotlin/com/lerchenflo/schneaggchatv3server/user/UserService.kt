@@ -405,7 +405,7 @@ class UserService(
                 birthDate = userRequest.newBirthDate ?: requestingUser.birthDate,
                 email = userRequest.newEmail?.let { ValidationUtils.normalizeEmail(it) } ?: requestingUser.email,
                 //Blank string clears the stored number, null leaves it unchanged
-                phoneNumber = userRequest.newPhoneNumber?.ifBlank { null } ?: requestingUser.phoneNumber,
+                phoneNumber = if (userRequest.newPhoneNumber == null) requestingUser.phoneNumber else userRequest.newPhoneNumber.ifBlank { null },
             )
             try {
                 userLookupService.save(updatedSelf)
