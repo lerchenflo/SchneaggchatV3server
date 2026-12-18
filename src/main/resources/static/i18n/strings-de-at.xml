@@ -159,6 +159,7 @@
     <string name="footer_nav_heading">Navigation</string>
     <string name="footer_reset_password">Passwort zrucksetza</string>
     <string name="footer_support_heading">Support</string>
+    <string name="footer_server_version">Server-Version</string>
     <string name="hero_cta_compare">Warum Schneaggchat</string>
     <string name="hero_cta_download">Jetzt abalada</string>
     <string name="hero_cta_features">Alle Features</string>
