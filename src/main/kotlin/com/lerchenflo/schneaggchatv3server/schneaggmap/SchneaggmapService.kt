@@ -3,7 +3,6 @@
 package com.lerchenflo.schneaggchatv3server.schneaggmap
 
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
-import com.lerchenflo.schneaggchatv3server.repository.MapEntryRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.*
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.user.UserService
@@ -28,7 +27,7 @@ data class MapSyncResponse(
 
 @Service
 class SchneaggmapService(
-    private val mapEntryRepository: MapEntryRepository,
+    private val mapEntryLookupService: MapEntryLookupService,
     private val notificationService: NotificationService,
     private val loggingService: LoggingService,
     private val mapEntryVersionService: MapEntryVersionService,
@@ -126,6 +125,10 @@ class SchneaggmapService(
 
     // ─── CRUD ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Creates an entry ([entryId] null) or edits one. An edit without a change saves and sends nothing,
+     * the answer is the unchanged entry. A deleted entry can not be edited: that would bring it back.
+     */
     fun upsertMapEntry(
         entryId: ObjectId? = null,
         name: String,
@@ -136,7 +139,7 @@ class SchneaggmapService(
     ): MapEntry {
         return withOptimisticRetry {
             val existing = entryId?.let {
-                mapEntryRepository.findById(it).orElse(null)
+                mapEntryLookupService.findById(it)?.takeUnless { entry -> entry.deleted }
                     ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
             }
 
@@ -146,31 +149,39 @@ class SchneaggmapService(
             }
 
             val now = Clock.System.now()
-            val entry = existing?.copy(
-                name         = name,
-                description  = description,
-                coordinates  = coordinates,
-                locationData = cleanedData,
-                updatedBy    = requesterId,
-                updatedAt    = now,
-            ) ?: MapEntry(
-                name         = name,
-                description  = description,
-                coordinates  = coordinates,
-                locationData = cleanedData,
-                createdBy    = requesterId,
-                createdAt    = now,
-                updatedBy    = requesterId,
-                updatedAt    = now,
-            )
+            val saved = if (existing == null) {
+                val entry = MapEntry(
+                    name         = name,
+                    description  = description,
+                    coordinates  = coordinates,
+                    locationData = cleanedData,
+                    createdBy    = requesterId,
+                    createdAt    = now,
+                    updatedBy    = requesterId,
+                    updatedAt    = now,
+                )
+                mapEntryLookupService.insertAll(listOf(entry)).single()
+            } else {
+                val edited = existing.copy(
+                    name         = name,
+                    description  = description,
+                    coordinates  = coordinates,
+                    locationData = cleanedData,
+                )
+                if (edited == existing) return@withOptimisticRetry existing
+                mapEntryLookupService.saveIfUnchanged(
+                    read = existing,
+                    changed = edited.copy(updatedBy = requesterId, updatedAt = now),
+                )
+            }
 
+            // Only after the save: a retry must not log the same edit twice
             AppLogger.info("MAP: ENTRY \"$name\" ${if (existing != null) "updated" else "created"}", user = requesterId)
 
             loggingService.log(
                 userId = requesterId,
                 logType = if (existing == null) LogType.MAP_ENTRY_CREATED else LogType.MAP_ENTRY_EDITED,
             )
-            val saved = mapEntryRepository.save(entry)
             if (existing == null) {
                 mapEntryVersionService.recordCreate(saved, requesterId)
             } else {
@@ -190,15 +201,17 @@ class SchneaggmapService(
         }
     }
 
+    /** Deleting an entry that is already deleted does nothing. */
     fun deleteMapEntry(entryId: ObjectId, requesterId: ObjectId) {
-        val existing = mapEntryRepository.findById(entryId).orElse(null)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
-        val deleted = existing.copy(
-            deleted = true,
-            updatedBy = requesterId,
-            updatedAt = Clock.System.now(),
-        )
-        val saved = mapEntryRepository.save(deleted)
+        val saved = withOptimisticRetry {
+            val existing = mapEntryLookupService.findById(entryId)
+                ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
+            if (existing.deleted) return
+            mapEntryLookupService.saveIfUnchanged(
+                read = existing,
+                changed = existing.copy(deleted = true, updatedBy = requesterId, updatedAt = Clock.System.now()),
+            )
+        }
         mapEntryVersionService.recordDelete(saved, requesterId)
         notificationService.notifyMapUpdate(saved, newEntry = false, deleted = true, excludeUserId = requesterId) //Notify all users of the deleted entry
         loggingService.log(
@@ -213,7 +226,7 @@ class SchneaggmapService(
         pageSize: Int,
     ): MapSyncResponse {
         val clientMap = clientEntries.associate { it.id to it.timeStamp }
-        val allEntries = mapEntryRepository.findByDeletedFalse()
+        val allEntries = mapEntryLookupService.findAllLive()
         val serverIds = allEntries.map { it.id.toHexString() }.toSet()
 
         val toAdd = allEntries.filter { it.id.toHexString() !in clientMap }

@@ -1,8 +1,8 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
-import com.lerchenflo.schneaggchatv3server.repository.MapEntryRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.LocationData
+import com.lerchenflo.schneaggchatv3server.schneaggmap.MapEntryLookupService
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapEntryVersionService
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
 import com.lerchenflo.schneaggchatv3server.schneaggmap.SchneaggmapService
@@ -16,7 +16,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
-import java.util.Optional
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Clock
@@ -126,18 +125,19 @@ class MapSightingTest {
         assertEquals(ago(1.minutes), (radar(true, 1.minutes).withoutStaleLastSeen() as LocationData.Radar).radarLastSeen)
     }
 
-    private val repository = mockk<MapEntryRepository>()
+    private val entries = mockk<MapEntryLookupService>()
     private val notifications = mockk<NotificationService>(relaxed = true)
     private val service = SchneaggmapService(
-        mapEntryRepository = repository,
+        mapEntryLookupService = entries,
         notificationService = notifications,
         loggingService = mockk(relaxed = true),
         mapEntryVersionService = mockk<MapEntryVersionService>(relaxed = true),
     )
 
     private fun save(existing: MapEntry?, data: LocationData): MapEntry {
-        every { repository.save(any<MapEntry>()) } answers { firstArg() }
-        existing?.let { every { repository.findById(it.id) } returns Optional.of(it) }
+        every { entries.insertAll(any()) } answers { firstArg() }
+        every { entries.saveIfUnchanged(any(), any()) } answers { secondArg() }
+        existing?.let { every { entries.findById(it.id) } returns it }
         return service.upsertMapEntry(existing?.id, "Bödele", "", LatLong(47.0, 9.0), listOf(data), user)
     }
 
@@ -152,7 +152,7 @@ class MapSightingTest {
     fun `cooldown skips the push, not the save or the map update`() {
         val saved = save(entry(police(30.minutes)), police(0.minutes))
 
-        verify(exactly = 1) { repository.save(any<MapEntry>()) }
+        verify(exactly = 1) { entries.saveIfUnchanged(any(), any()) }
         verify(exactly = 1) { notifications.notifyMapUpdate(saved, false, false, user) }
         verify(exactly = 0) { notifications.notifyMapSighting(any(), any(), any()) }
     }
