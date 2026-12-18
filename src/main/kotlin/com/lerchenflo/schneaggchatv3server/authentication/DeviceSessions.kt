@@ -1,7 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.authentication
 
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
-import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.notifications.websocket.SocketConnectionHandler
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import org.bson.types.ObjectId
@@ -21,7 +20,6 @@ import kotlin.time.Clock
 class DeviceSessions(
     private val refreshTokenRepository: RefreshTokenRepository,
     private val mongoTemplate: MongoTemplate,
-    private val deviceDirectory: DeviceDirectory,
     private val sockets: SocketConnectionHandler,
 ) {
 
@@ -31,7 +29,7 @@ class DeviceSessions(
             ?: return false
 
         refreshTokenRepository.delete(row)
-        onEnded(listOf(row))
+        closeSockets(listOf(row))
         return true
     }
 
@@ -49,14 +47,13 @@ class DeviceSessions(
         )
 
         val rows = mongoTemplate.findAllAndRemove(query, RefreshToken::class.java)
-        onEnded(rows)
+        closeSockets(rows)
         return rows.size.toLong()
     }
 
     /** @return the number of sessions ended */
     fun endAll(userId: ObjectId): Long {
         val ended = refreshTokenRepository.deleteByUserId(userId)
-        deviceDirectory.forgetLegacyTokensOf(userId)
         sockets.disconnectUser(userId)
         return ended
     }
@@ -71,11 +68,8 @@ class DeviceSessions(
         if (rows.isEmpty()) return
 
         refreshTokenRepository.deleteByExpiresAtBefore(now)
-        onEnded(rows)
+        closeSockets(rows)
     }
 
-    private fun onEnded(rows: List<RefreshToken>) {
-        deviceDirectory.forgetEndedDevices(rows)
-        rows.forEach { sockets.disconnectDevice(it.id) }
-    }
+    private fun closeSockets(rows: List<RefreshToken>) = rows.forEach { sockets.disconnectDevice(it.id) }
 }
