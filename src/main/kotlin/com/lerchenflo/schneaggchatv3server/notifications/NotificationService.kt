@@ -86,7 +86,8 @@ class NotificationService(
      * Push only for a new message (every member but the sender who did not mute the chat) and for
      * an added reaction (only the message's sender, unless muted). Everyone else gets the live update.
      * @param newMessage is this a new message. The sender's own devices always get `newMessage = false`
-     * in the frame: app 3.1.0 shows a banner for every frame with `true`, also for an own message.
+     * in the frame: with `true` the sending phone downloads its own picture or voice message again
+     * (and app 3.1.0 shows a banner for it).
      * @param deleted did this message just get deleted (the row is the tombstone)
      * @param changingUserId user who made the change
      * @param addedReaction the reaction this change added

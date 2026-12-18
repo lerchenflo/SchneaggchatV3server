@@ -27,7 +27,7 @@ class ApnsServiceTest {
     private val now = Instant.fromEpochSeconds(1_800_000_000)
     private val deviceDirectory = mockk<DeviceDirectory>(relaxed = true)
     private val service = ApnsService(deviceDirectory, mockk(relaxed = true), "", "", "", false)
-    private val target = PushTarget(ObjectId(), PushProvider.APNS, "token")
+    private val target = PushTarget(ObjectId(), PushProvider.APNS, "token", deviceId = ObjectId())
 
     @Test
     fun `default keeps a push stored for 4 weeks`() {
