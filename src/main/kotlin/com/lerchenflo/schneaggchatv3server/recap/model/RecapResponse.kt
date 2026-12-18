@@ -12,9 +12,6 @@ data class RecapResponse(
     val globalLeaderboard: LeaderboardRecap,
     val groups: GroupsRecap,
     val map: MapRecap,
-    // Always empty: per-board results were replaced by gamesLeaderboard. Kept so older clients,
-    // which require the field, still deserialize the response.
-    val games: List<Any> = emptyList(),
     val gamesLeaderboard: GamesLeaderboardRecap,
     val betaTester: BetaTesterRecap,
     val passwordResets: PasswordResetRecap,
