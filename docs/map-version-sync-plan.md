@@ -1,5 +1,5 @@
 # Map version sync - Plan
-Status: approved 2026-12-16, on hold: the user starts the implementation
+Status: built 2026-12-18, on `beta`, API test passed. Open: the check by hand with app 3.1.2 (see "Done criteria")
 
 ## Goal
 The app downloads only the spots that changed. Today it uploads its whole list of spots with every
@@ -97,6 +97,8 @@ spots still missing. Removed with the other migrations in the cleanup release.
 - `since` and `page_size` are checked; one call reads at most one page instead of the whole collection.
 
 ## Steps
+All done 2026-12-18.
+
 0. Done 2026-12-16: the client session checked the contract against the app code, it fits. The app empties its
    spots when it starts from 0 or gets a `newVersion` below its `since`. Its question whether a page can
    pass a save that is still running found a gap in `VersionCounterService.safeWatermark`, which messages
@@ -109,10 +111,11 @@ spots still missing. Removed with the other migrations in the cleanup release.
    `scripts/docker-test/run.sh` (old spots without a version before the start). Check: compile.
    Risk: the migration writes to every spot, but only adds the number.
 3. Sync: `schneaggmap/SchneaggmapController.kt`, `schneaggmap/SchneaggmapService.kt`,
-   `repository/MapEntryRepository.kt` (unused query), `scripts/docker-test/api_test.py`. Check: API test.
+   `scripts/docker-test/api_test.py`. Check: API test.
    From here on apps up to 3.1.1 can't sync the map.
 4. Comments that name `/map/sync` as the example of the id sync: `FeedbackService.kt`, `ChatExtension.kt`,
-   `ChatExtensionService.kt`, `AdminScoreService.kt`. Check: compile.
+   `ChatExtensionService.kt`, `AdminScoreService.kt`; unused query in `repository/MapEntryRepository.kt`.
+   Check: compile.
 5. Docs: `routes.md` and `persistence-and-entities.md` of the project skill, cleanup item in `Todo.md`.
 
 Rollback: revert the commits, see "Compatibility + migration".
