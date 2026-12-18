@@ -45,7 +45,7 @@ class AdminScoreService(
      * Filters in Mongo, then resolves usernames and sorts/pages in memory - sorting by username is
      * not expressible as a Mongo sort (the name lives on `users`, not `gamescores`), and doing it
      * this way keeps one code path for all four sort keys. Same shape as
-     * `SchneaggmapService.mapSync`, which already pages an in-memory list.
+     * `FeedbackService.sync`, which already pages an in-memory list.
      */
     fun getScores(
         game: Game?,

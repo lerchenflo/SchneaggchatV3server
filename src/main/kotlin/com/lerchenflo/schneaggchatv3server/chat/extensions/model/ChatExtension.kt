@@ -16,8 +16,8 @@ import kotlin.time.Instant
  * have any number of them, also several of the same [type]. The items are embedded, the same way
  * MapEntry.locationData is.
  *
- * [updatedAt] is the sync timestamp (IdTimeStamp sync like /map/sync), so every item write must
- * bump it as well.
+ * [updatedAt] is the sync timestamp (id/timestamp diff, see ChatExtensionService.extensionSync), so
+ * every item write must bump it as well.
  */
 @Document("chat_extensions")
 @TypeAlias("chatextension")

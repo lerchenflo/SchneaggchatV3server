@@ -53,9 +53,9 @@ class FeedbackService(
     // ─── Reads ────────────────────────────────────────────────────────────────
 
     /**
-     * Id/timestamp diff like `/map/sync`, over all live entries of both types: entries the client
-     * lacks or has with an older [FeedbackEntry.updatedAt], newest first, plus (page 0 only) the ids
-     * the client has that are gone. Every user may see every entry, so nothing is filtered by viewer.
+     * Id/timestamp diff over all live entries of both types: entries the client lacks or has with an
+     * older [FeedbackEntry.updatedAt], newest first, plus (page 0 only) the ids the client has that
+     * are gone. Every user may see every entry, so nothing is filtered by viewer.
      */
     fun sync(
         clientEntries: List<UserService.IdTimeStamp>,
