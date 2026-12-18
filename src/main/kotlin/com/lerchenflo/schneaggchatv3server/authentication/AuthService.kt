@@ -246,8 +246,8 @@ class AuthService(
      * no access token blacklist.
      *
      * The device's push target goes with the session, otherwise a logged out device keeps receiving
-     * notifications for the account it just left. [notificationToken] only still matters for a
-     * legacy token that is not linked to a session yet.
+     * notifications for the account it just left. [notificationToken] matters when the client has no
+     * usable refresh token left: its session row stays then, but stops being a push target.
      */
     fun logout(
         refreshToken: String?,

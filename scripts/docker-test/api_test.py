@@ -4454,6 +4454,9 @@ deny('Session not found', 'DELETE', '/sessions/{sessionId}', tn, 'end session: u
 # Users and friends
 deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, 'push token: APNs token that is not 64 hex', body={'token': 'nope', 'isAndroid': False})
 deny('Token must not be blank', 'POST', '/users/setnotificationtoken', tn, 'push token: blank', body={'token': ' ', 'isAndroid': True})
+no_device = sign({'sub': un, 'type': 'access_token', 'jti': str(uuid.uuid4()), 'iat': int(time.time()), 'exp': int(time.time()) + 600})
+deny('Session not found', 'POST', '/users/setnotificationtoken', no_device, 'push token: access token without a device', ok=404, body={'token': 'fcm-no-device', 'isAndroid': True})
+check(mongo("print(db.refreshTokens.countDocuments({pushToken: 'fcm-no-device'}))").strip() == '0', 'push token: nothing stored for an access token without a device')
 for route in ('/users/addfriend/{id}', '/users/denyfriend/{id}', '/users/removefriend/{id}'):
     deny('Invalid user ID', 'POST', route, tn, f'{route}: id not an id', vars={'id': 'nope'})
 deny('Invalid user ID', 'GET', '/users/profilepic/{id}', tn, 'profile picture: id not an id', vars={'id': 'nope'})
