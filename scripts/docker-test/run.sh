@@ -259,9 +259,20 @@ db.users.insertMany([["old-gender-kept", "female", {}], ["old-gender-chosen", "f
 })));
 '
 
+# Map entries stored before the version sync, the last one deleted: the startup must number them and change
+# nothing else (checked in api_test.py). Runs after OLD_TAGS_JS, which defines "at"
+OLD_MAP_JS='
+db.map_entries.insertMany([
+    {name: "Alter Ort 1", locationData: [{_class: "food_greek"}]},
+    {name: "Alter Ort 2", locationData: [{_class: "viewpoint", viewpointLieDownFriendly: {_class: "bool", value: true}}]},
+    {name: "Alter Ort 3", locationData: [{_class: "food_greek"}], deleted: true},
+].map((entry, i) => ({_class: "mapentry", coordinates: {lat: 47.6, long: 9.8 + i / 100}, description: "", createdBy: tagCreator, createdAt: at(1000),
+    updatedBy: tagCreator, updatedAt: at(1000), deleted: false, ...entry})));
+'
+
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MAP_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

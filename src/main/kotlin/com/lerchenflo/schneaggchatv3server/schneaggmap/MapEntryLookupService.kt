@@ -29,10 +29,11 @@ class MapEntryLookupService(
     /** Deleted entries included. */
     fun findAllById(ids: Collection<ObjectId>): List<MapEntry> = mapEntryRepository.findAllById(ids)
 
-    fun findAllLive(): List<MapEntry> = mapEntryRepository.findByDeletedFalse()
-
     /** Entries of the seed, deleted ones included (a deleted seed must not be inserted again). */
     fun findSeeded(): List<MapEntry> = mapEntryRepository.findBySeedKeyNotNull()
+
+    /** Every version up to this one is written, see [VersionCounterService.safeWatermark]. */
+    fun syncWatermark(): Long = versionCounterService.safeWatermark(SyncCollection.MAP)
 
     /**
      * Entries with a version in (since, watermark], oldest change first, at most [limit] of them.

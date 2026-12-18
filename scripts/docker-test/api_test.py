@@ -2453,7 +2453,6 @@ for i, data in enumerate(location_datas()):
         map_ids.append(me['id'])
 code, me = call('POST', '/map/upsert', tc, body={'entryId': map_ids[0], 'name': 'Ort geändert', 'description': 'von Carol bearbeitet',
                                                  'coordinates': {'lat': 47.41, 'long': 9.71}, 'locationData': [location_datas()[0], location_datas()[-1]]}, ok=200)
-call('POST', '/map/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
 
 
 # Radar / police push by area: testaccount has mapSightingPush and an FCM token (attempts are logged with her name)
@@ -2484,6 +2483,161 @@ check(sighting(47.0, 9.05, 'Polizei in der Pause') == 0, 'radar push: every RADA
 call('POST', '/users/settings', ta, body={'notificationAreas': [], 'mapSightingPush': False}, ok=200)
 check(sighting(47.0, 9.0, 'Polizei ohne Push') == 0, 'radar push: mapSightingPush off, nothing')
 call('POST', '/users/settings', ta, body={'mapSightingPush': True}, ok=200)
+
+
+
+# ─── Map sync by version (docs/map-version-sync-plan.md) ────────────────────────────────────
+def version_sync(route, tok, since=0, page_size=400):
+    """Every entry of a version sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
+    updated, deleted, version, pages = [], [], since, 0
+    while pages < 50:
+        code, body = call('GET', route, tok, params={'since': version, 'page_size': page_size}, ok=200)
+        if not isinstance(body, dict):
+            break
+        updated += body.get('updatedEntries', [])
+        deleted += body.get('deletedEntries', [])
+        version = body.get('newVersion', version)
+        pages += 1
+        if not body.get('moreEntries'):
+            break
+    return updated, deleted, version, pages
+
+
+def map_since(since):
+    """What bob's next map sync brings: ([(id, name)], [deleted ids], newVersion)."""
+    updated, deleted, version, _ = version_sync('/map/sync', tb, since)
+    return [(x['id'], x['name']) for x in updated], deleted, version
+
+
+def save_spot(tok, name, data, entry_id=None, ok=200):
+    code, body = call('POST', '/map/upsert', tok, ok=ok, body={'entryId': entry_id, 'name': name, 'description': 'Sync-Test', 'coordinates': {'lat': 47.5, 'long': 9.8}, 'locationData': [data]})
+    return body if isinstance(body, dict) else {'error': str(body)}
+
+
+def change_log(entry_id):
+    """The change log rows of a spot, oldest first: id, type, editedAt in ms, old and new name."""
+    return json.loads(mongo(f"print(JSON.stringify(db.map_entry_versions.find({{entryId: ObjectId('{entry_id}')}}).sort({{_id: 1}}).toArray().map(v => {{"
+                            "const name = v.changes.find(c => c.field === 'name') || {}; const text = (s) => s ? JSON.parse(s) : null;"
+                            "return {id: v._id.toString(), type: v.changeType, at: Number(v.editedAt.epochSeconds) * 1000 + Math.floor(Number(v.editedAt.nanosecondsOfSecond) / 1e6),"
+                            " old: text(name.oldValue), new: text(name.newValue)}; })))"))
+
+
+def map_traces():
+    """Rows every real change of the map adds: (change log, server log)."""
+    return mongo("print(db.map_entry_versions.countDocuments() + '|' + db.logs.countDocuments({logType: /^MAP_ENTRY_/}))").strip()
+
+
+def mapchanges(ws):
+    """The mapchange frames since the last look."""
+    time.sleep(.6)
+    frames = [m for m in ws.messages if m.get('_class') == 'mapchange']
+    ws.messages.clear()
+    return frames
+
+
+# Spots from before the version sync (OLD_MAP_JS in run.sh): numbered at the startup, nothing else changed
+old_spots = json.loads(mongo("print(JSON.stringify(db.map_entries.find({name: /^Alter Ort/}).sort({name: 1}).toArray().map(e => "
+                             "[e._id.toString(), e.name, Number(e.version), e.deleted, Number(e.updatedAt.epochSeconds)])))"))
+check([x[1:] for x in old_spots] == [['Alter Ort 1', 1, False, 1000], ['Alter Ort 2', 2, False, 1000], ['Alter Ort 3', 3, True, 1000]],
+      f'map migration: every old spot has its own number, deleted ones too, nothing else changed: {old_spots}')
+check(mongo("print(db.migrations.countDocuments({_id: 'map_entry_version_v1'}))").strip() == '1', 'map migration: the marker is set')
+versions_ok = mongo("print(db.map_entries.distinct('version').length === db.map_entries.countDocuments() && db.map_entries.countDocuments({version: {$not: {$gte: 1}}}) === 0)").strip()
+check(versions_ok == 'true', 'map: every spot has a version of its own')
+
+# First sync: all live spots, oldest change first, the same for every page size, no deleted ones
+live_ids = json.loads(mongo("print(JSON.stringify(db.map_entries.find({deleted: false}).sort({version: 1}).toArray().map(e => e._id.toString())))"))
+full, gone, map_head, _ = version_sync('/map/sync', tb)
+check([x['id'] for x in full] == live_ids and gone == [], f'map sync from 0: every live spot once, oldest change first, no deleted ids: {len(full)} of {len(live_ids)}, {gone}')
+check({x[0] for x in old_spots} & {x['id'] for x in full} == {old_spots[0][0], old_spots[1][0]}, 'map sync from 0: the old live spots arrive, the old deleted one does not')
+small = version_sync('/map/sync', tb, page_size=3)
+check(small[0] == full and small[1] == [] and small[2] == map_head and small[3] >= len(full) // 3, f'map sync: pages of 3 bring the same spots as one page: {len(small[0])} spots in {small[3]} pages')
+check(map_since(map_head) == ([], [], map_head), 'map sync at the newest version: nothing, the cursor stays')
+ahead = version_sync('/map/sync', tb, since=map_head + 1000)
+check(ahead[0] == full and ahead[2] == map_head, f'map sync ahead of the server (database reset): every live spot again, newVersion {ahead[2]}')
+
+# Every change arrives exactly once. A save without a change changes nothing, also for a kind without attributes
+camping = next(x for x in location_datas() if x['_class'] == 'camping')
+ws_map = WS(ta)
+time.sleep(.4)
+ws_map.messages.clear()
+greek, camp = save_spot(tc, 'Grieche', {'_class': 'food_greek'}), save_spot(tc, 'Camping', camping)
+new, gone, v1 = map_since(map_head)
+check(new == [(greek.get('id'), 'Grieche'), (camp.get('id'), 'Camping')] and gone == [] and v1 > map_head, f'map sync after two new spots: exactly those: {new} {gone}')
+check(len(mapchanges(ws_map)) == 2, 'map: one mapchange per new spot')
+traces = map_traces()
+for spot, data in ((greek, {'_class': 'food_greek'}), (camp, camping)):
+    check(save_spot(tb, spot.get('name'), data, spot.get('id')) == spot, f'map save without a change ({data["_class"]}): the unchanged spot, still last edited by carol')
+check(map_since(v1) == ([], [], v1) and mapchanges(ws_map) == [] and map_traces() == traces, 'map save without a change: no new version, no mapchange, no log row')
+save_spot(tb, 'Camping am See', camping, camp.get('id'))
+new, gone, v2 = map_since(v1)
+check(new == [(camp.get('id'), 'Camping am See')] and gone == [] and v2 > v1, f'map sync after an edit: exactly that spot: {new} {gone}')
+check(len(mapchanges(ws_map)) == 1, 'map: one mapchange for the edit')
+call('DELETE', '/map/delete', tc, params={'entryid': camp.get('id')}, ok=200)
+new, gone, v3 = map_since(v2)
+check(new == [] and gone == [camp.get('id')] and v3 > v2, f'map sync after a delete: exactly that id: {new} {gone}')
+check(len(mapchanges(ws_map)) == 1, 'map: one mapchange for the delete')
+traces = map_traces()
+call('DELETE', '/map/delete', tb, params={'entryid': camp.get('id')}, ok=200)
+rejected_for(save_spot(tb, 'Wieder da', camping, camp.get('id'), ok=404), 'Map entry not found', 'map: edit of a deleted spot')
+check(map_since(v3) == ([], [], v3) and mapchanges(ws_map) == [] and map_traces() == traces, 'map: a second delete and an edit of a deleted spot change nothing')
+everything = version_sync('/map/sync', tb)
+check(camp.get('id') not in [x['id'] for x in everything[0]] and everything[1] == [], 'map sync from 0 after the delete: the spot is gone, its id is not sent')
+ws_map.close()
+
+
+def at_once(*fns):
+    out, start = [None] * len(fns), threading.Barrier(len(fns))
+
+    def one(i):
+        start.wait()
+        out[i] = fns[i]()
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(len(fns))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    return out
+
+
+# Edits at the same moment: none is lost. Every edit starts from the result of the one before it, so the old
+# names in the change log are the first name and every new name but the last
+names = [f'Gleichzeitig {i}' for i in range(8)]
+answers = at_once(*[lambda n=n, t=t: save_spot(t, n, {'_class': 'food_greek'}, greek.get('id')) for n, t in zip(names, [tb, tc] * 4)])
+check([x.get('name') for x in answers] == names, f'map: 8 edits of one spot at once, each answers its own name: {[x.get("name", x) for x in answers]}')
+new, gone, v4 = map_since(v3)
+check(len(new) == 1 and new[0][0] == greek.get('id') and new[0][1] in names and gone == [], f'map sync after 8 edits at once: the spot once, in one of the 8 states: {new} {gone}')
+edits = [x for x in change_log(greek.get('id')) if x['type'] == 'UPDATE']
+check(sorted(x['new'] for x in edits) == names and sorted(x['old'] for x in edits) == sorted(['Grieche'] + [n for n in names if n != new[0][1]]),
+      f'map: 8 edits at once, each logged once and built on the one before: {[(x["old"], x["new"]) for x in edits]}')
+for i in range(4):
+    spot = save_spot(tc, f'Wettlauf {i}', {'_class': 'food_greek'}).get('id')
+    at_once(lambda: save_spot(tb, f'Wettlauf {i} neu', {'_class': 'food_greek'}, spot, ok=(200, 404)), lambda: call('DELETE', '/map/delete', tc, params={'entryid': spot}, ok=200))
+    check(mongo(f"print(db.map_entries.findOne({{_id: ObjectId('{spot}')}}).deleted)").strip() == 'true', f'map race {i}: an edit and a delete at once, the spot stays deleted')
+
+# Admin: undone changes arrive with the next sync like any other change
+undo = save_spot(tc, 'Original', {'_class': 'food_greek'}).get('id')
+save_spot(tb, 'Verunstaltet', {'_class': 'food_greek'}, undo)
+cursor = map_since(v4)[2]
+call('POST', '/chefdev/api/map/changelog/{versionId}/revert', ta, vars={'versionId': change_log(undo)[-1]['id']}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after an admin revert: the spot with its old name: {new} {gone}')
+call('DELETE', '/map/delete', tb, params={'entryid': undo}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([], [undo]), f'map sync after the delete: {new} {gone}')
+call('POST', '/chefdev/api/map/changelog/{versionId}/revert', ta, vars={'versionId': change_log(undo)[-1]['id']}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after an admin restored the deleted spot: it is back: {new} {gone}')
+before_edit = change_log(undo)[-1]['at'] + 1
+time.sleep(.05)
+save_spot(tb, 'Wieder verunstaltet', {'_class': 'food_greek'}, undo)
+cursor = map_since(cursor)[2]
+call('POST', '/chefdev/api/map/restore-to-timestamp', ta, body={'timestampMillis': before_edit}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after "restore map to a time": only the spot changed since: {new} {gone}')
+time.sleep(.05)
+save_spot(tb, 'Noch einmal', {'_class': 'food_greek'}, undo)
+cursor, edited_at = map_since(cursor)[2], change_log(undo)[-1]['at']
+call('POST', '/chefdev/api/map/revert-user', ta, body={'userId': b, 'fromMillis': edited_at, 'toMillis': edited_at + 1}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after the changes of a user were undone: {new} {gone}')
 
 # ─── Chat extensions (group chat) ─────────────────────────────────────────────────────────
 ext = {}
@@ -2802,19 +2956,7 @@ print('\n== Tags')
 
 
 def catalog(tok, since=0, page_size=500):
-    """Every entry of /tags/sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
-    updated, deleted, version, pages = [], [], since, 0
-    while pages < 50:
-        code, body = call('GET', '/tags/sync', tok, params={'since': version, 'page_size': page_size}, ok=200)
-        if not isinstance(body, dict):
-            break
-        updated += body.get('updatedEntries', [])
-        deleted += body.get('deletedEntries', [])
-        version = body.get('newVersion', version)
-        pages += 1
-        if not body.get('moreEntries'):
-            break
-    return updated, deleted, version, pages
+    return version_sync('/tags/sync', tok, since, page_size)
 
 
 def fcm_attempts():
@@ -4632,8 +4774,13 @@ deny('Invalid page number', 'POST', '/events/sync', tn, 'event sync: page -1', p
 deny('Invalid page size', 'POST', '/events/sync', tn, 'event sync: page size 0', params={'page_size': 0}, body=[])
 
 # Map and tags
-deny('Invalid page number', 'POST', '/map/sync', tn, 'map sync: page -1', params={'page': -1}, body=[])
-deny('Invalid page size', 'POST', '/map/sync', tn, 'map sync: page size 0', params={'page_size': 0}, body=[])
+deny('Invalid since version', 'GET', '/map/sync', tn, 'map sync: negative cursor', params={'since': -1})
+deny('Invalid page size', 'GET', '/map/sync', tn, 'map sync: page size 0', params={'page_size': 0})
+deny('Invalid page size', 'GET', '/map/sync', tn, 'map sync: page size 1001', params={'page_size': 1001})
+check(request('POST', '/map/sync', tn, body=[], params={'page': 0, 'page_size': 400})[0] == 405, 'map sync of apps up to 3.1.1 (POST): 405')
+spot_ok = {'entryId': None, 'name': 'Ort', 'description': '', 'coordinates': {'lat': 47.5, 'long': 9.8}, 'locationData': [{'_class': 'food_greek'}]}
+deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: unknown entry', ok=404, body={**spot_ok, 'entryId': '0' * 24})
+deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: deleted entry', ok=404, body={**spot_ok, 'entryId': old_spots[2][0]})
 deny('Invalid entry ID', 'DELETE', '/map/delete', tn, 'map delete: id not an id', params={'entryid': 'nope'})
 deny('Map entry not found', 'DELETE', '/map/delete', tn, 'map delete: unknown entry', ok=404, params={'entryid': '0' * 24})
 deny('Invalid since version', 'GET', '/tags/sync', tn, 'tag sync: negative cursor', params={'since': -1})
@@ -4738,7 +4885,7 @@ adm('Invalid user id', 'POST', '/chefdev/api/users/{id}/logout', 'force logout: 
 # is dropped, only sent ids are ever dropped, duplicates change nothing, and a page past the end is empty.
 ID_SYNCS = [('/users/sync', 'updatedUsers', 'deletedUsers', False), ('/chats/sync', 'updatedChats', 'deletedChats', False),
             ('/events/sync', 'updatedEvents', 'deletedEvents', True), ('/feedback/sync', 'updatedEntries', 'deletedEntries', True),
-            ('/map/sync', 'updatedEntries', 'deletedEntries', True), ('/chatextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
+            ('/chatextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
 FUTURE = str(int(time.time() * 1000) + 365 * DAY)
 for route, upd, dele, paged in ID_SYNCS:
     params = {'page': 0, 'page_size': 1000} if paged else None
@@ -4847,18 +4994,6 @@ check(files_after == (files_before[0] + 1, files_before[1] + 1), f'race: one ima
 # ─── Friendship at the same moment: both send, or one user accepts from two devices ─────────
 # The end state must be the one of the same calls one after the other: friends, one row, one
 # DIRECT chat with both members, one "friends now" system message, and no call fails.
-def at_once(*fns):
-    out, start = [None] * len(fns), threading.Barrier(len(fns))
-
-    def one(i):
-        start.wait()
-        out[i] = fns[i]()
-    threads = [threading.Thread(target=one, args=(i,)) for i in range(len(fns))]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    return out
-
-
 def add_now(tok, other):
     return lambda: call('POST', '/users/addfriend/{id}', tok, vars={'id': other}, ok=200)[0]
 

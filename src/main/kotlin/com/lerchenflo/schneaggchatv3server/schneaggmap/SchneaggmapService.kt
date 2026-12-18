@@ -5,7 +5,6 @@ package com.lerchenflo.schneaggchatv3server.schneaggmap
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.*
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
-import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
@@ -20,7 +19,11 @@ import kotlin.time.ExperimentalTime
 
 data class MapSyncResponse(
     val updatedEntries: List<MapEntryResponse>,
+    /** Entry ids. */
     val deletedEntries: List<String>,
+    /** The client's next `since`. Below the one it sent: the server started over. */
+    val newVersion: Long,
+    /** True: call again with [newVersion]. */
     val moreEntries: Boolean,
 )
 
@@ -220,36 +223,34 @@ class SchneaggmapService(
         )
     }
 
-    fun mapSync(
-        clientEntries: List<UserService.IdTimeStamp>,
-        page: Int,
-        pageSize: Int,
-    ): MapSyncResponse {
-        val clientMap = clientEntries.associate { it.id to it.timeStamp }
-        val allEntries = mapEntryLookupService.findAllLive()
-        val serverIds = allEntries.map { it.id.toHexString() }.toSet()
+    /**
+     * Version-based sync, the same entries for every user: everything with a version above [since],
+     * oldest change first, [pageSize] at a time. An entry that changes while a client is paging comes
+     * again on a later page.
+     *
+     * A first sync ([since] 0) leaves the deleted entries out. Once the last page is out,
+     * [MapSyncResponse.newVersion] is the watermark itself, so they never come back on the next sync.
+     */
+    fun mapSync(since: Long, pageSize: Int): MapSyncResponse {
+        val watermark = mapEntryLookupService.syncWatermark()
+        // A client ahead of the server (database reset or restored) would never get anything again: full resync
+        val from = if (since > watermark) 0L else since
 
-        val toAdd = allEntries.filter { it.id.toHexString() !in clientMap }
-        val toUpdate = allEntries.filter { entry ->
-            clientMap[entry.id.toHexString()]?.toLongOrNull()?.let { clientTs ->
-                entry.updatedAt.toEpochMilliseconds() > clientTs
-            } ?: false
-        }
+        val fetched = mapEntryLookupService.findChangedSince(
+            since = from,
+            watermark = watermark,
+            limit = pageSize + 1,
+            includeDeleted = from > 0,
+        )
+        val page = fetched.take(pageSize)
+        val moreEntries = fetched.size > pageSize
 
-        val allUpdated = (toAdd + toUpdate)
-            .sortedByDescending { it.updatedAt.toEpochMilliseconds() }
-
-        val start = page * pageSize
-        val pagedEntries = allUpdated.drop(start).take(pageSize)
-
-        val paged = pagedEntries.map { it.toMapEntryResponse() }
-        val moreEntries = (start + pageSize) < allUpdated.size
-
-        val deletedEntries = if (page == 0) clientMap.keys.filter { it !in serverIds } else emptyList()
+        val (deleted, live) = page.partition { it.deleted }
 
         return MapSyncResponse(
-            updatedEntries = paged,
-            deletedEntries = deletedEntries,
+            updatedEntries = live.map { it.toMapEntryResponse() },
+            deletedEntries = deleted.map { it.id.toHexString() },
+            newVersion = if (moreEntries) page.last().version else watermark,
             moreEntries = moreEntries,
         )
     }
