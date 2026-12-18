@@ -3306,11 +3306,13 @@ time.sleep(.3)
 check(isinstance(tag_of(popup_tags(tf, c), 'in-relationship'), dict) and tag_of(popup_tags(tf, c), 'in-relationship').get('partnerId') is None,
       'the partner unlinks: one-sided again, the id disappears')
 
-# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool; erin shows him hers)
+# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool; erin and carol show him theirs).
+# A gender filter only matches the own gender tag, never the gender somebody looks for
 call('POST', '/users/settings', te, body={'tagVisibility': {'gender': 'PUBLIC', 'looking-for': 'PUBLIC'}}, ok=200)
+call('POST', '/users/settings', tc, body={'tagVisibility': {'gender': 'PUBLIC'}}, ok=200)
 set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female'])])
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
-check(c in ids and e not in ids, f'AND: one looking-for entry covers both groups; a skier with an unrelated entry does not match: {ids}')
+check(c in ids and e not in ids, f'AND with a gender: a woman whose entry links skiing; not a skier without a gender tag who looks for women: {ids}')
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'snowboarding'])]
 check(c in ids and e in ids, f'OR inside one group: own skiing or a linked one: {ids}')
 ids = [u.get('id') for u in found_by_tag(tf, ['winter-sports', 'sports-partner'])]
@@ -3320,13 +3322,22 @@ check(e in ids and c not in ids, f'filter on a looking-for entry itself: {ids}')
 set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female']), {'tagId': 'female'}])
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
 check(c in ids and e in ids, f'AND by the own profile: a skier who is female: {ids}')
+for label, links, want in (('a skier with an unrelated "cars" entry does not match', ['cars'], False), ('one entry that links both matches', ['skiing', 'cars'], True)):
+    set_tags(te, saved[e] + ([] if want else [{'tagId': 'skiing', 'level': 'BEGINNER'}]) + [lf('new-friends', links)])
+    check((e in [u.get('id') for u in found_by_tag(tf, ['skiing', 'cars'])]) is want, f'AND across groups: {label}')
+set_tags(te, saved[e] + [lf('date', ['female']), {'tagId': 'male'}])
+found = {x: [u.get('id') for u in found_by_tag(tf, x.split('+'))] for x in ('date+female', 'female', 'date+male', 'date', 'sports-partner+female')}
+check(e not in found['date+female'] + found['female'], 'gender filter: a man with the entry "Date, Female" is not found by "female"')
+check(e in found['date+male'] and e in found['date'], 'gender filter: he is found by his own gender and by the entry')
+check(c in found['sports-partner+female'] and c in found['female'], 'gender filter: a woman with a "sports partner" entry is found by both together and by her gender')
 check(c not in [u.get('id') for u in found_by_tag(tf, ['female'], term='zzz')], 'tag filter with a username term that matches nobody')
 check(c in [u.get('id') for u in found_by_tag(tf, ['english'])], 'search by a language')
 call('POST', '/users/settings', tc, body={'tagVisibility': {'languages': 'FRIENDS', 'gender': 'FRIENDS'}}, ok=200)
 check(c not in [u.get('id') for u in found_by_tag(tf, ['english'])], 'a group hidden from the requester never matches')
-check(c in [u.get('id') for u in found_by_tag(tf, ['female'])], 'a hidden gender is still found through her looking-for entry (what she looks for)')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['female'])], 'a hidden gender never matches, also not through the gender in her looking-for entry')
+check(c in [u.get('id') for u in found_by_tag(tf, ['skiing'])], 'the other linked tags of that entry still match')
 expire(c, 'sports-partner')
-check(c not in [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])], 'an expired looking-for entry never matches')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['skiing'])], 'an expired looking-for entry never matches')
 check(tag_of(popup_tags(tf, c), 'sports-partner') is None and tag_of((sync_row(ta, c) or {}).get('tags'), 'sports-partner') is None,
       'expired entry hidden from others (popup, friend row)')
 own_sp = tag_of((sync_row(tc, c) or {}).get('tags'), 'sports-partner')
@@ -3388,9 +3399,9 @@ def tag_frames(ws, event_id):
     return [m for m in ws.messages if m.get('_class') == 'publicevent' and (m.get('event') or {}).get('id') == event_id]
 
 
-frames = tag_frames(ws_e, evp)
-check(len(frames) == 1 and frames[0].get('tagId') == sm and frames[0].get('areaName') is None and frames[0]['event'].get('tagIds') == ['motor'],
-      f'tag push: connected receiver gets one publicevent with the event, naming her tag below the tag: {str(frames)[:200]}')
+pushed = tag_frames(ws_e, evp)
+check(len(pushed) == 1 and pushed[0].get('tagId') == sm and pushed[0].get('areaName') is None and pushed[0]['event'].get('tagIds') == ['motor'],
+      f'tag push: connected receiver gets one publicevent with the event, naming her tag below the tag: {str(pushed)[:200]}')
 check(not tag_frames(ws_b, evp) and any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == evp for m in ws_b.messages),
       'tag push: the creator\'s friend only gets the normal event')
 check(not tag_frames(ws_c, evp), 'tag push: setting off, nothing')

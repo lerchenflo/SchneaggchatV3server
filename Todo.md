@@ -163,10 +163,6 @@ Source: client `plans/answer-wall-plan.md` (answer wall, client 3.1.2), user dec
   - **Compatibility, decided by the user (2026-12-11): accepted risk.** Apps before 3.1.2 can't read an unknown enum value: one `MAYBE` entry makes their whole events sync response unreadable until they update. The user accepted this (update both at the same time); no separate field, no version filter.
   - Reply to the client with what was built (exact enum value, rules).
 
-## Tags: new-friend search, gender only from the own gender tag
-
-- [ ] **A gender filter matches only the person's own gender tag** (user, 2026-12-11, from the client session, client to-do `prof-1`; ship with or before client 3.1.2). Today `TagService.matchesSearch` (`tags/TagService.kt:278`) also lets ONE looking-for entry cover every filter group through its linked tags, so the search "Date + Female" finds a man whose entry is "Date · Female" (he is looking for a woman). New rule: in the looking-for branch, a filter group of kind GENDER is covered only by the user's own visible gender tag, never by a gender linked to the entry. Every other filter group keeps today's rule ("Sportpartner · Skifahren" still matches "Skifahren"; the entry tag itself still matches the looking-for filter). Example: "Date + Female" finds a woman with a public "Female" tag and a "Date" entry; it no longer finds a man with "Date · Female". The doc comment above `matchesSearch` names the old example, update it. No API or field change, so released clients get the new rule as is. Reply to the client with what you built.
-
 ## Tags: one tag in several categories
 
 - [ ] **Optional extra places for a tag** (user, 2026-12-07; after the tag list is final, needs the client too). A tag keeps one main place (`parentId`) and gets an optional list of extra places, e.g. `alsoBelow: ["ball-sports"]` on `table-football` (main place `games`). Other cases: horse riding (animals + sport), dancing (art + sport). Not two tags with the same name: users who picked different copies would not match.

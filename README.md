@@ -157,7 +157,8 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
   `FRIENDS`); a group without a choice uses its `defaultVisibility`. Applies to sync rows, `userchange`,
   search results and the popup.
 - **Search**: `tagids` of different groups combine with AND, of one group with OR. A user matches by their
-  own visible tags, or by one visible looking-for entry (entry + linked tags).
+  own visible tags, or by one visible looking-for entry (entry + linked tags). A gender filter only matches the
+  user's own visible gender tag, never a gender linked to a looking-for entry.
 - **Events** carry `categoryId` (a group with `forEvents`), up to 10 `tagIds` and `targetLevels`. Creating a public
   event pushes users with a matching tag and, with `publicEventPush` `ALL`, users with a notification area around
   the event (`publicevent` socket, `public_event` push, see "Location-based notifications").

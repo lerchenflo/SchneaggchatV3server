@@ -271,15 +271,26 @@ class TagService(
     /**
      * The friend search rule on a user's [visibleTags] (already filtered for the requester, see
      * ProfileAccessService.visibleTags): they match when they cover every filter group, or when ONE
-     * looking-for entry does (the entry tag plus its linked tags). "Skifahren AND Weiblich" finds a
-     * woman who skis and a "Sportpartner · Skifahren, Weiblich" entry, not a skier with an unrelated
-     * "Weiblich" entry. A group hidden from the requester is not in [visibleTags], so it never matches.
+     * looking-for entry does (the entry tag plus its linked tags). "Skifahren AND Autos" finds
+     * somebody with both tags and a "Sportpartner · Skifahren, Autos" entry, not a skier with an
+     * unrelated "Neue Freunde · Autos" entry.
+     *
+     * Gender is who somebody is, never who they look for: only the user's own gender tag covers a
+     * gender filter. "Date AND Weiblich" finds a woman with a "Date" entry, not a man with "Date · Weiblich".
+     *
+     * A group hidden from the requester is not in [visibleTags], so it never matches.
      */
     fun matchesSearch(visibleTags: List<UserTagResponse>, filterGroups: Map<String, Set<String>>, catalog: TagCatalog): Boolean {
-        if (filterGroups.values.all { ids -> visibleTags.any { it.tagId in ids } }) return true
+        val (genderFilters, otherFilters) = filterGroups.entries
+            .partition { (groupId, _) -> catalog[groupId]?.group?.kind == TagGroupKind.GENDER }
+
+        fun ownTagIn(ids: Set<String>) = visibleTags.any { it.tagId in ids }
+        if (!genderFilters.all { (_, ids) -> ownTagIn(ids) }) return false
+        if (otherFilters.all { (_, ids) -> ownTagIn(ids) }) return true
+
         return visibleTags.any { entry ->
             catalog.groupOf(entry.tagId)?.group?.kind == TagGroupKind.LOOKING_FOR &&
-                filterGroups.values.all { ids -> entry.tagId in ids || entry.linkedTagIds.any { it in ids } }
+                otherFilters.all { (_, ids) -> entry.tagId in ids || entry.linkedTagIds.any { it in ids } }
         }
     }
 
