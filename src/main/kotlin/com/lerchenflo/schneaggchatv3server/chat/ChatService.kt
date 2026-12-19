@@ -17,7 +17,6 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
 import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
@@ -434,7 +433,8 @@ class ChatService(
         var pendingEvent: SystemEventType? = null
 
         // Same idea for the connected event's participation change, emitted after the chat update
-        // so the added member knows the chat before they are told they are attending its event.
+        // so the added member knows the chat before they are told they are attending its event, and
+        // a leaving member no longer counts when the event's free places are checked.
         var pendingEventUpdate: Event? = null
 
         // A member who left or got removed is no longer in the chat response, but still has to
@@ -500,14 +500,12 @@ class ChatService(
                 // is never taken back - leaving the chat is not cancelling the event.
                 // After the event ended the accept stays too: whoever was there was there, leaving
                 // the chat then is only tidying up (the recap counts the accepts).
-                eventsLookupService.findByChatId(chatId)?.takeIf { targetUserId != it.creatorId && !it.hasEnded(now) }?.let { event ->
-                    eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)?.let { updated ->
-                        notificationService.notifyEventUpdate(
-                            eventResponse = updated.toResponse(),
-                            newEntry = false,
-                            deleted = false
-                        )
-                    }
+                eventsLookupService.findByChatId(chatId)?.takeIf { !it.hasEnded(now) }?.let { event ->
+                    val updated = if (targetUserId == event.creatorId) null
+                        else eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)
+                    // Sent even without a changed answer, and only once the member is out of the chat:
+                    // the free place can open a full event for others again
+                    pendingEventUpdate = updated ?: event
                 }
 
                 // If user is leaving and is the last admin, promote someone
@@ -564,7 +562,7 @@ class ChatService(
 
         pendingEventUpdate?.let { event ->
             notificationService.notifyEventUpdate(
-                eventResponse = event.toResponse(),
+                event = event,
                 newEntry = false,
                 deleted = false
             )
@@ -631,7 +629,7 @@ class ChatService(
         val invited = eventsLookupService.addInvitedUser(event.id, inviteeId) ?: return // invited meanwhile, or gone
 
         notificationService.notifyEventInvite(
-            eventResponse = invited.toResponse(),
+            event = invited,
             inviteeId = inviteeId,
             inviterId = inviterId,
             alert = !invited.hasEnded(Clock.System.now()),
@@ -733,7 +731,7 @@ class ChatService(
             if (deleteConnectedEvent) {
                 eventsLookupService.deleteEvent(event)
                 notificationService.notifyEventUpdate(
-                    eventResponse = event.toResponse(),
+                    event = event,
                     newEntry = false,
                     deleted = true
                 )
@@ -741,7 +739,7 @@ class ChatService(
                 // Atomic, so an edit of the event running at the same moment can not undo it
                 eventsLookupService.detachChat(event.id, chatId, previousChatId = null, updatedBy = deletedBy)?.let { detached ->
                     notificationService.notifyEventUpdate(
-                        eventResponse = detached.toResponse(),
+                        event = detached,
                         newEntry = false,
                         deleted = false
                     )
@@ -763,7 +761,7 @@ class ChatService(
             .forEach { event ->
                 eventsLookupService.clearPreviousChat(event.id, chatId)?.let { updated ->
                     notificationService.notifyEventUpdate(
-                        eventResponse = updated.toResponse(),
+                        event = updated,
                         newEntry = false,
                         deleted = false
                     )

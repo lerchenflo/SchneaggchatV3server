@@ -1,9 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.notifications
 
+import com.lerchenflo.schneaggchatv3server.events.EventAudience
+import com.lerchenflo.schneaggchatv3server.events.EventsLookupService
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.toRemovedResponse
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
 import com.lerchenflo.schneaggchatv3server.chat.ChatAccess
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.chat.model.Chat
@@ -65,6 +68,7 @@ class NotificationService(
     private val friendsLookupService: FriendsLookupService,
     private val profileAccessService: ProfileAccessService,
     private val notificationAreaService: NotificationAreaService,
+    private val eventsLookupService: EventsLookupService,
 ) {
 
     
@@ -339,52 +343,55 @@ class NotificationService(
     }
 
     /**
-     * Sends the event to everyone who can access it. [previous] (the event before an edit) adds whoever
-     * could access it before, so an edit that takes the event away from someone (a deadline moved into
-     * the past) still reaches their device. [alsoNotify] adds users on top (the former maybes of a
-     * sign-up resolution, who have to see their new answer).
+     * Sends [event] to everyone who hears live about it and has access, and only its removal to who has
+     * not (any more): sign-up closed, event full, visibility or invites changed. [previous] (the event
+     * before an edit) adds whoever heard about it before. [alsoNotify] adds users on top (the former
+     * maybes of a sign-up resolution). With [deleted] everyone gets the removal.
      */
     fun notifyEventUpdate(
-        eventResponse: EventResponse,
+        event: Event,
         newEntry: Boolean,
         deleted: Boolean,
-        previous: EventResponse? = null,
+        previous: Event? = null,
         alsoNotify: Collection<ObjectId> = emptyList(),
     ) {
-        // The creator is in no audience list but has to see the event change too - somebody else
-        // responding to their event is a change they never triggered themselves.
-        val toNotify = buildSet {
-            addAll(this@NotificationService.eventAudience(eventResponse))
-            addAll(previous?.let { this@NotificationService.eventAudience(it) }.orEmpty())
-            alsoNotify.mapTo(this) { it.toHexString() }
-            add(eventResponse.creatorId)
-        }
+        val before = previous?.let { eventAudience(it) }
+        val audience = eventAudience(event, also = before?.let { it.withAccess + it.withoutAccess }.orEmpty() + alsoNotify)
 
         val socketMessage = SocketConnectionMessage.EventChange(
-            event = eventResponse,
+            event = event.toResponse(),
             newEntry = newEntry,
-            deleted = deleted
+            deleted = false
         )
 
         // Firebase + APNs push for brand-new events only
         val notification = if (newEntry) {
             NotificationResponse.EventNotificationResponse(
-                eventId = eventResponse.id,
-                eventTitle = eventResponse.title,
-                creatorId = eventResponse.creatorId,
+                eventId = event.id.toHexString(),
+                eventTitle = event.title,
+                creatorId = event.creatorId.toHexString(),
                 // The push keeps a name: it is shown before the app can look anything up
-                creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId)),
+                creatorName = userLookupService.getUsername(event.creatorId),
             )
         } else null
 
-        deliveryService.sendAll(toNotify.map { ObjectId(it) }) { user ->
-            // Push for whoever the socket can not reach. The creator is skipped - they already know.
-            if (notification != null && user.toHexString() != eventResponse.creatorId) {
-                Delivery.Alert(socketMessage, notification)
-            } else {
-                Delivery.Live(socketMessage)
+        // The creator hears about it too: somebody else answering is a change they did not make themselves
+        if (!deleted) {
+            deliveryService.sendAll(audience.withAccess) { user ->
+                // Push for whoever the socket can not reach. The creator is skipped - they already know.
+                if (notification != null && user != event.creatorId) {
+                    Delivery.Alert(socketMessage, notification)
+                } else {
+                    Delivery.Live(socketMessage)
+                }
             }
         }
+
+        // Nobody has a brand-new event yet, so there is nothing to remove
+        if (newEntry) return
+        val removal = SocketConnectionMessage.EventChange(event = event.toRemovedResponse(), newEntry = false, deleted = true)
+        val lostIt = if (deleted) audience.withAccess + audience.withoutAccess else audience.withoutAccess
+        deliveryService.sendAll(lostIt) { Delivery.Live(removal) }
     }
 
     /**
@@ -426,8 +433,9 @@ class NotificationService(
      * event gets the silent update; the invitee gets it as a new entry naming [inviterId], plus -
      * when [alert] - the visible invite push for devices the socket can not reach.
      */
-    fun notifyEventInvite(eventResponse: EventResponse, inviteeId: ObjectId, inviterId: ObjectId, alert: Boolean) {
-        val toNotify = (eventAudience(eventResponse) + eventResponse.creatorId).map { ObjectId(it) }.toSet() + inviteeId
+    fun notifyEventInvite(event: Event, inviteeId: ObjectId, inviterId: ObjectId, alert: Boolean) {
+        val toNotify = eventAudience(event).withAccess + inviteeId
+        val eventResponse = event.toResponse()
 
         val update = SocketConnectionMessage.EventChange(event = eventResponse, newEntry = false, deleted = false)
         val invite = SocketConnectionMessage.EventChange(
@@ -440,7 +448,7 @@ class NotificationService(
             eventId = eventResponse.id,
             eventTitle = eventResponse.title,
             creatorId = eventResponse.creatorId,
-            creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId)),
+            creatorName = userLookupService.getUsername(event.creatorId),
             inviterId = inviterId.toHexString(),
             inviterName = userLookupService.getUsername(inviterId),
         )
@@ -454,28 +462,13 @@ class NotificationService(
         }
     }
 
-    /**
-     * An event reminder: socket for connected devices, push for the others. A reminder after the
-     * start is worthless, so the push expires at [startDate].
-     */
-    /**
-     * Who gets [event]'s changes: invited users, for FRIENDS_ONLY and PUBLIC also the creator's friends.
-     * Once its sign-up deadline passed only the going ones among them (same rule as the event's access,
-     * `Event.keepsAccessAfterDeadline`, without the maybes the resolution has not reached yet).
-     */
-    private fun eventAudience(event: EventResponse): Set<String> {
-        val audience = when (event.visibility) {
-            EventVisibility.INVITED_FRIENDS_ONLY -> event.invitedUsers
-            EventVisibility.FRIENDS_ONLY, EventVisibility.PUBLIC ->
-                event.invitedUsers + friendsLookupService.getFriends(ObjectId(event.creatorId)).map { it.toHexString() }
-        }
-        val deadline = event.signupDeadline
-        if (deadline == null || deadline > Clock.System.now().toEpochMilliseconds()) return audience.toSet()
-        val going = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }.toSet()
-        return audience.filter { it in going }.toSet()
-    }
+    private fun eventAudience(event: Event, also: Collection<ObjectId> = emptyList()): EventAudience =
+        eventsLookupService.audienceOf(event, creatorFriends = friendsLookupService.getFriends(event.creatorId).toSet(), also = also)
 
-    /** Tells [recipients] that an event starts in [leadMinutes], or with [signupDeadline] that its sign-up closes then. */
+    /**
+     * Tells [recipients] that an event starts in [leadMinutes], or with [signupDeadline] that its
+     * sign-up closes then: socket for connected devices, push for the others.
+     */
     fun notifyEventReminder(
         recipients: Collection<ObjectId>,
         eventId: String,

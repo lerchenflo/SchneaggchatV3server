@@ -231,7 +231,8 @@ class EventService(
         val linked = existing.chatId == null && eventRequest.createGroup &&
             linkGroup(updated, upsertingUser, eventRequest, profilePic, groupExpiresAt)
 
-        val response = (if (linked) eventsLookupService.findById(existing.id) ?: updated else updated).toResponse()
+        val saved = if (linked) eventsLookupService.findById(existing.id) ?: updated else updated
+        val response = saved.toResponse()
 
         // The creator decides it with the event, also for a chat they are no admin of (any more).
         // A chat created by linkGroup already has it, a reconnected one takes it over here.
@@ -244,10 +245,10 @@ class EventService(
 
         if (contentChanged || linked) {
             notificationService.notifyEventUpdate(
-                eventResponse = response,
+                event = saved,
                 newEntry = false,
                 deleted = false,
-                previous = existing.toResponse(),
+                previous = existing,
             )
         }
 
@@ -329,7 +330,7 @@ class EventService(
 
         val response = saved.toResponse()
         notificationService.notifyEventUpdate(
-            eventResponse = response,
+            event = saved,
             newEntry = true,
             deleted = false
         )
@@ -652,7 +653,7 @@ class EventService(
 
         if (!changed) return
         val resolved = eventsLookupService.findById(event.id) ?: return
-        notificationService.notifyEventUpdate(eventResponse = resolved.toResponse(), newEntry = false, deleted = false, alsoNotify = signedUp + notSignedUp)
+        notificationService.notifyEventUpdate(event = resolved, newEntry = false, deleted = false, alsoNotify = signedUp + notSignedUp)
         for ([recipients, kind] in listOf(signedUp to EventChangeKind.SIGNED_UP, notSignedUp to EventChangeKind.NOT_SIGNED_UP)) {
             //Nobody triggered it, so the alert names the creator
             notificationService.notifyEventChangeAlert(
@@ -710,7 +711,7 @@ class EventService(
         if (deleteEvent) {
             eventsLookupService.deleteEvent(event)
             notificationService.notifyEventUpdate(
-                eventResponse = event.toResponse(),
+                event = event,
                 newEntry = false,
                 deleted = true
             )
@@ -746,7 +747,7 @@ class EventService(
                 updatedBy = requestingUser,
             )?.let { detached ->
                 notificationService.notifyEventUpdate(
-                    eventResponse = detached.toResponse(),
+                    event = detached,
                     newEntry = false,
                     deleted = false
                 )
@@ -827,7 +828,7 @@ class EventService(
 
         if (updatedEvent != null) {
             notificationService.notifyEventUpdate(
-                eventResponse = eventResponse,
+                event = updatedEvent,
                 newEntry = false,
                 deleted = false
             )
@@ -904,7 +905,7 @@ class EventService(
 
         //updatedBy stays untouched - it means "last content editor", and a response is not an edit
         notificationService.notifyEventUpdate(
-            eventResponse = response,
+            event = updated,
             newEntry = false,
             deleted = false
         )
@@ -934,12 +935,12 @@ class EventService(
                 eventsLookupService.eraseEvent(event)
                 // The audience of a soft-deleted event already learned it when it was deleted
                 if (event.deletedAt == null) {
-                    notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+                    notificationService.notifyEventUpdate(event = event, newEntry = false, deleted = true)
                 }
             }.onFailure { AppLogger.warn("Deleting event ${event.id} on account deletion failed: ${it.message}", user = userId) }
         }
         eventsLookupService.removeUserFromEvents(userId).forEach { event ->
-            notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = false)
+            notificationService.notifyEventUpdate(event = event, newEntry = false, deleted = false)
         }
     }
 

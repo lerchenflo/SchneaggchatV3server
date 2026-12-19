@@ -28,6 +28,9 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/** Who hears live about an event change: [withAccess] get the event, [withoutAccess] only that it is gone. */
+data class EventAudience(val withAccess: Set<ObjectId>, val withoutAccess: Set<ObjectId>)
+
 @Service
 class EventsLookupService(
     private val eventRepository: EventRepository,
@@ -126,6 +129,26 @@ class EventsLookupService(
         return visible.filter { hasPlaceOrCanJoin(requesterId, it, members[it.chatId].orEmpty(), now) }
     }
 
+    /**
+     * Who hears live about a change of [event]: its creator, the invited users, [also], and unless it is
+     * invite-only the creator's friends. Split by the same rule as [accessibleEvents]. Strangers with a
+     * public event are not in it, they get changes with their next sync (user 2026-12-19).
+     */
+    fun audienceOf(event: Event, creatorFriends: Set<ObjectId>, also: Collection<ObjectId> = emptyList()): EventAudience {
+        val users = buildSet {
+            add(event.creatorId)
+            addAll(event.invitedUsers)
+            addAll(also)
+            if (event.visibility != EventVisibility.INVITED_FRIENDS_ONLY) addAll(creatorFriends)
+        }
+        val members = if (event.maxUsers == null) emptySet() else chatMembersOf(listOf(event))[event.chatId].orEmpty()
+        val now = Clock.System.now()
+        val [withAccess, withoutAccess] = users.partition {
+            isVisibleTo(it, event, isCreatorsFriend = it in creatorFriends) && hasPlaceOrCanJoin(it, event, members, now)
+        }
+        return EventAudience(withAccess.toSet(), withoutAccess.toSet())
+    }
+
     /** The access rule without the visibility. [members] are the members of the event's chat, needed only with a user limit. */
     private fun hasPlaceOrCanJoin(userId: ObjectId, event: Event, members: Set<ObjectId>, now: Instant): Boolean =
         (!event.isSignupClosed(now) || event.keepsAccessAfterDeadline(userId)) &&
@@ -149,13 +172,16 @@ class EventsLookupService(
     }
 
     /** The visibility rule alone, whether or not the event can still be joined. */
-    fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
-        if (event.creatorId == requesterId) return true
+    fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
+        isVisibleTo(requesterId, event, isCreatorsFriend = event.creatorId in friends)
+
+    private fun isVisibleTo(userId: ObjectId, event: Event, isCreatorsFriend: Boolean): Boolean {
+        if (event.creatorId == userId) return true
         return when (event.visibility) {
             EventVisibility.PUBLIC -> true //Public events all get synched
             //The creator's friends, plus whoever got invited (a group member may invite their own friends)
-            EventVisibility.FRIENDS_ONLY -> event.creatorId in friends || requesterId in event.invitedUsers
-            EventVisibility.INVITED_FRIENDS_ONLY -> requesterId in event.invitedUsers //Only explicitly invited users can access
+            EventVisibility.FRIENDS_ONLY -> isCreatorsFriend || userId in event.invitedUsers
+            EventVisibility.INVITED_FRIENDS_ONLY -> userId in event.invitedUsers //Only explicitly invited users can access
         }
     }
 

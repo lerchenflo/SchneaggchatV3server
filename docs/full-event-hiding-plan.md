@@ -44,6 +44,7 @@ A full event (max users reached) is still handed out to everyone.
 - **Sync**: no new fields. No access = id in `deletedEvents`. A device without the event gets it again by itself.
 - **Live update** (`notifyEventUpdate`, takes the `Event`): friends + invited are split. With access: the event
   as today. Without: `eventchange` with `deleted = true` and an event that holds only its id (all else empty).
+  Also for someone an edit takes off the invite list, and for a deleted event.
   Sent on every change of a full or closed event, so no before/after comparison is needed.
 - **Leaving an event chat**: the update goes out after the member is removed, else the event still counts as full.
 - **Invite**: no-ops first (creator, already invited, member), then the two refusals.
@@ -71,7 +72,7 @@ A full event (max users reached) is still handed out to everyone.
    `EventService.kt`, `ChatService.kt` - compileKotlin.
 3. [ ] Invites, public push, alerts, reminder + tests of steps 2 and 3 - `ChatService.kt`, `EventService.kt`, `api_test.py`
    (refusal matrix) - Docker API test.
-4. [ ] Reply without event (after the app session confirmed) - `EventsController.kt`, `EventService.kt`, `api_test.py` - compileKotlin.
+4. [ ] Reply without event - `EventsController.kt`, `EventService.kt`, `api_test.py` - compileKotlin.
 5. [ ] `Todo.md`, notes in the two older event plans, full Docker test, contract to the app session.
 
 Rollback: every step is its own commit, no stored data changes.
@@ -83,4 +84,5 @@ Rollback: every step is its own commit, no stored data changes.
 - Two devices with the new app: event fills up, disappears on the other phone, comes back when a place is free.
 
 ## Open points
-- App session: read 204 on `/events/participation` as "saved, remove the event here" (today: 10 retries, then a message).
+- None. App session confirmed 204 on 2026-12-19 (built in the app for 3.1.2; 3.1.1 shows an error in that rare case,
+  accepted by the user). The removed event of `eventchange` stays decodable: every field there, valid enum values.
