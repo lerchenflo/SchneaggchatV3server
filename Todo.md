@@ -8,16 +8,38 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-- [ ] **Next server update** (user): `backup.sh` by hand, merge `beta` into `main`, update. It brings the new default visibility of gender and "Ich suche" (`limitDefaultVisibility` changes user data once) and the privacy policy that describes it, so both go live together.
-  - User and chat changes now answer with the changed row (client session 2026-12-17, `sync-4` there). App 3.1.1 very likely shows an error on them although the change worked, and the new app can not read the old empty answers: deploy the server first, together with the forced update to 3.1.2.
+Nothing picked yet besides the release below.
 
 ---
 
-## New map style value NIGHT_CITY
+## Release 3.1.2
 
-Source: client session 2026-12-10, approved by the user ("tell the server about the new enum").
+Source: user 2026-12-19: every release gets its own list and goes out only when its features are completely implemented, server and app. App side: "Release 3.1.2" in the app's `todo/Todo.md`. Only the user merges `beta` into `main`.
 
-- [ ] Info, no code change expected: the client gets a sixth map style, sent in `mapStyle` (settings sync, `PUT` user settings) as the enum name `"NIGHT_CITY"`. Existing values stay `LIBERTY`, `BRIGHT`, `POSITRON`, `DARK`, `FIORD`; default stays `"LIBERTY"`. The server keeps treating `mapStyle` as an opaque string (`PersonalUserSettings.mapStyle`): store and return it unchanged, no validation against a list. Older clients that receive `"NIGHT_CITY"` fall back to Liberty locally and only upload `mapStyle` when their user picks a style, so they don't overwrite it. Check only: nothing on the server (website, admin, docs/domain-model.html) lists the allowed values; if something does, add `NIGHT_CITY`. Reply to the client with what you found.
+Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
+
+**Open on the server**
+
+Feedback board entries in `src/main/resources/seed/feedback_features.json` (from the client changelog 3.1.2; texts in German; a changed text also reaches the existing entries at the next start):
+
+- [ ] Seed new "map-style-night-city": new map style "Nachtstadt" (Night city): dark map with grey roads, plain white place symbols (blue for sport, nature and going out) and events as a big letter (the creator's first letter; blue own, green joined, orange others); Einstellungen → Schneaggmap → Kartenstil *(client changelog 3.1.2, 2026-12-10)*
+- [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
+- [ ] Seed new "answer-wall": open event invites show as cards above the bottom bar on every tab screen until answered (Beitreten / Ich komme, Vielleicht, Kein Interesse); a Vielleicht comes back 2 days before the start for the final answer; the user wants it as one of the big features. Seed update "events": answers now include Vielleicht (event detail page, participant list); the creator can set an optional sign-up deadline (Anmeldeschluss) in the create / edit popup, after it only people who are going still see the event and open Vielleicht answers get the free places in the order they answered. *(client changelog 3.1.2, 2026-12-12)*
+- [ ] Seed update "offline-sending": answers to event invites (Beitreten / Ich komme, Vielleicht, Kein Interesse) also work without internet: the card leaves the answer wall at once and the answer goes out by itself later, like messages (also with the app closed); if the server refuses it later (e.g. sign-up closed, event full) a message says so and the answer is undone. Same for reactions, poll votes, editing and deleting own messages in a chat: they show at once and go out later (a refused edit or delete shows a message and the message is back as before; new poll options still need internet). Also friend requests: sending, accepting, declining and taking one back work offline (an answered request leaves the list at once, the new friend's chat comes once online; removing a friend still needs internet). Also game results: a game played offline is uploaded by itself later and counts for the day it arrives (not the shared-phone games Undercover, Tic-Tac-Toe, Four in a row). *(client changelog 3.1.2, 2026-12-16)*
+- [ ] Seed update "image-messages": in the fullscreen picture you can now swipe left / right through all pictures of the chat (a picture not on the phone yet loads by itself); also in chat details → shared content → Images, older not-downloaded pictures now show with a download sign and load on tap. Description does not mention the viewer yet. *(client changelog 3.1.2, 2026-12-11)*
+
+**At the release** (user)
+
+- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria").
+- [ ] `backup.sh` by hand, merge `beta` into `main`, update production before or together with the app. At the merge keep the sitemap of `beta` (start page `2026-12-12`).
+- [ ] First start: the log shows "Map entry version migration: done" and the two dropped collections "Old push tokens".
+
+**What breaks for apps up to 3.1.1** (accepted, forced update to 3.1.2)
+
+- `POST /map/sync` gives 405: they keep their spots and the live changes, but no longer sync the map.
+- `/messages/react` needs `add`, without it 400: reactions fail.
+- User and chat changes answer with the changed row: they very likely show an error although the change worked. The new app can not read the old empty answers, so the server goes first.
+- One `MAYBE` answer makes their whole events sync unreadable. Editing an event there removes its sign-up deadline.
 
 ---
 
@@ -41,7 +63,7 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). Remove once it ran on production, with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
+- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). **Live since the 3.1.1 server (on `main`), remove after 3.1.2** (user, 2026-12-19), with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
 - [ ] `MapEntryVersionMigration` (2026-12-18, `docs/map-version-sync-plan.md`): numbers the map spots stored before the version sync, so `GET /map/sync` hands them out. Runs once (marker `map_entry_version_v1` in `migrations`). Remove once it ran on production, with the old spots in `run.sh` (`OLD_MAP_JS`) and the "map migration" checks in `api_test.py`.
 - [ ] `OldPushTokenCleanup` (2026-12-18, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, phase 7): drops the old collections `firebasetokens` and `apnstokens` at the first start, no marker. Remove once it ran on production.
 
@@ -54,20 +76,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 ---
 
 ## Admin website (chefdev)
-
-
----
-
-## Feedback seed (from the client changelog)
-
-- [ ] Seed new "map-style-night-city": new map style "Nachtstadt" (Night city): dark map with grey roads, plain white place symbols (blue for sport, nature and going out) and events as a big letter (the creator's first letter; blue own, green joined, orange others); Einstellungen → Schneaggmap → Kartenstil *(client changelog 3.1.2, 2026-12-10)*
-- [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
-- [ ] Seed new "answer-wall": open event invites show as cards above the bottom bar on every tab screen until answered (Beitreten / Ich komme, Vielleicht, Kein Interesse); a Vielleicht comes back 2 days before the start for the final answer; the user wants it as one of the big features. Seed update "events": answers now include Vielleicht (event detail page, participant list); the creator can set an optional sign-up deadline (Anmeldeschluss) in the create / edit popup, after it only people who are going still see the event and open Vielleicht answers get the free places in the order they answered. *(client changelog 3.1.2, 2026-12-12)*
-- [ ] Seed update "offline-sending": answers to event invites (Beitreten / Ich komme, Vielleicht, Kein Interesse) also work without internet: the card leaves the answer wall at once and the answer goes out by itself later, like messages (also with the app closed); if the server refuses it later (e.g. sign-up closed, event full) a message says so and the answer is undone. Same for reactions, poll votes, editing and deleting own messages in a chat: they show at once and go out later (a refused edit or delete shows a message and the message is back as before; new poll options still need internet). Also friend requests: sending, accepting, declining and taking one back work offline (an answered request leaves the list at once, the new friend's chat comes once online; removing a friend still needs internet). Also game results: a game played offline is uploaded by itself later and counts for the day it arrives (not the shared-phone games Undercover, Tic-Tac-Toe, Four in a row). *(client changelog 3.1.2, 2026-12-16)*
-- [ ] Seed update "image-messages": in the fullscreen picture you can now swipe left / right through all pictures of the chat (a picture not on the phone yet loads by itself); also in chat details → shared content → Images, older not-downloaded pictures now show with a download sign and load on tap. Description does not mention the viewer yet. *(client changelog 3.1.2, 2026-12-11)*
-Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
-
-- [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.
 
 
 ---
@@ -97,8 +105,6 @@ Older app versions are not supported on any release (user, 2026-11-05): Play for
 
 Source: check of the user and group socket pushes (2026-10-17).
 
-- [ ] Friendship settings are never deleted (E2E plan F13): `FriendsService.deleteFriendship` and `UserService.deleteAccount` call `deleteFriendshipSettingById(friendship.id)`, but a setting has its own `_id` and keeps the friendship in `friendshipId`, so nothing goes. Cascade delete by `friendshipId` wherever a friendship row is deleted. *(user, 2026-12-03: after the chat-based work)*
-- [ ] Account deletion (`UserService.deleteAccount`) does not touch events: the user's participation rows and the events they created stay. A normal group leave takes the participation back (`GroupService.performUserAction`, `REMOVE_USER`).
 - [ ] `/users/sharelocation` now pushes the actor's own row when `locationShared` flips (2026-10-21), but `/users/sync` still misses it on the actor's other devices that were offline: the own row only counts as changed through `User.updatedAt`, which a friendship setting does not bump.
 
 ---
@@ -121,21 +127,10 @@ Source: user request (2026-11-06), GitHub issue #947. The client items are in th
 
 ---
 
-## Event reminders
-
-Source: user request (2026-10-18), decided in the interview of 2026-11-05 and 2026-11-08 (client plan `SchneaggchatV3/plans/EVENT_NOTIFICATIONS_PLAN.md`).
-
-Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminders`, `EventReminderScheduler` (every 60 s), push `event_reminder` / socket `eventreminder`, change alert push `event_update` / socket `eventupdatealert` (START, LOCATION, CANCELLED), system messages `EVENT_START_CHANGED` / `EVENT_LOCATION_CHANGED` / `EVENT_CANCELLED`, participant names (removed again on 2026-11-15 by "User names by id": the client resolves the user ids).
-
-- [ ] Client: reminder picker, showing reminders and change alerts, the new system message texts, names in the participant list (client agent, see the plan).
-
----
-
 ## Account emails: one account per address
 
 Source: user bug report (2026-10-21): two accounts with the same email, password reset then threw (`findByEmail` is a single-result query).
 
-- [ ] Login by email (built 2026-12-08, `AuthService.login`): after the deploy the client shows the hint that the email is allowed too (its own to-do is in the client's `plans/Todo.md`).
 - [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Skipped for now (user, 2026-12-08). When building: the app's verification screen calls `/users/verificationemail` itself after a change, so a mail the server has just sent must not make that call answer 429. Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
 
 ---
@@ -150,20 +145,6 @@ Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecat
 ## Feedback: push to voters when their wish is done
 
 - [ ] **Push when a feature is implemented or a bug is fixed** (user, 2026-12-04, from the client session). When an admin sets a feature entry to `IMPLEMENTED` or a bug entry to `FIXED` (`FeedbackService.setStatus`), every user who voted thumbs up / "me too" (`FeedbackVote.UP`) on it, plus the entry's creator, gets a push right away. Text says it is done and comes with the next update, e.g. "Your wish „<title>“ is implemented – comes with the next update" / bugs "„<title>“ is fixed – comes with the next update". Rules: only when the status really changes to that value (setting the same status again, or the seed `FeedbackSeedService` creating implemented entries, sends nothing); never to the admin who set it; respect a per-user opt-out (new synced setting, name to agree with the client). The push needs a new `_class`; the client must handle it (decode, texts in en/de/it/Austrian on iOS too, tap opens the entry), so propose the contract (push `_class`, fields: entry id, title, entry type, new status; setting field name) and send it to the client before building. Older clients must not show an empty push. *(client session 2026-12-04)*
-
-## Events: MAYBE answer
-
-Source: client `plans/answer-wall-plan.md` (answer wall, client 3.1.2), user decisions 2026-12-11. Ship with client 3.1.2 (server first or together).
-
-- [x] **New participation status `MAYBE`** for events, next to `SEEN`, `ACCEPTED`, `DISMISSED`: same enum `EventParticipationStatus`, same field `status` in the `participations` entries of the event response, set through `POST /events/participation` (`eventId`, `status`). Behaviour wanted by the client:
-  - Any user who may answer an event (same access check as today) can set `MAYBE`, and change it later to `ACCEPTED` or `DISMISSED` and back.
-  - `MAYBE` does not count towards `maxUsers` and does not add the user to the event's group chat. Joining the group chat (`/events/join`) still means `ACCEPTED`.
-  - A member of the event's group chat can not set `MAYBE` (joined = going), like `DISMISSED` today: they leave the group chat first.
-  - `SEEN` never overwrites `MAYBE` (same no-op rule as for the other answers).
-  - Reminder pushes stay for going users only (no change for `MAYBE`). The client brings a `MAYBE` invite back into its answer wall 2 days before the start by itself; no push needed.
-  - Push on change: same `EventChange` socket message as for the other answers.
-  - **Compatibility, decided by the user (2026-12-11): accepted risk.** Apps before 3.1.2 can't read an unknown enum value: one `MAYBE` entry makes their whole events sync response unreadable until they update. The user accepted this (update both at the same time); no separate field, no version filter.
-  - Reply to the client with what was built (exact enum value, rules).
 
 ## Tags: one tag in several categories
 
