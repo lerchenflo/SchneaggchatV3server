@@ -2127,8 +2127,17 @@ code, fev = upsert_event(ti, {'eventId': None, 'categoryId': 'sport', 'title': '
                               'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': True}, 200)
 fev = fev if isinstance(fev, dict) else {}
 fev_id, fev_chat = fev.get('id', NO_CHAT), fev.get('chatId') or NO_CHAT
+# Whoever joins an event reads its whole chat, also what was written before (user 2026-12-19)
+fev_img = (image_to(ti, fev_chat) or {}).get('messageId', NO_CHAT)
+fev_pre = {(send_to(ti, fev_chat, 'Vor den anderen') or {}).get('messageId'), fev_img}
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/{id}/messages', tj, 'event chat: nothing before the join', vars={'id': fev_chat}, params={'limit': 50})
 for tok in (tj, tl):
     call('POST', '/events/join', tok, body={'eventId': fev_id}, ok=200)
+check((chat_row(tj, fev_chat) or {}).get('historyVisibility') == 'FULL', 'event chat: created with historyVisibility FULL')
+for where, ids in (('sync', set(synced_messages(tj)[0])), ('initial load', {m.get('messageId') for m in initial(tj).get('messages', [])}),
+                   ('backfill', {m.get('messageId') for m in backfill_all(tj, fev_chat)[0]})):
+    check(fev_pre <= ids, f'event chat: the joiner gets the messages from before the join in the {where}')
+call('GET', '/messages/images/{id}', tj, vars={'id': fev_img}, ok=200)
 ev_before, ev_chat_before = event_for(ti, fev_id) or {}, chat_row(ti, fev_chat) or {}
 code, ev_fork = call('POST', '/chats/create', tj, ok=200, **fork_form(fev_chat, 'Wanderung Fork', [ui, ul]))
 ev_fork = ev_fork if isinstance(ev_fork, dict) else {}

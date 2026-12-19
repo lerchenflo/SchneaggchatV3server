@@ -31,6 +31,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.toDurationOrNull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.chat.ChatService
+import com.lerchenflo.schneaggchatv3server.chat.model.HistoryVisibility
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
@@ -401,6 +402,7 @@ class EventService(
             profilePic = profilePic,
             createdFromEvent = true,
             membersCanAdd = eventRequest.membersCanAdd,
+            historyVisibility = HistoryVisibility.FULL, //Whoever joins the event reads the whole chat
             expiresAt = groupExpiresAt
         ).id
 

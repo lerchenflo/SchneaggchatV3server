@@ -1,5 +1,19 @@
 # Group history sharing - Plan
-Status: approved 2026-12-16, on hold: the user starts the implementation
+Status: simple version for event chats built 2026-12-19, the rest is on hold until the end-to-end encryption
+
+## Simple version (user, 2026-12-19)
+The chat created for an event gets `historyVisibility = FULL`, so whoever joins reads everything in it.
+Nothing else of this plan is built. The choice for normal groups and the parts below are decided again
+with the end-to-end encryption, which changes the sync anyway.
+
+Differences to the plan below, until then:
+- The setting belongs to the chat, not to the member: it stays `FULL` after the event is detached or
+  deleted, so people added later read everything too (decision 1).
+- Event chats created before this version stay `SINCE_JOIN`, also for new joiners (decision 5 gave them the history).
+- The first time a joiner opens the chat, all old messages are marked as read by them: each one gets a new
+  version and goes out to every member again (decision 9).
+- The year recap of a joiner counts the old messages (decision 10).
+- No line in the chat says that the history is shared (decision 6).
 
 ## Goal
 Whoever joins an event chat can read everything written in it before. In a normal group the person
