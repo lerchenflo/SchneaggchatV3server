@@ -1,5 +1,5 @@
 # Full and closed events only for people going - Plan
-Status: in progress (approved 2026-12-19) · Date: 2026-12-19 · Release: 3.1.2
+Status: done, device check open (approved 2026-12-19) · Date: 2026-12-19 · Release: 3.1.2
 
 ## Goal
 Nobody who can't join an event any more sees its place, date and participants, so nobody shows up without
@@ -68,12 +68,12 @@ A full event (max users reached) is still handed out to everyone.
 
 ## Steps
 1. [x] Access rule + sync - `Event.kt`, `EventsLookupService.kt`, `EventService.kt`, `api_test.py` - compileKotlin.
-2. [ ] Live updates (split, empty event, order on leave) - `EventsLookupService.kt`, `NotificationService.kt`, `EventMapper.kt`,
+2. [x] Live updates (split, empty event, order on leave) - `EventsLookupService.kt`, `NotificationService.kt`, `EventMapper.kt`,
    `EventService.kt`, `ChatService.kt` - compileKotlin.
-3. [ ] Invites, public push, alerts, reminder + tests of steps 2 and 3 - `ChatService.kt`, `EventService.kt`, `api_test.py`
+3. [x] Invites, public push, alerts, reminder + tests of steps 2 and 3 - `ChatService.kt`, `EventService.kt`, `api_test.py`
    (refusal matrix) - Docker API test.
-4. [ ] Reply without event - `EventsController.kt`, `EventService.kt`, `api_test.py` - compileKotlin.
-5. [ ] `Todo.md`, notes in the two older event plans, full Docker test, contract to the app session.
+4. [x] Reply without event - `EventsController.kt`, `EventService.kt`, `api_test.py` - compileKotlin.
+5. [x] `Todo.md`, notes in the two older event plans, full Docker test, contract to the app session.
 
 Rollback: every step is its own commit, no stored data changes.
 

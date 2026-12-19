@@ -1069,12 +1069,12 @@ add_member(tb, group_p, f, 200)    # already invited: no-op
 add_member(tb, group_p, a, 200)    # already in the group: no-op
 call('POST', '/events/join', tf, body={'eventId': ev_p}, ok=200)
 check(f in members_of(group_p), 'the invited friend joins himself')
-# Full now (alice, bob, frank = maxUsers 3): an admin can not go over the cap, an invite still works
+# Full now (alice, bob, frank = maxUsers 3): an admin can not go over the cap, a member can not invite either
 add_member(ta, group_p, c, 400, why='Event is full')
 check(c not in members_of(group_p), 'admin add in a full event group: rejected')
-add_member(tb, group_p, c, 200)
-check(c in (event_for(ta, ev_p) or {}).get('invitedUsers', []) and c not in members_of(group_p) and event_for(tc, ev_p) is None,
-      'invite into a full event: only on the invite list, carol does not get the event')
+add_member(tb, group_p, c, 400, why='Event is full')
+check(c not in (event_for(ta, ev_p) or {'invitedUsers': [c]}).get('invitedUsers', []) and event_for(tc, ev_p) is None,
+      'invite into a full event: rejected, carol is not on the invite list and does not get the event')
 # Only the creator sets it, with the event; a member's event edit is rejected and changes nothing
 code, body = upsert_event(tb, {**event_p, 'eventId': ev_p, 'membersCanAdd': False}, 400)
 rejected_for(body, 'you are not the creator', 'member edits the event')
@@ -3472,8 +3472,11 @@ check(fcm_attempts() > fcm0, 'tag push: offline receiver with an FCM token, push
 ws_e.messages.clear()
 upsert_event(tf, {**ev_h, 'eventId': evp, 'title': 'Ausfahrt neu', 'tagIds': ['motor', 'motorcycling']}, 200)
 code, ev_fo = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Nur Freunde'}, 200)
+# Nobody can join these two from the start: no public push, and the creator's friend does not hear of them
+unjoinable = [(upsert_event(tf, {**ev_h, **patch}, 200)[1] or {}).get('id') for patch in ({'title': 'Nur ich', 'maxUsers': 1}, {'title': 'Zu spät', 'signupDeadline': NOW - HOUR})]
 time.sleep(1)
-check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: never on an edit, never for a FRIENDS_ONLY event')
+check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: never on an edit, for a FRIENDS_ONLY event or for one nobody can join')
+check(not [m for m in ws_b.messages if m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') in unjoinable], 'a new event nobody can join: nothing for the creator\'s friend')
 lo, hi = sorted([e, f])
 instant = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
 mongo(f"db.friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
@@ -4031,18 +4034,62 @@ def hidden_from(tok, eid, title):
     return eid in (synced or {}).get('deletedEvents', []) and title not in json.dumps(synced) and event_for(tok, eid) is None
 
 
+def changes_of(ws, eid):
+    return [m for m in ws.messages if m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == eid]
+
+
+# The app decodes the whole event before it looks at the id, so each of these has to be there
+EVENT_KEYS = {'id', 'creatorId', 'categoryId', 'title', 'description', 'chatId', 'location', 'startDate', 'closeDate', 'invitedUsers', 'visibility',
+              'groupDeleteDelay', 'updatedBy'}
+
+
+def only_removed(ws, eid):
+    """The socket only said that the event is gone: every key is there, and none but the id says anything about it."""
+    frames = changes_of(ws, eid)
+    return bool(frames) and all(
+        m.get('deleted') is True and m.get('newEntry') is False and EVENT_KEYS <= set(m['event'])
+        and {k for k, v in m['event'].items() if v not in (None, '', 0, [])} == {'id', 'visibility', 'groupDeleteDelay'}
+        and m['event']['visibility'] == 'INVITED_FRIENDS_ONLY' and m['event']['groupDeleteDelay'] == 'NEVER' for m in frames)
+
+
+def got_event(ws, eid):
+    """The socket brought the event with its content, and nothing about a removal."""
+    frames = changes_of(ws, eid)
+    return bool(frames) and all(m.get('deleted') is False and m['event'].get('title') for m in frames)
+
+
+def clear(*sockets):
+    time.sleep(.6)
+    for ws in sockets:
+        ws.messages.clear()
+
+
 # Full: only who is in still gets it (3.1.2), so nobody without a place sees where and when it is
 check(hidden_from(tc, ev_s, secret_title), 'full event: the invited friend without a place loses it')
 check(event_for(ta, ev_s) is not None and event_for(tb, ev_s) is not None, 'full event: the creator and the member keep it')
+# carol is invited and has not answered: news about a full event are not for her
+ws_b, ws_c = WS(tb), WS(tc)
+time.sleep(.4)
+upsert_event(ta, {**ev_secret, 'eventId': ev_s, 'invitedUsers': [b, c], 'startDate': ev_secret['startDate'] + HOUR}, 200)
+time.sleep(.6)
+moved = [[m.get('changes') for m in ws.messages if m.get('_class') == 'eventupdatealert' and m.get('eventId') == ev_s] for ws in (ws_b, ws_c)]
+check(moved == [[['START']], []] and got_event(ws_b, ev_s) and only_removed(ws_c, ev_s), f'full event moved: alert and event for the member, only the removal for the invited friend: {moved}')
+ws_b.close()
+ws_c.close()
+def status_of(event, uid):
+    return next((x.get('status') for x in (event or {}).get('participations', []) if x.get('userId') == uid), None)
+
+
 # A groupless event with room for one: the creator holds the only place
 solo = upsert_event(ta, {**ev_secret, 'title': 'Allein', 'invitedUsers': [b, c], 'maxUsers': 1, 'createGroup': False}, 200)[1] or {}
 rejected_for(call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'accept a full groupless event')
 check(hidden_from(tb, solo.get('id'), 'Allein') and event_for(ta, solo.get('id')) is not None, 'full from the start (maxUsers 1): only the creator gets it')
-call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'SEEN'}, ok=200)
+# The answer of someone without access is saved, but the reply holds nothing of the event
+replies = [call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': status}, ok=204)[1] for status in ('SEEN', 'DISMISSED', 'SEEN')]
+check(replies == [''] * 3, f'full event: SEEN and DISMISSED of a friend without a place are answered without a body: {replies}')
+check(status_of(event_for(ta, solo.get('id')), b) == 'DISMISSED', 'full event: that answer is saved')
 rejected_for(call('POST', '/events/join', tb, body={'eventId': solo.get('id')}, ok=400)[1], 'no group to join', 'join an event without a chat')
 # MAYBE (client 3.1.2): an answer that counts nowhere as going. The creator is always going, so no maybe for them
-def status_of(event, uid):
-    return next((x.get('status') for x in (event or {}).get('participations', []) if x.get('userId') == uid), None)
 for eid, kind in [(solo.get('id'), 'groupless'), (ev_s, 'group')]:
     rejected_for(call('POST', '/events/participation', ta, body={'eventId': eid, 'status': 'MAYBE'}, ok=400)[1],
                  'you are always going', f'creator says maybe to an own {kind} event')
@@ -4076,31 +4123,69 @@ check(status_of(roomy_now, c) == 'ACCEPTED' and status_of(roomy_now, b) == 'ACCE
 rejected_for(call('POST', '/events/participation', tc, body={'eventId': roomy_id, 'status': 'MAYBE'}, ok=400)[1],
              'leave the group chat first', 'member says maybe to the event he is in')
 # A full public event is hidden from everyone without a place, and comes back by itself when one gets free
-pub_body = {**ev_secret, 'title': 'Grillen für drei', 'visibility': 'PUBLIC', 'invitedUsers': [c], 'maxUsers': 3, 'createGroup': True}
+pub_body = {**ev_secret, 'title': 'Fondue für drei', 'visibility': 'PUBLIC', 'invitedUsers': [c], 'maxUsers': 3, 'createGroup': True}
 pub = upsert_event(ta, pub_body, 200)[1] or {}
 pub_id, pub_chat = pub.get('id', '0' * 24), pub.get('chatId')
-outside = [(tc, 'an invited friend'), (td, 'a friend'), (tf, 'a stranger')]
+# An own friend of alice, who ended the friendship with dave further up
+p, tp = make_user('pubfreund')
+befriend(a, ta, p, tp)
+outside = [(tc, 'an invited friend'), (tp, 'a friend'), (tf, 'a stranger')]
 call('POST', '/events/participation', tc, body={'eventId': pub_id, 'status': 'MAYBE'}, ok=200)
 call('POST', '/events/join', tb, body={'eventId': pub_id}, ok=200)
 check(all(event_for(tok, pub_id) is not None for tok, _ in outside), 'public event with a place left: everyone gets it')
 te_pub = make_user('pubgast')[1]
+ws_b, ws_c, ws_p, ws_f = WS(tb), WS(tc), WS(tp), WS(tf)
+time.sleep(.4)
 call('POST', '/events/join', te_pub, body={'eventId': pub_id}, ok=200)
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and only_removed(ws_c, pub_id) and only_removed(ws_p, pub_id) and not changes_of(ws_f, pub_id),
+      'the last place is taken: live, the member gets the event, invited friend and friend only its removal, the stranger nothing')
+clear(ws_b, ws_c, ws_p, ws_f)
 for tok, who in outside:
-    check(hidden_from(tok, pub_id, 'Grillen'), f'full public event: hidden from {who}')
+    check(hidden_from(tok, pub_id, 'Fondue'), f'full public event: hidden from {who}')
 check(all(event_for(tok, pub_id) is not None for tok in (ta, tb, te_pub)), 'full public event: the creator and both members keep it, the stranger among them too')
 add_member(tb, pub_chat, b, 200, action='REMOVE_USER')
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and got_event(ws_c, pub_id) and got_event(ws_p, pub_id) and not changes_of(ws_f, pub_id),
+      'a member left: live, the event is back for everyone but the stranger')
+check(not any(m.get('newEntry') for ws in (ws_b, ws_c, ws_p) for m in changes_of(ws, pub_id)), 'a member left: the event comes back silently, not as a new one')
+clear(ws_b, ws_c, ws_p)
 check(all(event_for(tok, pub_id) is not None for tok, _ in outside) and event_for(tb, pub_id) is not None, 'a member left: the event is back for everyone')
 check(status_of(event_for(tc, pub_id), c) == 'MAYBE', 'a member left: the stored maybe is still there')
-add_member(ta, pub_chat, d, 200)
-check(hidden_from(tb, pub_id, 'Grillen') and event_for(td, pub_id) is not None, 'an admin add takes the last place: hidden again, also from the one who left')
+add_member(ta, pub_chat, p, 200)
+time.sleep(.6)
+check(only_removed(ws_b, pub_id) and only_removed(ws_c, pub_id) and got_event(ws_p, pub_id), 'an admin add takes the last place: live, only the new member keeps the event')
+clear(ws_b, ws_c, ws_p)
+check(hidden_from(tb, pub_id, 'Fondue') and event_for(tp, pub_id) is not None, 'an admin add takes the last place: hidden again, also from the one who left')
 upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4}, 200)
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and got_event(ws_c, pub_id), 'the creator raises the limit: live, the event is back')
+clear(ws_b, ws_c, ws_p)
+# Taken off the invite list of an invite-only event: the removal, not the new content
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4, 'visibility': 'INVITED_FRIENDS_ONLY', 'invitedUsers': [p]}, 200)
+time.sleep(.6)
+check(only_removed(ws_b, pub_id) and only_removed(ws_c, pub_id) and got_event(ws_p, pub_id), 'an edit takes the event away from friend and invitee: live, only its removal')
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4}, 200)
+clear(ws_b, ws_c, ws_p)
 check(all(event_for(tok, pub_id) is not None for tok in (tb, tc, tf)), 'the creator raises the limit: back for everyone')
 upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 2}, 200)
-check(hidden_from(tf, pub_id, 'Grillen') and all(event_for(tok, pub_id) is not None for tok in (ta, td, te_pub)), 'the limit drops below the members: hidden, everyone who is in keeps it')
+check(hidden_from(tf, pub_id, 'Fondue') and all(event_for(tok, pub_id) is not None for tok in (ta, tp, te_pub)), 'the limit drops below the members: hidden, everyone who is in keeps it')
 # A member without an answer entry (joined before participations existed) still counts as in
-mongo(f"db.events.updateOne({{_id: ObjectId('{pub_id}')}}, {{$pull: {{participations: {{userId: ObjectId('{d}')}}}}}})")
-check(event_for(td, pub_id) is not None, 'full event: a chat member without an answer keeps it')
+mongo(f"db.events.updateOne({{_id: ObjectId('{pub_id}')}}, {{$pull: {{participations: {{userId: ObjectId('{p}')}}}}}})")
+check(event_for(tp, pub_id) is not None, 'full event: a chat member without an answer keeps it')
+# The creator leaves the chat of a full event: his place in it is free
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 3}, 200)
+clear(ws_b, ws_c, ws_p)
+add_member(ta, pub_chat, a, 200, action='REMOVE_USER')
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and got_event(ws_c, pub_id) and event_for(tf, pub_id) is not None, 'the creator leaves the chat: a place is free, the event is back')
+clear(ws_b, ws_c, ws_p)
 call('DELETE', '/events/delete', ta, params={'eventid': pub_id, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+time.sleep(.6)
+check(all(only_removed(ws, pub_id) for ws in (ws_b, ws_c, ws_p)), 'deleted event: live, only its removal without any content, also for a member')
+for ws in (ws_b, ws_c, ws_p, ws_f):
+    ws.close()
+call('POST', '/users/removefriend/{id}', ta, vars={'id': p}, ok=200)
 # Sign-up deadline (client 3.1.2): before the start, null or not sent = none. Once passed only the creator and
 # the going users keep the event (every visibility); join, ACCEPTED and MAYBE are closed, stepping out stays
 dl_body = {**ev_secret, 'title': 'Anmeldeschluss', 'invitedUsers': [b, c, d], 'maxUsers': None, 'createGroup': True}
@@ -4116,22 +4201,23 @@ check((upsert_event(ta, {**{k: v for k, v in dl_body.items() if k != 'signupDead
 call('POST', '/events/join', tb, body={'eventId': dl_id}, ok=200)  # bob is going, carol and dave have not answered
 ws_dl_b, ws_dl_d = WS(tb), WS(td)
 time.sleep(.4)
-
-
-def got_change(ws, eid):
-    return any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == eid for m in ws.messages)
-
-
-# A deadline in the past is allowed: it closes sign-up at once. Dave could see the event before this edit, so it still reaches him
+# A deadline in the past is allowed: it closes sign-up at once. Dave could see the event before this edit, so he hears that it is gone
 dl_past = int(time.time() * 1000) - MIN
 upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past}, 200)
 time.sleep(.6)
-check(got_change(ws_dl_d, dl_id), 'deadline moved into the past: the edit still reaches dave, so his app can hide the event')
+check(only_removed(ws_dl_d, dl_id) and got_event(ws_dl_b, dl_id), 'deadline moved into the past: dave only gets the removal, the going user the event')
 ws_dl_b.messages.clear()
 ws_dl_d.messages.clear()
-upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past, 'description': 'Anmeldung geschlossen'}, 200)
+upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past, 'description': 'Anmeldung geschlossen', 'membersCanAdd': True}, 200)
 time.sleep(.6)
-check(got_change(ws_dl_b, dl_id) and not got_change(ws_dl_d, dl_id), 'deadline passed: an edit reaches the going user, not the invitee without access')
+check(got_event(ws_dl_b, dl_id) and only_removed(ws_dl_d, dl_id), 'deadline passed: an edit reaches the going user, the invitee without access only gets the removal')
+# Nobody can join any more, so a member can not invite either (frank is bob's friend)
+ws_f = WS(tf)
+time.sleep(.4)
+add_member(tb, dl_chat, f, 400, why='Sign-up is closed')
+time.sleep(.6)
+check(f not in (event_for(ta, dl_id) or {'invitedUsers': [f]}).get('invitedUsers', []) and not changes_of(ws_f, dl_id), 'invite after the deadline: not on the invite list, frank hears nothing')
+ws_f.close()
 ws_dl_b.close()
 ws_dl_d.close()
 check(event_for(tc, dl_id) is None and event_for(td, dl_id) is None, 'deadline passed: invitees who are not going no longer get the event')
@@ -4141,7 +4227,8 @@ check(event_for(tb, dl_id) is not None and event_for(ta, dl_id) is not None, 'de
 for status in ('ACCEPTED', 'MAYBE'):
     rejected_for(call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': status}, ok=400)[1], 'Sign-up is closed', f'deadline passed: {status}')
 rejected_for(call('POST', '/events/join', tc, body={'eventId': dl_id}, ok=400)[1], 'Sign-up is closed', 'deadline passed: join')
-call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': 'DISMISSED'}, ok=200)  # stepping out stays
+check(call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': 'DISMISSED'}, ok=204)[1] == '', 'deadline passed: stepping out stays, without the event in the reply')
+check(status_of(event_for(ta, dl_id), c) == 'DISMISSED', 'deadline passed: that answer is saved')
 add_member(ta, dl_chat, c, 200)
 check(status_of(event_for(tc, dl_id), c) == 'ACCEPTED', 'deadline passed: an admin add still works, carol is going and has the event again')
 upsert_event(ta, {**dl_body, 'eventId': dl_id}, 200)  # moved later again
@@ -4161,6 +4248,10 @@ rem = upsert_event(ta, {**dl_body, 'title': 'Erinnerung Anmeldeschluss', 'signup
 rem_id = rem.get('id', '0' * 24)
 call('POST', '/events/participation', tc, body={'eventId': rem_id, 'status': 'MAYBE'}, ok=200)  # carol maybe, bob no answer
 call('POST', '/events/join', td, body={'eventId': rem_id}, ok=200)  # dave going
+# Full (alice + dave): bob and carol have nothing to decide any more, so no reminder for them
+rem_full = (upsert_event(ta, {**dl_body, 'title': 'Erinnerung voll', 'maxUsers': 2, 'signupDeadline': rem_at}, 200)[1] or {}).get('id', '0' * 24)
+call('POST', '/events/participation', tc, body={'eventId': rem_full, 'status': 'MAYBE'}, ok=200)
+call('POST', '/events/join', td, body={'eventId': rem_full}, ok=200)
 rem_short = (upsert_event(ta, {**dl_body, 'title': 'Anmeldeschluss bald', 'signupDeadline': int(time.time() * 1000) + DAY - HOUR}, 200)[1] or {}).get('id', '0' * 24)
 
 
@@ -5159,6 +5250,15 @@ closed = (ev_upsert(tm, {**ev_ok, 'createGroup': True, 'signupDeadline': NOW - H
 for status in ('ACCEPTED', 'MAYBE'):
     deny('Sign-up is closed', 'POST', '/events/participation', tn, f'{status} after the sign-up deadline', body={'eventId': closed, 'status': status})
 deny('Sign-up is closed', 'POST', '/events/join', tn, 'join after the sign-up deadline', body={'eventId': closed})
+# A member invites a friend who could not join any more
+u_nils, t_nils = make_user('nils')
+befriend(un, tn, u_nils, t_nils)
+for why, over in [('Event is full', {'maxUsers': 2}), ('Sign-up is closed', {'signupDeadline': NOW - HOUR})]:
+    body = {**ev_ok, 'createGroup': True, 'membersCanAdd': True}
+    inv = ev_upsert(tm, body, 200) or {}
+    call('POST', '/events/join', tn, body={'eventId': inv.get('id', NO_CHAT)}, ok=200)
+    ev_upsert(tm, {**body, **over, 'eventId': inv.get('id')}, 200)
+    deny(why, 'POST', '/chats/changemembers', tn, f'member invites a friend: {why}', body={'action': 'ADD_USER', 'chatId': inv.get('chatId'), 'userId': u_nils})
 deny('Event not found', 'POST', '/events/participation', tn, 'participation in an unknown event', ok=404, body={'eventId': '0' * 24, 'status': 'ACCEPTED'})
 deny('Invalid page number', 'POST', '/events/sync', tn, 'event sync: page -1', params={'page': -1}, body=[])
 deny('Invalid page size', 'POST', '/events/sync', tn, 'event sync: page size 0', params={'page_size': 0}, body=[])
@@ -5965,7 +6065,8 @@ check(status_of(grp_now, b) == 'ACCEPTED' and b in members_of(res_grp_chat), 're
 check(status_of(grp_now, c) == 'DISMISSED' and status_of(grp_now, d) == 'DISMISSED', 'resolution: invitees without an answer or with SEEN are dismissed')
 check(alert_kinds(ws_res_c, res_solo) == [['SIGNED_UP']] and alert_kinds(ws_res_b, res_solo) == [['NOT_SIGNED_UP']] and alert_kinds(ws_res_b, res_grp_id) == [['SIGNED_UP']],
       f'resolution alerts: carol {alert_kinds(ws_res_c, res_solo)}, bob {alert_kinds(ws_res_b, res_solo)} / {alert_kinds(ws_res_b, res_grp_id)}')
-check(got_change(ws_res_b, res_solo), 'resolution: the dismissed maybe still gets the event update with the new answer')
+check((changes_of(ws_res_b, res_solo) or [{}])[-1].get('deleted') is True and (changes_of(ws_res_c, res_solo) or [{}])[-1].get('deleted') is False,
+      'resolution: live, the dismissed maybe is told the event is gone, the signed up one gets it')
 check(event_for(tb, res_solo) is None and event_for(tc, res_solo) is not None, 'resolution: the dismissed maybe loses the event, the signed up one keeps it')
 ws_res_b.close()
 ws_res_c.close()
@@ -5977,15 +6078,16 @@ def reminders(u, eid):
 
 
 for _ in range(150):
-    if reminder_handled(rem_id):
+    if reminder_handled(rem_id) and reminder_handled(rem_full):
         break
     time.sleep(1)
-check(reminder_handled(rem_id), 'sign-up reminder: sent by the scheduler within 150 s')
+check(reminder_handled(rem_id) and reminder_handled(rem_full), 'sign-up reminder: sent by the scheduler within 150 s')
 time.sleep(1)
 check(reminders(b, rem_id) == [(1440, rem_at)] and reminders(c, rem_id) == [(1440, rem_at)],
       f'sign-up reminder: once to the maybe and to the invitee without an answer, with the deadline: bob {reminders(b, rem_id)}, carol {reminders(c, rem_id)}')
 check(not reminders(a, rem_id) and not reminders(d, rem_id), 'sign-up reminder: not to the creator or the going user')
 check(not any(reminders(u, rem_short) for u in ws_rem), 'sign-up reminder: none for a deadline set less than a day ahead')
+check(not any(reminders(u, rem_full) for u in ws_rem), 'sign-up reminder: none for a full event')
 for w in ws_rem.values():
     w.close()
 print('\n== Event chat timer')

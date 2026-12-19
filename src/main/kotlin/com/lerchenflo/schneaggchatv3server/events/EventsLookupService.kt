@@ -160,6 +160,12 @@ class EventsLookupService(
             .groupBy({ it.chatId }, { it.userId })
             .mapValues { it.value.toSet() }
 
+    /** False once nobody new gets in any more: sign-up is closed or the event is full. */
+    fun canBeJoined(event: Event): Boolean = !event.isSignupClosed(Clock.System.now()) && !isFull(event)
+
+    fun isFull(event: Event): Boolean =
+        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty())
+
     /**
      * True when [userId] could not join [event] any more because its places are taken. Someone already
      * in keeps their place, so they may still step back to MAYBE (which frees it).

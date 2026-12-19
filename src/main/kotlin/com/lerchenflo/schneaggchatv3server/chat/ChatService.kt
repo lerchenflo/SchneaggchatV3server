@@ -17,6 +17,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
@@ -619,12 +620,16 @@ class ChatService(
      * A member's ADD_USER in an event's chat: [inviteeId] only goes on the event's invite list,
      * whatever the visibility, and joins through `/events/join` later. No chat change, no
      * participation, no system message. Somebody already in the chat, already invited or the
-     * creator is a no-op. The invitee gets the visible invite push (naming [inviterId]) while the
-     * event has not ended, everyone else only the silent event update.
+     * creator is a no-op. Refused once the event can't be joined any more: the invitee would not even
+     * see it. The invitee gets the visible invite push (naming [inviterId]) while the event has not
+     * ended, everyone else only the silent event update.
      */
     private fun inviteToEvent(event: Event, inviterId: ObjectId, inviteeId: ObjectId) {
         if (inviteeId == event.creatorId || inviteeId in event.invitedUsers) return
         if (event.chatId != null && chatLookupService.isMember(inviteeId, event.chatId)) return
+
+        require(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
+        require(!eventsLookupService.isFull(event)) { "Event is full" }
 
         val invited = eventsLookupService.addInvitedUser(event.id, inviteeId) ?: return // invited meanwhile, or gone
 

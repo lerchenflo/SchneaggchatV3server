@@ -17,14 +17,14 @@ client session for 3.1.2 (client plan `SchneaggchatV3/plans/event-signup-deadlin
 | 2 | Allowed values | Before the start, else 400; host may set, move, remove it any time, also into the past (= close now) | user | 2026-12-12 |
 | 3 | Field missing in upsert | Same as null: no deadline. An edit in an app before 3.1.2 removes it (hard cut; replaces the client's "missing = keep") | user | 2026-12-12 |
 | 4 | Access after deadline | Creator + ACCEPTED only, every visibility | client, user | 2026-12-12 |
-| 5 | Refused after deadline | join, ACCEPTED, MAYBE: 400 "Sign-up is closed"; DISMISSED and SEEN stay | client, user | 2026-12-12 |
+| 5 | Refused after deadline | join, ACCEPTED, MAYBE: 400 "Sign-up is closed"; DISMISSED and SEEN stay. Changed 2026-12-19: without access after the answer the reply is 204 without the event, and a member's invite is refused too (`docs/full-event-hiding-plan.md`) | client, user | 2026-12-12 |
 | 6 | Resolution | ACCEPTED stay; MAYBEs (earliest `updatedAt` first) become ACCEPTED until full (same rule as "Event is full"), group event: added to the chat; rest of MAYBEs + invitees with no entry or SEEN become DISMISSED | client, user | 2026-12-12 |
 | 7 | Deadline moved later after it passed | Re-opens with the normal rules; resolved answers stay; resolution and 1-day push run again for the new deadline | client, user | 2026-12-12 |
 | 8 | Admin adds someone to the event's group chat after the deadline | Allowed: becomes ACCEPTED, gets access | user | 2026-12-12 |
 | 9 | 1-day push recipients | Invitees with no entry or SEEN, plus every MAYBE user (invited or not); none if the deadline is set less than a day ahead | user | 2026-12-12 |
 | 10 | Pushes | Reuse: reminder push/socket + `signupDeadline`; change alert push/socket + kinds `SIGNED_UP` / `NOT_SIGNED_UP`. No compatibility for old apps | client, user | 2026-12-12 |
 | 11 | Resolution timing | Scheduled job every 60 s (like reminders): up to ~1 min after the deadline; refusals are exact | design | 2026-12-12 |
-| 12 | EventChange audience | Filtered by the access rule; on an edit: whoever could access before or after the save (so a deadline moved into the past reaches the devices that must hide it) | privacy | 2026-12-12 |
+| 12 | EventChange audience | Filtered by the access rule; on an edit: whoever could access before or after the save (so a deadline moved into the past reaches the devices that must hide it). Changed 2026-12-19: who has no access gets `deleted = true` with only the event's id, never the event (`docs/full-event-hiding-plan.md`) | privacy | 2026-12-12 |
 | 13 | MAYBE users between the deadline and the resolution (up to ~1 min) | Keep access (sync, event fetch); join stays refused | client, user: no vanish-and-return | 2026-12-12 |
 | 14 | Deadline moved after the 1-day push went out, now less than a day ahead | No new push (same rule as a deadline set less than a day ahead); the app shows the new time through the event update | user | 2026-12-12 |
 

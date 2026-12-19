@@ -350,9 +350,10 @@ class EventService(
      *   area that contains it.
      * Not the creator, nobody with a blocked row with the creator, and not the event's normal
      * audience (invited users and the creator's friends), who already got the `event` push.
+     * None at all when nobody can join from the start (a limit of 1, a deadline in the past).
      */
     private fun sendPublicEventPush(event: Event, response: EventResponse) {
-        if (event.visibility != EventVisibility.PUBLIC) return
+        if (event.visibility != EventVisibility.PUBLIC || !eventsLookupService.canBeJoined(event)) return
         val audience = buildSet {
             addAll(event.invitedUsers.toSet())
             addAll(this@EventService.friendsLookupService.getFriends(event.creatorId))
@@ -503,11 +504,15 @@ class EventService(
         return kept + skipped
     }
 
-    /** Going users plus invited users who did not answer at all (no SEEN, no DISMISSED entry). */
+    /**
+     * Going users plus, while the event can still be joined, invited users who did not answer at all
+     * (no SEEN, no DISMISSED entry). After that those no longer have the event.
+     */
     private fun changeAlertRecipients(event: Event): Set<ObjectId> {
+        val going = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }.toSet()
+        if (!eventsLookupService.canBeJoined(event)) return going
         val answered = event.participations.map { it.userId }.toSet()
-        val going = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }
-        return (going + event.invitedUsers.filter { it !in answered }).toSet()
+        return going + event.invitedUsers.filter { it !in answered }
     }
 
     /** Going users plus the creator. */
@@ -590,8 +595,10 @@ class EventService(
     /**
      * Who still has to decide: every MAYBE (invited or not) and the invitees who did not answer (no
      * entry or SEEN). Not the creator, and not members of the event's group chat: they count as going.
+     * Nobody while the event is full: there is no place to decide about.
      */
     private fun signupReminderRecipients(event: Event): Set<ObjectId> {
+        if (eventsLookupService.isFull(event)) return emptySet()
         val members = event.chatId?.let { id -> chatLookupService.getMembers(id).map { it.userId }.toSet() }.orEmpty()
         val answered = event.participations.filter { it.status != EventParticipationStatus.SEEN }.map { it.userId }.toSet()
         val maybes = event.participations.filter { it.status == EventParticipationStatus.MAYBE }.map { it.userId }
@@ -776,7 +783,7 @@ class EventService(
         //Check if can access event (the deadline is checked below, with its own answer)
         requireOrLog(
             "join_event_no_access",
-            canSeeByVisibility(requesterId = joiningUser, event = event),
+            eventsLookupService.canSeeByVisibility(joiningUser, event, friendsLookupService.getFriends(joiningUser)),
             { "Unauthorized event action - user: ${userLookupService.getUsername(joiningUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
 
@@ -846,15 +853,17 @@ class EventService(
     /**
      * Records how [requestingUser] responded to an event: SEEN when they opened it, ACCEPTED,
      * MAYBE or DISMISSED when they answered it. Returns the current event either way, so a caller whose
-     * write was a no-op (SEEN on an event they already responded to) still gets fresh state.
+     * write was a no-op (SEEN on an event they already responded to) still gets fresh state. Null when the
+     * answer is saved but the user does not get the event any more (full or sign-up closed, and not going).
      */
-    fun setParticipation(requestingUser: ObjectId, request: EventParticipationRequest): EventResponse {
+    fun setParticipation(requestingUser: ObjectId, request: EventParticipationRequest): EventResponse? {
         val event = eventsLookupService.findById(request.eventId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found")
+        val friends = friendsLookupService.getFriends(requestingUser)
 
         requireOrLog(
             "set_event_participation_no_access",
-            canSeeByVisibility(requesterId = requestingUser, event = event),
+            eventsLookupService.canSeeByVisibility(requesterId = requestingUser, event = event, friends = friends),
             { "Unauthorized event action - user: ${userLookupService.getUsername(requestingUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
 
@@ -899,24 +908,22 @@ class EventService(
             eventId = event.id,
             userId = requestingUser,
             status = status
-        ) ?: return event.toResponse()
-
-        val response = updated.toResponse()
-
-        //updatedBy stays untouched - it means "last content editor", and a response is not an edit
-        notificationService.notifyEventUpdate(
-            event = updated,
-            newEntry = false,
-            deleted = false
         )
 
-        return response
+        //updatedBy stays untouched - it means "last content editor", and a response is not an edit
+        if (updated != null) {
+            notificationService.notifyEventUpdate(
+                event = updated,
+                newEntry = false,
+                deleted = false
+            )
+        }
+
+        return (updated ?: event)
+            .takeIf { eventsLookupService.canAccess(requestingUser, it, friends) }
+            ?.toResponse()
     }
 
-
-    /** The visibility rule alone: join and answers check the sign-up deadline themselves, with their own answer. */
-    private fun canSeeByVisibility(requesterId: ObjectId, event: Event): Boolean =
-        eventsLookupService.canSeeByVisibility(requesterId, event, friendsLookupService.getFriends(requesterId))
 
 
 

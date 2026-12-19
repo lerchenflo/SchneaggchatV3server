@@ -18,11 +18,11 @@ Source: user 2026-12-19: every release gets its own list and goes out only when 
 
 Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
 
-**Open on the server:** nothing, everything is built (checked 2026-12-19). Last item: "already seen" follows the account (`docs/already-seen-sync-plan.md`): `seen` block in the settings with a migration, `doneAt` on feedback entries, private settings only reach the own devices.
+**Open on the server:** nothing, everything is built (checked 2026-12-19). Last items: "already seen" follows the account (`docs/already-seen-sync-plan.md`): `seen` block in the settings with a migration, `doneAt` on feedback entries, private settings only reach the own devices. Full events and events with closed sign-up only reach people who are in (`docs/full-event-hiding-plan.md`), no migration.
 
 **At the release** (user)
 
-- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria"), `sync-16` with two devices on one account (nothing shown twice, and a setting changed on one device arrives on the other).
+- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria"), `sync-16` with two devices on one account (nothing shown twice, and a setting changed on one device arrives on the other), full events with two accounts (the last place is taken: the event disappears on the other phone; the place gets free: it comes back without a notification).
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production before or together with the app. At the merge keep the sitemap of `beta` (start page `2026-12-12`).
 - [ ] First start: the log shows "Map entry version migration: done", "Seen state migration: done" and the two dropped collections "Old push tokens".
 - Going back to the old server after that: it doesn't find the last dismissed announcement any more, so dismissed ones show up once more.
@@ -33,6 +33,7 @@ Release date: open. The app shows the recap button only until 31 December, and t
 - `/messages/react` needs `add`, without it 400: reactions fail.
 - User and chat changes answer with the changed row: they very likely show an error although the change worked. The new app can not read the old empty answers, so the server goes first.
 - One `MAYBE` answer makes their whole events sync unreadable. Editing an event there removes its sign-up deadline.
+- An answer (seen, no) to an event that is full or closed gets 204 without a body: they try 10 times and then show an error, although the answer is saved. Rare, the event is gone from the device after the next sync.
 
 ---
 
