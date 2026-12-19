@@ -145,7 +145,8 @@ class UserService(
         val usersToUpdate = currentFriends
             .filter { user ->
                 clientUsers[user.id.toHexString()]?.toLong()?.let { clientTimestamp ->
-                    user.updatedAt.toEpochMilliseconds() > clientTimestamp ||
+                    val changedAt = if (user.id == requesterId) user.ownRowUpdatedAt() else user.updatedAt
+                    changedAt.toEpochMilliseconds() > clientTimestamp ||
                             (interactionMap[user.id]?.lastChanged?.toEpochMilliseconds() ?: 0) > clientTimestamp
                 } ?: false
             }
@@ -629,13 +630,20 @@ class UserService(
 
         if (newSettings == current) return
 
-        val updatedUser = user.copy(settings = newSettings, updatedAt = Clock.System.now())
-        userLookupService.save(updatedUser)
+        // Others only see two settings, through what they show or hide on their row of this user: the
+        // picture timestamp and the tags. Everything else is private and only reaches the own devices.
+        val visibleToOthers = newSettings.profilePicVisibility != current.profilePicVisibility ||
+                newSettings.tagVisibility != current.tagVisibility
+        val now = Clock.System.now()
 
-        //Bumping updatedAt is what gets this into the next /users/sync for the user's other devices,
-        //and for everyone with a friendship row: a changed profilePicVisibility / tagVisibility shows
-        //or hides the picture timestamp / the tags on their row of this user.
-        notificationService.notifyUserUpdate(updatedUser, deleted = false)
+        // The bumped time gets the change into the next /users/sync of everyone it concerns
+        if (visibleToOthers) {
+            val updatedUser = userLookupService.save(user.copy(settings = newSettings, updatedAt = now))
+            notificationService.notifyUserUpdate(updatedUser, deleted = false)
+        } else {
+            val updatedUser = userLookupService.save(user.copy(settings = newSettings, ownUpdatedAt = now))
+            notificationService.notifyOwnUserUpdate(updatedUser)
+        }
     }
 
     /**
@@ -665,10 +673,7 @@ class UserService(
     private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tags: List<UserTagResponse>, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false, otherUserAllowsViewerToWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
-            return user.toSelfUserResponse(
-                locationShared = friendsLookupService.hasActiveLocationSharing(user.id),
-                updatedAt = lastChangedAt,
-            )
+            return user.toSelfUserResponse(locationShared = friendsLookupService.hasActiveLocationSharing(user.id))
         }
 
         //User requests friends data

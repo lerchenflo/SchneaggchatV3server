@@ -36,7 +36,11 @@ data class User(
     val phoneNumber: String? = null,
 
     val createdAt: Instant,
+    /** Last change others may see too. It hands the user out again to everyone in `/users/sync`. */
     val updatedAt: Instant,
+
+    /** Last change only the own devices see (private settings), null without one. See [ownRowUpdatedAt]. */
+    val ownUpdatedAt: Instant? = null,
 
     val profilePicUpdatedAt: Instant = updatedAt,  // New field with default
 
@@ -58,4 +62,7 @@ data class User(
     // any username-keyed allowlist would silently break) - set by hand directly in MongoDB. Never
     // expose this on any UserResponse variant.
     val role: UserRole = UserRole.USER,
-)
+) {
+    /** `updatedAt` of the user's own row: the newer of [updatedAt] and [ownUpdatedAt]. Rows for others use [updatedAt]. */
+    fun ownRowUpdatedAt(): Instant = maxOf(updatedAt, ownUpdatedAt ?: updatedAt)
+}

@@ -4334,6 +4334,50 @@ for on in (True, True, False):
     row = user_answer('/users/setwakepermission', t_nele, u_piet, 'friend', f'wake permission {on}', body={'friendId': u_piet, 'allowWake': on})
     check(row.get('allowWake') is on, f'wake permission {on}: in the answer')
 
+# Private settings only reach the own devices; a friend only hears of who may see the picture and the tags
+ws_nele, ws_nele2, ws_piet = WS(t_nele), WS(t_nele), WS(t_piet)
+
+
+def newer_row(tok, uid, since):
+    """uid's row in a sync of a client that has the row from `since`, None when it gets nothing."""
+    body = call('POST', '/users/sync', tok, body=[{'id': uid, 'timeStamp': str(since)}], ok=200)[1]
+    return next((r for r in body.get('updatedUsers', []) if r.get('id') == uid), None)
+
+
+def settings_reach(body, label, own=True, friends=False):
+    """Changes nele's settings and checks who hears of it, by socket and by the next sync."""
+    own_before, friend_before = sync_row(t_nele, u_nele)['updatedAt'], sync_row(t_piet, u_nele)['updatedAt']
+    time.sleep(.3)
+    for w in (ws_nele, ws_nele2, ws_piet):
+        w.messages.clear()
+    answer = user_answer('/users/settings', t_nele, u_nele, 'self', f'settings {label}', body=body)
+    time.sleep(.6)
+    for w in (ws_nele, ws_nele2):
+        got = [m['user'].get('updatedAt') for m in user_changes(w, u_nele)]
+        check(got == ([answer.get('updatedAt')] if own else []), f'settings {label}: own device, socket: {got}')
+    got = [m['user'].get('_class') for m in user_changes(ws_piet, u_nele)]
+    check(got == (['friend'] if friends else []), f'settings {label}: friend, socket: {got}')
+    check((answer.get('updatedAt', 0) > own_before) is own and (newer_row(t_nele, u_nele, own_before) is not None) is own, f'settings {label}: own devices, sync')
+    check((newer_row(t_piet, u_nele, friend_before) is not None) is friends and (sync_row(t_piet, u_nele)['updatedAt'] > friend_before) is friends, f'settings {label}: friend, sync')
+    return answer
+
+
+# make_user copied bob's settings: start from known values
+call('POST', '/users/settings', t_nele, body={'mapSightingPush': False, 'developerSettings': False, 'notificationAreas': [], 'quickReactions': [], 'tagVisibility': {},
+                                              'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, ok=200)
+for body, label in (({'theme': 'nur-fuer-mich'}, 'theme'), ({'quickReactions': ['👍']}, 'quick reactions'), ({'notificationAreas': [area('nele-1', box(47.0, 9.0))]}, 'notification area'),
+                    ({'mapSightingPush': True, 'developerSettings': True}, 'two private ones')):
+    settings_reach(body, label)
+settings_reach({'theme': 'nur-fuer-mich', 'mapSightingPush': True}, 'without a change', own=False)
+settings_reach({'profilePicVisibility': 'PUBLIC'}, 'picture visibility', friends=True)
+settings_reach({'tagVisibility': {'sport': 'FRIENDS'}}, 'tag visibility', friends=True)
+settings_reach({'theme': 'wieder-hell', 'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, 'private and visible in one request', friends=True)
+settings_reach({'theme': 'und-dunkel', 'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, 'visible one sent unchanged')
+row = user_answer('/users/changeprofile', t_nele, u_nele, 'self', 'own profile after a private setting', body=profile(u_nele, newStatus='Zurück'))
+check((newer_row(t_piet, u_nele, row.get('updatedAt', 0) - 1) or {}).get('userStatus') == 'Zurück', 'own profile after a private setting: the friend still gets it')
+for w in (ws_nele, ws_nele2, ws_piet):
+    w.close()
+
 # Location sharing: the own row only when its locationShared flips (first friend on, last friend off)
 for friend, on, speed, own in [(u_piet, True, True, True), (u_piet, True, False, False), (u_piet, True, False, False), (u_quin, True, True, False),
                                (u_piet, False, False, False), (u_quin, False, False, True)]:
