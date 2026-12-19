@@ -2,12 +2,16 @@
 
 package com.lerchenflo.schneaggchatv3server.events
 
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasAccepted
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isFull
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
 import com.lerchenflo.schneaggchatv3server.repository.EventRepository
@@ -28,6 +32,7 @@ import kotlin.time.Instant
 class EventsLookupService(
     private val eventRepository: EventRepository,
     private val mongoTemplate: MongoTemplate,
+    private val chatLookupService: ChatLookupService,
 ) {
     /** The event [eventId] while it is not soft-deleted: the base of every write to an event. */
     private fun live(eventId: ObjectId): Criteria =
@@ -105,15 +110,45 @@ class EventsLookupService(
         return mongoTemplate.find(query, Event::class.java)
     }
 
-    /**
-     * Who gets [event]: the visibility rule, and once sign-up is closed only the creator and the going
-     * users (every visibility). [friends] are the accepted friends of [requesterId].
-     */
+    /** [accessibleEvents] for a single event. */
     fun canAccess(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
-        canSeeByVisibility(requesterId, event, friends) &&
-            (!event.isSignupClosed(Clock.System.now()) || event.keepsAccessAfterDeadline(requesterId))
+        accessibleEvents(requesterId, listOf(event), friends).isNotEmpty()
 
-    /** The visibility rule alone, without the sign-up deadline. */
+    /**
+     * Those of [events] that [requesterId] gets: the visibility rule, and once nobody can join any more
+     * (sign-up closed or event full) only the people who are in. So nobody without a place sees where
+     * and when it is. [friends] are the accepted friends of [requesterId].
+     */
+    fun accessibleEvents(requesterId: ObjectId, events: List<Event>, friends: List<ObjectId>): List<Event> {
+        val visible = events.filter { canSeeByVisibility(requesterId, it, friends) }
+        val members = chatMembersOf(visible.filter { it.maxUsers != null })
+        val now = Clock.System.now()
+        return visible.filter { hasPlaceOrCanJoin(requesterId, it, members[it.chatId].orEmpty(), now) }
+    }
+
+    /** The access rule without the visibility. [members] are the members of the event's chat, needed only with a user limit. */
+    private fun hasPlaceOrCanJoin(userId: ObjectId, event: Event, members: Set<ObjectId>, now: Instant): Boolean =
+        (!event.isSignupClosed(now) || event.keepsAccessAfterDeadline(userId)) &&
+            (!event.isFull(members) || event.isGoing(userId) || userId in members)
+
+    /** The members of the chats of [events], by chat id, in one query. */
+    private fun chatMembersOf(events: List<Event>): Map<ObjectId, Set<ObjectId>> =
+        chatLookupService.getMembersOfChats(events.mapNotNull { it.chatId })
+            .groupBy({ it.chatId }, { it.userId })
+            .mapValues { it.value.toSet() }
+
+    /**
+     * True when [userId] could not join [event] any more because its places are taken. Someone already
+     * in keeps their place, so they may still step back to MAYBE (which frees it).
+     */
+    fun isFullFor(event: Event, userId: ObjectId): Boolean {
+        if (event.maxUsers == null) return false
+        val members = chatMembersOf(listOf(event))[event.chatId].orEmpty()
+        val hasPlace = if (event.chatId != null) userId in members else event.hasAccepted(userId)
+        return !hasPlace && event.isFull(members)
+    }
+
+    /** The visibility rule alone, whether or not the event can still be joined. */
     fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
         if (event.creatorId == requesterId) return true
         return when (event.visibility) {

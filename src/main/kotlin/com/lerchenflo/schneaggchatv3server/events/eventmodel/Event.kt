@@ -73,7 +73,8 @@ data class Event(
 
     val visibility: EventVisibility,
 
-    val maxUsers: Int? = null, // Optional cap on how many people can join, null = unlimited
+    /** Optional cap on how many people can join, null = unlimited. Once reached, only who is in can access the event ([isFull]). */
+    val maxUsers: Int? = null,
 
     /** Entry fee in euro cents (1250 = 12,50 €), 0 = free. Default keeps events stored before this field existed loadable as free. */
     val entryFeeCents: Long = 0L,
@@ -125,9 +126,21 @@ fun Event.hasEnded(now: Instant): Boolean = (closeDate ?: startDate) <= now
 /** True once sign-up is closed: [Event.signupDeadline] is set and has passed. */
 fun Event.isSignupClosed(now: Instant): Boolean = signupDeadline?.let { it <= now } ?: false
 
+/**
+ * True when [Event.maxUsers] is reached, by the same count as joining: an event with a chat counts
+ * [chatMembers], one without its accepts.
+ */
+fun Event.isFull(chatMembers: Set<ObjectId>): Boolean {
+    val max = maxUsers ?: return false
+    val taken = if (chatId != null) chatMembers.size else participations.count { it.status == EventParticipationStatus.ACCEPTED }
+    return taken >= max
+}
+
+fun Event.hasAccepted(userId: ObjectId): Boolean =
+    participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }
+
 /** True for the creator (always going) and for users with an ACCEPTED entry. */
-fun Event.isGoing(userId: ObjectId): Boolean =
-    userId == creatorId || participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }
+fun Event.isGoing(userId: ObjectId): Boolean = userId == creatorId || hasAccepted(userId)
 
 /**
  * True when [userId] still gets the event once sign-up closed: going, or a MAYBE the resolution has

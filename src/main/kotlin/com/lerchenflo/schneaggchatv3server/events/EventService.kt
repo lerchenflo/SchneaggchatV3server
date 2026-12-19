@@ -101,14 +101,12 @@ class EventService(
         val serverEvents = eventsLookupService.getActiveEvents()
 
         //Filter for all events this user can sync
-        val availableEvents = serverEvents.filter {
-            eventsLookupService.canAccess(requesterId = requesterId, event = it, friends = friends)
-        }
+        val availableEvents = eventsLookupService.accessibleEvents(requesterId = requesterId, events = serverEvents, friends = friends)
 
         //Remove all events the user has but are not available anymore
         val availableEventIds = availableEvents.map { it.id.toHexString() }.toSet()
         val eventsToRemove = clientEvents
-            .filter { it.key !in availableEventIds } //Remove all events i can not access anymore (ended or friend removed)
+            .filter { it.key !in availableEventIds } //Remove all events i can not access anymore (ended, friend removed, closed or full)
 
         val eventsToUpdate = availableEvents
             .filter { event ->
@@ -892,7 +890,7 @@ class EventService(
         //could not join. A maybe that is already stored stays when the event fills up
         val capped = (status == EventParticipationStatus.ACCEPTED && event.chatId == null) || status == EventParticipationStatus.MAYBE
         if (capped) {
-            event.maxUsers?.let { max -> require(!isFullFor(event, requestingUser, max)) { "Event is full" } }
+            require(!eventsLookupService.isFullFor(event, requestingUser)) { "Event is full" }
         }
 
         //null = the write was a no-op (SEEN on an already answered event); nothing changed, nothing to push
@@ -912,21 +910,6 @@ class EventService(
         )
 
         return response
-    }
-
-
-    /**
-     * The same "full" as joining: [max] is reached and [userId] is not going yet. Someone already
-     * going keeps their place, so they may still step back to MAYBE (which frees it). A group event
-     * counts its group's members (as [ChatService.addMember] does on join), a groupless one its accepts.
-     */
-    private fun isFullFor(event: Event, userId: ObjectId, max: Int): Boolean {
-        val chatId = event.chatId
-        if (chatId != null) {
-            return !chatLookupService.isMember(userId, chatId) && chatLookupService.getMembers(chatId).size >= max
-        }
-        val accepted = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }
-        return accepted.none { it.userId == userId } && accepted.size >= max
     }
 
 

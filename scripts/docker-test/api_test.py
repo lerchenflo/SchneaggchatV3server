@@ -1073,8 +1073,8 @@ check(f in members_of(group_p), 'the invited friend joins himself')
 add_member(ta, group_p, c, 400, why='Event is full')
 check(c not in members_of(group_p), 'admin add in a full event group: rejected')
 add_member(tb, group_p, c, 200)
-ce = event_for(tc, ev_p)
-check(ce is not None and c in ce.get('invitedUsers', []) and c not in members_of(group_p), 'invite into a full event: only on the invite list')
+check(c in (event_for(ta, ev_p) or {}).get('invitedUsers', []) and c not in members_of(group_p) and event_for(tc, ev_p) is None,
+      'invite into a full event: only on the invite list, carol does not get the event')
 # Only the creator sets it, with the event; a member's event edit is rejected and changes nothing
 code, body = upsert_event(tb, {**event_p, 'eventId': ev_p, 'membersCanAdd': False}, 400)
 rejected_for(body, 'you are not the creator', 'member edits the event')
@@ -4023,9 +4023,21 @@ upsert_event(ta, {**ev_secret, 'eventId': ev_s, 'invitedUsers': [b, c]}, 200)
 rejected_for(call('POST', '/events/join', tc, body={'eventId': ev_s}, ok=400)[1], 'Event is full', 'join a full event')
 add_member(ta, group_s, c, 400, why='Event is full')
 check(c not in members_of(group_s), 'full event: nobody got in')
+
+
+def hidden_from(tok, eid, title):
+    """No access: nothing of the event comes back, and a device that still has it is told to remove it."""
+    code, synced = call('POST', '/events/sync', tok, body=[{'id': eid, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+    return eid in (synced or {}).get('deletedEvents', []) and title not in json.dumps(synced) and event_for(tok, eid) is None
+
+
+# Full: only who is in still gets it (3.1.2), so nobody without a place sees where and when it is
+check(hidden_from(tc, ev_s, secret_title), 'full event: the invited friend without a place loses it')
+check(event_for(ta, ev_s) is not None and event_for(tb, ev_s) is not None, 'full event: the creator and the member keep it')
 # A groupless event with room for one: the creator holds the only place
 solo = upsert_event(ta, {**ev_secret, 'title': 'Allein', 'invitedUsers': [b, c], 'maxUsers': 1, 'createGroup': False}, 200)[1] or {}
 rejected_for(call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'accept a full groupless event')
+check(hidden_from(tb, solo.get('id'), 'Allein') and event_for(ta, solo.get('id')) is not None, 'full from the start (maxUsers 1): only the creator gets it')
 call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'SEEN'}, ok=200)
 rejected_for(call('POST', '/events/join', tb, body={'eventId': solo.get('id')}, ok=400)[1], 'no group to join', 'join an event without a chat')
 # MAYBE (client 3.1.2): an answer that counts nowhere as going. The creator is always going, so no maybe for them
@@ -4043,12 +4055,14 @@ check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair,
 check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': 'SEEN'}, ok=200)[1], c) == 'MAYBE', 'maybe: SEEN afterwards changes nothing')
 call('POST', '/events/participation', tb, body={'eventId': pair, 'status': 'ACCEPTED'}, ok=200)
 check(status_of(event_for(ta, pair), c) == 'MAYBE', 'maybe: stays when the event fills up')
+check(hidden_from(tc, pair, 'Zu zweit') and event_for(tb, pair) is not None, 'full groupless event: the maybe loses it, the going user keeps it')
 for status in ('ACCEPTED', 'MAYBE'):
     rejected_for(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': status}, ok=400)[1], 'Event is full', f'maybe user sets {status} on the now full event')
 # A going user may still step back to maybe, which frees the place; then carol goes, says no, and maybe again
 check(status_of(call('POST', '/events/participation', tb, body={'eventId': pair, 'status': 'MAYBE'}, ok=200)[1], b) == 'MAYBE', 'maybe: a going user steps back on a full event')
 for status in ('ACCEPTED', 'DISMISSED', 'MAYBE'):
     check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': status}, ok=200)[1], c) == status, f'maybe: carol switches to {status}')
+check(status_of(event_for(tb, pair), b) == 'MAYBE', 'a place is free again: bob stepped back and still has it')
 # A group event with room: a maybe does not get into the chat; joining (or an admin add) turns it into ACCEPTED, a member can not say maybe
 roomy = upsert_event(ta, {**ev_secret, 'title': 'Mit Platz', 'invitedUsers': [b, c], 'maxUsers': 5, 'createGroup': True}, 200)[1] or {}
 roomy_id, roomy_chat = roomy.get('id', '0' * 24), roomy.get('chatId')
@@ -4061,6 +4075,32 @@ roomy_now = event_for(ta, roomy_id)
 check(status_of(roomy_now, c) == 'ACCEPTED' and status_of(roomy_now, b) == 'ACCEPTED', f'maybe: join and admin add both turn it into ACCEPTED: {roomy_now}')
 rejected_for(call('POST', '/events/participation', tc, body={'eventId': roomy_id, 'status': 'MAYBE'}, ok=400)[1],
              'leave the group chat first', 'member says maybe to the event he is in')
+# A full public event is hidden from everyone without a place, and comes back by itself when one gets free
+pub_body = {**ev_secret, 'title': 'Grillen für drei', 'visibility': 'PUBLIC', 'invitedUsers': [c], 'maxUsers': 3, 'createGroup': True}
+pub = upsert_event(ta, pub_body, 200)[1] or {}
+pub_id, pub_chat = pub.get('id', '0' * 24), pub.get('chatId')
+outside = [(tc, 'an invited friend'), (td, 'a friend'), (tf, 'a stranger')]
+call('POST', '/events/participation', tc, body={'eventId': pub_id, 'status': 'MAYBE'}, ok=200)
+call('POST', '/events/join', tb, body={'eventId': pub_id}, ok=200)
+check(all(event_for(tok, pub_id) is not None for tok, _ in outside), 'public event with a place left: everyone gets it')
+te_pub = make_user('pubgast')[1]
+call('POST', '/events/join', te_pub, body={'eventId': pub_id}, ok=200)
+for tok, who in outside:
+    check(hidden_from(tok, pub_id, 'Grillen'), f'full public event: hidden from {who}')
+check(all(event_for(tok, pub_id) is not None for tok in (ta, tb, te_pub)), 'full public event: the creator and both members keep it, the stranger among them too')
+add_member(tb, pub_chat, b, 200, action='REMOVE_USER')
+check(all(event_for(tok, pub_id) is not None for tok, _ in outside) and event_for(tb, pub_id) is not None, 'a member left: the event is back for everyone')
+check(status_of(event_for(tc, pub_id), c) == 'MAYBE', 'a member left: the stored maybe is still there')
+add_member(ta, pub_chat, d, 200)
+check(hidden_from(tb, pub_id, 'Grillen') and event_for(td, pub_id) is not None, 'an admin add takes the last place: hidden again, also from the one who left')
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4}, 200)
+check(all(event_for(tok, pub_id) is not None for tok in (tb, tc, tf)), 'the creator raises the limit: back for everyone')
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 2}, 200)
+check(hidden_from(tf, pub_id, 'Grillen') and all(event_for(tok, pub_id) is not None for tok in (ta, td, te_pub)), 'the limit drops below the members: hidden, everyone who is in keeps it')
+# A member without an answer entry (joined before participations existed) still counts as in
+mongo(f"db.events.updateOne({{_id: ObjectId('{pub_id}')}}, {{$pull: {{participations: {{userId: ObjectId('{d}')}}}}}})")
+check(event_for(td, pub_id) is not None, 'full event: a chat member without an answer keeps it')
+call('DELETE', '/events/delete', ta, params={'eventid': pub_id, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
 # Sign-up deadline (client 3.1.2): before the start, null or not sent = none. Once passed only the creator and
 # the going users keep the event (every visibility); join, ACCEPTED and MAYBE are closed, stepping out stays
 dl_body = {**ev_secret, 'title': 'Anmeldeschluss', 'invitedUsers': [b, c, d], 'maxUsers': None, 'createGroup': True}
