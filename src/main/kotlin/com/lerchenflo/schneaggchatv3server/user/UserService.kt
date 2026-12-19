@@ -559,8 +559,7 @@ class UserService(
         tagVisibility: Map<String, ProfileVisibility>?,
         notificationAreas: List<NotificationArea>?,
         publicEventPush: PublicEventPush?,
-        lastContributePopupShown: Long?,
-        lastDismissedAnnouncementId: Long?,
+        seenOfOldApp: SeenStateRequest,
         seen: SeenStateRequest?,
     ): Unit = synchronized(settingsLock(userId)) {
         val user = userLookupService.findById(userId)
@@ -602,7 +601,7 @@ class UserService(
         val current = user.settings
         val now = Clock.System.now()
 
-        val newSeen = seen?.let { current.seen.add(it, now.toEpochMilliseconds()) } ?: current.seen
+        val newSeen = listOfNotNull(seenOfOldApp, seen).fold(current.seen) { stored, sent -> stored.add(sent, now.toEpochMilliseconds()) }
         newSeen.problem()?.let { problem -> throw IllegalArgumentException(problem) }
 
         // Spelled out instead of the `?:` the other fields use: null is already taken here
@@ -636,13 +635,6 @@ class UserService(
             tagVisibility = tagVisibility ?: current.tagVisibility,
             notificationAreas = cleanAreas ?: current.notificationAreas,
             publicEventPush = publicEventPush ?: current.publicEventPush,
-            lastContributePopupShown = lastContributePopupShown ?: current.lastContributePopupShown,
-            // Only ever moves up: a device with an outdated number must not bring back an
-            // announcement that was already dismissed elsewhere.
-            lastDismissedAnnouncementId = maxOf(
-                current.lastDismissedAnnouncementId,
-                lastDismissedAnnouncementId ?: current.lastDismissedAnnouncementId,
-            ),
             seen = newSeen,
         )
 

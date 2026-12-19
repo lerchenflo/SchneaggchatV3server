@@ -296,6 +296,7 @@ class UserController(
         val notificationAreas: List<NotificationArea>? = null,
         // Unknown value: the body can't be read, so 400
         val publicEventPush: PublicEventPush? = null,
+        // Sent by apps up to 3.1.1, newer ones send both inside [seen]
         val lastContributePopupShown: Long? = null,
         val lastDismissedAnnouncementId: Long? = null,
         // Added to the stored state, never replaces it (see SeenState); checked in the service
@@ -330,8 +331,10 @@ class UserController(
             tagVisibility = request.tagVisibility,
             notificationAreas = request.notificationAreas,
             publicEventPush = request.publicEventPush,
-            lastContributePopupShown = request.lastContributePopupShown,
-            lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
+            seenOfOldApp = SeenStateRequest(
+                lastContributePopupShown = request.lastContributePopupShown,
+                lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
+            ),
             seen = request.seen,
         )
         return profileAccessService.getUserRow(requestingUserId, requestingUserId)

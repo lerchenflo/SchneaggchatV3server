@@ -270,9 +270,25 @@ db.map_entries.insertMany([
     updatedBy: tagCreator, updatedAt: at(1000), deleted: false, ...entry})));
 '
 
+# Accounts from before settings.seen: the startup must move the two old fields into it, keep the higher value where
+# both exist, and leave accounts without them alone (checked in api_test.py). Runs after OLD_TAGS_JS, which defines "at"
+OLD_SEEN_JS='
+db.users.insertMany([
+    ["both", {theme: "OLD", lastContributePopupShown: NumberLong(5000), lastDismissedAnnouncementId: NumberLong(7)}],
+    ["one", {lastDismissedAnnouncementId: NumberLong(4)}],
+    ["mixed", {lastContributePopupShown: NumberLong(5000), lastDismissedAnnouncementId: NumberLong(7),
+        seen: {onboardingSeen: true, tourTags: ["chat"], lastContributePopupShown: NumberLong(9000), lastDismissedAnnouncementId: NumberLong(3)}}],
+    ["moved", {seen: {onboardingSeen: true, lastContributePopupShown: NumberLong(9000), lastDismissedAnnouncementId: NumberLong(3)}}],
+    ["none", {theme: "OLD"}],
+].map(([name, settings]) => ({
+    _class: "user", username: "old-seen-" + name, hashedPassword: "x", email: "old-seen-" + name + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
+    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER", settings, tags: [],
+})));
+'
+
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MAP_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MAP_JS$OLD_SEEN_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

@@ -462,6 +462,17 @@ check(old_users == {'old-gender-kept': [{'gender': 'PUBLIC'}, True], 'old-gender
       f'new tag default: who has a gender tag and never chose stays public (and syncs it), an own choice stays, the rest gets the new default: {old_users}')
 mongo("db.users.deleteMany({username: /^old-gender-/})")
 
+# Accounts from before settings.seen (OLD_SEEN_JS in run.sh): the two old fields moved into it
+old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-seen-/}).toArray().map(u => "
+                             "[u.username.slice(9), [JSON.parse(JSON.stringify(u.settings, (k, v) => v instanceof Long ? Number(v) : v)), Number(u.updatedAt.epochSeconds)]]))))"))
+check(old_users == {'both': [{'theme': 'OLD', 'seen': {'lastContributePopupShown': 5000, 'lastDismissedAnnouncementId': 7}}, 1000],
+                    'one': [{'seen': {'lastContributePopupShown': 0, 'lastDismissedAnnouncementId': 4}}, 1000],
+                    'mixed': [{'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'lastContributePopupShown': 9000, 'lastDismissedAnnouncementId': 7}}, 1000],
+                    'moved': [{'seen': {'onboardingSeen': True, 'lastContributePopupShown': 9000, 'lastDismissedAnnouncementId': 3}}, 1000],
+                    'none': [{'theme': 'OLD'}, 1000]},
+      f'seen migration: both fields moved, the higher value stays, moved accounts and accounts without them unchanged: {old_users}')
+mongo("db.users.deleteMany({username: /^old-seen-/})")
+
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
 mongo("db.users.updateOne({username:'testaccount'},{$set:{role:'ADMIN'}})")
 for name in ['bob', 'carol', 'dave', 'frank']:
@@ -626,7 +637,8 @@ settings = {
     'navigationBar': [{'id': 'CHATS', 'visible': True}, {'id': 'MAP', 'visible': False}, {'id': 'A_LATER_SCREEN', 'visible': True}], 'resetNavigationBar': False,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
     'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
-    'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.1.1', 'feedbackTabs': {'REQUESTS': NOW - 60_000}},
+    'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.1.1', 'feedbackTabs': {'REQUESTS': NOW - 60_000},
+             'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1},
 }
 # A pin names one of the user's own chats (plan 1.3): everyone pins a DIRECT chat they are in
 for t, pin in ((ta, direct_chat_id(a, b)), (tb, direct_chat_id(a, b)), (tc, direct_chat_id(a, c)), (td, direct_chat_id(a, d))):
@@ -2925,7 +2937,11 @@ code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
 check(isinstance(listed, list) and [x.get('platforms') for x in listed if x.get('id') == an_some] == [EVERY_PLATFORM], 'admin list: stored without platforms answers all three')
 # One dismissal number per account: the newer one takes the older one with it
 call('POST', '/users/settings', tb, body={'lastDismissedAnnouncementId': an_some}, ok=200)
-sees(an_some, None, an_some, an_some, 'bob dismissed it')
+sees(an_some, None, an_some, an_some, 'bob dismissed it (app up to 3.1.1)')
+call('POST', '/users/settings', tc, body={'seen': {'lastDismissedAnnouncementId': an_all}}, ok=200)
+sees(an_some, None, an_some, an_some, 'carol dismissed the older one')
+call('POST', '/users/settings', tc, body={'seen': {'lastDismissedAnnouncementId': an_some}}, ok=200)
+sees(an_some, None, None, an_some, 'carol dismissed both (seen block)')
 for x in (an_some, an_all):
     call('DELETE', '/announcements/admin/delete', ta, params={'id': x}, ok=200)
 
@@ -4382,24 +4398,35 @@ def seen_after(body, label, expected, own=True):
 
 
 mongo(f"db.users.updateOne({{_id: ObjectId('{u_nele}')}}, {{$unset: {{'settings.seen': ''}}}})")  # an account from before the block
-nothing_seen = {'onboardingSeen': False, 'tourTags': [], 'privacySetupVersion': None, 'changelogVersion': None, 'feedbackTabs': {}}
+nothing_seen = {'onboardingSeen': False, 'tourTags': [], 'privacySetupVersion': None, 'changelogVersion': None, 'feedbackTabs': {}, 'lastContributePopupShown': 0, 'lastDismissedAnnouncementId': 0}
 seen_after({}, 'an empty block', nothing_seen, own=False)
 seen_after({**nothing_seen, 'tourTags': None, 'feedbackTabs': None}, 'a block with nothing in it', nothing_seen, own=False)
-first_seen = {'onboardingSeen': True, 'tourTags': ['chat', 'about_me'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.9.1', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 2000}}
+first_seen = {'onboardingSeen': True, 'tourTags': ['chat', 'about_me'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.9.1', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 2000},
+              'lastContributePopupShown': NOW - 3000, 'lastDismissedAnnouncementId': 2}
 seen_after(first_seen, 'the first block', first_seen)
 seen_after(first_seen, 'the same block again', first_seen, own=False)
 seen_after(nothing_seen, 'a new device with an empty block', first_seen, own=False)
-seen_after({'onboardingSeen': False, 'tourTags': ['chat'], 'privacySetupVersion': '3.0.9', 'changelogVersion': '3.9', 'feedbackTabs': {'REQUESTS': NOW - 5000}}, 'a device that knows less', first_seen, own=False)
+seen_after({'onboardingSeen': False, 'tourTags': ['chat'], 'privacySetupVersion': '3.0.9', 'changelogVersion': '3.9', 'feedbackTabs': {'REQUESTS': NOW - 5000},
+            'lastContributePopupShown': NOW - 9000, 'lastDismissedAnnouncementId': 1}, 'a device that knows less', first_seen, own=False)
 seen_after({'privacySetupVersion': '3.1'}, 'the same version written shorter', first_seen, own=False)
 more_seen = {**first_seen, 'tourTags': ['chat', 'about_me', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 1500, 'GAMES': NOW - 1}}
 seen_after({'tourTags': ['map', 'chat', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'BUGS': NOW - 1500, 'GAMES': NOW - 1}}, 'another device adds its part, 3.10.0 is above 3.9.1', more_seen)
 seen_after({'changelogVersion': '3.9.9'}, '3.9.9 is below 3.10.0', more_seen, own=False)
+# Apps up to 3.1.1 send two of the values outside the block, and no longer get them back there
+row = settings_reach({'lastContributePopupShown': NOW - 2500, 'lastDismissedAnnouncementId': 5}, 'the two old fields')
+more_seen = {**more_seen, 'lastContributePopupShown': NOW - 2500, 'lastDismissedAnnouncementId': 5}
+check(row['settings']['seen'] == more_seen and not {'lastContributePopupShown', 'lastDismissedAnnouncementId'} & set(row['settings']), f'seen: the two old fields end up in the block: {row["settings"]["seen"]}')
+settings_reach({'lastContributePopupShown': NOW - 8000, 'lastDismissedAnnouncementId': 3}, 'the two old fields, lower values', own=False)
+more_seen = {**more_seen, 'lastContributePopupShown': NOW - 2000, 'lastDismissedAnnouncementId': 6}
+seen_after({'lastContributePopupShown': NOW - 2000, 'lastDismissedAnnouncementId': 6}, 'popup and announcement inside the block', more_seen)
 row = settings_reach({'theme': 'mit-seen'}, 'theme after the seen block')
 check(row['settings']['seen'] == more_seen, 'seen: a request without the block leaves it alone')
 check('"seen"' not in json.dumps([sync_row(t_piet, u_nele), lookup(t_piet, [u_nele])]), 'seen: never in another user\'s row')
-row = settings_reach({'seen': {'feedbackTabs': {'IMPLEMENTED': NOW + 30 * DAY}}}, 'seen: a time in the future')
-tab_time = row['settings']['seen']['feedbackTabs'].get('IMPLEMENTED', 0)
-check(abs(tab_time - time.time() * 1000) < 10_000, f'seen: a time in the future is stored as the server\'s time: {tab_time}')
+row = settings_reach({'seen': {'feedbackTabs': {'IMPLEMENTED': NOW + 30 * DAY}, 'lastContributePopupShown': NOW + 30 * DAY}}, 'seen: times in the future')
+future_times = [row['settings']['seen']['feedbackTabs'].get('IMPLEMENTED', 0), row['settings']['seen']['lastContributePopupShown']]
+check(all(abs(t - time.time() * 1000) < 10_000 for t in future_times), f'seen: times in the future are stored as the server\'s time: {future_times}')
+row = sync_row(te, e)
+check(row['settings']['seen'] == {**nothing_seen, 'lastContributePopupShown': row['createdAt']}, f'seen: a new account starts with its registration time for the contribute popup, rest empty: {row["settings"]["seen"]}')
 # Devices at the same moment: a user is saved as a whole, none may undo the other
 at_once(*[lambda i=i: call('POST', '/users/settings', t_nele, body={'seen': {'tourTags': [f'gleichzeitig_{i}']}}, ok=200) for i in range(8)],
         lambda: call('POST', '/users/settings', t_nele, body={'language': 'it'}, ok=200), lambda: call('POST', '/users/settings', t_nele, body={'mapStyle': 'zugleich'}, ok=200))
@@ -4982,6 +5009,7 @@ for why, bad_seen, label in [
       for version in ('unknown', '', '3.1.2-beta', '3..1', '1.2.3.4.5', '9999999', '-3.1')],
     *[('Invalid feedback tab', {'feedbackTabs': {tab: 1}}, f'tab "{tab[:8]}"') for tab in ('', 'A.B', '$set', 'Ä', 'x' * 41)],
     ('Invalid feedback tab time', {'feedbackTabs': {'BUGS': -1}}, 'negative time'),
+    ('Invalid contribute popup time', {'lastContributePopupShown': -1}, 'negative popup time'), ('Invalid announcement number', {'lastDismissedAnnouncementId': -1}, 'negative announcement number'),
     ('Invalid request body', {'tourTags': [None]}, 'null tag'), ('Invalid request body', {'feedbackTabs': {'BUGS': None}}, 'null time'),
     ('Invalid request body', {'feedbackTabs': {'BUGS': 'gestern'}}, 'time as text'), ('Invalid request body', 'alles', 'text instead of the block'),
 ]:

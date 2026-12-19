@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PersonalUserSettings
+import com.lerchenflo.schneaggchatv3server.user.usermodel.SeenState
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.util.*
 import org.bson.types.ObjectId
@@ -99,7 +100,7 @@ class AuthService(
             // after signup, rather than immediately.
             settings = PersonalUserSettings(
                 language = language?.ifBlank { null } ?: PersonalUserSettings().language,
-                lastContributePopupShown = now.toEpochMilliseconds(),
+                seen = SeenState(lastContributePopupShown = now.toEpochMilliseconds()),
             )
         )
 

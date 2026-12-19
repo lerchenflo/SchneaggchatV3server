@@ -52,16 +52,7 @@ data class PersonalUserSettings(
     // public event inside one of the user's EVENTS areas). Replaced tagEventPush (beta only) in 3.1.0.
     val publicEventPush: PublicEventPush = PublicEventPush.ALL,
 
-    // Epoch millis of the last time the contribute popup was shown on any device.
-    // 0 means never seeded - a fresh account gets this filled in at registration.
-    val lastContributePopupShown: Long = 0L,
-
-    // Number of the newest announcement this user dismissed on any device. 0 = none yet (also for
-    // documents written before this field existed). Only ever raised, see UserService.updateSettings.
-    // /announcements/latest only returns announcements above it.
-    val lastDismissedAnnouncementId: Long = 0L,
-
-    // What the user has already seen on any device (tour, privacy setup, changelog, feedback tabs).
+    // What the user has already seen on any device (tour, changelog, popups, announcements, feedback tabs).
     // Only ever added up, see SeenState.
     val seen: SeenState = SeenState(),
 )
@@ -96,6 +87,10 @@ data class SeenState(
     val changelogVersion: String? = null,
     /** Feedback board tab (opaque to the server) to the server time it was last opened at, epoch millis. */
     val feedbackTabs: Map<String, Long> = emptyMap(),
+    /** Epoch millis the contribute popup was last shown at. A new account starts with its registration time. */
+    val lastContributePopupShown: Long = 0L,
+    /** Number of the newest dismissed announcement, 0 = none yet. `/announcements/latest` only returns newer ones. */
+    val lastDismissedAnnouncementId: Long = 0L,
 ) {
     /**
      * This state plus what a device [sent]. A time after [now] (epoch millis) counts as [now]: stored as
@@ -110,6 +105,8 @@ data class SeenState(
         feedbackTabs = feedbackTabs + sent.feedbackTabs.orEmpty().mapValues { (tab, time) ->
             maxOf(feedbackTabs[tab] ?: 0L, minOf(time, now))
         },
+        lastContributePopupShown = maxOf(lastContributePopupShown, minOf(sent.lastContributePopupShown ?: 0L, now)),
+        lastDismissedAnnouncementId = maxOf(lastDismissedAnnouncementId, sent.lastDismissedAnnouncementId ?: 0L),
     )
 
     /** The first limit this state breaks, null when it is fine. Checked after [add], the request alone can't tell. */
@@ -144,6 +141,8 @@ data class SeenStateRequest(
     val privacySetupVersion: String? = null,
     val changelogVersion: String? = null,
     val feedbackTabs: Map<String, Long>? = null,
+    val lastContributePopupShown: Long? = null,
+    val lastDismissedAnnouncementId: Long? = null,
 ) {
     /** The first invalid value, null when all are fine. */
     fun problem(): String? = when {
@@ -151,6 +150,8 @@ data class SeenStateRequest(
         listOfNotNull(privacySetupVersion, changelogVersion).any { !VERSION_REGEX.matches(it) } -> "Invalid app version"
         feedbackTabs.orEmpty().keys.any { !TAB_REGEX.matches(it) } -> "Invalid feedback tab"
         feedbackTabs.orEmpty().values.any { it < 0 } -> "Invalid feedback tab time"
+        (lastContributePopupShown ?: 0L) < 0 -> "Invalid contribute popup time"
+        (lastDismissedAnnouncementId ?: 0L) < 0 -> "Invalid announcement number"
         else -> null
     }
 
