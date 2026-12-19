@@ -4740,7 +4740,9 @@ deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: only t
 code, body = call('POST', '/auth/refresh', body={'refreshToken': '  ', 'deviceName': 'x', 'deviceType': 'ANDROID'}, ok=400)
 check(re.search(r'(?i)refresh token|token must not be blank', str(body)) is not None, f'refresh: blank token: {str(body)[:100]}')
 deny('isAndroid required with a notification token', 'POST', '/auth/logout', None, 'logout: notification token without platform', body={'notificationToken': 'ab' * 32})
-deny('Invalid notification token', 'POST', '/auth/logout', None, 'logout: an APNs token that is not 64 hex', body={'notificationToken': 'nope', 'isAndroid': False})
+BAD_APNS_TOKENS = (('too short', 'a' * 63), ('too long', 'a' * 401), ('not hex', 'xy' * 32))
+for label, token in BAD_APNS_TOKENS:
+    deny('Invalid notification token', 'POST', '/auth/logout', None, f'logout: APNs token {label}', body={'notificationToken': token, 'isAndroid': False})
 call('POST', '/auth/logout', body={'allDevices': False}, ok=200)  # nothing to end: a logout always completes
 for route in ('/auth/send_reset_email', '/auth/send_delete_email'):
     deny('Invalid email', 'POST', route, None, f'{route}: bad email', params={'email': 'keine-mail'})
@@ -4777,7 +4779,15 @@ deny('Invalid session id', 'DELETE', '/sessions/{sessionId}', tn, 'end session: 
 deny('Session not found', 'DELETE', '/sessions/{sessionId}', tn, 'end session: unknown session', ok=404, vars={'sessionId': '0' * 24})
 
 # Users and friends
-deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, 'push token: APNs token that is not 64 hex', body={'token': 'nope', 'isAndroid': False})
+for label, token in BAD_APNS_TOKENS:
+    deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, f'push token: APNs token {label}', body={'token': token, 'isAndroid': False})
+for length in (120, 160, 400):  # longer than an iPhone's 64: simulators send 120 and 160
+    token = 'ef' * (length // 2)
+    with_token = lambda: mongo(f"print(db.refreshTokens.countDocuments({{userId: ObjectId('{un}'), pushToken: '{token}', pushProvider: 'APNS'}}))").strip()
+    call('POST', '/users/setnotificationtoken', tn, body={'token': token, 'isAndroid': False}, ok=200)
+    check(with_token() == '1', f'push token: an APNs token of {length} characters is stored')
+    call('POST', '/auth/logout', tn, body={'notificationToken': token, 'isAndroid': False}, ok=200)
+    check(with_token() == '0', f'logout: an APNs token of {length} characters is removed')
 deny('Token must not be blank', 'POST', '/users/setnotificationtoken', tn, 'push token: blank', body={'token': ' ', 'isAndroid': True})
 no_device = sign({'sub': un, 'type': 'access_token', 'jti': str(uuid.uuid4()), 'iat': int(time.time()), 'exp': int(time.time()) + 600})
 deny('Session not found', 'POST', '/users/setnotificationtoken', no_device, 'push token: access token without a device', ok=404, body={'token': 'fcm-no-device', 'isAndroid': True})
