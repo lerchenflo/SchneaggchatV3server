@@ -18,15 +18,7 @@ Source: user 2026-12-19: every release gets its own list and goes out only when 
 
 Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
 
-**Open on the server**
-
-Feedback board entries in `src/main/resources/seed/feedback_features.json` (from the client changelog 3.1.2; texts in German; a changed text also reaches the existing entries at the next start):
-
-- [ ] Seed new "map-style-night-city": new map style "Nachtstadt" (Night city): dark map with grey roads, plain white place symbols (blue for sport, nature and going out) and events as a big letter (the creator's first letter; blue own, green joined, orange others); Einstellungen → Schneaggmap → Kartenstil *(client changelog 3.1.2, 2026-12-10)*
-- [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
-- [ ] Seed new "answer-wall": open event invites show as cards above the bottom bar on every tab screen until answered (Beitreten / Ich komme, Vielleicht, Kein Interesse); a Vielleicht comes back 2 days before the start for the final answer; the user wants it as one of the big features. Seed update "events": answers now include Vielleicht (event detail page, participant list); the creator can set an optional sign-up deadline (Anmeldeschluss) in the create / edit popup, after it only people who are going still see the event and open Vielleicht answers get the free places in the order they answered. *(client changelog 3.1.2, 2026-12-12)*
-- [ ] Seed update "offline-sending": answers to event invites (Beitreten / Ich komme, Vielleicht, Kein Interesse) also work without internet: the card leaves the answer wall at once and the answer goes out by itself later, like messages (also with the app closed); if the server refuses it later (e.g. sign-up closed, event full) a message says so and the answer is undone. Same for reactions, poll votes, editing and deleting own messages in a chat: they show at once and go out later (a refused edit or delete shows a message and the message is back as before; new poll options still need internet). Also friend requests: sending, accepting, declining and taking one back work offline (an answered request leaves the list at once, the new friend's chat comes once online; removing a friend still needs internet). Also game results: a game played offline is uploaded by itself later and counts for the day it arrives (not the shared-phone games Undercover, Tic-Tac-Toe, Four in a row). *(client changelog 3.1.2, 2026-12-16)*
-- [ ] Seed update "image-messages": in the fullscreen picture you can now swipe left / right through all pictures of the chat (a picture not on the phone yet loads by itself); also in chat details → shared content → Images, older not-downloaded pictures now show with a download sign and load on tap. Description does not mention the viewer yet. *(client changelog 3.1.2, 2026-12-11)*
+**Open on the server:** nothing, everything is on `beta` (checked 2026-12-19).
 
 **At the release** (user)
 
