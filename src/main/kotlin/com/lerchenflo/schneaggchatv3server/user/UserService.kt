@@ -19,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.SeenStateRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
@@ -78,6 +79,15 @@ class UserService(
         /** Most ids one `/users/lookup` call may ask for. Part of the client contract. */
         const val LOOKUP_MAX_IDS = 100
     }
+
+    /**
+     * One monitor per user (striped, like ChatLocks) around every read and save of the settings. A user
+     * is saved as a whole, so of two devices that change settings at the same moment one would
+     * otherwise undo the other.
+     */
+    private val settingsLocks = Array(256) { Any() }
+
+    private fun settingsLock(userId: ObjectId): Any = settingsLocks[Math.floorMod(userId.hashCode(), settingsLocks.size)]
 
     fun ensureTestaccount(): User {
         val username = TESTACCOUNT_USERNAME
@@ -551,7 +561,8 @@ class UserService(
         publicEventPush: PublicEventPush?,
         lastContributePopupShown: Long?,
         lastDismissedAnnouncementId: Long?,
-    ) {
+        seen: SeenStateRequest?,
+    ): Unit = synchronized(settingsLock(userId)) {
         val user = userLookupService.findById(userId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
 
@@ -579,6 +590,8 @@ class UserService(
             areas.map { it.copy(name = it.name?.trim()?.ifEmpty { null }) }
         }
 
+        seen?.problem()?.let { problem -> throw IllegalArgumentException(problem) }
+
         // A pin names one of the user's chats. A pin of a chat the user left, or one that is gone,
         // is dropped instead of failing the request, so a stale pin on the client never blocks saving.
         val ownPins = pinnedChats?.let { pins ->
@@ -587,6 +600,10 @@ class UserService(
         }
 
         val current = user.settings
+        val now = Clock.System.now()
+
+        val newSeen = seen?.let { current.seen.add(it, now.toEpochMilliseconds()) } ?: current.seen
+        newSeen.problem()?.let { problem -> throw IllegalArgumentException(problem) }
 
         // Spelled out instead of the `?:` the other fields use: null is already taken here
         // ("leave unchanged"), so clearing the list back to the app defaults needs its own flag.
@@ -626,6 +643,7 @@ class UserService(
                 current.lastDismissedAnnouncementId,
                 lastDismissedAnnouncementId ?: current.lastDismissedAnnouncementId,
             ),
+            seen = newSeen,
         )
 
         if (newSettings == current) return
@@ -634,7 +652,6 @@ class UserService(
         // picture timestamp and the tags. Everything else is private and only reaches the own devices.
         val visibleToOthers = newSettings.profilePicVisibility != current.profilePicVisibility ||
                 newSettings.tagVisibility != current.tagVisibility
-        val now = Clock.System.now()
 
         // The bumped time gets the change into the next /users/sync of everyone it concerns
         if (visibleToOthers) {

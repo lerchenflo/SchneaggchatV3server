@@ -626,6 +626,7 @@ settings = {
     'navigationBar': [{'id': 'CHATS', 'visible': True}, {'id': 'MAP', 'visible': False}, {'id': 'A_LATER_SCREEN', 'visible': True}], 'resetNavigationBar': False,
     'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
     'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
+    'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.1.1', 'feedbackTabs': {'REQUESTS': NOW - 60_000}},
 }
 # A pin names one of the user's own chats (plan 1.3): everyone pins a DIRECT chat they are in
 for t, pin in ((ta, direct_chat_id(a, b)), (tb, direct_chat_id(a, b)), (tc, direct_chat_id(a, c)), (td, direct_chat_id(a, d))):
@@ -4373,6 +4374,38 @@ settings_reach({'profilePicVisibility': 'PUBLIC'}, 'picture visibility', friends
 settings_reach({'tagVisibility': {'sport': 'FRIENDS'}}, 'tag visibility', friends=True)
 settings_reach({'theme': 'wieder-hell', 'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, 'private and visible in one request', friends=True)
 settings_reach({'theme': 'und-dunkel', 'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, 'visible one sent unchanged')
+
+# What the user has already seen: every device sends its whole block, the server adds it up and nothing goes back
+def seen_after(body, label, expected, own=True):
+    got = (settings_reach({'seen': body}, f'seen: {label}', own=own).get('settings') or {}).get('seen')
+    check(got == expected, f'seen: {label}: {got}')
+
+
+mongo(f"db.users.updateOne({{_id: ObjectId('{u_nele}')}}, {{$unset: {{'settings.seen': ''}}}})")  # an account from before the block
+nothing_seen = {'onboardingSeen': False, 'tourTags': [], 'privacySetupVersion': None, 'changelogVersion': None, 'feedbackTabs': {}}
+seen_after({}, 'an empty block', nothing_seen, own=False)
+seen_after({**nothing_seen, 'tourTags': None, 'feedbackTabs': None}, 'a block with nothing in it', nothing_seen, own=False)
+first_seen = {'onboardingSeen': True, 'tourTags': ['chat', 'about_me'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.9.1', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 2000}}
+seen_after(first_seen, 'the first block', first_seen)
+seen_after(first_seen, 'the same block again', first_seen, own=False)
+seen_after(nothing_seen, 'a new device with an empty block', first_seen, own=False)
+seen_after({'onboardingSeen': False, 'tourTags': ['chat'], 'privacySetupVersion': '3.0.9', 'changelogVersion': '3.9', 'feedbackTabs': {'REQUESTS': NOW - 5000}}, 'a device that knows less', first_seen, own=False)
+seen_after({'privacySetupVersion': '3.1'}, 'the same version written shorter', first_seen, own=False)
+more_seen = {**first_seen, 'tourTags': ['chat', 'about_me', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 1500, 'GAMES': NOW - 1}}
+seen_after({'tourTags': ['map', 'chat', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'BUGS': NOW - 1500, 'GAMES': NOW - 1}}, 'another device adds its part, 3.10.0 is above 3.9.1', more_seen)
+seen_after({'changelogVersion': '3.9.9'}, '3.9.9 is below 3.10.0', more_seen, own=False)
+row = settings_reach({'theme': 'mit-seen'}, 'theme after the seen block')
+check(row['settings']['seen'] == more_seen, 'seen: a request without the block leaves it alone')
+check('"seen"' not in json.dumps([sync_row(t_piet, u_nele), lookup(t_piet, [u_nele])]), 'seen: never in another user\'s row')
+row = settings_reach({'seen': {'feedbackTabs': {'IMPLEMENTED': NOW + 30 * DAY}}}, 'seen: a time in the future')
+tab_time = row['settings']['seen']['feedbackTabs'].get('IMPLEMENTED', 0)
+check(abs(tab_time - time.time() * 1000) < 10_000, f'seen: a time in the future is stored as the server\'s time: {tab_time}')
+# Devices at the same moment: a user is saved as a whole, none may undo the other
+at_once(*[lambda i=i: call('POST', '/users/settings', t_nele, body={'seen': {'tourTags': [f'gleichzeitig_{i}']}}, ok=200) for i in range(8)],
+        lambda: call('POST', '/users/settings', t_nele, body={'language': 'it'}, ok=200), lambda: call('POST', '/users/settings', t_nele, body={'mapStyle': 'zugleich'}, ok=200))
+own_settings = sync_row(t_nele, u_nele)['settings']
+check({f'gleichzeitig_{i}' for i in range(8)} | set(more_seen['tourTags']) == set(own_settings['seen']['tourTags']) and own_settings['language'] == 'it' and own_settings['mapStyle'] == 'zugleich',
+      f'settings: ten changes at the same moment, none is lost: {own_settings["seen"]["tourTags"]}, {own_settings["language"]}, {own_settings["mapStyle"]}')
 row = user_answer('/users/changeprofile', t_nele, u_nele, 'self', 'own profile after a private setting', body=profile(u_nele, newStatus='Zurück'))
 check((newer_row(t_piet, u_nele, row.get('updatedAt', 0) - 1) or {}).get('userStatus') == 'Zurück', 'own profile after a private setting: the friend still gets it')
 for w in (ws_nele, ws_nele2, ws_piet):
@@ -4938,6 +4971,22 @@ for label, areas_ in [('null point', [{**area('z', box(47.0, 9.0)), 'polygon': [
     deny('Invalid request body', 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
 check(mongo(f"var u = db.users.findOne({{_id: ObjectId('{un}')}}); print((u.settings.notificationAreas || []).length)").strip() == '0',
       'refused area lists left the stored areas alone')
+noa_settings = lambda: mongo(f"var s = db.users.findOne({{_id: ObjectId('{un}')}}).settings; print(JSON.stringify([s.theme, s.seen]))").strip()
+mongo(f"db.users.updateOne({{_id: ObjectId('{un}')}}, {{$unset: {{'settings.seen': ''}}}})")
+call('POST', '/users/settings', tn, body={'seen': {'tourTags': [f'{i:060}' for i in range(200)], 'changelogVersion': '999999.0.0.1', 'feedbackTabs': {f'{"Tab_-" * 7}{i:05}': 0 for i in range(20)}}}, ok=200)
+noa_before = noa_settings()
+for why, bad_seen, label in [
+    ('Too many tour tags', {'tourTags': ['one more']}, 'tag 201'), ('Too many feedback tabs', {'feedbackTabs': {'ONE_MORE': 1}}, 'tab 21'),
+    ('Invalid tour tag', {'tourTags': [' ']}, 'blank tag'), ('Invalid tour tag', {'tourTags': ['x' * 61]}, 'tag of 61'),
+    *[('Invalid app version', {field: version}, f'{field} "{version}"') for field in ('privacySetupVersion', 'changelogVersion')
+      for version in ('unknown', '', '3.1.2-beta', '3..1', '1.2.3.4.5', '9999999', '-3.1')],
+    *[('Invalid feedback tab', {'feedbackTabs': {tab: 1}}, f'tab "{tab[:8]}"') for tab in ('', 'A.B', '$set', 'Ä', 'x' * 41)],
+    ('Invalid feedback tab time', {'feedbackTabs': {'BUGS': -1}}, 'negative time'),
+    ('Invalid request body', {'tourTags': [None]}, 'null tag'), ('Invalid request body', {'feedbackTabs': {'BUGS': None}}, 'null time'),
+    ('Invalid request body', {'feedbackTabs': {'BUGS': 'gestern'}}, 'time as text'), ('Invalid request body', 'alles', 'text instead of the block'),
+]:
+    deny(why, 'POST', '/users/settings', tn, f'settings: seen, {label}', body={'theme': 'nicht-speichern', 'seen': bad_seen})
+check(noa_settings() == noa_before and 'nicht-speichern' not in noa_before, 'a refused seen block changes nothing, also not the rest of the request')
 deny('Invalid recap year', 'GET', '/recap', tn, 'recap: year before the first', params={'year': 1999})
 deny('Invalid recap year', 'GET', '/recap', tn, 'recap: a future year', params={'year': 3000})
 deny('Invalid chat ID', 'POST', '/wake/send', tn, 'wake: chat id not an id', body={'chatId': 'nope', 'reason': 'x'})

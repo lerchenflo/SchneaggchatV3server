@@ -70,7 +70,7 @@ The two old top-level fields `lastContributePopupShown` and `lastDismissedAnnoun
 ## Steps
 1. [x] Feedback: `doneAt` and fewer `activityAt` moves - `FeedbackEnums.kt`, `FeedbackEntry.kt`, `FeedbackResponse.kt`, `FeedbackService.kt`, `api_test.py`
 2. [x] Private settings only reach the own devices - `User.kt`, `UserMapper.kt`, `UserService.kt`, `api_test.py`. Risk: an own row that does not move its time would never reach the second device, so the test covers sync and socket for both cases
-3. The `seen` block - `SeenState.kt` (new), `PersonalUserSettings.kt`, `UserController.kt`, `UserService.kt`, `api_test.py`. The two old fields stay where they are until step 4
+3. [x] The `seen` block - `PersonalUserSettings.kt` (with the new `SeenState`), `UserController.kt`, `UserService.kt`, `api_test.py`. The two old fields stay where they are until step 4
 4. Move the two old fields - `SeenStateMigration.kt` (new), `PersonalUserSettings.kt`, `UserService.kt`, `AnnouncementService.kt`, `AuthService.kt`, plus `api_test.py` (6 files: the field can only move everywhere at once)
 5. Full Docker test, contract to the app session, `Todo.md` (release list, what the first start logs, reminder to remove the migration and the two old request fields)
 
