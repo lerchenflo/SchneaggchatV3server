@@ -7,6 +7,14 @@
 - When a server change the user approved needs a client change: if a `SchneaggchatV3` session is live (`ListAgents`), send it with `SendMessage`; otherwise add it to the client repository's `plans/Todo.md`. That is the only client file agents may write to.
 - A handover describes the functionality and the exact field names, not the client's structure; the client agent designs its side. Requests from the client work the same way: they name what the server must do and the fields the client sends or reads, and this side decides the server structure and replies with the contract it built. See "Client and server projects" in the global `~/.claude/CLAUDE.md`.
 
+## Branches and servers
+
+- `main` = production server, which always builds from `main`. Only the user merges into `main`: never merge or push there, and don't offer to.
+- `beta` = test server (also called debug server). It holds no real user data: 3 or 4 testers use it with a beta app that each of them builds, installed next to their normal production app. Their production app keeps using the production server.
+- While a new version is in work, its changes go to `beta`, so the new app can be tested against the test server. `beta` may change and break as much as needed, also the protocol, as long as the change is known at the release; its database may be dropped. No migration or cleanup code for states that only exist there.
+- Every release has its own to-do list: the "Release X.Y.Z" section in the app's `todo/Todo.md`. A release goes out only when its features are completely implemented, server and app: check both sides against that list first.
+- Take care at a public release, when `beta` goes to `main`: real data gets migrated, the released app versions are in use, and server and app don't go out at the same moment. Collect what matters for it (deploy order, breaking changes, one-time migrations) in `Todo.md` or the plan while building.
+
 ## Website i18n (`src/main/resources/static/i18n/`)
 
 - When adding new `data-i18n` strings, only translate them into `strings-de.xml` and `strings-en.xml`. Skip `strings-de-at.xml` (Vorarlbergerisch) for new strings — the loader already falls back to the inline German text in the HTML when a key is missing from a locale file, so this is safe.

@@ -88,7 +88,7 @@ spots still missing. Removed with the other migrations in the cleanup release.
 
 ## Compatibility + migration
 - Server 3.1.2 goes live before or with app 3.1.2, as already needed for the reactions. `beta` must not
-  reach production before that: beta users use the production server.
+  go to `main` before that: the released apps use the production server. The test server can update any time.
 - Rolling the server back: the old code drops `version` when it saves a spot. After that delete the marker
   `map_entry_version_v1`, so the next start of the new server numbers those spots again.
 
