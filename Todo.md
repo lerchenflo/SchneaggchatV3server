@@ -18,32 +18,14 @@ Source: user 2026-12-19: every release gets its own list and goes out only when 
 
 Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
 
-**Open on the server:** the item below; everything else is on `beta` (checked 2026-12-19).
-
-- [ ] **"Already seen" follows the account: one `seen` block in the settings, feedback badge** (user, 2026-12-19, from the app session; interview done, plan approved). Goal: a new device does not show the tour, popups and announcements again that the user already saw on another one, and the feedback badge only counts what is really new. Field names below are the ones the app sends and reads; please message the app session the contract you built.
-  - **New block `seen`** in the own user's settings, and the same block as an optional field `seen` of `POST /users/settings` (missing = leave unchanged). Never in another user's row. The app always sends its whole block; the server adds it to the stored one, **nothing ever goes back**:
-    - `onboardingSeen: Boolean`, default false. Once true it stays true.
-    - `tourTags: List<String>`, default empty. Opaque names, sent ones are added to the stored ones.
-    - `privacySetupVersion: String?` and `changelogVersion: String?`, default null. App versions like `3.1.2`, the higher one wins (compared by number, `3.10.0` is higher than `3.9.1`), null changes nothing.
-    - `feedbackTabs: Map<String, Long>`, default empty. Feedback tab name (opaque, today `REQUESTS`, `BUGS`, `IMPLEMENTED`, `GAMES`) to server time in epoch millis. Per tab the higher time wins, tabs missing in the request stay.
-    - `lastContributePopupShown: Long`, default 0, the higher one wins. Moved, see migration.
-    - `lastDismissedAnnouncementId: Long`, default 0, the higher one wins. Moved, see migration.
-    - A time in the future (`feedbackTabs`, `lastContributePopupShown`) counts as the server's current time, else that account would never see a badge or the popup again.
-  - **Migration** (user, 2026-12-19): `lastContributePopupShown` and `lastDismissedAnnouncementId` move from the settings into `seen` with their stored values, for every account, the old fields go away. A new account gets `lastContributePopupShown` = registration time as today, inside `seen`. `/announcements/latest` keeps using the moved number.
-  - **Apps up to 3.1.1** still send the two old fields at the top level: please keep accepting them in the request (merged into `seen`) until these versions are gone, else a dismissed announcement comes back there. They don't need to get them back: checked in the 3.1.1 logic, a missing value neither opens the popup nor brings an announcement back, because `/announcements/latest` filters on the server.
-  - Nothing else to fill in for existing accounts: the updated app on the old device reports tour, privacy setup, changelog and feedback times (user decision). No feedback time at registration, the app starts it itself.
-  - Sensible limits for the number and length of tags, tab names and versions (10 tags today, more with each version).
-  - **Who gets woken:** the app sends its block after a sync, and on every visit to the board with something new in it. An update that changes nothing should not wake other devices, else two devices could keep each other busy. And `seen` concerns only the own devices: a settings change today also reaches everyone with a friendship row (`UserService.updateSettings`), friends should get nothing for it.
-  - **New field `doneAt: Long?`** (epoch millis) on every feedback entry the app gets (sync, details, answers to writes): the server time the entry became `IMPLEMENTED` or `FIXED`. Same status set again: unchanged. Any other status, or a changed type: null. A change of it must reach the app with the normal feedback sync. Null for everything that was done before this exists, and for seeded entries created as implemented (the app counts them by `createdAt`).
-  - **`activityAt` moves less:** only on creation, on a comment by someone else than the creator, and when an entry becomes `IMPLEMENTED` or `FIXED`. No longer on requested, planned, open or confirmed (user: "the stuff in between is not a problem"). 3.1.1 only shows fewer "updated" marks then.
-  - Who: only the account itself reads and writes its `seen` block; the status change stays admin only.
-  - Needed on `beta` for the two-device test, and in production before or with the app 3.1.2.
+**Open on the server:** nothing, everything is built (checked 2026-12-19). Last item: "already seen" follows the account (`docs/already-seen-sync-plan.md`): `seen` block in the settings with a migration, `doneAt` on feedback entries, private settings only reach the own devices.
 
 **At the release** (user)
 
-- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria").
+- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria"), `sync-16` with two devices on one account (nothing shown twice, and a setting changed on one device arrives on the other).
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production before or together with the app. At the merge keep the sitemap of `beta` (start page `2026-12-12`).
-- [ ] First start: the log shows "Map entry version migration: done" and the two dropped collections "Old push tokens".
+- [ ] First start: the log shows "Map entry version migration: done", "Seen state migration: done" and the two dropped collections "Old push tokens".
+- Going back to the old server after that: it doesn't find the last dismissed announcement any more, so dismissed ones show up once more.
 
 **What breaks for apps up to 3.1.1** (accepted, forced update to 3.1.2)
 
@@ -77,6 +59,7 @@ Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (
 - [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). **Live since the 3.1.1 server (on `main`), remove after 3.1.2** (user, 2026-12-19), with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
 - [ ] `MapEntryVersionMigration` (2026-12-18, `docs/map-version-sync-plan.md`): numbers the map spots stored before the version sync, so `GET /map/sync` hands them out. Runs once (marker `map_entry_version_v1` in `migrations`). Remove once it ran on production, with the old spots in `run.sh` (`OLD_MAP_JS`) and the "map migration" checks in `api_test.py`.
 - [ ] `OldPushTokenCleanup` (2026-12-18, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, phase 7): drops the old collections `firebasetokens` and `apnstokens` at the first start, no marker. Remove once it ran on production.
+- [ ] `SeenStateMigration` (2026-12-19, `docs/already-seen-sync-plan.md`): moves `lastContributePopupShown` and `lastDismissedAnnouncementId` of every account into `settings.seen` at the first start, no marker. Remove once it ran on production, with the old accounts in `run.sh` (`OLD_SEEN_JS`) and the "seen migration" check in `api_test.py`. The two old fields of the settings request (`seenOfOldApp`) go once no app up to 3.1.1 is in use.
 
 ---
 

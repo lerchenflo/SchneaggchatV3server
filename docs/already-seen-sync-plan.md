@@ -1,5 +1,5 @@
 # "Already seen" follows the account - Plan
-Status: in progress · Date: 2026-12-19 · Release: 3.1.2
+Status: built, open: two-device test with the new app · Date: 2026-12-19 · Release: 3.1.2
 
 ## Goal
 A new device does not show the tour, the privacy card, the changelog, the contribute popup and announcements again, and the feedback badge only counts what is really new. The server stores per account what was already seen and tells the app when a feedback entry was done.
@@ -71,18 +71,18 @@ The two old top-level fields `lastContributePopupShown` and `lastDismissedAnnoun
 1. [x] Feedback: `doneAt` and fewer `activityAt` moves - `FeedbackEnums.kt`, `FeedbackEntry.kt`, `FeedbackResponse.kt`, `FeedbackService.kt`, `api_test.py`
 2. [x] Private settings only reach the own devices - `User.kt`, `UserMapper.kt`, `UserService.kt`, `api_test.py`. Risk: an own row that does not move its time would never reach the second device, so the test covers sync and socket for both cases
 3. [x] The `seen` block - `PersonalUserSettings.kt` (with the new `SeenState`), `UserController.kt`, `UserService.kt`, `api_test.py`. The two old fields stay where they are until step 4
-4. Move the two old fields - `SeenStateMigration.kt` (new), `PersonalUserSettings.kt`, `UserService.kt`, `AnnouncementService.kt`, `AuthService.kt`, plus `api_test.py` (6 files: the field can only move everywhere at once)
-5. Full Docker test, contract to the app session, `Todo.md` (release list, what the first start logs, reminder to remove the migration and the two old request fields)
+4. [x] Move the two old fields - `SeenStateMigration.kt` (new), `PersonalUserSettings.kt`, `UserController.kt`, `UserService.kt`, `AnnouncementService.kt`, `Announcement.kt` (comment), `AuthService.kt`, `run.sh` (old accounts before the first start), `api_test.py`. More than 5 files: the fields can only move everywhere at once
+5. [x] Full Docker test, contract to the app session, `Todo.md` (release list, what the first start logs, reminder to remove the migration and the two old request fields)
 
 Every step: compile, diff review, commit on OK. Rollback: revert the commit, the new fields are simply ignored.
 
 ## Done criteria + verification
-- `api_test.py`: defaults, every adding-up rule (also `3.10.0` against `3.9.1`), two requests at the same time keep both tags, a future time is stored as now, the two old request fields end up in `seen`, the migration on accounts with old fields, with both and with none, and on a second start, an unchanged request moves no time and sends no socket message, a friend gets nothing for private settings but still gets visibility changes, every refusal, the `doneAt` and `activityAt` rules.
+- `api_test.py`: defaults, every adding-up rule (also `3.10.0` against `3.9.1`), two requests at the same time keep both tags, a future time is stored as now, the two old request fields end up in `seen`, the migration on accounts with old fields, with both and with none, accounts already moved (a second start), an unchanged request moves no time and sends no socket message, a friend gets nothing for private settings but still gets visibility changes, every refusal, the `doneAt` and `activityAt` rules.
 - Full Docker test passes.
 - User: two devices on one account with the new app.
 
-## For the app session
-- A device that stored a time in the future (its clock runs ahead) always knows "more" than the server, which lowers the time to now. Every block it sends would then change the stored value and wake the other devices. The app has to lower its own times to the server's time first.
-- A version has to be numbers with dots. `getVersionName()` on iOS can answer `unknown`; sent as `changelogVersion`, the whole block would be refused with 400. The app has to leave it out then.
+## For the app session (both solved there, 2026-12-19)
+- A time in the future is lowered to the server's time. `feedbackTabs` only holds server times; for `lastContributePopupShown` the app takes over the lower time from the answer, else it would send its own again and again.
+- A version has to be numbers with dots. The app sends null for anything else (`getVersionName()` on iOS can answer `unknown`).
 
 ## Open points
