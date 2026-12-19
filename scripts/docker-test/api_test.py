@@ -2842,6 +2842,42 @@ check(any(x.get('editedAt') and x.get('canEdit') is False for x in comments) and
 call('DELETE', '/feedback/deletecomment', tc, params={'commentid': cm.get('id') if isinstance(cm, dict) else '0' * 24}, ok=200)
 call('POST', '/feedback/sync', tb, body=[{'id': fe, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
 
+# Being done is the only status change that counts as news: it sets doneAt and moves activityAt
+def set_status(entry_id, status):
+    code, x = call('POST', '/feedback/status', ta, body={'entryId': entry_id, 'status': status}, ok=200)
+    return x if isinstance(x, dict) else {}
+
+
+fresh_rows = {x['id']: x for x in (fs.get('updatedEntries', []) if isinstance(fs, dict) else [])}
+check(seeded and all('doneAt' in fresh_rows[i] and fresh_rows[i]['doneAt'] is None for i in seeded), 'seeded feedback entries: doneAt null')
+for created, between, done in ((fn, ('PLANNED', 'REQUESTED'), 'IMPLEMENTED'), (fn2, ('CONFIRMED', 'OPEN'), 'FIXED')):
+    created = created if isinstance(created, dict) else {}
+    last = created
+    check('doneAt' in created and created['doneAt'] is None, f'feedback {done}: a new entry has doneAt null')
+    for status in between:
+        x = set_status(created.get('id'), status)
+        check(x.get('status') == status and x.get('updatedAt', 0) > last.get('updatedAt', 0) and x.get('activityAt') == created.get('activityAt') and x.get('doneAt') is None,
+              f'feedback {status}: moves updatedAt, not activityAt, doneAt stays null')
+        last = x
+    x = set_status(created.get('id'), done)
+    check(x.get('doneAt') and x['doneAt'] == x.get('activityAt') == x.get('updatedAt') and x['doneAt'] > last.get('updatedAt', 0), f'feedback {done}: doneAt and activityAt are the time of the change')
+    again = set_status(created.get('id'), done)
+    check(again.get('doneAt') == x.get('doneAt') and again.get('activityAt') == x.get('activityAt'), f'feedback {done} set again: doneAt and activityAt stay')
+    code, y = call('POST', '/feedback/sync', td, body=[{'id': created.get('id'), 'timeStamp': str(last.get('updatedAt', 0))}], params={'page': 0, 'page_size': 400}, ok=200)
+    synced = next((r for r in (y.get('updatedEntries', []) if isinstance(y, dict) else []) if r.get('id') == created.get('id')), {})
+    check(synced.get('doneAt') == x.get('doneAt'), f'feedback {done}: the sync brings doneAt to a client with the older row')
+    code, y = call('GET', '/feedback/details', td, params={'entryid': created.get('id')}, ok=200)
+    check(isinstance(y, dict) and (y.get('entry') or {}).get('doneAt') == x.get('doneAt'), f'feedback {done}: details carry doneAt')
+    back = set_status(created.get('id'), between[0])
+    check('doneAt' in back and back['doneAt'] is None and back.get('activityAt') == x.get('activityAt'), f'feedback {done} taken back: doneAt null, activityAt stays')
+    x2 = set_status(created.get('id'), done)
+    check(x2.get('doneAt', 0) > x.get('doneAt', 0) and x2.get('activityAt') == x2.get('doneAt'), f'feedback {done} a second time: a new doneAt')
+    edit = {'entryId': created.get('id'), 'type': created.get('type'), 'title': 'Erledigt', 'description': 'Text', 'tags': ['UI']}
+    code, y = call('POST', '/feedback/edit', td, body=edit, ok=200)
+    check(isinstance(y, dict) and y.get('doneAt') == x2.get('doneAt') and y.get('activityAt') == x2.get('activityAt'), f'feedback {done}: a text edit keeps doneAt')
+    code, y = call('POST', '/feedback/edit', td, body={**edit, 'type': 'BUG' if created.get('type') == 'FEATURE' else 'FEATURE'}, ok=200)
+    check(isinstance(y, dict) and 'doneAt' in y and y['doneAt'] is None and y.get('activityAt') == x2.get('activityAt'), f'feedback {done}: a changed type clears doneAt')
+
 # ─── Announcements ────────────────────────────────────────────────────────────
 texts = {lang: {'title': f'Neu ({lang})', 'body': f'Text ({lang})'} for lang in ('german', 'austrian', 'english', 'italian')}
 code, an = call('POST', '/announcements/admin/create', ta, body={'id': None, **texts, 'expiresAt': NOW + 7 * DAY, 'platforms': ['ANDROID', 'IOS', 'DESKTOP']}, ok=200)

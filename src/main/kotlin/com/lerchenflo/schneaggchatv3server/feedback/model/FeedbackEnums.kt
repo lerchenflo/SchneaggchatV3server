@@ -13,6 +13,9 @@ enum class FeedbackStatus(val type: FeedbackType) {
     CONFIRMED(FeedbackType.BUG),
     FIXED(FeedbackType.BUG);
 
+    /** The wish is built or the bug is fixed, see [FeedbackEntry.doneAt]. */
+    val isDone: Boolean get() = this == IMPLEMENTED || this == FIXED
+
     companion object {
         /** The status a freshly created entry starts in - clients cannot choose it. */
         fun initialFor(type: FeedbackType): FeedbackStatus = when (type) {
