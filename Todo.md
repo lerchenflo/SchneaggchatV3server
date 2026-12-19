@@ -18,7 +18,26 @@ Source: user 2026-12-19: every release gets its own list and goes out only when 
 
 Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
 
-**Open on the server:** nothing, everything is on `beta` (checked 2026-12-19).
+**Open on the server:** the item below; everything else is on `beta` (checked 2026-12-19).
+
+- [ ] **"Already seen" follows the account: one `seen` block in the settings, feedback badge** (user, 2026-12-19, from the app session; interview done, plan approved). Goal: a new device does not show the tour, popups and announcements again that the user already saw on another one, and the feedback badge only counts what is really new. Field names below are the ones the app sends and reads; please message the app session the contract you built.
+  - **New block `seen`** in the own user's settings, and the same block as an optional field `seen` of `POST /users/settings` (missing = leave unchanged). Never in another user's row. The app always sends its whole block; the server adds it to the stored one, **nothing ever goes back**:
+    - `onboardingSeen: Boolean`, default false. Once true it stays true.
+    - `tourTags: List<String>`, default empty. Opaque names, sent ones are added to the stored ones.
+    - `privacySetupVersion: String?` and `changelogVersion: String?`, default null. App versions like `3.1.2`, the higher one wins (compared by number, `3.10.0` is higher than `3.9.1`), null changes nothing.
+    - `feedbackTabs: Map<String, Long>`, default empty. Feedback tab name (opaque, today `REQUESTS`, `BUGS`, `IMPLEMENTED`, `GAMES`) to server time in epoch millis. Per tab the higher time wins, tabs missing in the request stay.
+    - `lastContributePopupShown: Long`, default 0, the higher one wins. Moved, see migration.
+    - `lastDismissedAnnouncementId: Long`, default 0, the higher one wins. Moved, see migration.
+    - A time in the future (`feedbackTabs`, `lastContributePopupShown`) counts as the server's current time, else that account would never see a badge or the popup again.
+  - **Migration** (user, 2026-12-19): `lastContributePopupShown` and `lastDismissedAnnouncementId` move from the settings into `seen` with their stored values, for every account, the old fields go away. A new account gets `lastContributePopupShown` = registration time as today, inside `seen`. `/announcements/latest` keeps using the moved number.
+  - **Apps up to 3.1.1** still send the two old fields at the top level: please keep accepting them in the request (merged into `seen`) until these versions are gone, else a dismissed announcement comes back there. They don't need to get them back: checked in the 3.1.1 logic, a missing value neither opens the popup nor brings an announcement back, because `/announcements/latest` filters on the server.
+  - Nothing else to fill in for existing accounts: the updated app on the old device reports tour, privacy setup, changelog and feedback times (user decision). No feedback time at registration, the app starts it itself.
+  - Sensible limits for the number and length of tags, tab names and versions (10 tags today, more with each version).
+  - **Who gets woken:** the app sends its block after a sync, and on every visit to the board with something new in it. An update that changes nothing should not wake other devices, else two devices could keep each other busy. And `seen` concerns only the own devices: a settings change today also reaches everyone with a friendship row (`UserService.updateSettings`), friends should get nothing for it.
+  - **New field `doneAt: Long?`** (epoch millis) on every feedback entry the app gets (sync, details, answers to writes): the server time the entry became `IMPLEMENTED` or `FIXED`. Same status set again: unchanged. Any other status, or a changed type: null. A change of it must reach the app with the normal feedback sync. Null for everything that was done before this exists, and for seeded entries created as implemented (the app counts them by `createdAt`).
+  - **`activityAt` moves less:** only on creation, on a comment by someone else than the creator, and when an entry becomes `IMPLEMENTED` or `FIXED`. No longer on requested, planned, open or confirmed (user: "the stuff in between is not a problem"). 3.1.1 only shows fewer "updated" marks then.
+  - Who: only the account itself reads and writes its `seen` block; the status change stays admin only.
+  - Needed on `beta` for the two-device test, and in production before or with the app 3.1.2.
 
 **At the release** (user)
 
