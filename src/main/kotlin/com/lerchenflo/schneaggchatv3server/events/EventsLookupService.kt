@@ -2,11 +2,18 @@
 
 package com.lerchenflo.schneaggchatv3server.events
 
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasAccepted
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isFull
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
 import com.lerchenflo.schneaggchatv3server.repository.EventRepository
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.FindAndModifyOptions
@@ -17,14 +24,23 @@ import org.springframework.data.mongodb.core.query.Update
 import org.springframework.stereotype.Service
 import kotlin.jvm.optionals.getOrNull
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+
+/** Who hears live about an event change: [withAccess] get the event, [withoutAccess] only that it is gone. */
+data class EventAudience(val withAccess: Set<ObjectId>, val withoutAccess: Set<ObjectId>)
 
 @Service
 class EventsLookupService(
     private val eventRepository: EventRepository,
     private val mongoTemplate: MongoTemplate,
+    private val chatLookupService: ChatLookupService,
 ) {
+    /** The event [eventId] while it is not soft-deleted: the base of every write to an event. */
+    private fun live(eventId: ObjectId): Criteria =
+        Criteria.where("_id").`is`(eventId).and("deletedAt").`is`(null)
+
     /**
      * Events that have not started yet and have at least one reminder. The scheduler picks the due
      * reminders from these in memory: there are few future events, and the due time depends on
@@ -32,7 +48,8 @@ class EventsLookupService(
      */
     fun getUpcomingEventsWithReminders(now: Instant): List<Event> {
         val query = Query(
-            Criteria.where("reminderMinutes.0").exists(true)
+            Criteria.where("deletedAt").`is`(null)
+                .and("reminderMinutes.0").exists(true)
                 .and("startDate.epochSeconds").gt(now.epochSeconds)
         )
         return mongoTemplate.find(query, Event::class.java)
@@ -49,7 +66,7 @@ class EventsLookupService(
     fun claimReminders(event: Event, claimedLead: Int, leadMinutes: Collection<Int>): Boolean {
         val entries = leadMinutes.distinct().map { SentReminder(leadMinutes = it, startDate = event.startDate) }
         val query = Query(
-            Criteria.where("_id").`is`(event.id)
+            live(event.id)
                 .and("startDate.epochSeconds").`is`(event.startDate.epochSeconds)
                 .and("startDate.nanosecondsOfSecond").`is`(event.startDate.nanosecondsOfSecond)
                 .and("sentReminders").not().elemMatch(
@@ -71,7 +88,7 @@ class EventsLookupService(
     fun getActiveEvents(): List<Event> {
         val now = Clock.System.now()
         val query = Query(
-            Criteria().orOperator(
+            Criteria.where("deletedAt").`is`(null).orOperator(
                 Criteria.where("closeDate").gt(now),
                 Criteria.where("closeDate").`is`(null).and("startDate").gt(now),
             )
@@ -79,8 +96,104 @@ class EventsLookupService(
         return mongoTemplate.find(query, Event::class.java)
     }
 
+    /**
+     * Recap only: every event [userId] created or accepted that started by [now], soft-deleted ones
+     * included (the caller drops the cancelled ones, see [com.lerchenflo.schneaggchatv3server.events.eventmodel.tookPlace]).
+     */
+    fun findStartedGoing(userId: ObjectId, now: Instant): List<Event> {
+        val query = Query(
+            Criteria.where("startDate.epochSeconds").lte(now.epochSeconds).orOperator(
+                Criteria.where("creatorId").`is`(userId),
+                Criteria.where("participations").elemMatch(
+                    Criteria.where("userId").`is`(userId)
+                        .and("status").`is`(EventParticipationStatus.ACCEPTED.name)
+                ),
+            )
+        )
+        return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /** [accessibleEvents] for a single event. */
+    fun canAccess(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
+        accessibleEvents(requesterId, listOf(event), friends).isNotEmpty()
+
+    /**
+     * Those of [events] that [requesterId] gets: the visibility rule, and once nobody can join any more
+     * (sign-up closed or event full) only the people who are in. So nobody without a place sees where
+     * and when it is. [friends] are the accepted friends of [requesterId].
+     */
+    fun accessibleEvents(requesterId: ObjectId, events: List<Event>, friends: List<ObjectId>): List<Event> {
+        val visible = events.filter { canSeeByVisibility(requesterId, it, friends) }
+        val members = chatMembersOf(visible.filter { it.maxUsers != null })
+        val now = Clock.System.now()
+        return visible.filter { hasPlaceOrCanJoin(requesterId, it, members[it.chatId].orEmpty(), now) }
+    }
+
+    /**
+     * Who hears live about a change of [event]: its creator, the invited users, [also], and unless it is
+     * invite-only the creator's friends. Split by the same rule as [accessibleEvents]. Strangers with a
+     * public event are not in it, they get changes with their next sync (user 2026-12-19).
+     */
+    fun audienceOf(event: Event, creatorFriends: Set<ObjectId>, also: Collection<ObjectId> = emptyList()): EventAudience {
+        val users = buildSet {
+            add(event.creatorId)
+            addAll(event.invitedUsers)
+            addAll(also)
+            if (event.visibility != EventVisibility.INVITED_FRIENDS_ONLY) addAll(creatorFriends)
+        }
+        val members = if (event.maxUsers == null) emptySet() else chatMembersOf(listOf(event))[event.chatId].orEmpty()
+        val now = Clock.System.now()
+        val [withAccess, withoutAccess] = users.partition {
+            isVisibleTo(it, event, isCreatorsFriend = it in creatorFriends) && hasPlaceOrCanJoin(it, event, members, now)
+        }
+        return EventAudience(withAccess.toSet(), withoutAccess.toSet())
+    }
+
+    /** The access rule without the visibility. [members] are the members of the event's chat, needed only with a user limit. */
+    private fun hasPlaceOrCanJoin(userId: ObjectId, event: Event, members: Set<ObjectId>, now: Instant): Boolean =
+        (!event.isSignupClosed(now) || event.keepsAccessAfterDeadline(userId)) &&
+            (!event.isFull(members) || event.isGoing(userId) || userId in members)
+
+    /** The members of the chats of [events], by chat id, in one query. */
+    private fun chatMembersOf(events: List<Event>): Map<ObjectId, Set<ObjectId>> =
+        chatLookupService.getMembersOfChats(events.mapNotNull { it.chatId })
+            .groupBy({ it.chatId }, { it.userId })
+            .mapValues { it.value.toSet() }
+
+    /** False once nobody new gets in any more: sign-up is closed or the event is full. */
+    fun canBeJoined(event: Event): Boolean = !event.isSignupClosed(Clock.System.now()) && !isFull(event)
+
+    fun isFull(event: Event): Boolean =
+        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty())
+
+    /**
+     * True when [userId] could not join [event] any more because its places are taken. Someone already
+     * in keeps their place, so they may still step back to MAYBE (which frees it).
+     */
+    fun isFullFor(event: Event, userId: ObjectId): Boolean {
+        if (event.maxUsers == null) return false
+        val members = chatMembersOf(listOf(event))[event.chatId].orEmpty()
+        val hasPlace = if (event.chatId != null) userId in members else event.hasAccepted(userId)
+        return !hasPlace && event.isFull(members)
+    }
+
+    /** The visibility rule alone, whether or not the event can still be joined. */
+    fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
+        isVisibleTo(requesterId, event, isCreatorsFriend = event.creatorId in friends)
+
+    private fun isVisibleTo(userId: ObjectId, event: Event, isCreatorsFriend: Boolean): Boolean {
+        if (event.creatorId == userId) return true
+        return when (event.visibility) {
+            EventVisibility.PUBLIC -> true //Public events all get synched
+            //The creator's friends, plus whoever got invited (a group member may invite their own friends)
+            EventVisibility.FRIENDS_ONLY -> isCreatorsFriend || userId in event.invitedUsers
+            EventVisibility.INVITED_FRIENDS_ONLY -> userId in event.invitedUsers //Only explicitly invited users can access
+        }
+    }
+
+    /** Null for a soft-deleted event too. */
     fun findById(eventId: ObjectId): Event? {
-        return eventRepository.findById(eventId).getOrNull()
+        return eventRepository.findById(eventId).getOrNull()?.takeIf { it.deletedAt == null }
     }
 
     fun findById(eventId: String): Event? {
@@ -122,7 +235,7 @@ class EventsLookupService(
      */
     fun updateContent(edited: Event): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(edited.id)),
+            Query(live(edited.id)),
             Update()
                 .set("categoryId", edited.categoryId)
                 .set("tagIds", edited.tagIds)
@@ -132,6 +245,7 @@ class EventsLookupService(
                 .set("location", edited.location)
                 .set("startDate", edited.startDate)
                 .set("closeDate", edited.closeDate)
+                .set("signupDeadline", edited.signupDeadline)
                 .set("invitedUsers", edited.invitedUsers)
                 .set("visibility", edited.visibility)
                 .set("maxUsers", edited.maxUsers)
@@ -140,7 +254,11 @@ class EventsLookupService(
                 .set("reminderMinutes", edited.reminderMinutes)
                 .set("sentReminders", edited.sentReminders)
                 .set("updatedAt", edited.updatedAt)
-                .set("updatedBy", edited.updatedBy),
+                .set("updatedBy", edited.updatedBy)
+                // Only set to mark a new deadline's 1-day reminder as skipped, in the same write as the
+                // deadline, so the scheduler never sees it open. Otherwise left as it is: the scheduler
+                // may have just claimed it.
+                .apply { edited.signupReminderSentFor?.let { set("signupReminderSentFor", it) } },
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
         )
@@ -154,7 +272,7 @@ class EventsLookupService(
      */
     fun linkChat(eventId: ObjectId, chatId: ObjectId, updatedBy: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(null)),
+            Query(live(eventId).and("chatId").`is`(null)),
             Update()
                 .set("chatId", chatId)
                 .set("previousChatId", null)
@@ -179,7 +297,7 @@ class EventsLookupService(
             .set("updatedAt", Clock.System.now())
         updatedBy?.let { update.set("updatedBy", it) }
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("chatId").`is`(chatId)),
+            Query(live(eventId).and("chatId").`is`(chatId)),
             update,
             FindAndModifyOptions.options().returnNew(true),
             Event::class.java
@@ -194,7 +312,7 @@ class EventsLookupService(
      */
     fun clearPreviousChat(eventId: ObjectId, chatId: ObjectId): Event? {
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("previousChatId").`is`(chatId)),
+            Query(live(eventId).and("previousChatId").`is`(chatId)),
             Update()
                 .set("previousChatId", null)
                 .set("updatedAt", Clock.System.now()),
@@ -203,17 +321,36 @@ class EventsLookupService(
         )
     }
 
+    /**
+     * Soft delete: every read and write of this service then treats the event as gone. It also
+     * loses its chat links, so neither the chat nor a reconnect finds it any more.
+     */
     fun deleteEvent(event: Event) {
+        val now = Clock.System.now()
+        mongoTemplate.updateFirst(
+            Query(live(event.id)),
+            Update()
+                .set("deletedAt", now)
+                .set("chatId", null)
+                .set("previousChatId", null)
+                .set("updatedAt", now),
+            Event::class.java
+        )
+    }
+
+    /** Removes the document for good. Only for account deletion. */
+    fun eraseEvent(event: Event) {
         eventRepository.delete(event)
     }
 
-    /** Every event [userId] created (account deletion). */
+    /** Every event [userId] created, soft-deleted ones included (account deletion). */
     fun findByCreator(userId: ObjectId): List<Event> =
         mongoTemplate.find(Query(Criteria.where("creatorId").`is`(userId)), Event::class.java)
 
     /**
-     * Account deletion: takes [userId] off every other event's invite list and participations.
-     * @return the changed events, for the event update to their audience.
+     * Account deletion: takes [userId] off every other event's invite list and participations,
+     * soft-deleted events included.
+     * @return the changed events that are not deleted, for the event update to their audience.
      */
     fun removeUserFromEvents(userId: ObjectId): List<Event> {
         val query = Query(
@@ -233,7 +370,104 @@ class EventsLookupService(
                 .set("updatedAt", Clock.System.now()),
             Event::class.java
         )
-        return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids)), Event::class.java)
+        return mongoTemplate.find(Query(Criteria.where("_id").`in`(ids).and("deletedAt").`is`(null)), Event::class.java)
+    }
+
+    /**
+     * Events whose sign-up deadline passed and that have not ended. Whether the resolution already ran
+     * for the current deadline is checked by the caller and by [claimSignupResolution].
+     */
+    fun getEventsDueForSignupResolution(now: Instant): List<Event> {
+        val query = Query(
+            Criteria.where("deletedAt").`is`(null).and("signupDeadline.epochSeconds").lte(now.epochSeconds).orOperator(
+                Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
+                Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt(now.epochSeconds),
+            )
+        )
+        return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /**
+     * Marks the sign-up resolution of [event]'s current deadline as done, in one atomic write. Only
+     * succeeds while the deadline is still the one [event] was read with and was not resolved yet, so
+     * two scheduler runs (or a run and an edit that moved the deadline) never resolve it twice.
+     *
+     * @return the event as it is now, to resolve from, or null when there is nothing to claim.
+     */
+    fun claimSignupResolution(event: Event): Event? = claimForDeadline(event, "signupResolvedFor")
+
+    /**
+     * Events whose sign-up deadline is at most a day ahead and not passed yet. Whether the reminder
+     * was already handled for the current deadline is checked by the caller and by [claimSignupReminder].
+     */
+    fun getEventsDueForSignupReminder(now: Instant): List<Event> {
+        val query = Query(
+            Criteria.where("deletedAt").`is`(null)
+                .and("signupDeadline.epochSeconds").gt(now.epochSeconds).lte((now + 1.days).epochSeconds)
+        )
+        return mongoTemplate.find(query, Event::class.java)
+    }
+
+    /**
+     * Marks the reminder one day before [event]'s current deadline as sent, with the same rules as
+     * [claimSignupResolution], so it goes out once per deadline value.
+     *
+     * @return the event as it is now, to pick the recipients from, or null when there is nothing to claim.
+     */
+    fun claimSignupReminder(event: Event): Event? = claimForDeadline(event, "signupReminderSentFor")
+
+    /** Sets the marker [field] to [event]'s deadline while that deadline is unchanged and the marker does not hold it yet. */
+    private fun claimForDeadline(event: Event, field: String): Event? {
+        val deadline = event.signupDeadline ?: return null
+        val query = Query(
+            live(event.id)
+                .and("signupDeadline.epochSeconds").`is`(deadline.epochSeconds)
+                .and("signupDeadline.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
+                .norOperator(
+                    Criteria.where("$field.epochSeconds").`is`(deadline.epochSeconds)
+                        .and("$field.nanosecondsOfSecond").`is`(deadline.nanosecondsOfSecond)
+                )
+        )
+        return mongoTemplate.findAndModify(
+            query,
+            Update().set(field, deadline),
+            FindAndModifyOptions.options().returnNew(true),
+            Event::class.java
+        )
+    }
+
+    /**
+     * Sets [userId]'s answer to [status], but only while it is still one of [from]; with SEEN in [from]
+     * a user without any entry counts too and gets one. So an answer that changed meanwhile (an admin
+     * add, a dismiss) is never overwritten.
+     *
+     * @return the updated event, or null when the answer was no longer one of [from].
+     */
+    fun changeParticipationIf(eventId: ObjectId, userId: ObjectId, from: Set<EventParticipationStatus>, status: EventParticipationStatus): Event? {
+        val now = Clock.System.now()
+        val returnNew = FindAndModifyOptions.options().returnNew(true)
+        val changed = mongoTemplate.findAndModify(
+            Query(
+                live(eventId).and("participations").elemMatch(
+                    Criteria.where("userId").`is`(userId).and("status").`in`(from.map { it.name })
+                )
+            ),
+            Update()
+                .set("participations.\$.status", status)
+                .set("participations.\$.updatedAt", now)
+                .set("updatedAt", now),
+            returnNew,
+            Event::class.java
+        )
+        if (changed != null || EventParticipationStatus.SEEN !in from) return changed
+        return mongoTemplate.findAndModify(
+            Query(live(eventId).and("participations.userId").ne(userId)),
+            Update()
+                .push("participations", EventParticipation(userId = userId, status = status, updatedAt = now))
+                .set("updatedAt", now),
+            returnNew,
+            Event::class.java
+        )
     }
 
     fun findParticipation(event: Event, userId: ObjectId): EventParticipation? {
@@ -250,7 +484,7 @@ class EventsLookupService(
     fun setParticipationIfPresent(eventId: ObjectId, userId: ObjectId, status: EventParticipationStatus): Event? {
         val now = Clock.System.now()
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("participations.userId").`is`(userId)),
+            Query(live(eventId).and("participations.userId").`is`(userId)),
             Update()
                 .set("participations.\$.status", status)
                 .set("participations.\$.updatedAt", now)
@@ -271,7 +505,7 @@ class EventsLookupService(
     fun addInvitedUser(eventId: ObjectId, userId: ObjectId): Event? {
         val now = Clock.System.now()
         return mongoTemplate.findAndModify(
-            Query(Criteria.where("_id").`is`(eventId).and("invitedUsers").ne(userId)),
+            Query(live(eventId).and("invitedUsers").ne(userId)),
             Update()
                 .addToSet("invitedUsers", userId)
                 .set("updatedAt", now),
@@ -301,7 +535,7 @@ class EventsLookupService(
         val returnNew = FindAndModifyOptions.options().returnNew(true)
 
         val insertQuery = Query(
-            Criteria.where("_id").`is`(eventId).and("participations.userId").ne(userId)
+            live(eventId).and("participations.userId").ne(userId)
         )
         val insert = Update()
             .push("participations", EventParticipation(userId = userId, status = status, updatedAt = now))
@@ -312,7 +546,7 @@ class EventsLookupService(
         }
 
         val replaceQuery = Query(
-            Criteria.where("_id").`is`(eventId).and("participations.userId").`is`(userId)
+            live(eventId).and("participations.userId").`is`(userId)
         )
         val replace = Update()
             .set("participations.\$.status", status)

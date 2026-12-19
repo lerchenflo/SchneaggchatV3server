@@ -379,13 +379,17 @@ sealed class LocationData {
 
 
     @TypeAlias("food_greek")
-    class FoodGreek : LocationData() {
+    class FoodGreek : LocationData() { // no attributes, so no data class: needs its own equals
         override fun schema() = emptyList<AttributeDefinition>()
+        override fun equals(other: Any?) = other is FoodGreek
+        override fun hashCode() = FoodGreek::class.hashCode()
     }
 
     @TypeAlias("food_austrian")
-    class FoodAustrian : LocationData() {
+    class FoodAustrian : LocationData() { // see FoodGreek
         override fun schema() = emptyList<AttributeDefinition>()
+        override fun equals(other: Any?) = other is FoodAustrian
+        override fun hashCode() = FoodAustrian::class.hashCode()
     }
 
     @TypeAlias("food_other")

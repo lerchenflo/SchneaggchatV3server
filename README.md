@@ -71,17 +71,17 @@ Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body
 | `GET` | `/auth/delete_account` | Delete account via token | **Query**:<br>`token`: String |
 
 ## Chats
-Every conversation is a chat: `DIRECT` (two users, one per pair, it outlives the friendship and is read-only without an ACCEPTED friendship) or `GROUP`. Members are rows in `chatmembers` (`role` `ADMIN`/`MEMBER`, `muted`, `joinedAt`, `joinedAtVersion`). `historyVisibility`: `SINCE_JOIN` (default, also every group from before the chat model) shows a member only messages created after their join; `FULL` shows the whole history (DIRECT chats, or picked at create). Refusals answer the code as body: `CHAT_NOT_FOUND` 404, `CHAT_NOT_MEMBER` 403, `CHAT_NOT_FRIENDS` 403, `CHAT_DIRECT_NOT_ALLOWED` 400, `CHAT_ADMIN_ONLY` 403.
+Every conversation is a chat: `DIRECT` (two users, one per pair, it outlives the friendship and is read-only without an ACCEPTED friendship) or `GROUP`. Members are rows in `chatmembers` (`role` `ADMIN`/`MEMBER`, `muted`, `joinedAt`, `joinedAtVersion`). `historyVisibility`: `SINCE_JOIN` (default, also every group from before the chat model) shows a member only messages created after their join; `FULL` shows the whole history (DIRECT chats, the chat created for an event, or picked at create). Refusals answer the code as body: `CHAT_NOT_FOUND` 404, `CHAT_NOT_MEMBER` 403, `CHAT_NOT_FRIENDS` 403, `CHAT_DIRECT_NOT_ALLOWED` 400, `CHAT_ADMIN_ONLY` 403. Every change answers with the changed chat as `/chats/sync` would send it (`/chats/delete` answers empty), also when nothing changed.
 
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/chats/create` | Create a GROUP chat (only own friends as members) | **Multipart/Form-Data**:<br>`name`: String<br>`memberlist`: comma-separated user ids<br>`description`: String<br>`profilepic`: File<br>`membersCanAdd`: Boolean<br>`historyVisibility`: `FULL`/`SINCE_JOIN` (optional, default `SINCE_JOIN`) |
+| `POST` | `/chats/create` | Create a GROUP chat (only own friends as members) | **Multipart/Form-Data**:<br>`name`: String<br>`memberlist`: comma-separated user ids<br>`description`: String<br>`profilepic`: File<br>`membersCanAdd`: Boolean<br>`historyVisibility`: `FULL`/`SINCE_JOIN` (optional, default `SINCE_JOIN`)<br>**Answer**: the chat |
 | `POST` | `/chats/sync` | Chats of the user | **Body**:<br>List of `{ id: String, timeStamp: String }`<br>**Answer**: `updatedChats`, `leftChats` (ids), `deletedChats` (ids) |
 | `GET` | `/chats/{id}/messages` | Older messages (scroll-up backfill), newest first by `createdVersion`, tombstones left out; fewer than `limit` = start of the history | **Query**:<br>`beforeVersion`: Long (optional, exclusive)<br>`limit`: Int (default 50, max 200) |
 | `GET` | `/chats/profilepic/{id}` | Picture of a GROUP chat (members) | **Path**:<br>`id`: String |
-| `POST` | `/chats/setprofilepic` | Change the picture (any member, GROUP) | **Multipart**:<br>`chatid`: String<br>`profilepic`: File |
-| `POST` | `/chats/settings` | Change settings (partial, null = unchanged) | **Body**:<br>`chatId`: String<br>`muted`: Boolean? (own row, both types)<br>`name`, `description`: String? (every member, GROUP)<br>`expiresAt`: Long?, `clearExpiresAt`: Boolean?, `membersCanAdd`: Boolean? (admins, GROUP) |
-| `POST` | `/chats/changemembers` | Add (own friends; admins, or members with `membersCanAdd`), remove, make / revoke admin, leave (remove oneself) | **Body**:<br>`action`: `ADD_USER`/`REMOVE_USER`/`MAKE_ADMIN`/`REMOVE_ADMIN`<br>`chatId`: String<br>`userId`: String |
+| `POST` | `/chats/setprofilepic` | Change the picture (any member, GROUP) | **Multipart**:<br>`chatid`: String<br>`profilepic`: File<br>**Answer**: the chat |
+| `POST` | `/chats/settings` | Change settings (partial, null = unchanged) | **Body**:<br>`chatId`: String<br>`muted`: Boolean? (own row, both types)<br>`name`, `description`: String? (every member, GROUP)<br>`expiresAt`: Long?, `clearExpiresAt`: Boolean?, `membersCanAdd`: Boolean? (admins, GROUP)<br>**Answer**: the chat |
+| `POST` | `/chats/changemembers` | Add (own friends; admins, or members with `membersCanAdd`), remove, make / revoke admin, leave (remove oneself) | **Body**:<br>`action`: `ADD_USER`/`REMOVE_USER`/`MAKE_ADMIN`/`REMOVE_ADMIN`<br>`chatId`: String<br>`userId`: String<br>**Answer**: like `/chats/sync`: the chat in `updatedChats`; the caller left: its id in `leftChats`, as the last member in `deletedChats` |
 | `DELETE` | `/chats/delete` | Delete a GROUP chat (admins) | **Query**:<br>`chatid`: String |
 | `POST` | `/wake` | Wake the partner (DIRECT) or the members (GROUP) | **Body**:<br>`chatId`: String<br>`reason`: String (optional) |
 
@@ -107,21 +107,26 @@ Every write answers the full message row (`version`, `createdVersion`; a delete 
 | `DELETE` | `/messages/delete` | Delete an own message; answers the tombstone (content cleared, media deleted) | **Query**:<br>`messageid`: String |
 
 ## Users
+A change of a user row (those with an **Answer** below) answers with the changed row as `/users/sync` would send it to the caller (`updatedAt` included), also when nothing changed: the own row (`_class` `self`), a friend (`friend`) or anyone else (`simple`). 409 "The user changed at the same moment": the change is saved, but the other user's row is gone.
+
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/users/verificationemail` | Send verification email | *(Auth Token Required)* |
 | `POST` | `/users/setfirebasetoken` | Set Firebase token | **Query**:<br>`token`: String |
-| `POST` | `/users/changeusername` | Change username | **Body**:<br>New Username (String) |
+| `POST` | `/users/changeusername` | Change username | **Body**:<br>New Username (String)<br>**Answer**: the own row |
 | `POST` | `/users/changepassword` | Change password | **Body**:<br>`oldPassword`: String<br>`newPassword`: String |
-| `POST` | `/users/sync` | Sync users contact data | **Body**:<br>List of `{ id: String, timeStamp: String }` |
+| `POST` | `/users/sync` | Sync users contact data | **Body**:<br>List of `{ id: String, timeStamp: String }`<br>**Answer**: `updatedUsers`, `deletedUsers` (ids) |
 | `GET` | `/users/profilepic/{id}` | Get user profile picture | **Path**:<br>`id`: String |
-| `POST` | `/users/setprofilepic` | Set user profile picture | **MultiPart**:<br>`file` (implicit in body) |
-| `POST` | `/users/changeprofile` | Change user profile details | **Body**:<br>`userId`: String<br>`newDescription`: String (Optional)<br>`newStatus`: String (Optional) |
+| `POST` | `/users/setprofilepic` | Set user profile picture | **MultiPart**:<br>`file` (implicit in body)<br>**Answer**: the own row |
+| `POST` | `/users/changeprofile` | Change user profile details | **Body**:<br>`userId`: String<br>`newDescription`: String (Optional)<br>`newStatus`: String (Optional)<br>`newPhoneNumber`: String (Optional, empty clears it)<br>**Answer**: the own row, or the friend's |
 | `GET` | `/users/availableusers` | Search or list available users (everyone without a friendship row), with their visible tags | **Query**:<br>`searchterm`: String (Optional)<br>`tagids`: String, repeatable, max 20 (Optional, see [Tags](#tags-über-mich)) |
-| `GET` | `/users/addfriend/{id}` | Send friend request | **Path**:<br>`id`: String |
-| `GET` | `/users/denyfriend/{id}` | Deny friend request | **Path**:<br>`id`: String |
-| `GET` | `/users/removefriend/{id}` | Remove a friend | **Path**:<br>`id`: String |
-| `POST` | `/users/sharelocation` | Set per-friend live-location sharing (full replace) | **Body**:<br>`friendId`: String<br>`share`: Boolean<br>`shareSpeedHeading`: Boolean<br>`shareSnailTrail`: Boolean (default false) |
+| `POST` | `/users/addfriend/{id}` | Send friend request | **Path**:<br>`id`: String<br>**Answer**: the other user's row (pending, or the friend row when this accepted a request) |
+| `POST` | `/users/denyfriend/{id}` | Deny friend request | **Path**:<br>`id`: String<br>**Answer**: like `/users/sync`: the simple row in `updatedUsers` while both share a chat, otherwise the id in `deletedUsers` |
+| `POST` | `/users/removefriend/{id}` | Remove a friend | **Path**:<br>`id`: String<br>**Answer**: like `/users/denyfriend` |
+| `POST` | `/users/sharelocation` | Set per-friend live-location sharing (full replace) | **Body**:<br>`friendId`: String<br>`share`: Boolean<br>`shareSpeedHeading`: Boolean<br>`shareSnailTrail`: Boolean (default false)<br>**Answer**: like `/users/sync`: the friend's row, plus the own row when its `locationShared` flips |
+| `POST` | `/users/setwakepermission` | Set whether a friend may wake the caller | **Body**:<br>`friendId`: String<br>`allowWake`: Boolean<br>**Answer**: the friend's row |
+| `POST` | `/users/setwakeglobal` | Master switch: while off, nobody can wake the caller | **Body**:<br>`enabled`: Boolean<br>**Answer**: the own row |
+| `POST` | `/users/settings` | Change the own synced settings (partial, null = unchanged) | **Body**:<br>the changed settings, e.g. `theme`: String<br>**Answer**: the own row |
 
 > **Note:** The global location master switch is set via `POST /users/changeprofile` with `newLocationShared: Boolean`. Sending/receiving live locations themselves happens over the **WebSocket** — see [Live Location](#live-location) below.
 
@@ -152,7 +157,8 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
   `FRIENDS`); a group without a choice uses its `defaultVisibility`. Applies to sync rows, `userchange`,
   search results and the popup.
 - **Search**: `tagids` of different groups combine with AND, of one group with OR. A user matches by their
-  own visible tags, or by one visible looking-for entry (entry + linked tags).
+  own visible tags, or by one visible looking-for entry (entry + linked tags). A gender filter only matches the
+  user's own visible gender tag, never a gender linked to a looking-for entry.
 - **Events** carry `categoryId` (a group with `forEvents`), up to 10 `tagIds` and `targetLevels`. Creating a public
   event pushes users with a matching tag and, with `publicEventPush` `ALL`, users with a notification area around
   the event (`publicevent` socket, `public_event` push, see "Location-based notifications").

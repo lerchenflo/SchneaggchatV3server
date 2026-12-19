@@ -71,6 +71,13 @@
     "location": "Einstellungen → Benachrichtigungen → Benachrichtigungsgebiete (auch unter Einstellungen → Schneaggmap)"
   },
   {
+    "seedKey": "map-style-night-city",
+    "title": "Mapdesign Nachtstadt",
+    "description": "Ein dunkles Mapdesign mit grauen Straßen und schlichten weißen Symbolen für Orte, blau bei Sport, Natur und Ausgehen. Events stehen als großer Buchstabe auf der Karte, dem Anfangsbuchstaben von der Person, die das Event erstellt hat: blau bei deinen eigenen, grün, wenn du dabei bist, sonst orange. Dein Mapdesign gilt für alle Karten in der App.",
+    "tags": ["MAP", "SETTINGS"],
+    "location": "Einstellungen → Schneaggmap → Mapdesign"
+  },
+  {
     "seedKey": "annotations",
     "premium": true,
     "title": "@Annotations für User, Orte, Events, Spiele, Tags und mehr",
@@ -89,9 +96,17 @@
   {
     "seedKey": "events",
     "title": "Events mit Kalender, Erinnerungen und Teilnehmern",
-    "description": "Erstelle Events, lade Freunde ein und behalte alles in der Wochen- oder Monatsansicht im Blick. Beim Erstellen oder Bearbeiten kannst du einen Eintrittspreis in Euro angeben, der auf der Event-Karte und der Detailseite steht, und „Alle dürfen einladen“ einschalten (bei öffentlichen Events schon an), dann können alle Teilnehmer ihre Freunde einladen. Jedes Event hat eine Detailseite mit allen Zu- und Absagen und einer Karte; „In Maps öffnen“ neben „Zum Kalender hinzufügen“ öffnet den Ort in deiner Karten-App (nur wenn das Event einen Ort hat). Du bekommst Erinnerungen vor dem Start, auch als Nachricht im Gruppenchat des Events, und eine Meldung, wenn sich Zeit oder Ort ändern oder das Event abgesagt wird. Events können in den Handykalender übernommen werden.",
+    "description": "Erstelle Events, lade Freunde ein und behalte alles in der Wochen- oder Monatsansicht im Blick. Beim Erstellen oder Bearbeiten kannst du einen Eintrittspreis in Euro angeben, der auf der Event-Karte und der Detailseite steht, und „Alle dürfen einladen“ einschalten (bei öffentlichen Events schon an), dann können alle Teilnehmer ihre Freunde einladen. Auf eine Einladung antwortest du mit „Ich komme“ oder „Beitreten“, „Vielleicht“ oder „Kein Interesse“. Auf Wunsch legst du einen Anmeldeschluss fest: Danach sehen das Event nur noch Leute, die dabei sind, und offene Vielleicht-Antworten bekommen die freien Plätze in der Reihenfolge, in der sie geantwortet haben. Jedes Event hat eine Detailseite mit allen Antworten und einer Karte; „In Maps öffnen“ neben „Zum Kalender hinzufügen“ öffnet den Ort in deiner Karten-App (nur wenn das Event einen Ort hat). Du bekommst Erinnerungen vor dem Start, auch als Nachricht im Gruppenchat des Events, und eine Meldung, wenn sich Zeit oder Ort ändern oder das Event abgesagt wird. Events können in den Handykalender übernommen werden.",
     "tags": ["EVENTS"],
     "location": "Untere Navigation → Events"
+  },
+  {
+    "seedKey": "answer-wall",
+    "premium": true,
+    "title": "Antwortwand für Event-Einladungen",
+    "description": "Offene Einladungen zu Events stehen als Karten unten auf dem Bildschirm, bis du antwortest: „Ich komme“ oder „Beitreten“, „Vielleicht“ oder „Kein Interesse“. So geht keine Einladung unter. Nach einem „Vielleicht“ kommt die Karte 2 Tage vor dem Anmeldeschluss zurück, ohne Anmeldeschluss 2 Tage vor dem Start, damit du dich endgültig entscheidest.",
+    "tags": ["EVENTS"],
+    "location": "Unten auf den Hauptbildschirmen, außer bei den Events selbst"
   },
   {
     "seedKey": "games",
@@ -148,6 +163,13 @@
     "description": "Das Gitter anhand der Hinweise füllen. Jeden Tag ein neues Rätsel.",
     "tags": ["GAMES"],
     "location": "Untere Navigation → Spiele → Kreuzworträtsel"
+  },
+  {
+    "seedKey": "game-honeycomb",
+    "title": "Wabenrätsel",
+    "description": "Jedes Gebiet mit den Zahlen von 1 bis zu seiner Größe füllen, ohne dass sich gleiche Zahlen berühren. Immer wieder neue Rätsel in drei Größen, mit Notizen und mit Tipps, die je 30 Sekunden kosten.",
+    "tags": ["GAMES"],
+    "location": "Untere Navigation → Spiele → Wabenrätsel"
   },
   {
     "seedKey": "game-2048",
@@ -243,7 +265,7 @@
   {
     "seedKey": "image-messages",
     "title": "Bilder senden und in Schneaggchat teilen",
-    "description": "Sende Bilder in Chats und teile Bilder aus anderen Apps direkt in einen Schneaggchat-Chat. Mit „Volle Qualität“ unter der Bildvorschau geht das Original mit allen Metadaten inklusive Standort raus, sonst eine kleinere Kopie; das Häkchen ist bei jedem neuen Bild wieder aus. Fotos von der Chat-Kamera landen sofort in der Galerie deines Handys, empfangene Bilder von anderen auch (Einstellung, standardmäßig an, nur auf Handys).",
+    "description": "Sende Bilder in Chats und teile Bilder aus anderen Apps direkt in einen Schneaggchat-Chat. Mit „Volle Qualität“ unter der Bildvorschau geht das Original mit allen Metadaten inklusive Standort raus, sonst eine kleinere Kopie; das Häkchen ist bei jedem neuen Bild wieder aus. Im Vollbild wischst du durch alle Bilder des Chats; ein Bild, das noch nicht auf deinem Gerät ist, lädst du dort mit einem Tipp, genauso in den Chatdetails unter „Geteilte Inhalte“. Fotos von der Chat-Kamera landen sofort in der Galerie deines Handys, empfangene Bilder von anderen auch (Einstellung, standardmäßig an, nur auf Handys).",
     "tags": ["CHAT"],
     "location": "Chat → + neben dem Textfeld → Bild; Einstellungen → Miscellaneous → Bilder & Medien"
   },
@@ -270,10 +292,10 @@
   },
   {
     "seedKey": "offline-sending",
-    "title": "Nachrichten senden ohne Internet",
-    "description": "Schreib eine Nachricht oder schick ein Bild oder eine Sprachnachricht auch ohne Internet. Sobald wieder Internet da ist, geht sie von selbst raus, auch wenn die App geschlossen ist: auf Android sofort oder innerhalb von etwa 15 Minuten, im Energiesparmodus später; auf dem iPhone innerhalb von etwa 30 Sekunden nach dem Verlassen der App, danach nur, wenn iOS es erlaubt, spätestens beim nächsten Öffnen der App.",
+    "title": "Nachrichten, Antworten und Reaktionen ohne Internet",
+    "description": "Schreib eine Nachricht oder schick ein Bild oder eine Sprachnachricht auch ohne Internet. Sobald wieder Internet da ist, geht sie von selbst raus, auch wenn die App geschlossen ist: auf Android sofort oder innerhalb von etwa 15 Minuten, im Energiesparmodus später; auf dem iPhone innerhalb von etwa 30 Sekunden nach dem Verlassen der App, danach nur, wenn iOS es erlaubt, spätestens beim nächsten Öffnen der App. Genauso gehen Antworten auf Event-Einladungen, Reaktionen, Stimmen in Umfragen, das Bearbeiten und Löschen eigener Nachrichten und Freundschaftsanfragen: Du siehst die Änderung sofort, gesendet wird sie später. Klappt eine Antwort, eine Anfrage, das Bearbeiten oder das Löschen dann nicht mehr, zum Beispiel weil die Anmeldung schon zu ist, sagt dir die App Bescheid und nimmt die Änderung zurück. Auch Ergebnisse von Einzelspielen werden nachgeschickt und zählen für den Tag, an dem sie ankommen. Neue Umfrageoptionen und das Entfernen von Freunden brauchen weiterhin Internet.",
     "tags": ["CHAT"],
-    "location": "In jedem Chat"
+    "location": "In jedem Chat, bei Event-Einladungen, Freundschaftsanfragen und Spielen"
   },
   {
     "seedKey": "nicknames",

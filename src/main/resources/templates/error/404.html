@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0a100a">
+    <meta name="robots" content="noindex">
+    <!-- Error pages are rendered in the error dispatch, which Spring Security's header filter skips, so the
+         policy of every website page (SecurityConfig.writeWebsiteContentSecurityPolicy) is repeated here -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'">
+    <title>Seite nicht gefunden - Schneaggchat</title>
+    <link rel="stylesheet" href="/fonts/fontawesome-6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/fonts/poppins-v24/poppins.css">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <!-- Header -->
+    <div th:replace="~{fragments/layout :: header}"></div>
+
+    <!-- Browsers get this page for a missing page and for every path that needs a login (UnauthenticatedEntryPoint). Shows no request data (path, message), only fixed texts. -->
+    <main class="privacy-policy">
+        <div class="privacy-header">
+            <h1 data-i18n="error_404_title">Seite nicht gefunden</h1>
+            <p data-i18n="error_404_text">Diese Seite gibt es nicht oder nicht mehr.</p>
+            <p><a href="/" class="cta-button"><i class="fas fa-home"></i> <span data-i18n="error_back_home">Zur Startseite</span></a></p>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <div th:replace="~{fragments/layout :: footer}"></div>
+
+    <!--script to populate header and footer-->
+    <script src="/js/header_footer.js"></script>
+</body>
+</html>

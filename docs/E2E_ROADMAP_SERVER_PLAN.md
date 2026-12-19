@@ -64,7 +64,8 @@ chats                           renamed from groups
                                 in GROUP chats); friendship changes do not touch it
   historyVisibility  FULL | SINCE_JOIN   picked at create (default SINCE_JOIN), never changed;
                                          migrated groups SINCE_JOIN (members at join version 0),
-                                         DIRECT chats FULL (user 2026-12-05)
+                                         DIRECT chats FULL (user 2026-12-05); the chat created
+                                         for an event FULL (user 2026-12-19)
 
 chatmembers                     renamed from groupmembers (userid -> userId, groupId -> chatId,
                                 admin -> role); unique {chatId, userId}, index {userId}
@@ -311,6 +312,7 @@ Before the release, two extended test runs; both must pass.
 - Extensions in direct chats: not now (2026-12-03).
 - `membersCanAdd`: members may add their own friends; in an event's chat that only invites them to the event (2026-11-27).
 - The creator may pick `historyVisibility` at `/chats/create`, default `SINCE_JOIN` (2026-12-03). It never changes afterwards (2026-12-04).
+- The chat created for an event is `FULL`: whoever joins reads everything in it (2026-12-19). Event chats from before that stay `SINCE_JOIN`. The rest of `docs/group-history-sharing-plan.md` waits for the encryption, see section 6.
 - A DIRECT chat is writable only while the friendship is ACCEPTED; the client reads that from the friendship status, friendship changes do not touch the chat, `membershipVersion` counts only real member changes (2026-12-04).
 - Account deletion keeps both member rows of every DIRECT chat; the partner keeps a read-only chat with the deleted user's messages as tombstones (2026-12-04).
 - Read receipts stay a `readers` list per message (read pointer rejected, 2026-12-04). Backfill kept instead of bumping old messages on a join (2026-12-04).
@@ -334,6 +336,12 @@ Before the release, two extended test runs; both must pass.
 ---
 
 ## 6. Stage 3, Phase 0: fields, key endpoints, share store, backup store
+
+**Decide first, together with the client: old messages for new members** (user 2026-12-19, put off until now; details in `docs/group-history-sharing-plan.md`):
+- How a joiner gets the keys of the old encrypted messages. Event chats show every joiner the whole history since 2026-12-19, so without those keys a joiner would only see unreadable messages.
+- Normal groups: the person who adds a member decides whether they see the old messages.
+- Reading a chat for the first time must not mark the old messages as read: today each one gets a new version and goes out to every member again. The app then needs to know the join version (`ownJoinedAtVersion`), else it shows the old messages as unread forever.
+- The setting sits on the chat today, so it stays `FULL` after the event is gone. The plan moves it to the member row.
 
 Deployable alone and inert (no client uses it until client Phase 1). Do it only after stage 2 is live. The protocol itself (ratchet, key shares, backup, safety numbers) is in the client plan, section 4.3; the server only stores opaque strings.
 

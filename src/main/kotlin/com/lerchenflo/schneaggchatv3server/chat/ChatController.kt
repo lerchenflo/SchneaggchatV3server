@@ -107,11 +107,12 @@ class ChatController(
         return chatService.getChatProfilePic(requestingUserId, ObjectId(chatId))
     }
 
+    /** Answers with the changed chat (new `profilePicUpdatedAt`). */
     @PostMapping("/setprofilepic")
     fun setProfilePic(
         @RequestParam("chatid") chatId: String,
         @RequestParam("profilepic") multipartFile: MultipartFile
-    ) {
+    ): ChatResponse {
         require(ValidationUtils.validateObjectId(chatId)) { "Invalid chat ID" }
         val requestingUserId = requireAuth()
 
@@ -120,17 +121,19 @@ class ChatController(
             chatId = ObjectId(chatId),
             image = multipartFile
         )
+        return chatService.getChatResponse(ObjectId(chatId), requestingUserId)
     }
 
 
     /**
      * Partial update, like `/users/settings`: a null field is left as it is. All checks run before
-     * anything is written, so a rejected request changes nothing.
+     * anything is written, so a rejected request changes nothing. Answers with the chat, also when
+     * nothing changed.
      */
     @PostMapping("/settings")
     fun updateChatSettings(
         @Valid @RequestBody request: ChatSettingsRequest
-    ) {
+    ): ChatResponse {
         require(ValidationUtils.validateObjectId(request.chatId)) { "Invalid chat ID" }
         val requestingUserId = requireAuth()
 
@@ -139,6 +142,7 @@ class ChatController(
             chatId = ObjectId(request.chatId),
             request = request,
         )
+        return chatService.getChatResponse(ObjectId(request.chatId), requestingUserId)
     }
 
 
@@ -156,10 +160,14 @@ class ChatController(
     }
 
 
+    /**
+     * Answers with the chat in `updatedChats`. The caller left: its id in `leftChats`, or in
+     * `deletedChats` when they were the last member.
+     */
     @PostMapping("/changemembers")
     fun changeMembers(
         @Valid @RequestBody request: ChatMemberActionRequest
-    ){
+    ): ChatService.ChatSyncResponse {
         require(ValidationUtils.validateObjectId(request.userId)) { "Invalid user ID" }
         require(ValidationUtils.validateObjectId(request.chatId)) { "Invalid chat ID" }
         val requestingUserId = requireAuth()
@@ -170,5 +178,6 @@ class ChatController(
             targetUserId = ObjectId(request.userId),
             chatId = ObjectId(request.chatId)
         )
+        return chatService.syncChat(requestingUserId, ObjectId(request.chatId))
     }
 }

@@ -194,8 +194,10 @@ map. A change sends the usual user update so other devices get the new rows.
 Filter ids expand to their subtree (a group or parent tag matches everything below), ≤20 ids, no paging (as today).
 Decided (user 2026-12-03): ids of different groups combine with AND, ids of the same group with OR.
 A user matches when either their own visible tags cover every filter group, or one of their non-expired, visible
-LOOKING_FOR entries covers them (the entry tag plus its linked tags), e.g. "Skifahren AND Weiblich" finds a woman who skis
-and a "Sportpartner · Skifahren, Weiblich" entry, but not "skis" + an unrelated entry "Neue Freunde · Weiblich".
+LOOKING_FOR entries covers them (the entry tag plus its linked tags), e.g. "Skifahren AND Autos" finds
+somebody with both tags and a "Sportpartner · Skifahren, Autos" entry, but not "skis" + an unrelated entry "Neue Freunde · Autos".
+Decided (user 2026-12-11): a GENDER filter is covered only by the user's own visible gender tag, never by a gender linked
+to an entry. "Date AND Weiblich" finds a woman with a "Date" entry, not a man with "Date · Weiblich".
 A group hidden from the viewer never matches. Sort unchanged (favourite match first, common friends, username).
 
 ## 6. Create, events, push, admin

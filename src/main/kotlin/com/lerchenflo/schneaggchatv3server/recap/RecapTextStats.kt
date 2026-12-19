@@ -1,6 +1,6 @@
-package com.lerchenflo.schneaggchatv3server.user.recap
+package com.lerchenflo.schneaggchatv3server.recap
 
-import com.lerchenflo.schneaggchatv3server.user.recap.model.EmojiCount
+import com.lerchenflo.schneaggchatv3server.recap.model.EmojiCount
 import java.text.BreakIterator
 
 /** Emoji statistics over the texts a user typed, for the recap's chat habits. */

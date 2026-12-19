@@ -2,7 +2,6 @@
 
 package com.lerchenflo.schneaggchatv3server.schneaggmap
 
-import com.lerchenflo.schneaggchatv3server.repository.MapEntryRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.MapEntry
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -26,7 +25,7 @@ import kotlin.time.ExperimentalTime
  */
 @Service
 class MapSeedService(
-    private val mapEntryRepository: MapEntryRepository,
+    private val mapEntryLookupService: MapEntryLookupService,
     private val mapEntryVersionService: MapEntryVersionService,
     private val userLookupService: UserLookupService,
 ) {
@@ -54,7 +53,7 @@ class MapSeedService(
             return
         }
 
-        val existingKeys = mapEntryRepository.findBySeedKeyNotNull().mapNotNull { it.seedKey }.toSet()
+        val existingKeys = mapEntryLookupService.findSeeded().mapNotNull { it.seedKey }.toSet()
         val missing = seeds
             .filter { it.seedKey.isNotBlank() && it.seedKey !in existingKeys }
             .distinctBy { it.seedKey }
@@ -92,7 +91,7 @@ class MapSeedService(
         }
         if (entries.isEmpty()) return
 
-        mapEntryRepository.saveAll(entries).forEach { mapEntryVersionService.recordCreate(it, admin.id) }
+        mapEntryLookupService.insertAll(entries).forEach { mapEntryVersionService.recordCreate(it, admin.id) }
         AppLogger.info("Seeded ${entries.size} map entries", user = admin.id)
     }
 

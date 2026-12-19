@@ -10,6 +10,8 @@ enum class EventParticipationStatus {
     SEEN,
     ACCEPTED,
     DISMISSED,
+    //Not decided yet: counts nowhere as going (no maxUsers slot, no group chat, no reminders). Apps before 3.1.2 can not read it
+    MAYBE,
 }
 
 /**

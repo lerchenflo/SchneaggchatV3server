@@ -262,6 +262,7 @@ class MessageController(
             messageId = ObjectId(reactionRequest.messageId),
             reactingUserId = requestingUserId,
             content = reactionRequest.content,
+            add = reactionRequest.add,
         )
     }
 

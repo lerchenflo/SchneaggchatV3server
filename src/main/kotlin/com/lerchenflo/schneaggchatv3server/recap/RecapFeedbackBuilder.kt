@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.lerchenflo.schneaggchatv3server.user.recap
+package com.lerchenflo.schneaggchatv3server.recap
 
 import com.lerchenflo.schneaggchatv3server.feedback.model.FeedbackEntry
 import com.lerchenflo.schneaggchatv3server.feedback.model.FeedbackStatus
@@ -8,8 +8,8 @@ import com.lerchenflo.schneaggchatv3server.feedback.model.FeedbackType
 import com.lerchenflo.schneaggchatv3server.feedback.model.FeedbackVote
 import com.lerchenflo.schneaggchatv3server.repository.FeedbackCommentRepository
 import com.lerchenflo.schneaggchatv3server.repository.FeedbackEntryRepository
-import com.lerchenflo.schneaggchatv3server.user.recap.model.FeedbackEntryRecap
-import com.lerchenflo.schneaggchatv3server.user.recap.model.FeedbackRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.FeedbackEntryRecap
+import com.lerchenflo.schneaggchatv3server.recap.model.FeedbackRecap
 import org.bson.types.ObjectId
 import org.springframework.stereotype.Component
 import kotlin.time.ExperimentalTime

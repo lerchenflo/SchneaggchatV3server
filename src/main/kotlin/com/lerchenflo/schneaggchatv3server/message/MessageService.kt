@@ -317,20 +317,22 @@ class MessageService(
                 require(pollVoteRequest.id == null) { "This poll does not accept votes" }
             }
 
+            val targetOption = poll.voteOptions.find { it.id == pollVoteRequest.id }
+
+            //A repeated select (double tap, network retry) or an unselect of an option the user never
+            //picked changes nothing - return before the answer limit below drops the user's oldest
+            //vote (and with it their sub poll answers) for no reason. Before the close check, so a
+            //resent vote that already counted is not refused once the poll closed
+            if (targetOption != null && pollVoteRequest.selected == targetOption.hasVoter(requestingUserId)) {
+                return@withOptimisticRetry message
+            }
+
             //Block answers after expiry - sub polls share the root poll's close date
             if (rootPoll.closeDate != null) {
                 require(Clock.System.now() < rootPoll.closeDate) { "Poll is closed" }
             }
 
             //Block new selections on a full entry (unselecting your own claim is always allowed)
-            val targetOption = poll.voteOptions.find { it.id == pollVoteRequest.id }
-
-            //A repeated select (double tap, network retry) or an unselect of an option the user never
-            //picked changes nothing - return before the answer limit below drops the user's oldest
-            //vote (and with it their sub poll answers) for no reason
-            if (targetOption != null && pollVoteRequest.selected == targetOption.hasVoter(requestingUserId)) {
-                return@withOptimisticRetry message
-            }
             if (pollVoteRequest.selected && targetOption?.maxVoters != null) {
                 val claimedByOthers = targetOption.voters.count { it.userId != requestingUserId }
                 require(claimedByOthers < targetOption.maxVoters) { "This entry is full" }
@@ -600,7 +602,10 @@ class MessageService(
                 { "Message edit denied - user: ${userLookupService.getUsername(editingUserId)}, messageId: ${messageId.toHexString()}, sender: ${message.senderId?.let(userLookupService::getUsername) ?: "system"}" }
             ) { "Only the sender can edit a message" }
 
-            val newmessage = saveIfUnchanged(message, Update().set("content", newContent).set("edited", true))
+            // The same text again (a resent offline edit): nothing saved, no second "edited" update
+            if (message.content == newContent) return@withOptimisticRetry message.toMessageResponse(editingUserId)
+
+            val newmessage =saveIfUnchanged(message, Update().set("content", newContent).set("edited", true))
 
             notificationService.notifyMessageUpdate(
                 message = newmessage,
@@ -635,26 +640,33 @@ class MessageService(
     }
 
 
-    fun reactToMessage(messageId: ObjectId, reactingUserId: ObjectId, content: String): MessageResponse {
+    /**
+     * [add] true: the caller's [content] reaction exists afterwards, false: it is gone afterwards.
+     * Already so: nothing is saved or sent, the answer is the unchanged message (a resent offline
+     * request can't undo itself).
+     */
+    fun reactToMessage(messageId: ObjectId, reactingUserId: ObjectId, content: String, add: Boolean): MessageResponse {
         return withOptimisticRetry {
             require(ValidationUtils.validateReactionContent(content)) { "Invalid reaction content" }
+            // Stored trimmed, so compared trimmed: " 👍" must find the stored "👍"
+            val reaction = content.trim()
 
             val message = requireWritable(messageId, reactingUserId)
             require(!message.deleted) { "Cannot react to deleted message" }
             require(message.msgType != MessageType.SYSTEM) { "Cannot react to a system message" }
 
             val existing = message.reactions.firstOrNull {
-                it.userId == reactingUserId && it.content == content
+                it.userId == reactingUserId && it.content == reaction
             }
 
-            val isAdd = existing == null
+            if (add == (existing != null)) return@withOptimisticRetry message.toMessageResponse(reactingUserId)
 
             val now = Clock.System.now()
 
             val newReactions = if (existing != null) {
                 message.reactions - existing
             } else {
-                message.reactions + Reaction(userId = reactingUserId, content = content.trim(), reactedAt = now)
+                message.reactions + Reaction(userId = reactingUserId, content = reaction, reactedAt = now)
             }
 
             val query = Query(
@@ -681,7 +693,7 @@ class MessageService(
                 newMessage = false,
                 deleted = false,
                 changingUserId = reactingUserId,
-                addedReaction = if (isAdd) content else null,
+                addedReaction = if (add) reaction else null,
             )
 
             savedMessage.toMessageResponse(reactingUserId)

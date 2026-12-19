@@ -229,9 +229,9 @@ class ChatExtensionService(
     // ─── Sync ────────────────────────────────────────────────────────────────
 
     /**
-     * Same shape as /map/sync, limited to the requester's chats: extensions the client does not
-     * have or that changed since its timestamp, and (on page 0) every id the client has that is
-     * deleted, unknown, or in a chat the requester left.
+     * Id/timestamp diff over the requester's chats: extensions the client does not have or that
+     * changed since its timestamp, and (on page 0) every id the client has that is deleted, unknown,
+     * or in a chat the requester left.
      */
     fun extensionSync(
         clientEntries: List<UserService.IdTimeStamp>,

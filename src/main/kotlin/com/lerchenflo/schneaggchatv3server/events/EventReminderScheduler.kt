@@ -13,4 +13,10 @@ class EventReminderScheduler(
     fun sendDueReminders() {
         eventService.sendDueReminders()
     }
+
+    /** Resolves passed sign-up deadlines, see [EventService.resolveSignups]. At most about a minute late. */
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    fun resolveSignups() {
+        eventService.resolveSignups()
+    }
 }

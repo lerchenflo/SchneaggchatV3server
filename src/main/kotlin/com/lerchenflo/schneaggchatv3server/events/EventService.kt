@@ -25,11 +25,13 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toDurationOrNull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.chat.ChatService
+import com.lerchenflo.schneaggchatv3server.chat.model.HistoryVisibility
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.message.system.SystemMessageService
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
@@ -45,14 +47,18 @@ import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.server.ResponseStatusException
 import kotlin.reflect.KProperty1
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/** How long before the sign-up deadline its reminder goes out. */
+private val SIGNUP_REMINDER_LEAD = 1.days
+
 /** Every creator-editable field of an event: exactly what [EventsLookupService.updateContent] writes. */
 private val CONTENT_FIELDS: List<KProperty1<Event, *>> = listOf(
     Event::categoryId, Event::tagIds, Event::targetLevels, Event::title, Event::description,
-    Event::location, Event::startDate, Event::closeDate, Event::invitedUsers, Event::visibility,
+    Event::location, Event::startDate, Event::closeDate, Event::signupDeadline, Event::invitedUsers, Event::visibility,
     Event::maxUsers, Event::entryFeeCents, Event::groupDeleteDelay, Event::reminderMinutes,
 )
 
@@ -95,14 +101,12 @@ class EventService(
         val serverEvents = eventsLookupService.getActiveEvents()
 
         //Filter for all events this user can sync
-        val availableEvents = serverEvents.filter {
-            canAccessEvent(requesterId = requesterId, event = it, friends = friends)
-        }
+        val availableEvents = eventsLookupService.accessibleEvents(requesterId = requesterId, events = serverEvents, friends = friends)
 
         //Remove all events the user has but are not available anymore
         val availableEventIds = availableEvents.map { it.id.toHexString() }.toSet()
         val eventsToRemove = clientEvents
-            .filter { it.key !in availableEventIds } //Remove all events i can not access anymore (ended or friend removed)
+            .filter { it.key !in availableEventIds } //Remove all events i can not access anymore (ended, friend removed, closed or full)
 
         val eventsToUpdate = availableEvents
             .filter { event ->
@@ -148,6 +152,15 @@ class EventService(
 
         val startDate = Instant.fromEpochMilliseconds(eventRequest.startDate)
         val closeDate = eventRequest.closeDate?.let { Instant.fromEpochMilliseconds(it) }
+        //Apps before 3.1.2 do not send it, so their edit removes it (hard cut, user 2026-12-12)
+        val signupDeadline = eventRequest.signupDeadline?.let { Instant.fromEpochMilliseconds(it) }
+        //Checked on every save, so moving the start before a stored deadline is refused too.
+        //A past deadline is allowed: it closes sign-up at once
+        require(signupDeadline == null || signupDeadline < startDate) { "Sign-up deadline must be before the start" }
+        //A new or moved deadline less than a day ahead gets no reminder (decisions 9 and 14): marked as
+        //handled. An unchanged deadline keeps its open reminder, the scheduler sends it.
+        val signupReminderSkipped = signupDeadline
+            ?.takeIf { it != existing?.signupDeadline && it - SIGNUP_REMINDER_LEAD <= now }
         //Group expiry stays in sync with the event: closeDate (or startDate if there's no closeDate) plus the
         //creator-chosen delay. NEVER means the group must not auto-expire.
         val groupExpiresAt = eventRequest.groupDeleteDelay.toDurationOrNull()?.let { (closeDate ?: startDate) + it }
@@ -175,6 +188,8 @@ class EventService(
             location = eventRequest.location,
             startDate = startDate,
             closeDate = closeDate,
+            signupDeadline = signupDeadline,
+            signupReminderSentFor = signupReminderSkipped,
             invitedUsers = invitedUsers,
             participations = existing?.participations
                 ?: listOf(EventParticipation(userId = upsertingUser, status = EventParticipationStatus.ACCEPTED, updatedAt = now)),
@@ -216,7 +231,8 @@ class EventService(
         val linked = existing.chatId == null && eventRequest.createGroup &&
             linkGroup(updated, upsertingUser, eventRequest, profilePic, groupExpiresAt)
 
-        val response = (if (linked) eventsLookupService.findById(existing.id) ?: updated else updated).toResponse()
+        val saved = if (linked) eventsLookupService.findById(existing.id) ?: updated else updated
+        val response = saved.toResponse()
 
         // The creator decides it with the event, also for a chat they are no admin of (any more).
         // A chat created by linkGroup already has it, a reconnected one takes it over here.
@@ -229,9 +245,10 @@ class EventService(
 
         if (contentChanged || linked) {
             notificationService.notifyEventUpdate(
-                eventResponse = response,
+                event = saved,
                 newEntry = false,
-                deleted = false
+                deleted = false,
+                previous = existing,
             )
         }
 
@@ -313,7 +330,7 @@ class EventService(
 
         val response = saved.toResponse()
         notificationService.notifyEventUpdate(
-            eventResponse = response,
+            event = saved,
             newEntry = true,
             deleted = false
         )
@@ -333,9 +350,10 @@ class EventService(
      *   area that contains it.
      * Not the creator, nobody with a blocked row with the creator, and not the event's normal
      * audience (invited users and the creator's friends), who already got the `event` push.
+     * None at all when nobody can join from the start (a limit of 1, a deadline in the past).
      */
     private fun sendPublicEventPush(event: Event, response: EventResponse) {
-        if (event.visibility != EventVisibility.PUBLIC) return
+        if (event.visibility != EventVisibility.PUBLIC || !eventsLookupService.canBeJoined(event)) return
         val audience = buildSet {
             addAll(event.invitedUsers.toSet())
             addAll(this@EventService.friendsLookupService.getFriends(event.creatorId))
@@ -384,6 +402,7 @@ class EventService(
             profilePic = profilePic,
             createdFromEvent = true,
             membersCanAdd = eventRequest.membersCanAdd,
+            historyVisibility = HistoryVisibility.FULL, //Whoever joins the event reads the whole chat
             expiresAt = groupExpiresAt
         ).id
 
@@ -485,16 +504,26 @@ class EventService(
         return kept + skipped
     }
 
-    /** Going users plus invited users who did not answer at all (no SEEN, no DISMISSED entry). */
+    /**
+     * Going users plus, while the event can still be joined, invited users who did not answer at all
+     * (no SEEN, no DISMISSED entry). After that those no longer have the event.
+     */
     private fun changeAlertRecipients(event: Event): Set<ObjectId> {
+        val going = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }.toSet()
+        if (!eventsLookupService.canBeJoined(event)) return going
         val answered = event.participations.map { it.userId }.toSet()
-        val going = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }
-        return (going + event.invitedUsers.filter { it !in answered }).toSet()
+        return going + event.invitedUsers.filter { it !in answered }
     }
 
     /** Going users plus the creator. */
     private fun reminderRecipients(event: Event): Set<ObjectId> =
         (event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId } + event.creatorId).toSet()
+
+    /** Sends every due start reminder and sign-up reminder. */
+    fun sendDueReminders(now: Instant = Clock.System.now()) {
+        sendDueStartReminders(now)
+        sendDueSignupReminders(now)
+    }
 
     /**
      * Sends every due reminder of the upcoming events, see [Event.reminderMinutes]. When several
@@ -502,7 +531,7 @@ class EventService(
      * shortest lead time is sent and the others are marked handled with it. An event with a group
      * chat also gets an [SystemEventType.EVENT_REMINDER] system message there, once per sent reminder.
      */
-    fun sendDueReminders(now: Instant = Clock.System.now()) {
+    private fun sendDueStartReminders(now: Instant) {
         eventsLookupService.getUpcomingEventsWithReminders(now).forEach { event ->
             runCatching {
                 val due = event.reminderMinutes.filter { event.reminderDueAt(it) <= now && !event.isReminderHandled(it) }
@@ -537,6 +566,138 @@ class EventService(
     }
 
     /**
+     * Sends the reminder one day before the sign-up deadline, once per deadline value, see
+     * [signupReminderRecipients]. A deadline set less than a day ahead was marked handled on save and
+     * gets none. Late after a server downtime, but never after the deadline. No group chat message:
+     * the members are going already.
+     */
+    private fun sendDueSignupReminders(now: Instant) {
+        eventsLookupService.getEventsDueForSignupReminder(now).forEach { candidate ->
+            runCatching {
+                val deadline = candidate.signupDeadline ?: return@forEach
+                if (deadline <= now || deadline - SIGNUP_REMINDER_LEAD > now || candidate.signupReminderSentFor == deadline) return@forEach
+                val event = eventsLookupService.claimSignupReminder(candidate) ?: return@forEach
+
+                notificationService.notifyEventReminder(
+                    recipients = signupReminderRecipients(event),
+                    eventId = event.id.toHexString(),
+                    eventTitle = event.title,
+                    startDate = event.startDate,
+                    leadMinutes = SIGNUP_REMINDER_LEAD.inWholeMinutes.toInt(),
+                    signupDeadline = deadline,
+                )
+            }.onFailure { e ->
+                AppLogger.error("Sign-up reminder for ${candidate.id.toHexString()} failed: ${e.message}", tag = "send_signup_reminder_failed", error = e)
+            }
+        }
+    }
+
+    /**
+     * Who still has to decide: every MAYBE (invited or not) and the invitees who did not answer (no
+     * entry or SEEN). Not the creator, and not members of the event's group chat: they count as going.
+     * Nobody while the event is full: there is no place to decide about.
+     */
+    private fun signupReminderRecipients(event: Event): Set<ObjectId> {
+        if (eventsLookupService.isFull(event)) return emptySet()
+        val members = event.chatId?.let { id -> chatLookupService.getMembers(id).map { it.userId }.toSet() }.orEmpty()
+        val answered = event.participations.filter { it.status != EventParticipationStatus.SEEN }.map { it.userId }.toSet()
+        val maybes = event.participations.filter { it.status == EventParticipationStatus.MAYBE }.map { it.userId }
+        return (maybes + event.invitedUsers.filter { it !in answered })
+            .filter { it != event.creatorId && it !in members }
+            .toSet()
+    }
+
+    /**
+     * Resolves every passed sign-up deadline once per deadline value: the MAYBEs become going in the
+     * order they answered (earliest first) until the event is full, by the same count as "Event is full"
+     * (group event: they are added to its chat); the other MAYBEs and the invitees who never answered
+     * (no entry or SEEN) become DISMISSED. The former MAYBEs get a SIGNED_UP or NOT_SIGNED_UP alert.
+     */
+    fun resolveSignups(now: Instant = Clock.System.now()) {
+        eventsLookupService.getEventsDueForSignupResolution(now).forEach { candidate ->
+            runCatching {
+                if (!candidate.isSignupClosed(now) || candidate.signupResolvedFor == candidate.signupDeadline) return@forEach
+                val event = eventsLookupService.claimSignupResolution(candidate) ?: return@forEach
+                resolveSignup(event)
+            }.onFailure { e ->
+                AppLogger.error("Sign-up resolution for ${candidate.id.toHexString()} failed: ${e.message}", tag = "event_signup_resolution_failed", error = e)
+            }
+        }
+    }
+
+    private fun resolveSignup(event: Event) {
+        val groupId = event.chatId
+        //Group members always count as going; this also repairs members without an entry (joined before participations existed)
+        val members = groupId?.let { id -> chatLookupService.getMembers(id).map { it.userId }.toSet() }.orEmpty()
+        var going = event.participations.count { it.status == EventParticipationStatus.ACCEPTED }
+        var changed = false
+        val signedUp = mutableListOf<ObjectId>()
+        val notSignedUp = mutableListOf<ObjectId>()
+
+        val maybes = event.participations
+            .filter { it.status == EventParticipationStatus.MAYBE && it.userId != event.creatorId }
+            .sortedBy { it.updatedAt }
+            .map { it.userId }
+        for (userId in maybes) {
+            val gotPlace = if (groupId != null) addToEventGroup(groupId, userId, event.maxUsers) else event.maxUsers?.let { going < it } ?: true
+            val status = if (gotPlace) EventParticipationStatus.ACCEPTED else EventParticipationStatus.DISMISSED
+            //Skipped when the answer changed meanwhile (stepped out at the same moment)
+            eventsLookupService.changeParticipationIf(event.id, userId, setOf(EventParticipationStatus.MAYBE), status) ?: continue
+            changed = true
+            if (gotPlace) {
+                going++
+                signedUp += userId
+            } else {
+                notSignedUp += userId
+            }
+        }
+
+        val answered = event.participations.filter { it.status != EventParticipationStatus.SEEN }.map { it.userId }.toSet()
+        event.invitedUsers.filter { it != event.creatorId && it !in answered }.forEach { userId ->
+            val status = if (userId in members) EventParticipationStatus.ACCEPTED else EventParticipationStatus.DISMISSED
+            if (eventsLookupService.changeParticipationIf(event.id, userId, setOf(EventParticipationStatus.SEEN), status) != null) changed = true
+        }
+
+        if (!changed) return
+        val resolved = eventsLookupService.findById(event.id) ?: return
+        notificationService.notifyEventUpdate(event = resolved, newEntry = false, deleted = false, alsoNotify = signedUp + notSignedUp)
+        for ([recipients, kind] in listOf(signedUp to EventChangeKind.SIGNED_UP, notSignedUp to EventChangeKind.NOT_SIGNED_UP)) {
+            //Nobody triggered it, so the alert names the creator
+            notificationService.notifyEventChangeAlert(
+                recipients = recipients,
+                eventId = resolved.id.toHexString(),
+                eventTitle = resolved.title,
+                changes = listOf(kind),
+                startDate = resolved.startDate,
+                endDate = resolved.closeDate ?: resolved.startDate,
+                actorId = resolved.creatorId,
+            )
+        }
+    }
+
+    /**
+     * Puts [userId] into the event's group [groupId] for the sign-up resolution, like a join.
+     * @return true when they are in it now, false when the group is full.
+     */
+    private fun addToEventGroup(groupId: ObjectId, userId: ObjectId, maxUsers: Int?): Boolean {
+        if (chatLookupService.isMember(userId, groupId)) return true
+        try {
+            chatService.addMember(chatId = groupId, memberId = userId, maxMembers = maxUsers)
+        } catch (e: IllegalArgumentException) {
+            //Full, unless an admin added them at the same moment
+            return chatLookupService.isMember(userId, groupId)
+        }
+        chatService.touchChat(groupId)
+        notifyChat(groupId)
+        systemMessageService.chatEvent(
+            chatId = groupId,
+            eventType = SystemEventType.GROUP_MEMBER_JOINED_EVENT,
+            actorId = userId,
+        )
+        return true
+    }
+
+    /**
      * Break the event <-> group link. Both flags false = detach only: the event survives with
      * groupId = null and the group survives (keeping its expiresAt). The event remembers that chat
      * as previousGroupId, so a later createGroup reconnects it. Each true flag deletes that side.
@@ -557,7 +718,7 @@ class EventService(
         if (deleteEvent) {
             eventsLookupService.deleteEvent(event)
             notificationService.notifyEventUpdate(
-                eventResponse = event.toResponse(),
+                event = event,
                 newEntry = false,
                 deleted = true
             )
@@ -593,7 +754,7 @@ class EventService(
                 updatedBy = requestingUser,
             )?.let { detached ->
                 notificationService.notifyEventUpdate(
-                    eventResponse = detached.toResponse(),
+                    event = detached,
                     newEntry = false,
                     deleted = false
                 )
@@ -619,10 +780,10 @@ class EventService(
         val event = eventsLookupService.findById(eventJoinRequest.eventId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found")
 
-        //Check if can access event
+        //Check if can access event (the deadline is checked below, with its own answer)
         requireOrLog(
             "join_event_no_access",
-            canAccessEvent(requesterId = joiningUser, event = event),
+            eventsLookupService.canSeeByVisibility(joiningUser, event, friendsLookupService.getFriends(joiningUser)),
             { "Unauthorized event action - user: ${userLookupService.getUsername(joiningUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
 
@@ -636,6 +797,9 @@ class EventService(
                 event = event.toResponse()
             )
         }
+
+        //After the deadline nobody signs up any more. An admin can still add someone to the group chat
+        require(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
 
         //Add to group, under the optional participant cap (checked under the chat's lock)
         try {
@@ -671,7 +835,7 @@ class EventService(
 
         if (updatedEvent != null) {
             notificationService.notifyEventUpdate(
-                eventResponse = eventResponse,
+                event = updatedEvent,
                 newEntry = false,
                 deleted = false
             )
@@ -687,27 +851,41 @@ class EventService(
 
 
     /**
-     * Records how [requestingUser] responded to an event: SEEN when they opened it, ACCEPTED or
-     * DISMISSED when they answered it. Returns the current event either way, so a caller whose
-     * write was a no-op (SEEN on an event they already responded to) still gets fresh state.
+     * Records how [requestingUser] responded to an event: SEEN when they opened it, ACCEPTED,
+     * MAYBE or DISMISSED when they answered it. Returns the current event either way, so a caller whose
+     * write was a no-op (SEEN on an event they already responded to) still gets fresh state. Null when the
+     * answer is saved but the user does not get the event any more (full or sign-up closed, and not going).
      */
-    fun setParticipation(requestingUser: ObjectId, request: EventParticipationRequest): EventResponse {
+    fun setParticipation(requestingUser: ObjectId, request: EventParticipationRequest): EventResponse? {
         val event = eventsLookupService.findById(request.eventId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found")
+        val friends = friendsLookupService.getFriends(requestingUser)
 
         requireOrLog(
             "set_event_participation_no_access",
-            canAccessEvent(requesterId = requestingUser, event = event),
+            eventsLookupService.canSeeByVisibility(requesterId = requestingUser, event = event, friends = friends),
             { "Unauthorized event action - user: ${userLookupService.getUsername(requestingUser)}, eventId: ${event.id.toHexString()}: Cannot access event" }
         ) { "You can not access this event" }
 
+        //After the deadline nobody signs up or answers maybe any more; stepping out (DISMISSED) and SEEN stay
+        val signingUp = request.status == EventParticipationStatus.ACCEPTED || request.status == EventParticipationStatus.MAYBE
+        require(!(signingUp && event.isSignupClosed(Clock.System.now()))) { "Sign-up is closed" }
+
         //Being in the event group IS the accept, so the group member list decides for a group event:
-        //a member can not dismiss it (they have to leave the group), and anything weaker than
-        //ACCEPTED becomes ACCEPTED. That second rule also repairs members who joined before
+        //a member can not dismiss it or answer maybe (they have to leave the group), and anything weaker
+        //than ACCEPTED becomes ACCEPTED. That second rule also repairs members who joined before
         //participations existed - their first open writes the entry they should have had.
         val isGroupMember = event.chatId != null && chatLookupService.isMember(requestingUser, event.chatId)
 
-        require(!(isGroupMember && request.status == EventParticipationStatus.DISMISSED)) {
+        //The creator counts as going for as long as the event exists, so a stored maybe would contradict that
+        require(!(request.status == EventParticipationStatus.MAYBE && event.creatorId == requestingUser)) {
+            "You created this event, you are always going"
+        }
+
+        //Refused explicitly: a member already marked ACCEPTED keeps the requested status below,
+        //so without this a MAYBE would be stored for someone who is in the group
+        val notGoing = request.status == EventParticipationStatus.DISMISSED || request.status == EventParticipationStatus.MAYBE
+        require(!(isGroupMember && notGoing)) {
             "You joined this event, leave the group chat first"
         }
 
@@ -717,12 +895,12 @@ class EventService(
             ?.status == EventParticipationStatus.ACCEPTED
         val status = if (isGroupMember && !alreadyAccepted) EventParticipationStatus.ACCEPTED else request.status
 
-        //Groupless events have no member list, so their cap can only be enforced through the accepts
-        if (status == EventParticipationStatus.ACCEPTED && event.chatId == null) {
-            event.maxUsers?.let { max ->
-                val accepted = event.participations.filter { it.status == EventParticipationStatus.ACCEPTED }
-                require(accepted.any { it.userId == requestingUser } || accepted.size < max) { "Event is full" }
-            }
+        //Groupless events have no member list, so their cap can only be enforced through the accepts.
+        //A maybe is refused on a full event like a join, on every event: nobody can say maybe to what they
+        //could not join. A maybe that is already stored stays when the event fills up
+        val capped = (status == EventParticipationStatus.ACCEPTED && event.chatId == null) || status == EventParticipationStatus.MAYBE
+        if (capped) {
+            require(!eventsLookupService.isFullFor(event, requestingUser)) { "Event is full" }
         }
 
         //null = the write was a no-op (SEEN on an already answered event); nothing changed, nothing to push
@@ -730,36 +908,22 @@ class EventService(
             eventId = event.id,
             userId = requestingUser,
             status = status
-        ) ?: return event.toResponse()
-
-        val response = updated.toResponse()
-
-        //updatedBy stays untouched - it means "last content editor", and a response is not an edit
-        notificationService.notifyEventUpdate(
-            eventResponse = response,
-            newEntry = false,
-            deleted = false
         )
 
-        return response
-    }
-
-
-    private fun canAccessEvent(requesterId: ObjectId, event: Event): Boolean {
-        //Get all this users friends for the privacy sync of the events
-        val friends = friendsLookupService.getFriends(requesterId)
-        return canAccessEvent(requesterId, event, friends)
-    }
-
-    private fun canAccessEvent(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
-        if (event.creatorId == requesterId) return true
-        return when (event.visibility) {
-            EventVisibility.PUBLIC -> true //Public events all get synched
-            //The creator's friends, plus whoever got invited (a group member may invite their own friends)
-            EventVisibility.FRIENDS_ONLY -> event.creatorId in friends || requesterId in event.invitedUsers
-            EventVisibility.INVITED_FRIENDS_ONLY -> requesterId in event.invitedUsers //Only explicitly invited users can access
+        //updatedBy stays untouched - it means "last content editor", and a response is not an edit
+        if (updated != null) {
+            notificationService.notifyEventUpdate(
+                event = updated,
+                newEntry = false,
+                deleted = false
+            )
         }
+
+        return (updated ?: event)
+            .takeIf { eventsLookupService.canAccess(requestingUser, it, friends) }
+            ?.toResponse()
     }
+
 
 
 
@@ -767,7 +931,7 @@ class EventService(
 
 
     /**
-     * Account deletion (F8): the user's own events are deleted, and the user is taken off every
+     * Account deletion (F8): the user's own events are erased, and the user is taken off every
      * other event's invite list and participations. The audience learns it through the event update.
      * Runs before the friendships are deleted, so an event's audience (the creator's friends) is
      * still known. The chats of deleted events stay as plain groups for the remaining members.
@@ -775,12 +939,15 @@ class EventService(
     fun removeUser(userId: ObjectId) {
         eventsLookupService.findByCreator(userId).forEach { event ->
             runCatching {
-                eventsLookupService.deleteEvent(event)
-                notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = true)
+                eventsLookupService.eraseEvent(event)
+                // The audience of a soft-deleted event already learned it when it was deleted
+                if (event.deletedAt == null) {
+                    notificationService.notifyEventUpdate(event = event, newEntry = false, deleted = true)
+                }
             }.onFailure { AppLogger.warn("Deleting event ${event.id} on account deletion failed: ${it.message}", user = userId) }
         }
         eventsLookupService.removeUserFromEvents(userId).forEach { event ->
-            notificationService.notifyEventUpdate(eventResponse = event.toResponse(), newEntry = false, deleted = false)
+            notificationService.notifyEventUpdate(event = event, newEntry = false, deleted = false)
         }
     }
 

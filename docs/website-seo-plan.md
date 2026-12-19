@@ -1,5 +1,5 @@
 # Website SEO - Plan
-Status: in progress · Date: 2026-12-11
+Status: done · Date: 2026-12-11
 
 ## Goal
 Get https://schneaggchat.lerchenflo.eu/ indexed by Google. Search Console (Domain property `lerchenflo.eu`,
@@ -88,8 +88,9 @@ History of every indexing attempt: `docs/website-indexing-log.md` (add a line pe
 6. [x] Comparison table - no web recheck (decision 15): only the WhatsApp poll cell and the date, `templates/index.html`,
    `strings-de.xml`, `strings-en.xml`, `strings-de-at.xml` (`compare_polls_whatsapp`, `compare_note`); lastmod of `/`
    already 2026-12-11 - check: user reviews the changed cells.
-7. After deploy (no code, with the user's OK): sitemap already resubmitted 11.12.2026; request indexing
-   for `/`, then check the sitemap status a few days later.
+7. [x] After deploy (no code, with the user's OK): sitemap already resubmitted 11.12.2026; indexing for `/`
+   requested 11.12.2026 ("Indexierung wurde beantragt"). Follow-up checks of the sitemap and pages report are in
+   `docs/website-indexing-log.md` ("Open / next checks").
 
 ## Done criteria + verification
 - At the end (user asked 2026-12-11): Docker `scripts/docker-test/run.sh api` green and every page renders

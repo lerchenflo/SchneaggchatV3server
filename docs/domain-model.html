@@ -292,7 +292,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "membershipVersion: Long",
     "historyVisibility: HistoryVisibility"
    ],
-   "note": "Collection chats (the old groups collection, renamed in place: a GROUP chat keeps its old group id). DIRECT: two users, pairKey = both ids sorted (partial unique), created on the first friendship accept, read-only without an ACCEPTED friendship; group fields are null. GROUP: expiresAt is set for event groups that delete themselves later; membersCanAdd lets every member add their own friends. historyVisibility SINCE_JOIN (default, also every group from before 3.1.0) shows a member only messages created after the join; FULL shows all (DIRECT chats).",
+   "note": "Collection chats (the old groups collection, renamed in place: a GROUP chat keeps its old group id). DIRECT: two users, pairKey = both ids sorted (partial unique), created on the first friendship accept, read-only without an ACCEPTED friendship; group fields are null. GROUP: expiresAt is set for event groups that delete themselves later; membersCanAdd lets every member add their own friends. historyVisibility SINCE_JOIN (default, also every group from before 3.1.0) shows a member only messages created after the join; FULL shows all (DIRECT chats, the chat created for an event).",
    "x": 820,
    "y": 40
   },

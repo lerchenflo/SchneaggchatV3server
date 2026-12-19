@@ -19,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.SeenStateRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.allows
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
@@ -78,6 +79,15 @@ class UserService(
         /** Most ids one `/users/lookup` call may ask for. Part of the client contract. */
         const val LOOKUP_MAX_IDS = 100
     }
+
+    /**
+     * One monitor per user (striped, like ChatLocks) around every read and save of the settings. A user
+     * is saved as a whole, so of two devices that change settings at the same moment one would
+     * otherwise undo the other.
+     */
+    private val settingsLocks = Array(256) { Any() }
+
+    private fun settingsLock(userId: ObjectId): Any = settingsLocks[Math.floorMod(userId.hashCode(), settingsLocks.size)]
 
     fun ensureTestaccount(): User {
         val username = TESTACCOUNT_USERNAME
@@ -145,7 +155,8 @@ class UserService(
         val usersToUpdate = currentFriends
             .filter { user ->
                 clientUsers[user.id.toHexString()]?.toLong()?.let { clientTimestamp ->
-                    user.updatedAt.toEpochMilliseconds() > clientTimestamp ||
+                    val changedAt = if (user.id == requesterId) user.ownRowUpdatedAt() else user.updatedAt
+                    changedAt.toEpochMilliseconds() > clientTimestamp ||
                             (interactionMap[user.id]?.lastChanged?.toEpochMilliseconds() ?: 0) > clientTimestamp
                 } ?: false
             }
@@ -405,7 +416,7 @@ class UserService(
                 birthDate = userRequest.newBirthDate ?: requestingUser.birthDate,
                 email = userRequest.newEmail?.let { ValidationUtils.normalizeEmail(it) } ?: requestingUser.email,
                 //Blank string clears the stored number, null leaves it unchanged
-                phoneNumber = userRequest.newPhoneNumber?.ifBlank { null } ?: requestingUser.phoneNumber,
+                phoneNumber = if (userRequest.newPhoneNumber == null) requestingUser.phoneNumber else userRequest.newPhoneNumber.ifBlank { null },
             )
             try {
                 userLookupService.save(updatedSelf)
@@ -548,9 +559,9 @@ class UserService(
         tagVisibility: Map<String, ProfileVisibility>?,
         notificationAreas: List<NotificationArea>?,
         publicEventPush: PublicEventPush?,
-        lastContributePopupShown: Long?,
-        lastDismissedAnnouncementId: Long?,
-    ) {
+        seenOfOldApp: SeenStateRequest,
+        seen: SeenStateRequest?,
+    ): Unit = synchronized(settingsLock(userId)) {
         val user = userLookupService.findById(userId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
 
@@ -578,6 +589,8 @@ class UserService(
             areas.map { it.copy(name = it.name?.trim()?.ifEmpty { null }) }
         }
 
+        seen?.problem()?.let { problem -> throw IllegalArgumentException(problem) }
+
         // A pin names one of the user's chats. A pin of a chat the user left, or one that is gone,
         // is dropped instead of failing the request, so a stale pin on the client never blocks saving.
         val ownPins = pinnedChats?.let { pins ->
@@ -586,6 +599,10 @@ class UserService(
         }
 
         val current = user.settings
+        val now = Clock.System.now()
+
+        val newSeen = listOfNotNull(seenOfOldApp, seen).fold(current.seen) { stored, sent -> stored.add(sent, now.toEpochMilliseconds()) }
+        newSeen.problem()?.let { problem -> throw IllegalArgumentException(problem) }
 
         // Spelled out instead of the `?:` the other fields use: null is already taken here
         // ("leave unchanged"), so clearing the list back to the app defaults needs its own flag.
@@ -618,24 +635,24 @@ class UserService(
             tagVisibility = tagVisibility ?: current.tagVisibility,
             notificationAreas = cleanAreas ?: current.notificationAreas,
             publicEventPush = publicEventPush ?: current.publicEventPush,
-            lastContributePopupShown = lastContributePopupShown ?: current.lastContributePopupShown,
-            // Only ever moves up: a device with an outdated number must not bring back an
-            // announcement that was already dismissed elsewhere.
-            lastDismissedAnnouncementId = maxOf(
-                current.lastDismissedAnnouncementId,
-                lastDismissedAnnouncementId ?: current.lastDismissedAnnouncementId,
-            ),
+            seen = newSeen,
         )
 
         if (newSettings == current) return
 
-        val updatedUser = user.copy(settings = newSettings, updatedAt = Clock.System.now())
-        userLookupService.save(updatedUser)
+        // Others only see two settings, through what they show or hide on their row of this user: the
+        // picture timestamp and the tags. Everything else is private and only reaches the own devices.
+        val visibleToOthers = newSettings.profilePicVisibility != current.profilePicVisibility ||
+                newSettings.tagVisibility != current.tagVisibility
 
-        //Bumping updatedAt is what gets this into the next /users/sync for the user's other devices,
-        //and for everyone with a friendship row: a changed profilePicVisibility / tagVisibility shows
-        //or hides the picture timestamp / the tags on their row of this user.
-        notificationService.notifyUserUpdate(updatedUser, deleted = false)
+        // The bumped time gets the change into the next /users/sync of everyone it concerns
+        if (visibleToOthers) {
+            val updatedUser = userLookupService.save(user.copy(settings = newSettings, updatedAt = now))
+            notificationService.notifyUserUpdate(updatedUser, deleted = false)
+        } else {
+            val updatedUser = userLookupService.save(user.copy(settings = newSettings, ownUpdatedAt = now))
+            notificationService.notifyOwnUserUpdate(updatedUser)
+        }
     }
 
     /**
@@ -665,10 +682,7 @@ class UserService(
     private fun serializeSyncUser(user: User, requestingUserId : ObjectId, friendshipStatus: FriendshipStatus?, requesterId: ObjectId?, lastChangedAt: Long? = null, profilePicVisible: Boolean, tags: List<UserTagResponse>, nickName: String? = null, shareLocation: Boolean = false, shareSpeedHeading: Boolean = false, shareSnailTrail: Boolean = false, allowWake: Boolean = false, otherUserAllowsViewerToWake: Boolean = false): UserResponse {
         //User requests his own data
         if (requestingUserId == user.id) {
-            return user.toSelfUserResponse(
-                locationShared = friendsLookupService.hasActiveLocationSharing(user.id),
-                updatedAt = lastChangedAt,
-            )
+            return user.toSelfUserResponse(locationShared = friendsLookupService.hasActiveLocationSharing(user.id))
         }
 
         //User requests friends data

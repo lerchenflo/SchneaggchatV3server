@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentSkipListSet
  * refresh-token rotation in `AuthService`). Callers use these versions to stamp documents so
  * clients can sync with `version > since` instead of sending their entire known id/timestamp set.
  *
- * A version can be allocated (via [next]/[reserve]) slightly before the document carrying it is
+ * A version can be allocated (via [reserve]) slightly before the document carrying it is
  * actually persisted. A sync request landing in that window could otherwise read version N+1 and
  * permanently skip N once it lands. [withVersion]/[withVersions] track allocated-but-not-yet-committed
  * versions in memory so [safeWatermark] can report the highest version guaranteed to be fully
@@ -27,7 +27,8 @@ class VersionCounterService(
 ) {
 
     // Per-collection set of versions (or, for a reserved block, its lowest version) that have been
-    // allocated but whose write has not finished yet.
+    // allocated but whose write has not finished yet. The set is also the lock of its collection:
+    // allocating + adding, and reading the watermark, each happen as one step (see safeWatermark).
     private val inFlight = ConcurrentHashMap<SyncCollection, ConcurrentSkipListSet<Long>>()
 
     private fun inFlightSetFor(collection: SyncCollection): ConcurrentSkipListSet<Long> =
@@ -47,11 +48,8 @@ class VersionCounterService(
         return result.seq
     }
 
-    /** Atomically allocates and returns the next single version for [collection]. */
-    fun next(collection: SyncCollection): Long = incrementBy(collection, 1)
-
     /** Atomically allocates a contiguous block of [count] versions for [collection]. */
-    fun reserve(collection: SyncCollection, count: Int): LongRange {
+    private fun reserve(collection: SyncCollection, count: Int): LongRange {
         require(count > 0) { "count must be positive" }
         val last = incrementBy(collection, count.toLong())
         val first = last - count + 1
@@ -62,19 +60,18 @@ class VersionCounterService(
     fun current(collection: SyncCollection): Long =
         mongoTemplate.findById(collection.key, VersionCounter::class.java)?.seq ?: 0L
 
+    /** Allocates [count] versions and marks them in-flight (by the lowest one) in one step. */
+    private fun allocateInFlight(collection: SyncCollection, count: Int): LongRange {
+        val set = inFlightSetFor(collection)
+        return synchronized(set) { reserve(collection, count).also { set.add(it.first) } }
+    }
+
     /**
      * Allocates one version, marks it in-flight for the duration of [block], then clears it -
      * regardless of whether [block] throws.
      */
     fun <T> withVersion(collection: SyncCollection, block: (Long) -> T): T {
-        val version = next(collection)
-        val set = inFlightSetFor(collection)
-        set.add(version)
-        try {
-            return block(version)
-        } finally {
-            set.remove(version)
-        }
+        return withVersions(collection, 1) { block(it.first) }
     }
 
     /**
@@ -83,13 +80,11 @@ class VersionCounterService(
      * then clears it - regardless of whether [block] throws.
      */
     fun <T> withVersions(collection: SyncCollection, count: Int, block: (LongRange) -> T): T {
-        val range = reserve(collection, count)
-        val set = inFlightSetFor(collection)
-        set.add(range.first)
+        val range = allocateInFlight(collection, count)
         try {
             return block(range)
         } finally {
-            set.remove(range.first)
+            inFlightSetFor(collection).remove(range.first)
         }
     }
 
@@ -98,13 +93,16 @@ class VersionCounterService(
      * have finished writing, so bounding a sync query by it can never skip a version that is still
      * mid-write.
      *
+     * Reads the in-flight set and the counter under the lock of [allocateInFlight]: a version
+     * allocated between the two reads would otherwise count as written and be skipped for good.
+     *
      * NOTE: the in-flight tracking above is in-process only, which is safe today because this
      * server runs as a single instance (see the "WebSocket sessions are in-memory only" gotcha in
      * the architecture skill). Before this app is ever horizontally scaled, this must become a
      * shared watermark (e.g. Redis-backed) instead.
      */
     fun safeWatermark(collection: SyncCollection): Long {
-        val lowestInFlight = inFlightSetFor(collection).firstOrNull()
-        return if (lowestInFlight != null) lowestInFlight - 1 else current(collection)
+        val set = inFlightSetFor(collection)
+        return synchronized(set) { set.firstOrNull()?.let { it - 1 } ?: current(collection) }
     }
 }

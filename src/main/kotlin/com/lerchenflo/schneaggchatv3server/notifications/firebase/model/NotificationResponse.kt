@@ -94,11 +94,15 @@ sealed interface NotificationResponse {
     ) : NotificationResponse
 
     //An event this user goes to starts in leadMinutes. startDate is epoch millis.
+    //With signupDeadline (epoch millis) it is the sign-up reminder instead: sign-up for this event,
+    //which the user answered with MAYBE or not at all, closes then (leadMinutes = 1440, one day ahead).
+    //Null on start reminders (travels as "" in the push data, like every null).
     data class EventReminderNotificationResponse(
         val eventId: String,
         val eventTitle: String,
         val startDate: Long,
         val leadMinutes: Int,
+        val signupDeadline: Long? = null,
     ) : NotificationResponse
 
     //An event this user goes to or is invited to moved, got a new location or was cancelled.

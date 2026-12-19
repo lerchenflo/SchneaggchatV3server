@@ -43,7 +43,7 @@ class DeliveryServiceTest {
         return connection
     }
 
-    private fun target(token: String, device: ObjectId?) = PushTarget(user, PushProvider.FCM, token, deviceId = device)
+    private fun target(token: String, device: ObjectId) = PushTarget(user, PushProvider.FCM, token, deviceId = device)
 
     private fun userHas(sessions: List<SocketConnection>, targets: List<PushTarget>) {
         every { sockets.sessionsOf(user) } returns sessions
@@ -188,16 +188,6 @@ class DeliveryServiceTest {
         service.send(user, Delivery.Alert(socket, notification))
 
         verify(exactly = 1) { sockets.write(second, any()) }
-    }
-
-    @Test
-    fun `a legacy token is always pushed`() {
-        val legacy = target("old", null)
-        userHas(listOf(session("a", phone)), listOf(legacy))
-
-        service.send(user, Delivery.Alert(socket, notification, awaitAck = true))
-
-        verifyPushed(legacy)
     }
 
     @Test

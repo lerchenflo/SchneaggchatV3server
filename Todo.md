@@ -8,7 +8,32 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-- [ ] **Next server update** (user): `backup.sh` by hand, merge `beta` into `main`, update. It brings the new default visibility of gender and "Ich suche" (`limitDefaultVisibility` changes user data once) and the privacy policy that describes it, so both go live together.
+Nothing picked yet besides the release below.
+
+---
+
+## Release 3.1.2
+
+Source: user 2026-12-19: every release gets its own list and goes out only when its features are completely implemented, server and app. App side: "Release 3.1.2" in the app's `todo/Todo.md`. Only the user merges `beta` into `main`.
+
+Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
+
+**Open on the server:** nothing, everything is built (checked 2026-12-19). Last items: "already seen" follows the account (`docs/already-seen-sync-plan.md`): `seen` block in the settings with a migration, `doneAt` on feedback entries, private settings only reach the own devices. Full events and events with closed sign-up only reach people who are in (`docs/full-event-hiding-plan.md`), no migration.
+
+**At the release** (user)
+
+- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria"), `sync-16` with two devices on one account (nothing shown twice, and a setting changed on one device arrives on the other), full events with two accounts (the last place is taken: the event disappears on the other phone; the place gets free: it comes back without a notification).
+- [ ] `backup.sh` by hand, merge `beta` into `main`, update production before or together with the app. At the merge keep the sitemap of `beta` (start page `2026-12-12`).
+- [ ] First start: the log shows "Map entry version migration: done", "Seen state migration: done" and the two dropped collections "Old push tokens".
+- Going back to the old server after that: it doesn't find the last dismissed announcement any more, so dismissed ones show up once more.
+
+**What breaks for apps up to 3.1.1** (accepted, forced update to 3.1.2)
+
+- `POST /map/sync` gives 405: they keep their spots and the live changes, but no longer sync the map.
+- `/messages/react` needs `add`, without it 400: reactions fail.
+- User and chat changes answer with the changed row: they very likely show an error although the change worked. The new app can not read the old empty answers, so the server goes first.
+- One `MAYBE` answer makes their whole events sync unreadable. Editing an event there removes its sign-up deadline.
+- An answer (seen, no) to an event that is full or closed gets 204 without a body: they try 10 times and then show an error, although the answer is saved. Rare, the event is gone from the device after the next sync.
 
 ---
 
@@ -32,7 +57,10 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). Remove once it ran on production, with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
+- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). **Live since the 3.1.1 server (on `main`), remove after 3.1.2** (user, 2026-12-19), with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
+- [ ] `MapEntryVersionMigration` (2026-12-18, `docs/map-version-sync-plan.md`): numbers the map spots stored before the version sync, so `GET /map/sync` hands them out. Runs once (marker `map_entry_version_v1` in `migrations`). Remove once it ran on production, with the old spots in `run.sh` (`OLD_MAP_JS`) and the "map migration" checks in `api_test.py`.
+- [ ] `OldPushTokenCleanup` (2026-12-18, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, phase 7): drops the old collections `firebasetokens` and `apnstokens` at the first start, no marker. Remove once it ran on production.
+- [ ] `SeenStateMigration` (2026-12-19, `docs/already-seen-sync-plan.md`): moves `lastContributePopupShown` and `lastDismissedAnnouncementId` of every account into `settings.seen` at the first start, no marker. Remove once it ran on production, with the old accounts in `run.sh` (`OLD_SEEN_JS`) and the "seen migration" check in `api_test.py`. The two old fields of the settings request (`seenOfOldApp`) go once no app up to 3.1.1 is in use.
 
 ---
 
@@ -43,16 +71,6 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 ---
 
 ## Admin website (chefdev)
-
-
----
-
-## Feedback seed (from the client changelog)
-
-- [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
-Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
-
-- [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.
 
 
 ---
@@ -82,8 +100,6 @@ Older app versions are not supported on any release (user, 2026-11-05): Play for
 
 Source: check of the user and group socket pushes (2026-10-17).
 
-- [ ] Friendship settings are never deleted (E2E plan F13): `FriendsService.deleteFriendship` and `UserService.deleteAccount` call `deleteFriendshipSettingById(friendship.id)`, but a setting has its own `_id` and keeps the friendship in `friendshipId`, so nothing goes. Cascade delete by `friendshipId` wherever a friendship row is deleted. *(user, 2026-12-03: after the chat-based work)*
-- [ ] Account deletion (`UserService.deleteAccount`) does not touch events: the user's participation rows and the events they created stay. A normal group leave takes the participation back (`GroupService.performUserAction`, `REMOVE_USER`).
 - [ ] `/users/sharelocation` now pushes the actor's own row when `locationShared` flips (2026-10-21), but `/users/sync` still misses it on the actor's other devices that were offline: the own row only counts as changed through `User.updatedAt`, which a friendship setting does not bump.
 
 ---
@@ -106,30 +122,19 @@ Source: user request (2026-11-06), GitHub issue #947. The client items are in th
 
 ---
 
-## Event reminders
-
-Source: user request (2026-10-18), decided in the interview of 2026-11-05 and 2026-11-08 (client plan `SchneaggchatV3/plans/EVENT_NOTIFICATIONS_PLAN.md`).
-
-Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminders`, `EventReminderScheduler` (every 60 s), push `event_reminder` / socket `eventreminder`, change alert push `event_update` / socket `eventupdatealert` (START, LOCATION, CANCELLED), system messages `EVENT_START_CHANGED` / `EVENT_LOCATION_CHANGED` / `EVENT_CANCELLED`, participant names (removed again on 2026-11-15 by "User names by id": the client resolves the user ids).
-
-- [ ] Client: reminder picker, showing reminders and change alerts, the new system message texts, names in the participant list (client agent, see the plan).
-
----
-
 ## Account emails: one account per address
 
 Source: user bug report (2026-10-21): two accounts with the same email, password reset then threw (`findByEmail` is a single-result query).
 
-- [ ] Login by email (built 2026-12-08, `AuthService.login`): after the deploy the client shows the hint that the email is allowed too (its own to-do is in the client's `plans/Todo.md`).
 - [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Skipped for now (user, 2026-12-08). When building: the app's verification screen calls `/users/verificationemail` itself after a change, so a mail the server has just sent must not make that call answer 429. Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
 
 ---
 
 ## FCM: Firebase Installation ID
 
-Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecated sending to an FCM token (`Message.Builder.setToken`, `MulticastMessage` tokens) in favor of the Firebase Installation ID (`setFid`). Tokens still work and the release notes give no removal date (still true in 9.12.0, checked 2026-11-16). The client part is tracked in the client `plans/Todo.md` (P3).
+Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecated sending to an FCM token (`Message.Builder.setToken`, `MulticastMessage` tokens) in favor of the Firebase Installation ID (`setFid`). Tokens still work and the release notes give no removal date (still true in 9.12.0, checked 2026-11-16). Update (client session, 2026-12-11): from 3.1.2 on, the Android client sends its FID instead of the FCM token through the same `/users/setnotificationtoken` field, with no server change. The FCM HTTP v1 docs say the deprecated `token` field "also accepts a Firebase Installation ID (FID)" during the transition period (no end date given), and `validateFirebaseToken` already accepts it (non-blank, at most 500 characters).
 
-- [ ] Accept and store the FID (`/users/setnotificationtoken` in `user/UserController.kt:51`, `notifications/firebase/model/FirebaseToken.kt`, `ValidationUtils.validateNotificationToken` - an FID has a different format than a token) and send with `setFid` in `FirebaseService.constructMessage`. Keep `setToken` for the released clients until none of them is left. The token cleanup on FCM "unregistered" errors has to cover FIDs too. Done before the client starts sending FIDs.
+- [ ] **Due July 2027** (user, 2026-12-11): switch to `setFid` in `FirebaseService.constructMessage` before the transition period ends. Android clients up to 3.1.1 still send a real FCM token, so tell a FID apart from a token (different format, `ValidationUtils.validateNotificationToken`; or a flag the client sends) and keep `setToken` for tokens until no such client is left. The token cleanup on FCM "unregistered" errors has to cover FIDs too.
 
 
 ## Feedback: push to voters when their wish is done

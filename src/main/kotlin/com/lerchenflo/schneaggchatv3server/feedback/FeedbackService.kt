@@ -53,9 +53,9 @@ class FeedbackService(
     // ─── Reads ────────────────────────────────────────────────────────────────
 
     /**
-     * Id/timestamp diff like `/map/sync`, over all live entries of both types: entries the client
-     * lacks or has with an older [FeedbackEntry.updatedAt], newest first, plus (page 0 only) the ids
-     * the client has that are gone. Every user may see every entry, so nothing is filtered by viewer.
+     * Id/timestamp diff over all live entries of both types: entries the client lacks or has with an
+     * older [FeedbackEntry.updatedAt], newest first, plus (page 0 only) the ids the client has that
+     * are gone. Every user may see every entry, so nothing is filtered by viewer.
      */
     fun sync(
         clientEntries: List<UserService.IdTimeStamp>,
@@ -255,6 +255,7 @@ class FeedbackService(
                 tags = tags,
                 location = fields.location,
                 status = if (typeChanged) FeedbackStatus.initialFor(type) else entry.status,
+                doneAt = if (typeChanged) null else entry.doneAt,
                 premium = (premium ?: entry.premium) && type == FeedbackType.FEATURE,
                 votes = if (!typeChanged) entry.votes else entry.votes.filterValues {
                     it != FeedbackVote.DIDNT_KNOW && !(it == FeedbackVote.NOT_NEEDED && type == FeedbackType.BUG)
@@ -346,13 +347,19 @@ class FeedbackService(
             else entry.votes.filterValues { it != FeedbackVote.DIDNT_KNOW }
 
             val stamp = nextStamp(entry)
+            // Only being done is news. Setting the same status again is none.
+            val becameDone = status.isDone && status != entry.status
             entryRepository.save(
                 entry.copy(
                     status = status,
                     votes = newVotes,
                     updatedAt = stamp,
-                    // Setting the same status again is no news for the creator.
-                    activityAt = if (status != entry.status) stamp else entry.activityAt,
+                    activityAt = if (becameDone) stamp else entry.activityAt,
+                    doneAt = when {
+                        becameDone -> stamp
+                        status.isDone -> entry.doneAt
+                        else -> null
+                    },
                 )
             )
         }
@@ -475,6 +482,7 @@ class FeedbackService(
                 createdAt = entry.createdAt.toEpochMilliseconds(),
                 updatedAt = entry.updatedAt.toEpochMilliseconds(),
                 activityAt = entry.activityAt.toEpochMilliseconds(),
+                doneAt = entry.doneAt?.toEpochMilliseconds(),
             )
         }
     }

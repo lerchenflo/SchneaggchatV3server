@@ -3,10 +3,8 @@
 package com.lerchenflo.schneaggchatv3server.schneaggmap
 
 import com.lerchenflo.schneaggchatv3server.notifications.NotificationService
-import com.lerchenflo.schneaggchatv3server.repository.MapEntryRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.*
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
-import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
@@ -21,14 +19,18 @@ import kotlin.time.ExperimentalTime
 
 data class MapSyncResponse(
     val updatedEntries: List<MapEntryResponse>,
+    /** Entry ids. */
     val deletedEntries: List<String>,
+    /** The client's next `since`. Below the one it sent: the server started over. */
+    val newVersion: Long,
+    /** True: call again with [newVersion]. */
     val moreEntries: Boolean,
 )
 
 
 @Service
 class SchneaggmapService(
-    private val mapEntryRepository: MapEntryRepository,
+    private val mapEntryLookupService: MapEntryLookupService,
     private val notificationService: NotificationService,
     private val loggingService: LoggingService,
     private val mapEntryVersionService: MapEntryVersionService,
@@ -126,6 +128,10 @@ class SchneaggmapService(
 
     // ─── CRUD ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Creates an entry ([entryId] null) or edits one. An edit without a change saves and sends nothing,
+     * the answer is the unchanged entry. A deleted entry can not be edited: that would bring it back.
+     */
     fun upsertMapEntry(
         entryId: ObjectId? = null,
         name: String,
@@ -136,7 +142,7 @@ class SchneaggmapService(
     ): MapEntry {
         return withOptimisticRetry {
             val existing = entryId?.let {
-                mapEntryRepository.findById(it).orElse(null)
+                mapEntryLookupService.findById(it)?.takeUnless { entry -> entry.deleted }
                     ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
             }
 
@@ -146,31 +152,39 @@ class SchneaggmapService(
             }
 
             val now = Clock.System.now()
-            val entry = existing?.copy(
-                name         = name,
-                description  = description,
-                coordinates  = coordinates,
-                locationData = cleanedData,
-                updatedBy    = requesterId,
-                updatedAt    = now,
-            ) ?: MapEntry(
-                name         = name,
-                description  = description,
-                coordinates  = coordinates,
-                locationData = cleanedData,
-                createdBy    = requesterId,
-                createdAt    = now,
-                updatedBy    = requesterId,
-                updatedAt    = now,
-            )
+            val saved = if (existing == null) {
+                val entry = MapEntry(
+                    name         = name,
+                    description  = description,
+                    coordinates  = coordinates,
+                    locationData = cleanedData,
+                    createdBy    = requesterId,
+                    createdAt    = now,
+                    updatedBy    = requesterId,
+                    updatedAt    = now,
+                )
+                mapEntryLookupService.insertAll(listOf(entry)).single()
+            } else {
+                val edited = existing.copy(
+                    name         = name,
+                    description  = description,
+                    coordinates  = coordinates,
+                    locationData = cleanedData,
+                )
+                if (edited == existing) return@withOptimisticRetry existing
+                mapEntryLookupService.saveIfUnchanged(
+                    read = existing,
+                    changed = edited.copy(updatedBy = requesterId, updatedAt = now),
+                )
+            }
 
+            // Only after the save: a retry must not log the same edit twice
             AppLogger.info("MAP: ENTRY \"$name\" ${if (existing != null) "updated" else "created"}", user = requesterId)
 
             loggingService.log(
                 userId = requesterId,
                 logType = if (existing == null) LogType.MAP_ENTRY_CREATED else LogType.MAP_ENTRY_EDITED,
             )
-            val saved = mapEntryRepository.save(entry)
             if (existing == null) {
                 mapEntryVersionService.recordCreate(saved, requesterId)
             } else {
@@ -190,15 +204,17 @@ class SchneaggmapService(
         }
     }
 
+    /** Deleting an entry that is already deleted does nothing. */
     fun deleteMapEntry(entryId: ObjectId, requesterId: ObjectId) {
-        val existing = mapEntryRepository.findById(entryId).orElse(null)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
-        val deleted = existing.copy(
-            deleted = true,
-            updatedBy = requesterId,
-            updatedAt = Clock.System.now(),
-        )
-        val saved = mapEntryRepository.save(deleted)
+        val saved = withOptimisticRetry {
+            val existing = mapEntryLookupService.findById(entryId)
+                ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Map entry not found")
+            if (existing.deleted) return
+            mapEntryLookupService.saveIfUnchanged(
+                read = existing,
+                changed = existing.copy(deleted = true, updatedBy = requesterId, updatedAt = Clock.System.now()),
+            )
+        }
         mapEntryVersionService.recordDelete(saved, requesterId)
         notificationService.notifyMapUpdate(saved, newEntry = false, deleted = true, excludeUserId = requesterId) //Notify all users of the deleted entry
         loggingService.log(
@@ -207,36 +223,34 @@ class SchneaggmapService(
         )
     }
 
-    fun mapSync(
-        clientEntries: List<UserService.IdTimeStamp>,
-        page: Int,
-        pageSize: Int,
-    ): MapSyncResponse {
-        val clientMap = clientEntries.associate { it.id to it.timeStamp }
-        val allEntries = mapEntryRepository.findByDeletedFalse()
-        val serverIds = allEntries.map { it.id.toHexString() }.toSet()
+    /**
+     * Version-based sync, the same entries for every user: everything with a version above [since],
+     * oldest change first, [pageSize] at a time. An entry that changes while a client is paging comes
+     * again on a later page.
+     *
+     * A first sync ([since] 0) leaves the deleted entries out. Once the last page is out,
+     * [MapSyncResponse.newVersion] is the watermark itself, so they never come back on the next sync.
+     */
+    fun mapSync(since: Long, pageSize: Int): MapSyncResponse {
+        val watermark = mapEntryLookupService.syncWatermark()
+        // A client ahead of the server (database reset or restored) would never get anything again: full resync
+        val from = if (since > watermark) 0L else since
 
-        val toAdd = allEntries.filter { it.id.toHexString() !in clientMap }
-        val toUpdate = allEntries.filter { entry ->
-            clientMap[entry.id.toHexString()]?.toLongOrNull()?.let { clientTs ->
-                entry.updatedAt.toEpochMilliseconds() > clientTs
-            } ?: false
-        }
+        val fetched = mapEntryLookupService.findChangedSince(
+            since = from,
+            watermark = watermark,
+            limit = pageSize + 1,
+            includeDeleted = from > 0,
+        )
+        val page = fetched.take(pageSize)
+        val moreEntries = fetched.size > pageSize
 
-        val allUpdated = (toAdd + toUpdate)
-            .sortedByDescending { it.updatedAt.toEpochMilliseconds() }
-
-        val start = page * pageSize
-        val pagedEntries = allUpdated.drop(start).take(pageSize)
-
-        val paged = pagedEntries.map { it.toMapEntryResponse() }
-        val moreEntries = (start + pageSize) < allUpdated.size
-
-        val deletedEntries = if (page == 0) clientMap.keys.filter { it !in serverIds } else emptyList()
+        val (deleted, live) = page.partition { it.deleted }
 
         return MapSyncResponse(
-            updatedEntries = paged,
-            deletedEntries = deletedEntries,
+            updatedEntries = live.map { it.toMapEntryResponse() },
+            deletedEntries = deleted.map { it.id.toHexString() },
+            newVersion = if (moreEntries) page.last().version else watermark,
             moreEntries = moreEntries,
         )
     }

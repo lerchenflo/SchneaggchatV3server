@@ -16,6 +16,8 @@ data class EventRequest(
     val location: LatLong?,
     val startDate: Long,
     val closeDate: Long?,
+    /** Sign-up deadline in epoch millis, before [startDate], null or not sent = none. May be in the past (closes sign-up at once). */
+    val signupDeadline: Long? = null,
     val invitedUsers: List<String>,
     val visibility: EventVisibility,
     val maxUsers: Int?,

@@ -47,6 +47,25 @@ data class Event(
     val startDate: Instant,
     val closeDate: Instant?,
 
+    /**
+     * Sign-up deadline, before [startDate], null = none. After it only the creator and the going
+     * users can access the event. Default keeps documents stored before this field existed loadable.
+     */
+    val signupDeadline: Instant? = null,
+
+    /**
+     * The [signupDeadline] the sign-up resolution already ran for; a moved deadline makes it stale, so
+     * a later deadline gets resolved again. Only written by
+     * [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.claimSignupResolution].
+     */
+    val signupResolvedFor: Instant? = null,
+
+    /**
+     * The [signupDeadline] the reminder one day before it was already handled for (sent, or skipped
+     * because the deadline was set less than a day ahead). Same staleness rule as [signupResolvedFor].
+     */
+    val signupReminderSentFor: Instant? = null,
+
     val invitedUsers: List<ObjectId>,
 
     /** One entry per user at most - see [EventParticipation]. Default keeps documents written before this field existed loadable. */
@@ -54,7 +73,8 @@ data class Event(
 
     val visibility: EventVisibility,
 
-    val maxUsers: Int? = null, // Optional cap on how many people can join, null = unlimited
+    /** Optional cap on how many people can join, null = unlimited. Once reached, only who is in can access the event ([isFull]). */
+    val maxUsers: Int? = null,
 
     /** Entry fee in euro cents (1250 = 12,50 €), 0 = free. Default keeps events stored before this field existed loadable as free. */
     val entryFeeCents: Long = 0L,
@@ -75,6 +95,12 @@ data class Event(
     val createdAt: Instant,
     val updatedAt: Instant,
     val updatedBy: ObjectId,
+
+    /**
+     * Soft delete: set = the event is gone for every client and every route, only the recap still
+     * reads it (see [tookPlace]). Account deletion erases the document instead.
+     */
+    val deletedAt: Instant? = null,
 )
 
 /** One handled reminder of an [Event], see [Event.sentReminders]. */
@@ -96,3 +122,34 @@ fun Event.isReminderHandled(leadMinutes: Int): Boolean =
  * sync with the query in [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.getActiveEvents].
  */
 fun Event.hasEnded(now: Instant): Boolean = (closeDate ?: startDate) <= now
+
+/** True once sign-up is closed: [Event.signupDeadline] is set and has passed. */
+fun Event.isSignupClosed(now: Instant): Boolean = signupDeadline?.let { it <= now } ?: false
+
+/**
+ * True when [Event.maxUsers] is reached, by the same count as joining: an event with a chat counts
+ * [chatMembers], one without its accepts.
+ */
+fun Event.isFull(chatMembers: Set<ObjectId>): Boolean {
+    val max = maxUsers ?: return false
+    val taken = if (chatId != null) chatMembers.size else participations.count { it.status == EventParticipationStatus.ACCEPTED }
+    return taken >= max
+}
+
+fun Event.hasAccepted(userId: ObjectId): Boolean =
+    participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }
+
+/** True for the creator (always going) and for users with an ACCEPTED entry. */
+fun Event.isGoing(userId: ObjectId): Boolean = userId == creatorId || hasAccepted(userId)
+
+/**
+ * True when [userId] still gets the event once sign-up closed: going, or a MAYBE the resolution has
+ * not reached yet (it runs up to about a minute after the deadline), so the event does not vanish
+ * and come back for them.
+ */
+fun Event.keepsAccessAfterDeadline(userId: ObjectId): Boolean =
+    isGoing(userId) || (signupResolvedFor != signupDeadline &&
+        participations.any { it.userId == userId && it.status == EventParticipationStatus.MAYBE })
+
+/** False for an event that was deleted before its end: it counts as cancelled. */
+fun Event.tookPlace(): Boolean = deletedAt?.let { hasEnded(it) } ?: true

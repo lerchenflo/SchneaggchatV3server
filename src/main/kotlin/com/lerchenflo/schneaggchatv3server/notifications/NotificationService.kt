@@ -1,8 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.notifications
 
+import com.lerchenflo.schneaggchatv3server.events.EventAudience
+import com.lerchenflo.schneaggchatv3server.events.EventsLookupService
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.toRemovedResponse
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
 import com.lerchenflo.schneaggchatv3server.chat.ChatAccess
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.chat.model.Chat
@@ -64,6 +68,7 @@ class NotificationService(
     private val friendsLookupService: FriendsLookupService,
     private val profileAccessService: ProfileAccessService,
     private val notificationAreaService: NotificationAreaService,
+    private val eventsLookupService: EventsLookupService,
 ) {
 
     
@@ -85,7 +90,8 @@ class NotificationService(
      * Push only for a new message (every member but the sender who did not mute the chat) and for
      * an added reaction (only the message's sender, unless muted). Everyone else gets the live update.
      * @param newMessage is this a new message. The sender's own devices always get `newMessage = false`
-     * in the frame: app 3.1.0 shows a banner for every frame with `true`, also for an own message.
+     * in the frame: with `true` the sending phone downloads its own picture or voice message again
+     * (and app 3.1.0 shows a banner for it).
      * @param deleted did this message just get deleted (the row is the tombstone)
      * @param changingUserId user who made the change
      * @param addedReaction the reaction this change added
@@ -238,52 +244,33 @@ class NotificationService(
 
     /**
      * Push [recipientId]'s current view of [otherUserId] to every device of [recipientId], read
-     * from the database the way `/users/sync` builds it: the friend row for an accepted friendship,
-     * the simple row for a pending one, and a deleted [SocketConnectionMessage.UserChange] once no
-     * friendship row is left (request declined, friend removed).
+     * from the database the way `/users/sync` builds it ([ProfileAccessService.findUserRow]): the
+     * friend row for an accepted friendship, the simple row for a pending one or when the two only
+     * share a chat (friend removed, the DIRECT chat stays), and a deleted
+     * [SocketConnectionMessage.UserChange] once neither is left.
      *
      * Call it for each side whose view changed after every friendship mutation - the acting user
      * included, because the client no longer syncs after its own change and its other devices
      * would not learn about it at all.
      */
     fun notifyRelationChange(recipientId: ObjectId, otherUserId: ObjectId) {
-        val interaction = friendsLookupService.getInteraction(viewerId = recipientId, otherUserId = otherUserId)
+        val row = profileAccessService.findUserRow(viewerId = recipientId, userId = otherUserId)
 
-        val socketMessage = if (interaction == null) {
-            SocketConnectionMessage.UserChange(
-                //No relationship left, so no user data either: the client only reads the id of a
-                //deleted user. requesterId must still be non-null - the client declares it so and
-                //would drop the whole message as unparsable.
-                user = UserResponse.SimpleUserResponse(
-                    id = otherUserId.toHexString(),
-                    username = "",
-                    updatedAt = 0,
-                    profilePicUpdatedAt = null,
-                    tags = emptyList(),
-                    friendShipStatus = null,
-                    requesterId = recipientId.toHexString(),
-                ),
-                deleted = true
-            )
-        } else {
-            val otherUser = userLookupService.findById(otherUserId) ?: return
-            // Loaded once for both checks, and only if one of them depends on a shared group
-            val coMembers by lazy { profileAccessService.coMemberIds(recipientId) }
-            SocketConnectionMessage.UserChange(
-                user = otherUser.toUserResponseFor(
-                    interaction = interaction,
-                    profilePicVisible = profileAccessService.canSee(recipientId, otherUser, interaction) {
-                        otherUserId in coMembers
-                    },
-                    tags = profileAccessService.visibleTags(
-                        recipientId, otherUser, interaction, profileAccessService.tagViewContext(listOf(otherUser)),
-                    ) {
-                        otherUserId in coMembers
-                    },
-                ),
-                deleted = false
-            )
-        }
+        val socketMessage = SocketConnectionMessage.UserChange(
+            //No row left, so no user data either: the client only reads the id of a deleted user.
+            //requesterId must still be non-null - the client declares it so and would drop the
+            //whole message as unparsable.
+            user = row ?: UserResponse.SimpleUserResponse(
+                id = otherUserId.toHexString(),
+                username = "",
+                updatedAt = 0,
+                profilePicUpdatedAt = null,
+                tags = emptyList(),
+                friendShipStatus = null,
+                requesterId = recipientId.toHexString(),
+            ),
+            deleted = row == null
+        )
 
         deliveryService.send(recipientId, Delivery.Live(socketMessage))
     }
@@ -355,45 +342,56 @@ class NotificationService(
         }
     }
 
-    fun notifyEventUpdate(eventResponse: EventResponse, newEntry: Boolean, deleted: Boolean) {
-
-        val audience = when (eventResponse.visibility) {
-            // Only explicitly invited users can see this event
-            EventVisibility.INVITED_FRIENDS_ONLY -> eventResponse.invitedUsers
-            // Everyone who can access the event (invited users + the creator's friends) gets notified
-            EventVisibility.FRIENDS_ONLY, EventVisibility.PUBLIC ->
-                eventResponse.invitedUsers + friendsLookupService.getFriends(ObjectId(eventResponse.creatorId)).map { it.toHexString() }
-        }
-
-        // The creator is in neither list but has to see the event change too - somebody else
-        // responding to their event is a change they never triggered themselves.
-        val toNotify = (audience + eventResponse.creatorId).toSet()
+    /**
+     * Sends [event] to everyone who hears live about it and has access, and only its removal to who has
+     * not (any more): sign-up closed, event full, visibility or invites changed. [previous] (the event
+     * before an edit) adds whoever heard about it before. [alsoNotify] adds users on top (the former
+     * maybes of a sign-up resolution). With [deleted] everyone gets the removal.
+     */
+    fun notifyEventUpdate(
+        event: Event,
+        newEntry: Boolean,
+        deleted: Boolean,
+        previous: Event? = null,
+        alsoNotify: Collection<ObjectId> = emptyList(),
+    ) {
+        val before = previous?.let { eventAudience(it) }
+        val audience = eventAudience(event, also = before?.let { it.withAccess + it.withoutAccess }.orEmpty() + alsoNotify)
 
         val socketMessage = SocketConnectionMessage.EventChange(
-            event = eventResponse,
+            event = event.toResponse(),
             newEntry = newEntry,
-            deleted = deleted
+            deleted = false
         )
 
         // Firebase + APNs push for brand-new events only
         val notification = if (newEntry) {
             NotificationResponse.EventNotificationResponse(
-                eventId = eventResponse.id,
-                eventTitle = eventResponse.title,
-                creatorId = eventResponse.creatorId,
+                eventId = event.id.toHexString(),
+                eventTitle = event.title,
+                creatorId = event.creatorId.toHexString(),
                 // The push keeps a name: it is shown before the app can look anything up
-                creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId)),
+                creatorName = userLookupService.getUsername(event.creatorId),
             )
         } else null
 
-        deliveryService.sendAll(toNotify.map { ObjectId(it) }) { user ->
-            // Push for whoever the socket can not reach. The creator is skipped - they already know.
-            if (notification != null && user.toHexString() != eventResponse.creatorId) {
-                Delivery.Alert(socketMessage, notification)
-            } else {
-                Delivery.Live(socketMessage)
+        // The creator hears about it too: somebody else answering is a change they did not make themselves
+        if (!deleted) {
+            deliveryService.sendAll(audience.withAccess) { user ->
+                // Push for whoever the socket can not reach. The creator is skipped - they already know.
+                if (notification != null && user != event.creatorId) {
+                    Delivery.Alert(socketMessage, notification)
+                } else {
+                    Delivery.Live(socketMessage)
+                }
             }
         }
+
+        // Nobody has a brand-new event yet, so there is nothing to remove
+        if (newEntry) return
+        val removal = SocketConnectionMessage.EventChange(event = event.toRemovedResponse(), newEntry = false, deleted = true)
+        val lostIt = if (deleted) audience.withAccess + audience.withoutAccess else audience.withoutAccess
+        deliveryService.sendAll(lostIt) { Delivery.Live(removal) }
     }
 
     /**
@@ -435,13 +433,9 @@ class NotificationService(
      * event gets the silent update; the invitee gets it as a new entry naming [inviterId], plus -
      * when [alert] - the visible invite push for devices the socket can not reach.
      */
-    fun notifyEventInvite(eventResponse: EventResponse, inviteeId: ObjectId, inviterId: ObjectId, alert: Boolean) {
-        val audience = when (eventResponse.visibility) {
-            EventVisibility.INVITED_FRIENDS_ONLY -> eventResponse.invitedUsers
-            EventVisibility.FRIENDS_ONLY, EventVisibility.PUBLIC ->
-                eventResponse.invitedUsers + friendsLookupService.getFriends(ObjectId(eventResponse.creatorId)).map { it.toHexString() }
-        }
-        val toNotify = (audience + eventResponse.creatorId).map { ObjectId(it) }.toSet() + inviteeId
+    fun notifyEventInvite(event: Event, inviteeId: ObjectId, inviterId: ObjectId, alert: Boolean) {
+        val toNotify = eventAudience(event).withAccess + inviteeId
+        val eventResponse = event.toResponse()
 
         val update = SocketConnectionMessage.EventChange(event = eventResponse, newEntry = false, deleted = false)
         val invite = SocketConnectionMessage.EventChange(
@@ -454,7 +448,7 @@ class NotificationService(
             eventId = eventResponse.id,
             eventTitle = eventResponse.title,
             creatorId = eventResponse.creatorId,
-            creatorName = userLookupService.getUsername(ObjectId(eventResponse.creatorId)),
+            creatorName = userLookupService.getUsername(event.creatorId),
             inviterId = inviterId.toHexString(),
             inviterName = userLookupService.getUsername(inviterId),
         )
@@ -468,24 +462,37 @@ class NotificationService(
         }
     }
 
+    private fun eventAudience(event: Event, also: Collection<ObjectId> = emptyList()): EventAudience =
+        eventsLookupService.audienceOf(event, creatorFriends = friendsLookupService.getFriends(event.creatorId).toSet(), also = also)
+
     /**
-     * An event reminder: socket for connected devices, push for the others. A reminder after the
-     * start is worthless, so the push expires at [startDate].
+     * Tells [recipients] that an event starts in [leadMinutes], or with [signupDeadline] that its
+     * sign-up closes then: socket for connected devices, push for the others.
      */
-    fun notifyEventReminder(recipients: Collection<ObjectId>, eventId: String, eventTitle: String, startDate: Instant, leadMinutes: Int) {
+    fun notifyEventReminder(
+        recipients: Collection<ObjectId>,
+        eventId: String,
+        eventTitle: String,
+        startDate: Instant,
+        leadMinutes: Int,
+        signupDeadline: Instant? = null,
+    ) {
         val socket = SocketConnectionMessage.EventReminder(
             eventId = eventId,
             eventTitle = eventTitle,
             startDate = startDate.toEpochMilliseconds(),
             leadMinutes = leadMinutes,
+            signupDeadline = signupDeadline?.toEpochMilliseconds(),
         )
         val push = NotificationResponse.EventReminderNotificationResponse(
             eventId = eventId,
             eventTitle = eventTitle,
             startDate = startDate.toEpochMilliseconds(),
             leadMinutes = leadMinutes,
+            signupDeadline = signupDeadline?.toEpochMilliseconds(),
         )
-        val options = PushOptions(ttlSeconds = secondsUntil(startDate))
+        // A sign-up reminder is worthless once sign-up closed
+        val options = PushOptions(ttlSeconds = secondsUntil(signupDeadline ?: startDate))
         deliveryService.sendAll(recipients.distinct()) { Delivery.Alert(socket, push, options = options) }
     }
 
