@@ -4351,7 +4351,7 @@ check(not oe_alerts(ws_otto, running) and only_removed(ws_otto, running), f'open
 left = (recap_of(t_otto).get('events') or {}).get('eventsJoinedAllTime')
 check(counted == 1 and left == 1, f'open end: deleted after its start it still counts in the recap: {counted} -> {left}')
 
-# Leaving the chat after the start: the accept stays, the free place opens the full event for others
+# Leaving the chat after the start: the accept and the place stay, so the event stays full for the others
 full = open_event('Offen voll', 3 * HOUR, maxUsers=2, createGroup=True)
 full_id, full_chat = full.get('id', NO_CHAT), full.get('chatId') or NO_CHAT
 call('POST', '/events/join', t_otto, body={'eventId': full_id}, ok=200)
@@ -4360,7 +4360,15 @@ clear(ws_otto, ws_omar)
 call('POST', '/chats/changemembers', t_otto, body={'action': 'REMOVE_USER', 'chatId': full_chat, 'userId': u_otto}, ok=200)
 time.sleep(.6)
 check(stored_event(full_id)['participations'].get(u_otto) == 'ACCEPTED', f'open end: leaving the chat after the start keeps the accept: {stored_event(full_id)}')
-check(got_event(ws_omar, full_id) and event_for(t_omar, full_id) is not None, 'open end: the free place brings the event live to a friend')
+check(not got_event(ws_omar, full_id) and event_for(t_omar, full_id) is None, 'open end: his place stays taken, a friend without one still does not get the event')
+rejected_for(call('POST', '/events/join', t_omar, body={'eventId': full_id}, ok=400)[1], 'Event is full', 'open end: join on the place of someone who left after the start')
+# An accept alone (the app always joins) is no place past the limit
+call('POST', '/events/participation', t_omar, body={'eventId': full_id, 'status': 'ACCEPTED'}, ok=(200, 204, 400))
+rejected_for(call('POST', '/events/join', t_omar, body={'eventId': full_id}, ok=400)[1], 'Event is full', 'open end: accept and join a full event')
+check(event_for(t_otto, full_id) is not None, 'open end: who left after the start keeps the event')
+call('POST', '/events/participation', t_omar, body={'eventId': full_id, 'status': 'DISMISSED'}, ok=(200, 204))
+call('POST', '/events/join', t_otto, body={'eventId': full_id}, ok=200)
+check(sorted(m.get('userId') for m in group_of(t_olga, full_chat).get('members', [])) == sorted([u_olga, u_otto]), 'open end: who left after the start can join again on the own place')
 for ws in (ws_otto, ws_omar):
     ws.close()
 

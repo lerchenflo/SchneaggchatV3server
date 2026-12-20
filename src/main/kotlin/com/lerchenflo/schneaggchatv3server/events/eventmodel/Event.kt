@@ -142,14 +142,26 @@ fun Event.hasHappened(now: Instant): Boolean = (closeDate ?: startDate) <= now
 fun Event.isSignupClosed(now: Instant): Boolean = signupDeadline?.let { it <= now } ?: false
 
 /**
- * True when [Event.maxUsers] is reached, by the same count as joining: an event with a chat counts
- * [chatMembers], one without its accepts.
+ * Who holds a place: the [chatMembers] of an event with a chat, everyone who accepted one without.
+ * Once the event [hasHappened], everyone going keeps their place also without being in the chat
+ * (user 2026-12-20). The app counts the same way.
  */
-fun Event.isFull(chatMembers: Set<ObjectId>): Boolean {
-    val max = maxUsers ?: return false
-    val taken = if (chatId != null) chatMembers.size else participations.count { it.status == EventParticipationStatus.ACCEPTED }
-    return taken >= max
+fun Event.placesTaken(chatMembers: Set<ObjectId>, now: Instant): Set<ObjectId> {
+    val accepted = participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }.toSet()
+    return when {
+        chatId == null -> accepted
+        hasHappened(now) -> chatMembers + accepted + creatorId
+        else -> chatMembers
+    }
 }
+
+/** True when [Event.maxUsers] is reached, see [placesTaken]. */
+fun Event.isFull(chatMembers: Set<ObjectId>, now: Instant): Boolean =
+    maxUsers?.let { placesTaken(chatMembers, now).size >= it } ?: false
+
+/** True when [userId] can enter the chat: the others leave a place free. Also for someone going who comes back. */
+fun Event.hasRoomFor(userId: ObjectId, chatMembers: Set<ObjectId>, now: Instant): Boolean =
+    maxUsers?.let { (placesTaken(chatMembers, now) - userId).size < it } ?: true
 
 fun Event.hasAccepted(userId: ObjectId): Boolean =
     participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }

@@ -18,6 +18,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationS
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasHappened
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasRoomFor
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
@@ -458,7 +459,7 @@ class ChatService(
                 }
 
                 // The same cap /events/join enforces, an admin can not get around it
-                addMember(chatId = chatId, memberId = targetUserId, timeStamp = now, maxMembers = connectedEvent?.maxUsers)
+                addMember(chatId = chatId, memberId = targetUserId, timeStamp = now, event = connectedEvent)
 
                 // Being in an event's chat is what counts as accepting that event, so an admin
                 // putting someone in has to write that accept as well - the mirror image of the
@@ -500,10 +501,10 @@ class ChatService(
                 }
                 // The creator counts as going for as long as the event exists, so their own entry
                 // is never taken back - leaving the chat is not cancelling the event.
-                // Once the event happened the accept stays too: whoever was there was there, leaving
-                // the chat then is only tidying up (the recap counts the accepts).
-                eventsLookupService.findByChatId(chatId)?.takeIf { !it.hasEnded(now) }?.let { event ->
-                    val updated = if (targetUserId == event.creatorId || event.hasHappened(now)) null
+                // Once the event happened the accept and the place stay too: whoever was there was there,
+                // leaving the chat then is only tidying up (the recap counts the accepts).
+                eventsLookupService.findByChatId(chatId)?.takeIf { !it.hasHappened(now) }?.let { event ->
+                    val updated = if (targetUserId == event.creatorId) null
                         else eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)
                     // Sent even without a changed answer, and only once the member is out of the chat:
                     // the free place can open a full event for others again
@@ -646,10 +647,10 @@ class ChatService(
      * Adds [memberId] to a GROUP chat (admin add, event join): the member row with `joinedAtVersion`
      * = the current message version, then `membershipVersion + 1`. The caller writes the system
      * message about the join afterwards, so the new member sees it (also with SINCE_JOIN).
-     * [maxMembers] is an event's cap; it is checked under the chat's lock, so two joins at the same
-     * moment can not both take the last place.
+     * [event] is the chat's event when its user limit applies; it is checked under the chat's lock,
+     * so two joins at the same moment can not both take the last place.
      */
-    fun addMember(chatId: ObjectId, memberId: ObjectId, timeStamp: Instant = Clock.System.now(), maxMembers: Int? = null) {
+    fun addMember(chatId: ObjectId, memberId: ObjectId, timeStamp: Instant = Clock.System.now(), event: Event? = null) {
         synchronized(ChatLocks.of(chatId)) {
             // No new members for a deleted chat (a join can race the chat's delete)
             val chat = chatLookupService.getChat(chatId) ?: chatError(ChatError.CHAT_NOT_FOUND)
@@ -657,7 +658,7 @@ class ChatService(
 
             val members = chatLookupService.getMembers(chatId)
             require(members.none { it.userId == memberId }) { "User is already in this group" }
-            maxMembers?.let { max -> require(members.size < max) { "Event is full" } }
+            require(event == null || event.hasRoomFor(memberId, members.map { it.userId }.toSet(), timeStamp)) { "Event is full" }
 
             val newColor = ColorGenerator.generateUniqueColorsForGroup(members.mapNotNull { it.color }.toSet(), 1).first()
 

@@ -1,5 +1,5 @@
 # Events without an end date stay for 8 hours - Plan
-Status: done, device check open · Date: 2026-12-20 · Release: 3.1.3 · App item: `event-6` (app's `todo/events.md`)
+Status: in progress · Date: 2026-12-20 · Release: 3.1.3 · App item: `event-6` (app's `todo/events.md`)
 
 ## Goal
 An event without an end date counted as over the moment it started: it vanished from the list and the map while
@@ -21,6 +21,7 @@ people were still on their way. Now it stays until 8 hours after its start.
 | 5 | Leaving the group after the start | Stays "going", as before | user | 2026-12-20 |
 | 6 | Group turned on in an edit although its timer is already over | Refused with 400 before anything is saved | user | 2026-12-20 |
 | 7 | Same for a new event | Refused too, one check for both | the app only offers a start in the future, so it never gets there | 2026-12-20 |
+| 8 | Place of someone who leaves the group after the start | Stays taken, they can join again. Before the start it gets free as before | user, after the app session found that the app counts everyone going | 2026-12-20 |
 
 ## Reuse
 - `Event.hasEnded` (`events/eventmodel/Event.kt:124`) stays the one rule for "over".
@@ -39,7 +40,8 @@ people were still on their way. Now it stays until 8 hours after its start.
 | `ChatService.deleteExpiredChats` (`:789`) | over | the event is detached instead of deleted |
 | `EventService.detachEvent` cancelled alert (`:727`) | old rule | no alert (decision 3) |
 | `Event.tookPlace` (recap) | old rule | counts (decision 4) |
-| `ChatService` leaving / removed (`:504`) | both | the accept stays (decision 5), but the event update still goes out: the free place can open a full event for others |
+| `ChatService` leaving / removed (`:504`) | old rule | the accept and the place stay (decisions 5 and 8) |
+| `Event.placesTaken`: full, joining, access | old rule | chat members and everyone going hold a place (decision 8) |
 
 - Alert pushes expire at `endsAt()` (`EventService.kt:303`, `:672`, `:734`). They expired at the start, so after the start a
   phone without a connection would not get them.
@@ -63,6 +65,8 @@ No new data and no new route. Who gets an event is still decided by `accessibleE
 2. [x] API test: every row of the table, 9 hours = gone, the refusal in the refusal matrix - `api_test.py`, `Todo.md`,
    this plan - `scripts/docker-test/run.sh`
 3. [x] Contract to the app session: the rule, decisions 3 to 7, the new 400
+4. [ ] Decision 8 - `Event.kt`, `EventsLookupService.kt`, `EventService.kt`, `ChatService.kt`, `api_test.py` - `run.sh api`,
+   then the correction to the app session
 
 ## Done criteria + verification
 - `run.sh` green.

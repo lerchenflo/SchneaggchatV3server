@@ -8,13 +8,13 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasAccepted
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.OPEN_END_DURATION
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isFull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.placesTaken
 import com.lerchenflo.schneaggchatv3server.repository.EventRepository
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.FindAndModifyOptions
@@ -151,7 +151,7 @@ class EventsLookupService(
     /** The access rule without the visibility. [members] are the members of the event's chat, needed only with a user limit. */
     private fun hasPlaceOrCanJoin(userId: ObjectId, event: Event, members: Set<ObjectId>, now: Instant): Boolean =
         (!event.isSignupClosed(now) || event.keepsAccessAfterDeadline(userId)) &&
-            (!event.isFull(members) || event.isGoing(userId) || userId in members)
+            (!event.isFull(members, now) || event.isGoing(userId) || userId in members)
 
     /** The members of the chats of [events], by chat id, in one query. */
     private fun chatMembersOf(events: List<Event>): Map<ObjectId, Set<ObjectId>> =
@@ -163,7 +163,7 @@ class EventsLookupService(
     fun canBeJoined(event: Event): Boolean = !event.isSignupClosed(Clock.System.now()) && !isFull(event)
 
     fun isFull(event: Event): Boolean =
-        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty())
+        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty(), Clock.System.now())
 
     /**
      * True when [userId] could not join [event] any more because its places are taken. Someone already
@@ -172,8 +172,8 @@ class EventsLookupService(
     fun isFullFor(event: Event, userId: ObjectId): Boolean {
         if (event.maxUsers == null) return false
         val members = chatMembersOf(listOf(event))[event.chatId].orEmpty()
-        val hasPlace = if (event.chatId != null) userId in members else event.hasAccepted(userId)
-        return !hasPlace && event.isFull(members)
+        val now = Clock.System.now()
+        return userId !in event.placesTaken(members, now) && event.isFull(members, now)
     }
 
     /** The visibility rule alone, whether or not the event can still be joined. */

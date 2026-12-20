@@ -644,7 +644,7 @@ class EventService(
             .sortedBy { it.updatedAt }
             .map { it.userId }
         for (userId in maybes) {
-            val gotPlace = if (groupId != null) addToEventGroup(groupId, userId, event.maxUsers) else event.maxUsers?.let { going < it } ?: true
+            val gotPlace = if (groupId != null) addToEventGroup(groupId, userId, event) else event.maxUsers?.let { going < it } ?: true
             val status = if (gotPlace) EventParticipationStatus.ACCEPTED else EventParticipationStatus.DISMISSED
             //Skipped when the answer changed meanwhile (stepped out at the same moment)
             eventsLookupService.changeParticipationIf(event.id, userId, setOf(EventParticipationStatus.MAYBE), status) ?: continue
@@ -681,13 +681,13 @@ class EventService(
     }
 
     /**
-     * Puts [userId] into the event's group [groupId] for the sign-up resolution, like a join.
+     * Puts [userId] into the group [groupId] of [event] for the sign-up resolution, like a join.
      * @return true when they are in it now, false when the group is full.
      */
-    private fun addToEventGroup(groupId: ObjectId, userId: ObjectId, maxUsers: Int?): Boolean {
+    private fun addToEventGroup(groupId: ObjectId, userId: ObjectId, event: Event): Boolean {
         if (chatLookupService.isMember(userId, groupId)) return true
         try {
-            chatService.addMember(chatId = groupId, memberId = userId, maxMembers = maxUsers)
+            chatService.addMember(chatId = groupId, memberId = userId, event = event)
         } catch (e: IllegalArgumentException) {
             //Full, unless an admin added them at the same moment
             return chatLookupService.isMember(userId, groupId)
@@ -811,7 +811,7 @@ class EventService(
             chatService.addMember(
                 chatId = groupId,
                 memberId = joiningUser,
-                maxMembers = event.maxUsers,
+                event = event,
             )
         } catch (e: IllegalArgumentException) {
             // The same join from a second device at the same moment went in first: same answer as a retry
