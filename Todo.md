@@ -12,21 +12,45 @@ Nothing picked yet besides the release below.
 
 ---
 
-## Release 3.1.3
+## Releases: one section per version
 
-Source: user 2026-12-19: every release gets its own list and goes out only when its features are completely implemented, server and app. App side: "Release 3.1.3" in the app's `todo/Todo.md`. Only the user merges `beta` into `main`. 3.1.2 shipped 2026-12-20.
+Source: user 2026-12-19 and 2026-12-20. Every version gets its own section, newest first, and goes out only when its features are completely implemented, server and app. Only the user merges `beta` into `main`.
+
+Every section starts with **Breaking**: does the change break the newest released app? Older apps don't count, there is no backwards compatibility (user, 2026-12-20: nobody uses an app before 3.1.2).
+
+- **NO**: the server can be updated alone, before the app.
+- **YES**: don't update production before the new app is out or goes out with it. What breaks is listed with the first app version that works.
+
+Every change that breaks a released app goes into the list in the same commit.
+
+### Release 3.1.3 (in work)
+
+**Breaking: NO** (checked 2026-12-20 against the code of app 3.1.2). The server can be updated without the app.
+
+App side: "Release 3.1.3" in the app's `todo/Todo.md`.
+
+| Change | Breaks app 3.1.2? | What 3.1.2 does |
+|---|---|---|
+| An event without an end date stays until 8 hours after its start | No | Shows it in the list and on the map. Its badge and answer wall still stop at the start |
+| `POST /events/upsert`: 400 "The group's delete timer is already over" | No | Shows its general error, the edit window stays open. Rare |
+| Leaving an event's chat after the start keeps the place | No | Counts the same way already |
+| `POST /events/participation`: "going" on a full event with a group gets 400 "Event is full" | No | Joins such events instead of only answering |
+| `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
+| `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
 
 **Open on the server**
 
-- [ ] `event-6` (app's `todo/events.md`; `docs/open-end-event-plan.md`): an event without an end date stays until 8 hours after its start. Built on the server. Open: the app's own rule and its text for the new 400 "The group's delete timer is already over" (`POST /events/upsert`).
+- [ ] `event-6` (app's `todo/events.md`; `docs/open-end-event-plan.md`): an event without an end date stays until 8 hours after its start. Built on the server. Open in the app: its own rule, the text for the new 400, no Join after a passed sign-up deadline for someone who left.
 - [ ] `chat-35` (app's `todo/chat.md`; user, 2026-12-20): send documents. New message type for files, plan and interview first, contract with the app session before building.
 - [ ] `chat-29` (app's `todo/chat.md`; user, 2026-12-20): view-once messages and media, the server deletes the content once seen. Interview first, contract with the app session before building.
 
 **At the release** (user)
 
-- [ ] `backup.sh` by hand, merge `beta` into `main`, update production before or together with the app.
+- [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
-**What breaks for apps up to 3.1.2**: nothing yet, collect it here while building.
+### Release 3.1.2 (shipped 2026-12-20)
+
+**Breaking: YES** for apps up to 3.1.1, done: nobody uses them any more (user, 2026-12-20).
 
 ---
 
@@ -53,7 +77,7 @@ Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (
 - [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). **Live since the 3.1.1 server (on `main`), remove after 3.1.2** (user, 2026-12-19), with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
 - [ ] `MapEntryVersionMigration` (2026-12-18, `docs/map-version-sync-plan.md`): numbers the map spots stored before the version sync, so `GET /map/sync` hands them out. Runs once (marker `map_entry_version_v1` in `migrations`). Remove once it ran on production, with the old spots in `run.sh` (`OLD_MAP_JS`) and the "map migration" checks in `api_test.py`.
 - [ ] `OldPushTokenCleanup` (2026-12-18, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, phase 7): drops the old collections `firebasetokens` and `apnstokens` at the first start, no marker. Remove once it ran on production.
-- [ ] `SeenStateMigration` (2026-12-19, `docs/already-seen-sync-plan.md`): moves `lastContributePopupShown` and `lastDismissedAnnouncementId` of every account into `settings.seen` at the first start, no marker. Remove once it ran on production, with the old accounts in `run.sh` (`OLD_SEEN_JS`) and the "seen migration" check in `api_test.py`. The two old fields of the settings request (`seenOfOldApp`) go once no app up to 3.1.1 is in use.
+- [ ] `SeenStateMigration` (2026-12-19, `docs/already-seen-sync-plan.md`): moves `lastContributePopupShown` and `lastDismissedAnnouncementId` of every account into `settings.seen` at the first start, no marker. Remove once it ran on production, with the old accounts in `run.sh` (`OLD_SEEN_JS`) and the "seen migration" check in `api_test.py`. The two old fields of the settings request (`seenOfOldApp`) can go now, no app up to 3.1.1 is in use any more (user, 2026-12-20).
 
 ---
 

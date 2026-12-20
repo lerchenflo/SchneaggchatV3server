@@ -900,11 +900,10 @@ class EventService(
             ?.status == EventParticipationStatus.ACCEPTED
         val status = if (isGroupMember && !alreadyAccepted) EventParticipationStatus.ACCEPTED else request.status
 
-        //Groupless events have no member list, so their cap can only be enforced through the accepts.
-        //A maybe is refused on a full event like a join, on every event: nobody can say maybe to what they
-        //could not join. A maybe that is already stored stays when the event fills up
-        val capped = (status == EventParticipationStatus.ACCEPTED && event.chatId == null) || status == EventParticipationStatus.MAYBE
-        if (capped) {
+        //Going and maybe are refused on a full event like a join, also with a group: an accept without
+        //joining would show the full event to someone without a place. Whoever holds a place keeps it,
+        //and a maybe that is already stored stays when the event fills up
+        if (status == EventParticipationStatus.ACCEPTED || status == EventParticipationStatus.MAYBE) {
             require(!eventsLookupService.isFullFor(event, requestingUser)) { "Event is full" }
         }
 

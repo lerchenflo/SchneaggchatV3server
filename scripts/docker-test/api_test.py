@@ -4362,11 +4362,9 @@ time.sleep(.6)
 check(stored_event(full_id)['participations'].get(u_otto) == 'ACCEPTED', f'open end: leaving the chat after the start keeps the accept: {stored_event(full_id)}')
 check(not got_event(ws_omar, full_id) and event_for(t_omar, full_id) is None, 'open end: his place stays taken, a friend without one still does not get the event')
 rejected_for(call('POST', '/events/join', t_omar, body={'eventId': full_id}, ok=400)[1], 'Event is full', 'open end: join on the place of someone who left after the start')
-# An accept alone (the app always joins) is no place past the limit
-call('POST', '/events/participation', t_omar, body={'eventId': full_id, 'status': 'ACCEPTED'}, ok=(200, 204, 400))
-rejected_for(call('POST', '/events/join', t_omar, body={'eventId': full_id}, ok=400)[1], 'Event is full', 'open end: accept and join a full event')
+rejected_for(call('POST', '/events/participation', t_omar, body={'eventId': full_id, 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'open end: accept on the place of someone who left after the start')
+call('POST', '/events/participation', t_otto, body={'eventId': full_id, 'status': 'ACCEPTED'}, ok=200)  # he holds his place
 check(event_for(t_otto, full_id) is not None, 'open end: who left after the start keeps the event')
-call('POST', '/events/participation', t_omar, body={'eventId': full_id, 'status': 'DISMISSED'}, ok=(200, 204))
 call('POST', '/events/join', t_otto, body={'eventId': full_id}, ok=200)
 check(sorted(m.get('userId') for m in group_of(t_olga, full_chat).get('members', [])) == sorted([u_olga, u_otto]), 'open end: who left after the start can join again on the own place')
 for ws in (ws_otto, ws_omar):
@@ -5343,6 +5341,10 @@ deny('You created this event, you are always going', 'POST', '/events/participat
 full_solo = (ev_upsert(tm, {**ev_ok, 'maxUsers': 1}, 200) or {}).get('id', NO_CHAT)
 deny('Event is full', 'POST', '/events/participation', tn, 'accept a full groupless event', body={'eventId': full_solo, 'status': 'ACCEPTED'})
 deny('Event is full', 'POST', '/events/participation', tn, 'say maybe to a full event', body={'eventId': full_solo, 'status': 'MAYBE'})
+# With a group the app joins. An accept alone must not bring a full event (place, time) to someone without a place
+full_group = (ev_upsert(tm, {**ev_ok, 'maxUsers': 1, 'createGroup': True}, 200) or {}).get('id', NO_CHAT)
+deny('Event is full', 'POST', '/events/participation', tn, 'accept a full event with a group', body={'eventId': full_group, 'status': 'ACCEPTED'})
+check(event_for(tn, full_group) is None and un not in stored_event(full_group)['participations'], 'a refused accept is not saved and does not bring the full event')
 rejected_for(ev_upsert(tm, {**ev_ok, 'signupDeadline': ev_ok['startDate']}, 400), 'Sign-up deadline must be before the start', 'event: sign-up deadline at the start')
 closed = (ev_upsert(tm, {**ev_ok, 'createGroup': True, 'signupDeadline': NOW - HOUR}, 200) or {}).get('id', NO_CHAT)
 for status in ('ACCEPTED', 'MAYBE'):
