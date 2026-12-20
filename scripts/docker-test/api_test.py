@@ -4298,6 +4298,96 @@ rejected_for(call('POST', '/events/join', te, body={'eventId': ev_fr}, ok=400)[1
 for eid, tok in ((ev_s, ta), (solo.get('id'), ta), (ev_fr, td)):
     call('DELETE', '/events/delete', tok, params={'eventid': eid, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
 
+# ─── Events without an end date: over 8 hours after the start (docs/open-end-event-plan.md) ──
+print('\n== Events without an end date')
+TIMER_OVER = "The group's delete timer is already over"
+u_olga, t_olga = make_user('olga')
+u_otto, t_otto = make_user('otto')
+u_omar, t_omar = make_user('omar')
+for uid, tok in ((u_otto, t_otto), (u_omar, t_omar)):
+    befriend(u_olga, t_olga, uid, tok)
+oe_now = int(time.time() * 1000)
+
+
+def open_event(title, started_ago, ok=200, **changed):
+    """olga's event that started [started_ago] ms ago, without an end date and a group unless changed."""
+    return upsert_event(t_olga, {**event_a, 'eventId': None, 'title': title, 'startDate': oe_now - started_ago, 'closeDate': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY',
+                                 'maxUsers': None, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': False, 'reminderMinutes': [], 'signupDeadline': None, **changed}, ok)[1] or {}
+
+
+def oe_alerts(ws, eid):
+    return [m.get('changes') for m in ws.messages if m.get('_class') == 'eventupdatealert' and m.get('eventId') == eid]
+
+
+def sync_says_gone(tok, eid):
+    code, synced = call('POST', '/events/sync', tok, body=[{'id': eid, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+    return eid in (synced or {}).get('deletedEvents', []) and event_for(tok, eid) is None
+
+
+# The sync: until 8 hours after the start, with an end date only until then
+for title, ago, close, there in [('eben gestartet', MIN, None, True), ('kurz vor 8 Stunden', 8 * HOUR - 5 * MIN, None, True), ('nach 8 Stunden', 8 * HOUR + 5 * MIN, None, False),
+                                 ('laeuft noch', 12 * HOUR, oe_now + HOUR, True), ('Ende vorbei', 3 * HOUR, oe_now - MIN, False)]:
+    eid = open_event(f'Offen {title}', ago, closeDate=close).get('id', NO_CHAT)
+    check((event_for(t_otto, eid) is not None) == there and sync_says_gone(t_otto, eid) != there, f'open end: "{title}" is {"still synced" if there else "gone"}')
+
+# Deleted: before the start it is a cancellation, after it cleanup without an alert, and the recap counts it
+ws_otto, ws_omar = WS(t_otto), WS(t_omar)
+time.sleep(.4)
+planned = open_event('Offen geplant', -3 * HOUR).get('id', NO_CHAT)
+running = open_event('Offen laeuft', 3 * HOUR).get('id', NO_CHAT)
+for eid in (planned, running):
+    call('POST', '/events/participation', t_otto, body={'eventId': eid, 'status': 'ACCEPTED'}, ok=200)
+clear(ws_otto, ws_omar)
+open_event('Offen laeuft', 2 * HOUR, eventId=running)
+time.sleep(.6)
+check(oe_alerts(ws_otto, running) == [['START']], f'open end: moved after its start, the going user is alerted: {oe_alerts(ws_otto, running)}')
+clear(ws_otto, ws_omar)
+counted = (recap_of(t_otto).get('events') or {}).get('eventsJoinedAllTime')
+for eid in (planned, running):
+    call('DELETE', '/events/delete', t_olga, params={'eventid': eid, 'deleteevent': 'true'}, ok=200)
+time.sleep(.6)
+check(oe_alerts(ws_otto, planned) == [['CANCELLED']], f'open end: deleted before its start is cancelled: {oe_alerts(ws_otto, planned)}')
+check(not oe_alerts(ws_otto, running) and only_removed(ws_otto, running), f'open end: deleted after its start, only the removal and no alert: {oe_alerts(ws_otto, running)}')
+left = (recap_of(t_otto).get('events') or {}).get('eventsJoinedAllTime')
+check(counted == 1 and left == 1, f'open end: deleted after its start it still counts in the recap: {counted} -> {left}')
+
+# Leaving the chat after the start: the accept stays, the free place opens the full event for others
+full = open_event('Offen voll', 3 * HOUR, maxUsers=2, createGroup=True)
+full_id, full_chat = full.get('id', NO_CHAT), full.get('chatId') or NO_CHAT
+call('POST', '/events/join', t_otto, body={'eventId': full_id}, ok=200)
+check(event_for(t_omar, full_id) is None, 'open end: full after its start, a friend without a place does not get it')
+clear(ws_otto, ws_omar)
+call('POST', '/chats/changemembers', t_otto, body={'action': 'REMOVE_USER', 'chatId': full_chat, 'userId': u_otto}, ok=200)
+time.sleep(.6)
+check(stored_event(full_id)['participations'].get(u_otto) == 'ACCEPTED', f'open end: leaving the chat after the start keeps the accept: {stored_event(full_id)}')
+check(got_event(ws_omar, full_id) and event_for(t_omar, full_id) is not None, 'open end: the free place brings the event live to a friend')
+for ws in (ws_otto, ws_omar):
+    ws.close()
+
+# A group whose delete timer is already over is refused, and nothing is saved
+for label, changed in [('a new event', {}), ('a new event with an end date', {'startDate': oe_now - 5 * HOUR, 'closeDate': oe_now - 2 * HOUR})]:
+    rejected_for(open_event('Offen zu spaet', 2 * HOUR, 400, groupDeleteDelay='ONE_HOUR', createGroup=True, **changed), TIMER_OVER, f'group timer over: {label}')
+check(mongo("print(db.events.countDocuments({title: 'Offen zu spaet'}) + db.chats.countDocuments({name: 'Offen zu spaet'}))").strip() == '0', 'group timer over: no event and no chat left behind')
+kept_ev = open_event('Offen getrennt', -3 * HOUR, createGroup=True, groupDeleteDelay='ONE_HOUR')
+kept_id, kept_chat = kept_ev.get('id', NO_CHAT), kept_ev.get('chatId') or NO_CHAT
+call('DELETE', '/events/delete', t_olga, params={'eventid': kept_id, 'deletegroup': 'false', 'deleteevent': 'false'}, ok=200)
+rejected_for(open_event('Offen umbenannt', 2 * HOUR, 400, eventId=kept_id, createGroup=True, groupDeleteDelay='ONE_HOUR'), TIMER_OVER, 'group timer over: reconnect the old chat')
+kept_now = event_for(t_olga, kept_id) or {}
+check((kept_now.get('title'), kept_now.get('startDate'), kept_now.get('chatId')) == ('Offen getrennt', oe_now + 3 * HOUR, None)
+      and [m.get('userId') for m in group_of(t_olga, kept_chat).get('members', [])] == [u_olga],
+      f'group timer over: the event and the old chat are unchanged: {kept_now}')
+check(open_event('Offen umbenannt', 2 * HOUR, eventId=kept_id, createGroup=True, groupDeleteDelay='NEVER').get('chatId') == kept_chat, 'group without a timer: reconnected after the start')
+
+# By the schedulers, checked at the end: the group goes with its timer and the event stays, a deadline set after the start is resolved
+oe_timed = open_event('Offen Timer', 30 * MIN, createGroup=True, groupDeleteDelay='ONE_HOUR')
+oe_timed_id, oe_timed_chat = oe_timed.get('id', NO_CHAT), oe_timed.get('chatId') or NO_CHAT
+call('POST', '/events/join', t_otto, body={'eventId': oe_timed_id}, ok=200)
+mongo(f"db.events.updateOne({{_id: ObjectId('{oe_timed_id}')}}, {{$set: {{startDate: {mongo_instant(oe_now - 2 * HOUR)}}}}})")
+mongo(f"db.chats.updateOne({{_id: ObjectId('{oe_timed_chat}')}}, {{$set: {{expiresAt: {mongo_instant(oe_now - HOUR)}}}}})")
+oe_closed = open_event('Offen Anmeldeschluss', 2 * HOUR).get('id', NO_CHAT)
+call('POST', '/events/participation', t_otto, body={'eventId': oe_closed, 'status': 'MAYBE'}, ok=200)
+open_event('Offen Anmeldeschluss', 2 * HOUR, eventId=oe_closed, signupDeadline=oe_now - 3 * HOUR)
+
 # ─── Live locations: only friends it is shared with, only the fields shared ──
 print('\n== Location privacy')
 LOCATION_FRAMES = ('friendlocationchange', 'friendlocationssnapshot', 'snailtrailpointadded')
@@ -6101,6 +6191,18 @@ check(timed_left == {'deleted': True, 'chatId': None, 'participations': {rita: '
 # Her access token may have expired by now (15 min)
 t_rita = login('rita', 'rita phone - androidId: rita1', 'ANDROID')['accessToken']
 check((recap_of(t_rita).get('events') or {}).get('eventsCreatedThisYear') == 2, 'recap: an event the chat timer deleted still counts')
+print('\n== Events without an end date: schedulers')
+for _ in range(150):
+    if stored_event(oe_timed_id)['chatId'] is None and resolved(oe_closed):
+        break
+    time.sleep(1)
+oe_left = stored_event(oe_timed_id)
+check(oe_left == {'deleted': False, 'chatId': None, 'participations': {u_olga: 'ACCEPTED', u_otto: 'ACCEPTED'}}
+      and mongo(f"print(db.chats.findOne({{_id: ObjectId('{oe_timed_chat}')}}).deleted)") == 'true', f'open end: the 1 hour timer deletes the chat, the event stays: {oe_left}')
+t_otto = login('otto', 'otto phone - androidId: otto1', 'ANDROID')['accessToken']
+t_olga = login('olga', 'olga phone - androidId: olga1', 'ANDROID')['accessToken']
+check((event_for(t_otto, oe_timed_id) or {'chatId': '-'}).get('chatId') is None, 'open end: without its chat the event is still synced')
+check(resolved(oe_closed) and stored_event(oe_closed)['participations'].get(u_otto) == 'ACCEPTED', f'open end: a deadline set after the start is resolved: {stored_event(oe_closed)}')
 print('\n== Name fields replaced by user ids')
 
 

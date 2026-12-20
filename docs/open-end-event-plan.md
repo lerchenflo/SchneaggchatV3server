@@ -1,5 +1,5 @@
 # Events without an end date stay for 8 hours - Plan
-Status: in progress · Date: 2026-12-20 · Release: 3.1.3 · App item: `event-6` (app's `todo/events.md`)
+Status: done, device check open · Date: 2026-12-20 · Release: 3.1.3 · App item: `event-6` (app's `todo/events.md`)
 
 ## Goal
 An event without an end date counted as over the moment it started: it vanished from the list and the map while
@@ -60,9 +60,9 @@ No new data and no new route. Who gets an event is still decided by `accessibleE
 ## Steps
 1. [x] Rule, queries, alerts, leaving, refusal, unit tests - `Event.kt`, `EventsLookupService.kt`, `EventService.kt`,
    `ChatService.kt`, `RecapEventsTest.kt` - compile - risk: a place left on the wrong rule - rollback: revert the commit
-2. [ ] API test: every row of the table, 9 hours = gone, the refusal in the refusal matrix - `api_test.py`, `Todo.md`,
+2. [x] API test: every row of the table, 9 hours = gone, the refusal in the refusal matrix - `api_test.py`, `Todo.md`,
    this plan - `scripts/docker-test/run.sh`
-3. [ ] Contract to the app session: the rule, decisions 3 to 7, the new 400
+3. [x] Contract to the app session: the rule, decisions 3 to 7, the new 400
 
 ## Done criteria + verification
 - `run.sh` green.
