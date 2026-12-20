@@ -36,6 +36,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | Leaving an event's chat after the start keeps the place | No | Counts the same way already |
 | `POST /events/participation`: "going" on a full event with a group gets 400 "Event is full" | No | Joins such events instead of only answering |
 | Old startup migrations removed | No | Nothing changes for the app |
+| `POST /users/settings` ignores `lastContributePopupShown` and `lastDismissedAnnouncementId` outside of `seen` | No | Sends both only inside `seen` |
 | `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
 | `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
 

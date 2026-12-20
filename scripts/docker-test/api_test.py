@@ -617,7 +617,7 @@ settings = {
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': direct_chat_id(a, b), 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
     'navigationBar': [{'id': 'CHATS', 'visible': True}, {'id': 'MAP', 'visible': False}, {'id': 'A_LATER_SCREEN', 'visible': True}], 'resetNavigationBar': False,
-    'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
+    'profilePicVisibility': 'FRIENDS_AND_GROUPS',
     'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
     'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.1.1', 'feedbackTabs': {'REQUESTS': NOW - 60_000},
              'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1},
@@ -2912,8 +2912,8 @@ sees(an_some, an_some, an_some, an_some, 'stored without platforms')
 code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
 check(isinstance(listed, list) and [x.get('platforms') for x in listed if x.get('id') == an_some] == [EVERY_PLATFORM], 'admin list: stored without platforms answers all three')
 # One dismissal number per account: the newer one takes the older one with it
-call('POST', '/users/settings', tb, body={'lastDismissedAnnouncementId': an_some}, ok=200)
-sees(an_some, None, an_some, an_some, 'bob dismissed it (app up to 3.1.1)')
+call('POST', '/users/settings', tb, body={'seen': {'lastDismissedAnnouncementId': an_some}}, ok=200)
+sees(an_some, None, an_some, an_some, 'bob dismissed it')
 call('POST', '/users/settings', tc, body={'seen': {'lastDismissedAnnouncementId': an_all}}, ok=200)
 sees(an_some, None, an_some, an_some, 'carol dismissed the older one')
 call('POST', '/users/settings', tc, body={'seen': {'lastDismissedAnnouncementId': an_some}}, ok=200)
@@ -4613,11 +4613,6 @@ seen_after({'privacySetupVersion': '3.1'}, 'the same version written shorter', f
 more_seen = {**first_seen, 'tourTags': ['chat', 'about_me', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 1500, 'GAMES': NOW - 1}}
 seen_after({'tourTags': ['map', 'chat', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'BUGS': NOW - 1500, 'GAMES': NOW - 1}}, 'another device adds its part, 3.10.0 is above 3.9.1', more_seen)
 seen_after({'changelogVersion': '3.9.9'}, '3.9.9 is below 3.10.0', more_seen, own=False)
-# Apps up to 3.1.1 send two of the values outside the block, and no longer get them back there
-row = settings_reach({'lastContributePopupShown': NOW - 2500, 'lastDismissedAnnouncementId': 5}, 'the two old fields')
-more_seen = {**more_seen, 'lastContributePopupShown': NOW - 2500, 'lastDismissedAnnouncementId': 5}
-check(row['settings']['seen'] == more_seen and not {'lastContributePopupShown', 'lastDismissedAnnouncementId'} & set(row['settings']), f'seen: the two old fields end up in the block: {row["settings"]["seen"]}')
-settings_reach({'lastContributePopupShown': NOW - 8000, 'lastDismissedAnnouncementId': 3}, 'the two old fields, lower values', own=False)
 more_seen = {**more_seen, 'lastContributePopupShown': NOW - 2000, 'lastDismissedAnnouncementId': 6}
 seen_after({'lastContributePopupShown': NOW - 2000, 'lastDismissedAnnouncementId': 6}, 'popup and announcement inside the block', more_seen)
 row = settings_reach({'theme': 'mit-seen'}, 'theme after the seen block')

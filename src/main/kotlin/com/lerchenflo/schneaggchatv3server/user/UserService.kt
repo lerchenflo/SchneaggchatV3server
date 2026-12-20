@@ -559,7 +559,6 @@ class UserService(
         tagVisibility: Map<String, ProfileVisibility>?,
         notificationAreas: List<NotificationArea>?,
         publicEventPush: PublicEventPush?,
-        seenOfOldApp: SeenStateRequest,
         seen: SeenStateRequest?,
     ): Unit = synchronized(settingsLock(userId)) {
         val user = userLookupService.findById(userId)
@@ -601,7 +600,7 @@ class UserService(
         val current = user.settings
         val now = Clock.System.now()
 
-        val newSeen = listOfNotNull(seenOfOldApp, seen).fold(current.seen) { stored, sent -> stored.add(sent, now.toEpochMilliseconds()) }
+        val newSeen = seen?.let { current.seen.add(it, now.toEpochMilliseconds()) } ?: current.seen
         newSeen.problem()?.let { problem -> throw IllegalArgumentException(problem) }
 
         // Spelled out instead of the `?:` the other fields use: null is already taken here
