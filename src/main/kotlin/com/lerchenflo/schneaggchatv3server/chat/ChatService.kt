@@ -17,6 +17,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasHappened
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
@@ -499,10 +500,10 @@ class ChatService(
                 }
                 // The creator counts as going for as long as the event exists, so their own entry
                 // is never taken back - leaving the chat is not cancelling the event.
-                // After the event ended the accept stays too: whoever was there was there, leaving
+                // Once the event happened the accept stays too: whoever was there was there, leaving
                 // the chat then is only tidying up (the recap counts the accepts).
                 eventsLookupService.findByChatId(chatId)?.takeIf { !it.hasEnded(now) }?.let { event ->
-                    val updated = if (targetUserId == event.creatorId) null
+                    val updated = if (targetUserId == event.creatorId || event.hasHappened(now)) null
                         else eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)
                     // Sent even without a changed answer, and only once the member is out of the chat:
                     // the free place can open a full event for others again
@@ -777,10 +778,10 @@ class ChatService(
     /**
      * Permanently deletes every GROUP chat whose [Chat.expiresAt] has passed. The timer of an event
      * chat normally fires after the event (close date, or start date, plus the creator's delay),
-     * so the event goes with the chat. Should the timer ever sit ahead of the event's own end
-     * (moved by hand, or the dates were edited apart), the chat still goes but the event is only
-     * detached - an event that has not happened yet must never be deleted as a side effect of its
-     * chat's timer.
+     * so the event goes with the chat. When the timer sits ahead of the event's own end (one hour
+     * after the start of an event without a close date, moved by hand, or the dates were edited
+     * apart), the chat still goes but the event is only detached - an event that is not over yet
+     * must never be deleted as a side effect of its chat's timer.
      */
     fun deleteExpiredChats() {
         val now = Clock.System.now()

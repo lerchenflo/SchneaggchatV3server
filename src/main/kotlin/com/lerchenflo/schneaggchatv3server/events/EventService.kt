@@ -23,7 +23,9 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventSyncResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.endsAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasHappened
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
@@ -164,6 +166,9 @@ class EventService(
         //Group expiry stays in sync with the event: closeDate (or startDate if there's no closeDate) plus the
         //creator-chosen delay. NEVER means the group must not auto-expire.
         val groupExpiresAt = eventRequest.groupDeleteDelay.toDurationOrNull()?.let { (closeDate ?: startDate) + it }
+        //A chat whose timer is already over would be deleted within a minute, a reconnected one with all its messages
+        val getsGroup = eventRequest.createGroup && existing?.chatId == null
+        require(!getsGroup || groupExpiresAt == null || groupExpiresAt > now) { "The group's delete timer is already over" }
 
         // Parsed before any group is created, so a bad id fails the request without leaving a chat behind
         val invitedUsers = eventRequest.invitedUsers.map { ObjectId(it) }
@@ -300,7 +305,7 @@ class EventService(
                 eventTitle = event.title,
                 changes = changes,
                 startDate = event.startDate,
-                endDate = event.closeDate ?: event.startDate,
+                endDate = event.endsAt(),
                 actorId = upsertingUser,
             )
         }
@@ -669,7 +674,7 @@ class EventService(
                 eventTitle = resolved.title,
                 changes = listOf(kind),
                 startDate = resolved.startDate,
-                endDate = resolved.closeDate ?: resolved.startDate,
+                endDate = resolved.endsAt(),
                 actorId = resolved.creatorId,
             )
         }
@@ -723,15 +728,15 @@ class EventService(
                 deleted = true
             )
 
-            // Deleting an event that is over is cleanup, not a cancellation
-            if (!event.hasEnded(now)) {
+            // Deleting an event that happened is cleanup, not a cancellation
+            if (!event.hasHappened(now)) {
                 notificationService.notifyEventChangeAlert(
                     recipients = changeAlertRecipients(event) - requestingUser,
                     eventId = event.id.toHexString(),
                     eventTitle = event.title,
                     changes = listOf(EventChangeKind.CANCELLED),
                     startDate = event.startDate,
-                    endDate = event.closeDate ?: event.startDate,
+                    endDate = event.endsAt(),
                     actorId = requestingUser,
                 )
                 if (groupId != null && !deleteGroup) {

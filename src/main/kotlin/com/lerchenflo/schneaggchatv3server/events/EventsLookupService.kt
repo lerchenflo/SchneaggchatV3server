@@ -9,6 +9,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationS
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasAccepted
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.OPEN_END_DURATION
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isFull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
@@ -79,22 +80,20 @@ class EventsLookupService(
         return mongoTemplate.updateFirst(query, update, Event::class.java).modifiedCount > 0
     }
 
-    /**
-     * Every event that has not ended yet - see [hasEnded]: still before its close date, or, when it
-     * has none, before its start. Filtering on the start date alone would report a running event
-     * as deleted to every client the moment it starts (worst for multi-day events), while its
-     * group chat lives on until the close date plus the creator's delete delay.
-     */
-    fun getActiveEvents(): List<Event> {
-        val now = Clock.System.now()
-        val query = Query(
-            Criteria.where("deletedAt").`is`(null).orOperator(
-                Criteria.where("closeDate").gt(now),
-                Criteria.where("closeDate").`is`(null).and("startDate").gt(now),
-            )
+    /** [hasEnded] as a query: the event is live and not over at [now]. */
+    private fun notEnded(now: Instant): Criteria =
+        Criteria.where("deletedAt").`is`(null).orOperator(
+            Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
+            Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt((now - OPEN_END_DURATION).epochSeconds),
         )
-        return mongoTemplate.find(query, Event::class.java)
-    }
+
+    /**
+     * Every event that has not ended yet, see [hasEnded]. Filtering on the start date alone would
+     * report a running event as deleted to every client the moment it starts, while people are
+     * still on their way to it.
+     */
+    fun getActiveEvents(): List<Event> =
+        mongoTemplate.find(Query(notEnded(Clock.System.now())), Event::class.java)
 
     /**
      * Recap only: every event [userId] created or accepted that started by [now], soft-deleted ones
@@ -378,12 +377,7 @@ class EventsLookupService(
      * for the current deadline is checked by the caller and by [claimSignupResolution].
      */
     fun getEventsDueForSignupResolution(now: Instant): List<Event> {
-        val query = Query(
-            Criteria.where("deletedAt").`is`(null).and("signupDeadline.epochSeconds").lte(now.epochSeconds).orOperator(
-                Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
-                Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt(now.epochSeconds),
-            )
-        )
+        val query = Query(notEnded(now).and("signupDeadline.epochSeconds").lte(now.epochSeconds))
         return mongoTemplate.find(query, Event::class.java)
     }
 
