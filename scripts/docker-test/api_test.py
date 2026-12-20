@@ -455,24 +455,6 @@ status, ctype, page_html = page_get('/does-not-exist.html', 'application/json')
 check(status == 404 and '<html' not in page_html, f'missing page asked for as JSON: 404 without a page: {status} {ctype}')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
-# Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)
-old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-gender-/}).toArray().map(u => "
-                             "[u.username, [u.settings.tagVisibility, Number(u.updatedAt.epochSeconds) > 1000]]))))"))
-check(old_users == {'old-gender-kept': [{'gender': 'PUBLIC'}, True], 'old-gender-chosen': [{'gender': 'FRIENDS'}, False], 'old-gender-none': [{}, False]},
-      f'new tag default: who has a gender tag and never chose stays public (and syncs it), an own choice stays, the rest gets the new default: {old_users}')
-mongo("db.users.deleteMany({username: /^old-gender-/})")
-
-# Accounts from before settings.seen (OLD_SEEN_JS in run.sh): the two old fields moved into it
-old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-seen-/}).toArray().map(u => "
-                             "[u.username.slice(9), [JSON.parse(JSON.stringify(u.settings, (k, v) => v instanceof Long ? Number(v) : v)), Number(u.updatedAt.epochSeconds)]]))))"))
-check(old_users == {'both': [{'theme': 'OLD', 'seen': {'lastContributePopupShown': 5000, 'lastDismissedAnnouncementId': 7}}, 1000],
-                    'one': [{'seen': {'lastContributePopupShown': 0, 'lastDismissedAnnouncementId': 4}}, 1000],
-                    'mixed': [{'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'lastContributePopupShown': 9000, 'lastDismissedAnnouncementId': 7}}, 1000],
-                    'moved': [{'seen': {'onboardingSeen': True, 'lastContributePopupShown': 9000, 'lastDismissedAnnouncementId': 3}}, 1000],
-                    'none': [{'theme': 'OLD'}, 1000]},
-      f'seen migration: both fields moved, the higher value stays, moved accounts and accounts without them unchanged: {old_users}')
-mongo("db.users.deleteMany({username: /^old-seen-/})")
-
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
 mongo("db.users.updateOne({username:'testaccount'},{$set:{role:'ADMIN'}})")
 for name in ['bob', 'carol', 'dave', 'frank']:
@@ -2557,12 +2539,6 @@ def mapchanges(ws):
     return frames
 
 
-# Spots from before the version sync (OLD_MAP_JS in run.sh): numbered at the startup, nothing else changed
-old_spots = json.loads(mongo("print(JSON.stringify(db.map_entries.find({name: /^Alter Ort/}).sort({name: 1}).toArray().map(e => "
-                             "[e._id.toString(), e.name, Number(e.version), e.deleted, Number(e.updatedAt.epochSeconds)])))"))
-check([x[1:] for x in old_spots] == [['Alter Ort 1', 1, False, 1000], ['Alter Ort 2', 2, False, 1000], ['Alter Ort 3', 3, True, 1000]],
-      f'map migration: every old spot has its own number, deleted ones too, nothing else changed: {old_spots}')
-check(mongo("print(db.migrations.countDocuments({_id: 'map_entry_version_v1'}))").strip() == '1', 'map migration: the marker is set')
 versions_ok = mongo("print(db.map_entries.distinct('version').length === db.map_entries.countDocuments() && db.map_entries.countDocuments({version: {$not: {$gte: 1}}}) === 0)").strip()
 check(versions_ok == 'true', 'map: every spot has a version of its own')
 
@@ -2570,7 +2546,6 @@ check(versions_ok == 'true', 'map: every spot has a version of its own')
 live_ids = json.loads(mongo("print(JSON.stringify(db.map_entries.find({deleted: false}).sort({version: 1}).toArray().map(e => e._id.toString())))"))
 full, gone, map_head, _ = version_sync('/map/sync', tb)
 check([x['id'] for x in full] == live_ids and gone == [], f'map sync from 0: every live spot once, oldest change first, no deleted ids: {len(full)} of {len(live_ids)}, {gone}')
-check({x[0] for x in old_spots} & {x['id'] for x in full} == {old_spots[0][0], old_spots[1][0]}, 'map sync from 0: the old live spots arrive, the old deleted one does not')
 small = version_sync('/map/sync', tb, page_size=3)
 check(small[0] == full and small[1] == [] and small[2] == map_head and small[3] >= len(full) // 3, f'map sync: pages of 3 bring the same spots as one page: {len(small[0])} spots in {small[3]} pages')
 check(map_since(map_head) == ([], [], map_head), 'map sync at the newest version: nothing, the cursor stays')
@@ -2604,6 +2579,7 @@ rejected_for(save_spot(tb, 'Wieder da', camping, camp.get('id'), ok=404), 'Map e
 check(map_since(v3) == ([], [], v3) and mapchanges(ws_map) == [] and map_traces() == traces, 'map: a second delete and an edit of a deleted spot change nothing')
 everything = version_sync('/map/sync', tb)
 check(camp.get('id') not in [x['id'] for x in everything[0]] and everything[1] == [], 'map sync from 0 after the delete: the spot is gone, its id is not sent')
+deleted_spot = camp.get('id')
 ws_map.close()
 
 
@@ -3087,15 +3063,13 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') == 'Fuaßball',
       f'catalog: seed names in all four languages: {by_id.get("football")}')
-# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 5
+# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 3
 old_tags = {x: [by_id.get(x, {}).get(k) for k in ('nameDe', 'nameIt', 'nameDeAt')] for x in ('chess', 'aquariums', 'beekeeping')}
 check(old_tags == {'chess': ['Schach', 'Scacchi', 'Schach'], 'aquariums': ['Aquarien', 'Acquariofilia', None], 'beekeeping': ['Imkern', 'Apicoltura', 'Bienla']},
       f'startup fills the missing names of stored tags, set names and a renamed tag stay: {old_tags}')
-since_old = {x['id'] for x in catalog(ta, since=5)[0]}
+since_old = {x['id'] for x in catalog(ta, since=3)[0]}
 check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'the filled tags have new versions (a client that has the old ones gets them), the renamed one keeps its version')
-check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS' and 'gender' in since_old
-      and mongo("print(db.migrations.countDocuments({_id: 'tag_default_visibility_v1'}))") == '1',
-      f'startup limits the default visibility of the stored gender group once, with a new version: {by_id.get("gender")}')
+check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', f'catalog: gender is limited to friends and groups by default: {by_id.get("gender")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: the beer and horse-riding tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
@@ -5370,7 +5344,7 @@ deny('Invalid page size', 'GET', '/map/sync', tn, 'map sync: page size 1001', pa
 check(request('POST', '/map/sync', tn, body=[], params={'page': 0, 'page_size': 400})[0] == 405, 'map sync of apps up to 3.1.1 (POST): 405')
 spot_ok = {'entryId': None, 'name': 'Ort', 'description': '', 'coordinates': {'lat': 47.5, 'long': 9.8}, 'locationData': [{'_class': 'food_greek'}]}
 deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: unknown entry', ok=404, body={**spot_ok, 'entryId': '0' * 24})
-deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: deleted entry', ok=404, body={**spot_ok, 'entryId': old_spots[2][0]})
+deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: deleted entry', ok=404, body={**spot_ok, 'entryId': deleted_spot})
 deny('Invalid entry ID', 'DELETE', '/map/delete', tn, 'map delete: id not an id', params={'entryid': 'nope'})
 deny('Map entry not found', 'DELETE', '/map/delete', tn, 'map delete: unknown entry', ok=404, params={'entryid': '0' * 24})
 deny('Invalid since version', 'GET', '/tags/sync', tn, 'tag sync: negative cursor', params={'since': -1})

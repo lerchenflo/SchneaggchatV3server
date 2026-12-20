@@ -238,8 +238,7 @@ run_e2e_test() {
 
 # Tags stored before the seed had all translations: the startup must fill the missing names of "chess" and
 # "beekeeping" (its own Vori name stays) and leave "aquariums" alone, renamed in German by an admin
-# (checked in api_test.py). The stored group "gender" is still visible to everyone by default: the startup must
-# limit it to friends and group members, and keep it public for "old-gender-kept", who has a gender tag and never chose
+# (checked in api_test.py)
 OLD_TAGS_JS='
 const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
 const tagCreator = new ObjectId();
@@ -247,48 +246,13 @@ db.tags.insertMany([
     {_id: "chess", parentId: "games", nameEn: "Chess", nameDe: "Schach", nameIt: "Scacchi"},
     {_id: "aquariums", parentId: "animals", nameEn: "Aquariums", nameDe: "Aquarien", nameIt: "Acquariofilia"},
     {_id: "beekeeping", parentId: "animals", nameEn: "Beekeeping", nameDe: "Imkern", nameDeAt: "Bienla"},
-    {_id: "gender", parentId: null, nameEn: "Gender", nameDe: "Geschlecht", nameIt: "Genere", nameDeAt: "Gschleacht",
-        group: {kind: "GENDER", selection: "ONE", levels: false, userCreatable: false, defaultVisibility: "PUBLIC", forProfile: true, forEvents: false}},
-    {_id: "female", parentId: "gender", nameEn: "Female", nameDe: "Weiblich", nameIt: "Femminile", nameDeAt: "Weiblich"},
 ].map((tag, i) => ({...tag, _class: "tag", version: NumberLong(i + 1), deleted: false, createdBy: tagCreator, createdAt: at(1000), updatedAt: at(1000)})));
-db.counters.insertOne({_id: "tags", seq: NumberLong(5)});
-db.users.insertMany([["old-gender-kept", "female", {}], ["old-gender-chosen", "female", {gender: "FRIENDS"}], ["old-gender-none", "chess", {}]].map(([username, tagId, tagVisibility]) => ({
-    _class: "user", username, hashedPassword: "x", email: username + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
-    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER",
-    settings: {tagVisibility}, tags: [{tagId, favourite: false, linkedTagIds: []}],
-})));
-'
-
-# Map entries stored before the version sync, the last one deleted: the startup must number them and change
-# nothing else (checked in api_test.py). Runs after OLD_TAGS_JS, which defines "at"
-OLD_MAP_JS='
-db.map_entries.insertMany([
-    {name: "Alter Ort 1", locationData: [{_class: "food_greek"}]},
-    {name: "Alter Ort 2", locationData: [{_class: "viewpoint", viewpointLieDownFriendly: {_class: "bool", value: true}}]},
-    {name: "Alter Ort 3", locationData: [{_class: "food_greek"}], deleted: true},
-].map((entry, i) => ({_class: "mapentry", coordinates: {lat: 47.6, long: 9.8 + i / 100}, description: "", createdBy: tagCreator, createdAt: at(1000),
-    updatedBy: tagCreator, updatedAt: at(1000), deleted: false, ...entry})));
-'
-
-# Accounts from before settings.seen: the startup must move the two old fields into it, keep the higher value where
-# both exist, and leave accounts without them alone (checked in api_test.py). Runs after OLD_TAGS_JS, which defines "at"
-OLD_SEEN_JS='
-db.users.insertMany([
-    ["both", {theme: "OLD", lastContributePopupShown: NumberLong(5000), lastDismissedAnnouncementId: NumberLong(7)}],
-    ["one", {lastDismissedAnnouncementId: NumberLong(4)}],
-    ["mixed", {lastContributePopupShown: NumberLong(5000), lastDismissedAnnouncementId: NumberLong(7),
-        seen: {onboardingSeen: true, tourTags: ["chat"], lastContributePopupShown: NumberLong(9000), lastDismissedAnnouncementId: NumberLong(3)}}],
-    ["moved", {seen: {onboardingSeen: true, lastContributePopupShown: NumberLong(9000), lastDismissedAnnouncementId: NumberLong(3)}}],
-    ["none", {theme: "OLD"}],
-].map(([name, settings]) => ({
-    _class: "user", username: "old-seen-" + name, hashedPassword: "x", email: "old-seen-" + name + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
-    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER", settings, tags: [],
-})));
+db.counters.insertOne({_id: "tags", seq: NumberLong(3)});
 '
 
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MAP_JS$OLD_SEEN_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

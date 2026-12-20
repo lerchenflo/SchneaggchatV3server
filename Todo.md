@@ -35,6 +35,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | `POST /events/upsert`: 400 "The group's delete timer is already over" | No | Shows its general error, the edit window stays open. Rare |
 | Leaving an event's chat after the start keeps the place | No | Counts the same way already |
 | `POST /events/participation`: "going" on a full event with a group gets 400 "Event is full" | No | Joins such events instead of only answering |
+| Old startup migrations removed | No | Nothing changes for the app |
 | `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
 | `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
 
@@ -54,14 +55,6 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 ---
 
-## 3.1.0 is live: cleanup
-
-Source: user 2026-12-08: 3.1.0 (chat-based, forced update) runs on production.
-
-- [ ] Cleanup release, after some weeks in production (`docs/E2E_ROADMAP_SERVER_PLAN.md`): remove `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
-
----
-
 ## Road to end-to-end encryption
 
 Source: client session 2026-11-12, plan written on the user's request.
@@ -74,10 +67,9 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). **Live since the 3.1.1 server (on `main`), remove after 3.1.2** (user, 2026-12-19), with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
-- [ ] `MapEntryVersionMigration` (2026-12-18, `docs/map-version-sync-plan.md`): numbers the map spots stored before the version sync, so `GET /map/sync` hands them out. Runs once (marker `map_entry_version_v1` in `migrations`). Remove once it ran on production, with the old spots in `run.sh` (`OLD_MAP_JS`) and the "map migration" checks in `api_test.py`.
-- [ ] `OldPushTokenCleanup` (2026-12-18, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, phase 7): drops the old collections `firebasetokens` and `apnstokens` at the first start, no marker. Remove once it ran on production.
-- [ ] `SeenStateMigration` (2026-12-19, `docs/already-seen-sync-plan.md`): moves `lastContributePopupShown` and `lastDismissedAnnouncementId` of every account into `settings.seen` at the first start, no marker. Remove once it ran on production, with the old accounts in `run.sh` (`OLD_SEEN_JS`) and the "seen migration" check in `api_test.py`. The two old fields of the settings request (`seenOfOldApp`) can go now, no app up to 3.1.1 is in use any more (user, 2026-12-20).
+None at the moment: all of them ran on production and on the test server and were removed for 3.1.3 (user, 2026-12-20).
+
+A backup from before 3.1.2 has the old data shape. To restore one, start server 3.1.2 (commit `6ef2c8f`) on it once, then the current server.
 
 ---
 
