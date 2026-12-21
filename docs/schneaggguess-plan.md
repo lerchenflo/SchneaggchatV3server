@@ -41,6 +41,8 @@ ranking), region boards, a region overview and one overall board for the shared 
 | S20 | Sample points for big regions | World and Europe pools search around random Natural Earth populated places (public domain, in the seed); small regions use random points in the outline | high hit rate, photos where people live | 2026-12-21 |
 | S21 | Photo size | `thumb_2048_url` | sharp when pinch-zooming (client decision 3) | 2026-12-21 |
 | S22 | Package | The game lives in `games/schneaggguess/` (user); its Mongo interfaces stay in `repository/` | Spring only scans that one package for repositories | 2026-12-21 |
+| S23 | Panoramas | Pools take panoramas (`is_pano`, 360° equirectangular) first, normal photos only top up to the target; a game picks panoramas first. Photo answer gets `panorama: Boolean` for the app's 3D view | user wants as many as possible; counted 2026-12-21: Vorarlberg 5,667 usable (≤ 3 per 200 m), districts 578 to 2,415, municipalities 0 (Mäder) to 370 (Dornbirn) | 2026-12-21 |
+| S24 | Compass | Photo answer gets `compassAngle: Double?` (degrees clockwise from north of the photo's centre, 0 until below 360): Mapillary `computed_compass_angle`, else `compass_angle`, else null; stored in the pool and the daily | client request, user approved; the corrected angle matched the centre of a test panorama, the phone's own was 87° off | 2026-12-21 |
 
 ## Reuse
 - `games/model/Game.kt:5` `Game`: new `SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000)`; `requireValidScore` (`games/GamesService.kt:181`) then refuses > 25,000.
@@ -59,8 +61,8 @@ ranking), region boards, a region overview and one overall board for the shared 
 
 ### Data
 - `GameScore` (`gamescores`): two optional fields `regionId: String?` and `dailyDay: Long?` (epoch millis of 00:00 Europe/Vienna). Existing rows and other games leave them null. New indexes: `{game, regionId, score:-1, timeMillis}`; unique partial `{userId, dailyDay}` where `dailyDay` exists (blocks a second daily upload, also under races).
-- `schneaggguess_photos`: `regionId`, `imageId`, `lat`, `long`, `photographer`, `addedAt`, `lastCheckedAt`. Unique `{regionId, imageId}`. Pool targets: 300 photos per region, 1,000 for World, Europe and Vorarlberg (daily).
-- `schneaggguess_dailies`: one row per day: `day`, 5 photos (imageId, lat, long, photographer). Unique `day`. Created by the first daily start of the day (insert, on duplicate key read).
+- `schneaggguess_photos`: `regionId`, `imageId`, `lat`, `long`, `photographer`, `panorama`, `compassAngle`, `addedAt`, `lastCheckedAt`. Unique `{regionId, imageId}`. Pool targets: 300 photos per region, 1,000 for World, Europe and Vorarlberg (daily).
+- `schneaggguess_dailies`: one row per day: `day`, 5 photos (imageId, lat, long, photographer, panorama, compassAngle). Unique `day`. Created by the first daily start of the day (insert, on duplicate key read).
 - `schneaggguess_daily_attempts`: `userId`, `day`, `startedAt`, `guesses: [{round, lat, long, points, timeMillis, guessedAt}]`. Unique `{userId, day}`.
 - `schneaggguess_seen`: `userId`, `regionId`, `imageIds` (last 50, `$push` with `$slice`). Unique `{userId, regionId}`.
 - Redis `schneaggguess:url:<imageId>` = photo URL, TTL per S3.
@@ -80,7 +82,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | Method + path | Request | Answer | Refusals |
 |---|---|---|---|
 | `GET /games/schneaggguess/regions?version=` | `version` optional | `{version, regions: [{id, parentId, level, names{en,de,it}, outline, diagonalMeters}] \| null}`; `regions` null when `version` matches | - |
-| `POST /games/schneaggguess/start` | `{regionId}` | `{regionId, photos: [5 × {imageId, url, lat, long, photographer, mapillaryUrl, urlExpiresAt}]}` | 404 unknown or unlisted region, 429 start limit, 503 Mapillary down / no token |
+| `POST /games/schneaggguess/start` | `{regionId}` | `{regionId, photos: [5 × {imageId, url, lat, long, photographer, mapillaryUrl, urlExpiresAt, panorama, compassAngle?}]}` | 404 unknown or unlisted region, 429 start limit, 503 Mapillary down / no token |
 | `POST /games/schneaggguess/daily/start` | - | `{day, regionId: "AT-8", photos: [5 as above], guesses: [{round, lat, long, points, timeMillis}], scoreSubmitted}`; first call of the day creates the attempt, later calls return the same attempt | 429, 503 |
 | `POST /games/schneaggguess/daily/guess` | `{day, round 1-5, lat, long, points 0-5000, timeMillis >= 0}` | the saved guess; the same guess sent again answers 200 (retry-safe) | 400 values out of range, 404 no attempt for that day, 409 day is over, 409 round out of order (must be next), 409 round already guessed with other values |
 | `GET /games/schneaggguess/daily/friends?day=&round=` | | `[{userId, lat, long, points, timeMillis}]`: accepted friends who guessed that round | 403 caller has not guessed that round |
@@ -113,7 +115,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 ## Steps
 1. ~~**Regions script + seed**~~ - done 2026-12-21 (18 regions, Europe = Natural Earth's Europe: without Turkey, Cyprus and the Caucasus states). `scripts/schneaggguess_regions.py`, `src/main/resources/seed/schneaggguess_regions.json` - run the script, check outline sizes and diagonals - risk: OSM download / simplification quality - rollback: delete both.
 2. ~~**Model + regions**~~ - done 2026-12-21 (6 unit tests; `Game.kt` + `GameScore.kt` moved to step 6, nothing needs them before). `util/GeoUtils.kt`, `games/schneaggguess/model/*`, `games/schneaggguess/SchneaggguessRegionService.kt` - compile, unit test point-in-polygon - rollback: revert.
-3. **Mapillary + pool** - 3a done 2026-12-21: `MapillaryClient.kt` + 11 unit tests against a fake, `application.properties`, `.env.example`, `server_docker/docker-compose.yml`. 3b: `docker-compose.yml`, pool. Files: `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `.env.example`, `docker-compose.yml`, `server_docker/docker-compose.yml` (`MAPILLARY_TOKEN`) - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
+3. **Mapillary + pool** - 3a done 2026-12-21: `MapillaryClient.kt` + 11 unit tests against a fake, `application.properties`, `.env.example`, `server_docker/docker-compose.yml`. 3b done 2026-12-21: panorama flag and compass angle in the search, `SchneaggguessPhoto`, `SchneaggguessPhotoRepository`, `docker-compose.yml`. 3c: `SchneaggguessPoolService.kt` + test, one real pool run. Files: `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `.env.example`, `docker-compose.yml`, `server_docker/docker-compose.yml` (`MAPILLARY_TOKEN`) - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
 4. **Region list + start** - `SchneaggguessController.kt`, `SchneaggguessService.kt`, `repository/SchneaggguessSeenRepository.kt`, rate limit (`RateLimitProperties.kt`, `RateLimitService.kt`) - compile.
 5. **Daily** - `SchneaggguessDailyService.kt`, `repository/SchneaggguessDailyRepository.kt`, `repository/SchneaggguessDailyAttemptRepository.kt`, controller routes - compile.
 6. **Scores, boards, overview** (two parts, max 5 files each) - `Game.kt`, `GameScore.kt`, `GamesController.kt`, `GamesService.kt`, `GameScoreRepository.kt`, overview in `SchneaggguessService.kt`, `UserService.kt` (account deletion) - compile.

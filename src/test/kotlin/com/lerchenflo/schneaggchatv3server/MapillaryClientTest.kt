@@ -73,22 +73,24 @@ class MapillaryClientTest {
     }
 
     @Test
-    fun `a search prefers the corrected position and skips images without one`() {
+    fun `a search prefers the corrected position and angle, tells panoramas and skips images without a position`() {
         answers["/images"] = 200 to """{"data":[
-            {"id":"111","computed_geometry":{"type":"Point","coordinates":[9.71,47.41]},"geometry":{"type":"Point","coordinates":[9.0,47.0]},"creator":{"username":"anna","id":"7"}},
-            {"id":"222","geometry":{"type":"Point","coordinates":[9.72,47.42]}},
+            {"id":"111","computed_geometry":{"type":"Point","coordinates":[9.71,47.41]},"geometry":{"type":"Point","coordinates":[9.0,47.0]},"creator":{"username":"anna","id":"7"},"is_pano":true,"camera_type":"spherical","computed_compass_angle":157.06,"compass_angle":69.9},
+            {"id":"222","geometry":{"type":"Point","coordinates":[9.72,47.42]},"compass_angle":-10.0},
             {"id":"333"},
             {"id":"../444","geometry":{"type":"Point","coordinates":[9.73,47.43]}},
-            {"id":"555","geometry":{"type":"Point","coordinates":[47.44,9.74,3.0]}}
+            {"id":"555","geometry":{"type":"Point","coordinates":[47.44,9.74,3.0]},"computed_compass_angle":360.0},
+            {"id":"666","geometry":{"type":"Point","coordinates":[9.75,47.45]}}
         ]}"""
 
         val images = client.searchImages(dornbirn, limit = 50)
 
         assertEquals(
             listOf(
-                MapillaryClient.MapillaryImage("111", LatLong(lat = 47.41, long = 9.71), "anna"),
-                MapillaryClient.MapillaryImage("222", LatLong(lat = 47.42, long = 9.72), ""),
-                MapillaryClient.MapillaryImage("555", LatLong(lat = 9.74, long = 47.44), ""),
+                MapillaryClient.MapillaryImage("111", LatLong(lat = 47.41, long = 9.71), "anna", panorama = true, compassAngle = 157.06),
+                MapillaryClient.MapillaryImage("222", LatLong(lat = 47.42, long = 9.72), "", panorama = false, compassAngle = 350.0),
+                MapillaryClient.MapillaryImage("555", LatLong(lat = 9.74, long = 47.44), "", panorama = false, compassAngle = 0.0),
+                MapillaryClient.MapillaryImage("666", LatLong(lat = 47.45, long = 9.75), "", panorama = false, compassAngle = null),
             ),
             images,
         )

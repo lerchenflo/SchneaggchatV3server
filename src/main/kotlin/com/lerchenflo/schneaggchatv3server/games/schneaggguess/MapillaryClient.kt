@@ -32,7 +32,17 @@ class MapillaryClient(
     @Value("\${mapillary.api-url}") private val apiUrl: String,
 ) {
 
-    data class MapillaryImage(val imageId: String, val position: LatLong, val photographer: String)
+    /**
+     * [panorama]: a 360° equirectangular image. [compassAngle]: degrees clockwise from north the photo's
+     * centre looks to (of a panorama: its horizontal centre), 0 until below 360.
+     */
+    data class MapillaryImage(
+        val imageId: String,
+        val position: LatLong,
+        val photographer: String,
+        val panorama: Boolean,
+        val compassAngle: Double?,
+    )
 
     data class PhotoUrl(val url: String, val expiresAt: Instant)
 
@@ -43,6 +53,10 @@ class MapillaryClient(
         val geometry: PointGeometry? = null,
         @JsonProperty("computed_geometry") val computedGeometry: PointGeometry? = null,
         val creator: Creator? = null,
+        @JsonProperty("is_pano") val isPano: Boolean = false,
+        // Corrected by Mapillary's reconstruction; the phone's own reading can be far off (87° on a test photo)
+        @JsonProperty("computed_compass_angle") val computedCompassAngle: Double? = null,
+        @JsonProperty("compass_angle") val compassAngle: Double? = null,
         @JsonProperty("thumb_2048_url") val thumb2048Url: String? = null,
     )
 
@@ -151,7 +165,13 @@ class MapillaryClient(
     private fun ImageEntity.toImage(): MapillaryImage? {
         val (long, lat) = (computedGeometry ?: geometry)?.coordinates?.takeIf { it.size >= 2 } ?: return null
         if (!IMAGE_ID.matches(id) || lat !in -90.0..90.0 || long !in -180.0..180.0) return null
-        return MapillaryImage(imageId = id, position = LatLong(lat = lat, long = long), photographer = creator?.username.orEmpty())
+        return MapillaryImage(
+            imageId = id,
+            position = LatLong(lat = lat, long = long),
+            photographer = creator?.username.orEmpty(),
+            panorama = isPano,
+            compassAngle = (computedCompassAngle ?: compassAngle)?.mod(FULL_CIRCLE_DEGREES),
+        )
     }
 
     /** The CDN refuses a URL after the hex epoch seconds in its `oe` parameter. */
@@ -171,10 +191,11 @@ class MapillaryClient(
     private fun GeoBounds.areaSquareDegrees(): Double = (north - south) * (east - west)
 
     private companion object {
-        const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator"
+        const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator,is_pano,computed_compass_angle,compass_angle"
         const val PHOTO_FIELDS = "id,thumb_2048_url"
         const val MAX_SEARCH_AREA_SQUARE_DEGREES = 0.01
         const val MAX_SEARCH_LIMIT = 5000
+        const val FULL_CIRCLE_DEGREES = 360.0
         // Tried with 100 on 2026-12-21, Mapillary documents no maximum
         const val MAX_IDS_PER_CALL = 100
 
