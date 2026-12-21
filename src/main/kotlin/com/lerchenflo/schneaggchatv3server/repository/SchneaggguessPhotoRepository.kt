@@ -6,4 +6,6 @@ import org.springframework.data.mongodb.repository.MongoRepository
 
 interface SchneaggguessPhotoRepository : MongoRepository<SchneaggguessPhoto, ObjectId> {
     fun findByRegionId(regionId: String): List<SchneaggguessPhoto>
+
+    fun countByRegionId(regionId: String): Long
 }
