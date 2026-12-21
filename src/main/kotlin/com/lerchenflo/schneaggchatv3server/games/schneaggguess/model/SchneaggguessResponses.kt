@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.schneaggguess.model
 
+import com.lerchenflo.schneaggchatv3server.games.model.HighscoreEntryResponse
 import com.lerchenflo.schneaggchatv3server.util.MultiPolygonCoordinates
 
 /** [regions] is null when the app's cached [version] is still current. */
@@ -70,6 +71,12 @@ data class SchneaggguessFriendGuessResponse(
     val long: Double,
     val points: Int,
     val timeMillis: Long,
+)
+
+/** Every final daily score of [day], best first. */
+data class SchneaggguessDailyRankingResponse(
+    val day: Long,
+    val entries: List<HighscoreEntryResponse>,
 )
 
 fun mapillaryPageUrl(imageId: String) = "https://www.mapillary.com/app/?pKey=$imageId"

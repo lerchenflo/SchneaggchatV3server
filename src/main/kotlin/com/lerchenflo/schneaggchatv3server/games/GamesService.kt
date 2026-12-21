@@ -283,24 +283,33 @@ class GamesService(
             if (requesterIndex >= LEADERBOARD_SIZE) add(requesterIndex to ranked[requesterIndex])
         }
 
-        val usernames = userLookupService.findAllById(rows.map { it.second.userId })
-            .associate { it.id to it.username }
-
         return HighscoresResponse(
             gameId = game.name,
             difficulty = difficulty.name,
             period = period.name,
-            entries = rows.map { (index, best) ->
-                HighscoreEntryResponse(
-                    rank = index + 1,
-                    userId = best.userId.toHexString(),
-                    username = usernames[best.userId] ?: "Unknown",
-                    score = best.score,
-                    timeMillis = best.timeMillis,
-                    achievedAt = best.achievedAt.toEpochMilliseconds(),
-                )
-            },
+            entries = toHighscoreEntries(rows),
         )
+    }
+
+    /** Every daily score of [day] (epoch millis of 00:00 Europe/Vienna), best first. */
+    fun getSchneaggguessDailyRanking(day: Long): List<HighscoreEntryResponse> {
+        val ranked = rankedBests(Game.SCHNEAGGGUESS, Difficulty.MEDIUM, cutoffEpochSeconds = null, dailyDay = day)
+        return toHighscoreEntries(ranked.mapIndexed { index, best -> index to best })
+    }
+
+    private fun toHighscoreEntries(rows: List<Pair<Int, UserBestScore>>): List<HighscoreEntryResponse> {
+        val usernames = userLookupService.findAllById(rows.map { it.second.userId })
+            .associate { (val id, val username) -> id to username }
+        return rows.map { [index, best] ->
+            HighscoreEntryResponse(
+                rank = index + 1,
+                userId = best.userId.toHexString(),
+                username = usernames[best.userId] ?: "Unknown",
+                score = best.score,
+                timeMillis = best.timeMillis,
+                achievedAt = best.achievedAt.toEpochMilliseconds(),
+            )
+        }
     }
 
     fun getGlobalRanking(period: LeaderboardPeriod, requesterId: ObjectId): GlobalRankingResponse {

@@ -8,17 +8,26 @@ import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
+import com.lerchenflo.schneaggchatv3server.user.UserLookupService
+import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
+import org.bson.Document
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.springframework.dao.DuplicateKeyException
+import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.aggregation.Aggregation
+import org.springframework.data.mongodb.core.aggregation.AggregationResults
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class GamesSchneaggguessScoreTest {
 
@@ -26,10 +35,12 @@ class GamesSchneaggguessScoreTest {
     private val user = ObjectId()
     private val scoreRepository = mockk<GameScoreRepository>()
     private val dailyRepository = mockk<SchneaggguessDailyRepository>()
+    private val mongoTemplate = mockk<MongoTemplate>()
+    private val userLookupService = mockk<UserLookupService>()
     private val service = GamesService(
         gameScoreRepository = scoreRepository,
-        mongoTemplate = mockk(),
-        userLookupService = mockk(),
+        mongoTemplate = mongoTemplate,
+        userLookupService = userLookupService,
         loggingService = mockk(relaxed = true),
         friendsLookupService = mockk(),
         schneaggguessRegionService = SchneaggguessRegionService(),
@@ -111,5 +122,30 @@ class GamesSchneaggguessScoreTest {
         assertFailsWith<IllegalArgumentException> {
             service.getHighscores(Game.SCHNEAGGGUESS, Difficulty.MEDIUM, LeaderboardPeriod.ALL_TIME, user, regionId = "AT-9")
         }
+    }
+
+    @Test
+    fun `daily ranking lists every score of that day, best first`() {
+        val anna = ObjectId()
+        val ben = ObjectId()
+        val pipeline = slot<Aggregation>()
+        every {
+            mongoTemplate.aggregate(capture(pipeline), "gamescores", GamesService.UserBestScore::class.java)
+        } returns AggregationResults(
+            listOf(
+                GamesService.UserBestScore(ben, 12_000, 80_000, Instant.fromEpochSeconds(2)),
+                GamesService.UserBestScore(anna, 21_000, 95_000, Instant.fromEpochSeconds(1)),
+            ),
+            Document(),
+        )
+        every { userLookupService.findAllById(any()) } returns listOf(
+            mockk<User> { every { id } returns anna; every { username } returns "anna" },
+            mockk<User> { every { id } returns ben; every { username } returns "ben" },
+        )
+
+        val entries = service.getSchneaggguessDailyRanking(today)
+
+        assertEquals(listOf("anna" to 1, "ben" to 2), entries.map { it.username to it.rank })
+        assertTrue(pipeline.captured.toString().contains("\"dailyDay\" : $today"), pipeline.captured.toString())
     }
 }
