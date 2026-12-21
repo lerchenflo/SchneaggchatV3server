@@ -3083,7 +3083,8 @@ check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCH
       and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
       and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
       f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '171', 'catalog seed: createdBy is the testaccount (no admin at startup), the 5 entries stored before keep theirs')
+seeded_by_a = mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))").strip()
+check(seeded_by_a == '173', f'catalog seed: createdBy is the testaccount (no admin at startup), the 3 entries stored before keep theirs: {seeded_by_a}')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
