@@ -110,9 +110,9 @@ ranking), region boards, a region overview and one overall board for the shared 
 - Credits: OSM (ODbL) and Natural Earth notes in the seed file; Mapillary photographer per photo (the app shows it).
 
 ## Steps
-1. **Regions script + seed** - `scripts/schneaggguess_regions.py`, `src/main/resources/seed/schneaggguess_regions.json` - run the script, check outline sizes and diagonals - risk: OSM download / simplification quality - rollback: delete both.
+1. ~~**Regions script + seed**~~ - done 2026-12-21 (18 regions, Europe = Natural Earth's Europe: without Turkey, Cyprus and the Caucasus states). `scripts/schneaggguess_regions.py`, `src/main/resources/seed/schneaggguess_regions.json` - run the script, check outline sizes and diagonals - risk: OSM download / simplification quality - rollback: delete both.
 2. **Model + regions** - `Game.kt`, `GameScore.kt`, `util/GeoUtils.kt`, `schneaggguess/model/*`, `schneaggguess/SchneaggguessRegionService.kt` - compile, unit test point-in-polygon - rollback: revert.
-3. **Mapillary + pool** - `MapillaryClient.kt`, `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `server_docker/docker-compose.yml` - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
+3. **Mapillary + pool** - `MapillaryClient.kt`, `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `.env.example`, `docker-compose.yml`, `server_docker/docker-compose.yml` (`MAPILLARY_TOKEN`) - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
 4. **Region list + start** - `SchneaggguessController.kt`, `SchneaggguessService.kt`, `repository/SchneaggguessSeenRepository.kt`, rate limit (`RateLimitProperties.kt`, `RateLimitService.kt`) - compile.
 5. **Daily** - `SchneaggguessDailyService.kt`, `repository/SchneaggguessDailyRepository.kt`, `repository/SchneaggguessDailyAttemptRepository.kt`, controller routes - compile.
 6. **Scores, boards, overview** - `GamesController.kt`, `GamesService.kt`, `GameScoreRepository.kt`, overview in `SchneaggguessService.kt`, `UserService.kt` (account deletion) - compile.

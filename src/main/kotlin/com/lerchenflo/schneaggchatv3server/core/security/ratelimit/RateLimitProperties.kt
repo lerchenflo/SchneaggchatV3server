@@ -9,7 +9,7 @@ data class RateLimitProperties(
 
     // Logs every bucket consumption with the tokens left, not just the requests that get a 429.
     val debugLogging: Boolean = false,
-    val ip: TierConfig = TierConfig(200L, Duration.ofMinutes(1)),
+    val ip: TierConfig = TierConfig(300L, Duration.ofMinutes(1)),
     val user: TierConfig = TierConfig(300L, Duration.ofMinutes(1)),
     val auth: TierConfig = TierConfig(20L, Duration.ofMinutes(1)),
     // Token refresh is metered separately from login: presenting a refresh token is not a
