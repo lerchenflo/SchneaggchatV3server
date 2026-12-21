@@ -10,12 +10,16 @@ import com.lerchenflo.schneaggchatv3server.games.model.GlobalRankingResponse
 import com.lerchenflo.schneaggchatv3server.games.model.HighscoreEntryResponse
 import com.lerchenflo.schneaggchatv3server.games.model.HighscoresResponse
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
 import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
+import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
 import org.bson.types.ObjectId
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.aggregation.Aggregation
 import org.springframework.data.mongodb.core.query.Criteria
@@ -35,6 +39,8 @@ class GamesService(
     private val userLookupService: UserLookupService,
     private val loggingService: LoggingService,
     private val friendsLookupService: FriendsLookupService,
+    private val schneaggguessRegionService: SchneaggguessRegionService,
+    private val schneaggguessDailyRepository: SchneaggguessDailyRepository,
 ) {
 
     /** One user's best result for a game, reduced from the full submission history. */
@@ -92,17 +98,32 @@ class GamesService(
         }
     }
 
-    fun submitScore(game: Game, difficulty: Difficulty, score: Long, timeMillis: Long, requesterId: ObjectId): GameScore {
+    fun submitScore(
+        game: Game,
+        difficulty: Difficulty,
+        score: Long,
+        timeMillis: Long,
+        requesterId: ObjectId,
+        regionId: String? = null,
+        dailyDay: Long? = null,
+    ): GameScore {
         requireValidScore(game, score, timeMillis)
-        val saved = gameScoreRepository.save(
-            GameScore(
-                userId = requesterId,
-                game = game,
-                difficulty = difficulty,
-                score = score,
-                timeMillis = timeMillis,
+        val place = requireValidPlace(game, difficulty, regionId, dailyDay)
+        val saved = try {
+            gameScoreRepository.save(
+                GameScore(
+                    userId = requesterId,
+                    game = game,
+                    difficulty = difficulty,
+                    score = score,
+                    timeMillis = timeMillis,
+                    regionId = place.regionId,
+                    dailyDay = place.dailyDay,
+                )
             )
-        )
+        } catch (e: DuplicateKeyException) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "The daily score of that day is already submitted")
+        }
         loggingService.log(userId = requesterId, logType = LogType.GAME_SCORE_SUBMITTED, message = "${game.name} (${difficulty.name})")
         return saved
     }
@@ -175,12 +196,45 @@ class GamesService(
         require(timeMillis >= game.minTimeMillis) { "${game.name} times cannot be below ${game.minTimeMillis} ms" }
     }
 
-    /** One user's best result (or total wins, see [Game.sumsWins]) per (game, difficulty) board, best first. */
-    private fun rankedBests(game: Game, difficulty: Difficulty, cutoffEpochSeconds: Long?): List<UserBestScore> {
+    private data class ScorePlace(val regionId: String?, val dailyDay: Long?)
+
+    /** Where a SCHNEAGGGUESS score was played: a region, or a daily, which counts for Vorarlberg too. */
+    private fun requireValidPlace(game: Game, difficulty: Difficulty, regionId: String?, dailyDay: Long?): ScorePlace {
+        if (game != Game.SCHNEAGGGUESS) {
+            require(regionId == null && dailyDay == null) { "regionId and dailyDay are only for SCHNEAGGGUESS" }
+            return ScorePlace(regionId = null, dailyDay = null)
+        }
+        require(difficulty == Difficulty.MEDIUM) { "SCHNEAGGGUESS has no difficulty" }
+        require((regionId == null) != (dailyDay == null)) { "SCHNEAGGGUESS needs either regionId or dailyDay" }
+        if (dailyDay != null) {
+            require(schneaggguessDailyRepository.findByDay(dailyDay) != null) { "No daily for that day" }
+            return ScorePlace(regionId = DAILY_REGION_ID, dailyDay = dailyDay)
+        }
+        requireKnownRegion(regionId!!)
+        return ScorePlace(regionId = regionId, dailyDay = null)
+    }
+
+    private fun requireKnownRegion(regionId: String) {
+        require(schneaggguessRegionService.find(regionId) != null) { "Unknown region: $regionId" }
+    }
+
+    /**
+     * One user's best result (or total wins, see [Game.sumsWins]) per (game, difficulty) board, best first;
+     * only the scores of one SCHNEAGGGUESS region or daily when [regionId] or [dailyDay] is given.
+     */
+    private fun rankedBests(
+        game: Game,
+        difficulty: Difficulty,
+        cutoffEpochSeconds: Long?,
+        regionId: String? = null,
+        dailyDay: Long? = null,
+    ): List<UserBestScore> {
         // kotlin.time.Instant is stored as a nested {epochSeconds, nanosecondsOfSecond} doc,
         // so the period cutoff has to match on the epochSeconds field.
         var criteria = Criteria.where("game").`is`(game.name).and("difficulty").`is`(difficulty.name)
         cutoffEpochSeconds?.let { criteria = criteria.and("createdAt.epochSeconds").gte(it) }
+        regionId?.let { criteria = criteria.and("regionId").`is`(it) }
+        dailyDay?.let { criteria = criteria.and("dailyDay").`is`(it) }
 
         val aggregation = if (game.sumsWins) {
             // Total wins in the period; achievedAt is the latest win
@@ -208,8 +262,18 @@ class GamesService(
             .sortedWith(game.leaderboardComparator())
     }
 
-    fun getHighscores(game: Game, difficulty: Difficulty, period: LeaderboardPeriod, requesterId: ObjectId): HighscoresResponse {
-        val ranked = rankedBests(game, difficulty, period.startEpochSeconds())
+    fun getHighscores(
+        game: Game,
+        difficulty: Difficulty,
+        period: LeaderboardPeriod,
+        requesterId: ObjectId,
+        regionId: String? = null,
+    ): HighscoresResponse {
+        if (regionId != null) {
+            require(game == Game.SCHNEAGGGUESS) { "regionId is only for SCHNEAGGGUESS" }
+            requireKnownRegion(regionId)
+        }
+        val ranked = rankedBests(game, difficulty, period.startEpochSeconds(), regionId = regionId)
 
         // Ranks are zero-based indexes into the full ranking, so the requester keeps their true
         // rank even when appended below the top entries.
