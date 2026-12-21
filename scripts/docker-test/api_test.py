@@ -3069,6 +3069,10 @@ check(old_tags == {'chess': ['Schach', 'Scacchi', 'Schach'], 'aquariums': ['Aqua
       f'startup fills the missing names of stored tags, set names and a renamed tag stay: {old_tags}')
 since_old = {x['id'] for x in catalog(ta, since=3)[0]}
 check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'the filled tags have new versions (a client that has the old ones gets them), the renamed one keeps its version')
+# Stored before this start with the fields of the old addressing (OLD_MESSAGES_JS in run.sh)
+old_message = mongo("var m = db.messages.findOne({_id: ObjectId('0000000000000000000000c1')}); print(JSON.stringify(m && [m.content, ['receiverId', 'groupMessage', 'legacySenderId'].filter(f => f in m)]))").strip()
+left_over = mongo("print(db.messages.countDocuments({$or: [{receiverId: {$exists: true}}, {groupMessage: {$exists: true}}, {legacySenderId: {$exists: true}}]}))").strip()
+check(old_message == '["alte Felder",[]]' and left_over == '0', f'startup removes the old message fields and keeps the message: {old_message}, {left_over} left')
 check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', f'catalog: gender is limited to friends and groups by default: {by_id.get("gender")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: the beer and horse-riding tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}

@@ -250,9 +250,19 @@ db.tags.insertMany([
 db.counters.insertOne({_id: "tags", seq: NumberLong(3)});
 '
 
+# A message with the fields of the old addressing: the startup must remove them and keep the message
+# (checked in api_test.py). Deleted and in no chat, so no route and no statistic ever finds it.
+OLD_MESSAGES_JS='
+db.messages.insertOne({_id: ObjectId("0000000000000000000000c1"), _class: "message", chatId: new ObjectId(), senderId: null,
+    createdVersion: NumberLong(1), msgType: "TEXT", answerId: null, content: "alte Felder",
+    sendDate: {epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)}, lastChanged: {epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)},
+    deleted: true, edited: false, version: NumberLong(1), readers: [], reactions: [],
+    receiverId: new ObjectId(), groupMessage: false, legacySenderId: new ObjectId()});
+'
+
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MESSAGES_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"
