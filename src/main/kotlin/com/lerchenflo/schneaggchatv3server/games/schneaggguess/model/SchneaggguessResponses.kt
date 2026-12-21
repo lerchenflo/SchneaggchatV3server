@@ -18,6 +18,27 @@ data class SchneaggguessRegionResponse(
     val diagonalMeters: Long,
 )
 
+data class SchneaggguessStartResponse(
+    val regionId: String,
+    val photos: List<SchneaggguessPhotoResponse>,
+)
+
+/**
+ * [url] loads without a token until [urlExpiresAt] (epoch millis). [panorama]: a 360° equirectangular
+ * image. [compassAngle]: degrees clockwise from north the photo's centre looks to, null when unknown.
+ */
+data class SchneaggguessPhotoResponse(
+    val imageId: String,
+    val url: String,
+    val lat: Double,
+    val long: Double,
+    val photographer: String,
+    val mapillaryUrl: String,
+    val urlExpiresAt: Long,
+    val panorama: Boolean,
+    val compassAngle: Double?,
+)
+
 fun SchneaggguessRegion.toResponse() = SchneaggguessRegionResponse(
     id = id,
     parentId = parentId,
