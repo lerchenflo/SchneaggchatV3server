@@ -12,7 +12,7 @@ import kotlin.time.Instant
  * regions (Dornbirn, its district, Vorarlberg). Photo URLs are never stored: they expire.
  */
 @TypeAlias("schneaggguessphoto")
-@Document("schneaggguess_photos")
+@Document("games_schneaggguess_photos")
 @CompoundIndex(name = "region_image_idx", def = "{'regionId': 1, 'imageId': 1}", unique = true)
 data class SchneaggguessPhoto(
     @Id val id: ObjectId = ObjectId.get(),

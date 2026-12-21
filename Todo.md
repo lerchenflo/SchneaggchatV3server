@@ -46,6 +46,10 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] `event-6` (app's `todo/events.md`; `docs/open-end-event-plan.md`): an event without an end date stays until 8 hours after its start. Built on the server. Open in the app: its own rule, the text for the new 400, no Join after a passed sign-up deadline for someone who left.
 - [ ] `chat-35` (app's `todo/chat.md`; user, 2026-12-20): send documents. New message type for files, plan and interview first, contract with the app session before building.
 - [ ] `chat-29` (app's `todo/chat.md`; user, 2026-12-20): view-once messages and media, the server deletes the content once seen. Interview first, contract with the app session before building.
+- [ ] **Database names: short and movable** (user, 2026-12-21; later, plan and interview first). Two parts:
+  - Every stored type gets a short name, never the full class name, so classes can move to other packages without breaking stored data. Already done for all 26 top-level `@Document` classes (each has `@TypeAlias`, checked 2026-12-21). Still to check: rows stored before an alias existed and nested sub-documents, whose `_class` may hold the full name (read-only `distinct("_class")` per collection on production, only the summary leaves it); give them aliases and rewrite the stored values once at the release.
+  - Collections renamed to short names with a feature prefix (e.g. `games_scores`, `games_schneaggguess_photos`, `chat_messages`), so mongo-express groups them. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
+  - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
 
 **At the release** (user)
 
@@ -112,6 +116,10 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 
 ---
+
+## Feedback seed (from the client changelog)
+
+- [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
 
 ## GitHub issues
 
