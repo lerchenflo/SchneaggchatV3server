@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitService
+import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitTier
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
@@ -16,6 +18,7 @@ import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.web.server.ResponseStatusException
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -36,7 +39,8 @@ class SchneaggguessServiceTest {
     private val photoRepository = mockk<SchneaggguessPhotoRepository>()
     private val mapillary = mockk<MapillaryClient>()
     private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
-    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, mapillary, photoUpdates).apply {
+    private val rateLimitService = mockk<RateLimitService>(relaxed = true)
+    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, mapillary, photoUpdates, rateLimitService).apply {
         random = Random(3)
         clock = object : Clock {
             override fun now() = this@SchneaggguessServiceTest.now
@@ -209,5 +213,19 @@ class SchneaggguessServiceTest {
         every { mapillary.photoUrls(any()) } returns null
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ResponseStatusException> { service.start(player, "AT-8-803") }.statusCode)
         verify(exactly = 0) { photoUpdates.markSeen(any(), any(), any()) }
+    }
+
+    @Test
+    fun `starts count against the player's own start limit, over it nothing is loaded`() {
+        givenDornbirnPool(dornbirnPool(100))
+        service.start(player, "AT-8-803")
+        verify { rateLimitService.requireWithinUserLimit(player, RateLimitTier.SCHNEAGGGUESS_START) }
+
+        every { rateLimitService.requireWithinUserLimit(player, RateLimitTier.SCHNEAGGGUESS_START) } throws
+            ResponseStatusException(HttpStatusCode.valueOf(429), "Too many requests. Please try again later.")
+
+        assertEquals(429, assertFailsWith<ResponseStatusException> { service.start(player, "AT-8-803") }.statusCode.value())
+        verify(exactly = 1) { photoRepository.findByRegionId(any()) }
+        verify(exactly = 1) { photoUpdates.markSeen(any(), any(), any()) }
     }
 }

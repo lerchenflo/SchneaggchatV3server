@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.schneaggguess
 
+import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitService
+import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitTier
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.PhotoUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhotoResponse
@@ -26,6 +28,7 @@ class SchneaggguessService(
     private val photoRepository: SchneaggguessPhotoRepository,
     private val mapillaryClient: MapillaryClient,
     private val photoUpdates: SchneaggguessPhotoUpdates,
+    private val rateLimitService: RateLimitService,
 ) {
 
     /** Replaced in tests. */
@@ -51,6 +54,7 @@ class SchneaggguessService(
     fun start(requesterId: ObjectId, regionId: String): SchneaggguessStartResponse {
         val region = regionService.find(regionId)?.takeIf(::isListed)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown region")
+        rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.SCHNEAGGGUESS_START)
         val now = clock.now()
         val photos = withUrls(photoOrder(photoRepository.findByRegionId(region.id), requesterId, now), now)
             ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Photos can't be loaded right now")
