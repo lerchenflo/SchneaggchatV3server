@@ -1,0 +1,189 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
+import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
+import com.lerchenflo.schneaggchatv3server.util.GeoBounds
+import com.sun.net.httpserver.HttpServer
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
+
+/** [MapillaryClient] against a fake Mapillary on localhost (answers shaped like the API v4 documentation). */
+class MapillaryClientTest {
+
+    private data class Received(val pathAndQuery: String, val authorization: String?)
+
+    private val received = ConcurrentLinkedQueue<Received>()
+
+    /** Path (without query) to status and body. Unknown paths answer 500. */
+    private val answers = mutableMapOf<String, Pair<Int, String>>()
+
+    /** Images Mapillary still publishes, by id, as returned for `image_ids`; null answers 500. */
+    @Volatile
+    private var published: Map<String, String>? = emptyMap()
+
+    private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/") { exchange ->
+            received += Received(exchange.requestURI.toString(), exchange.requestHeaders.getFirst("Authorization"))
+            val (status, body) = answer(exchange.requestURI.path, exchange.requestURI.query.orEmpty())
+            val bytes = body.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+            exchange.close()
+        }
+        start()
+    }
+
+    private fun answer(path: String, query: String): Pair<Int, String> {
+        val failure = 500 to """{"error":{"message":"boom","code":1}}"""
+        val requestedIds = Regex("image_ids=([^&]*)").find(query)?.groupValues?.get(1)?.split(",")
+        if (path != "/images" || requestedIds == null) return answers[path] ?: failure
+        val images = published ?: return failure
+        return 200 to requestedIds.mapNotNull { images[it] }.joinToString(",", """{"data":[""", "]}")
+    }
+
+    private val apiUrl = "http://127.0.0.1:${server.address.port}"
+    private val client = MapillaryClient(accessToken = TOKEN, apiUrl = apiUrl)
+
+    private val dornbirn = GeoBounds(south = 47.40, west = 9.70, north = 47.45, east = 9.75)
+
+    @AfterEach
+    fun stop() = server.stop(0)
+
+    @Test
+    fun `a search sends the box as west, south, east, north and the token only in the header`() {
+        answers["/images"] = 200 to """{"data":[]}"""
+
+        assertEquals(emptyList(), client.searchImages(dornbirn, limit = 50))
+
+        val request = received.single()
+        assertTrue(request.pathAndQuery.startsWith("/images?bbox=9.7,47.4,9.75,47.45&"), request.pathAndQuery)
+        assertTrue(request.pathAndQuery.contains("limit=50"))
+        assertEquals("OAuth $TOKEN", request.authorization)
+        assertTrue(TOKEN !in request.pathAndQuery)
+    }
+
+    @Test
+    fun `a search prefers the corrected position and skips images without one`() {
+        answers["/images"] = 200 to """{"data":[
+            {"id":"111","computed_geometry":{"type":"Point","coordinates":[9.71,47.41]},"geometry":{"type":"Point","coordinates":[9.0,47.0]},"creator":{"username":"anna","id":"7"}},
+            {"id":"222","geometry":{"type":"Point","coordinates":[9.72,47.42]}},
+            {"id":"333"},
+            {"id":"../444","geometry":{"type":"Point","coordinates":[9.73,47.43]}},
+            {"id":"555","geometry":{"type":"Point","coordinates":[47.44,9.74,3.0]}}
+        ]}"""
+
+        val images = client.searchImages(dornbirn, limit = 50)
+
+        assertEquals(
+            listOf(
+                MapillaryClient.MapillaryImage("111", LatLong(lat = 47.41, long = 9.71), "anna"),
+                MapillaryClient.MapillaryImage("222", LatLong(lat = 47.42, long = 9.72), ""),
+                MapillaryClient.MapillaryImage("555", LatLong(lat = 9.74, long = 47.44), ""),
+            ),
+            images,
+        )
+    }
+
+    @Test
+    fun `a search that gave up is empty, a failed one is unknown`() {
+        answers["/images"] = 500 to """{"error":{"message":"Please reduce the amount of data you're asking for","code":100}}"""
+        assertEquals(emptyList(), client.searchImages(dornbirn, limit = 50))
+
+        answers["/images"] = 400 to """{"error":{"message":"Application request limit reached","type":"OAuthException","is_transient":true,"code":4}}"""
+        assertNull(client.searchImages(dornbirn, limit = 50))
+
+        answers["/images"] = 200 to "not json"
+        assertNull(client.searchImages(dornbirn, limit = 50))
+    }
+
+    @Test
+    fun `boxes larger than Mapillary allows are refused before asking`() {
+        assertFailsWith<IllegalArgumentException> {
+            client.searchImages(GeoBounds(south = 47.0, west = 9.5, north = 47.2, east = 9.7), limit = 50)
+        }
+        assertFailsWith<IllegalArgumentException> { client.searchImages(dornbirn, limit = 5001) }
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun `photo URLs expire when the CDN says, images no longer published are left out`() {
+        val url = "https://scontent.example/t.jpg?stp=x&oh=00_A&oe=67A1B2C3"
+        published = mapOf("111" to """{"id":"111","thumb_2048_url":"$url"}""")
+
+        val urls = client.photoUrls(listOf("111", "222", "111"))
+
+        assertEquals(mapOf("111" to MapillaryClient.PhotoUrl(url, Instant.fromEpochSeconds(0x67A1B2C3))), urls)
+        val request = received.single()
+        assertTrue(request.pathAndQuery.startsWith("/images?image_ids=111,222&fields="), request.pathAndQuery)
+        assertEquals("OAuth $TOKEN", request.authorization)
+        assertTrue(TOKEN !in request.pathAndQuery)
+    }
+
+    @Test
+    fun `a photo URL without expiry lives one day`() {
+        val now = Instant.fromEpochSeconds(1_800_000_000)
+        client.clock = object : Clock {
+            override fun now() = now
+        }
+        published = mapOf("111" to """{"id":"111","thumb_2048_url":"https://scontent.example/t.jpg"}""")
+
+        assertEquals(now + 1.days, client.photoUrls(listOf("111"))?.get("111")?.expiresAt)
+    }
+
+    @Test
+    fun `many images are asked 100 at a time`() {
+        val ids = (1..250).map { it.toString() }
+        published = ids.associateWith { """{"id":"$it"}""" }
+
+        assertEquals(ids.toSet(), client.stillPublished(ids))
+        assertEquals(listOf(100, 100, 50), received.map { Regex("image_ids=([^&]*)").find(it.pathAndQuery)!!.groupValues[1].split(",").size })
+    }
+
+    @Test
+    fun `a failed call makes the whole answer unknown`() {
+        published = null
+
+        assertNull(client.photoUrls(listOf("111")))
+        assertNull(client.stillPublished(listOf("111")))
+    }
+
+    @Test
+    fun `ids that are no Mapillary ids never reach the query`() {
+        published = mapOf("111" to """{"id":"111"}""", "999" to """{"id":"999"}""")
+
+        assertEquals(setOf("111"), client.stillPublished(listOf("111", "../images", "1&x=2")))
+        assertEquals(listOf("/images?image_ids=111&fields=id"), received.map { it.pathAndQuery })
+    }
+
+    @Test
+    fun `without a token nothing is asked`() {
+        val unconfigured = MapillaryClient(accessToken = "", apiUrl = apiUrl)
+
+        assertNull(unconfigured.searchImages(dornbirn, limit = 50))
+        assertNull(unconfigured.photoUrls(listOf("111")))
+        assertNull(unconfigured.stillPublished(listOf("111")))
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun `an unreachable Mapillary is unknown`() {
+        val unreachable = MapillaryClient(accessToken = TOKEN, apiUrl = "http://127.0.0.1:1")
+
+        assertNull(unreachable.searchImages(dornbirn, limit = 50))
+        assertNull(unreachable.photoUrls(listOf("111")))
+    }
+
+    private companion object {
+        const val TOKEN = "MLY|test-token"
+    }
+}

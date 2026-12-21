@@ -1,0 +1,192 @@
+package com.lerchenflo.schneaggchatv3server.games.schneaggguess
+
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
+import com.lerchenflo.schneaggchatv3server.util.AppLogger
+import com.lerchenflo.schneaggchatv3server.util.GeoBounds
+import com.lerchenflo.schneaggchatv3server.util.Json
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.stereotype.Component
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.time.toJavaDuration
+
+/**
+ * Street photos from the Mapillary API v4 (https://www.mapillary.com/developer/api-documentation).
+ *
+ * The token travels only in the Authorization header: never in a URL, a log line or an answer.
+ * Every call answers null when Mapillary could not be asked (no token, down, refused), so callers can
+ * tell "nothing there" (empty) from "unknown" (null).
+ *
+ * @param apiUrl Mapillary's API, the tests point it to a fake
+ */
+@Component
+class MapillaryClient(
+    @Value("\${mapillary.access-token}") private val accessToken: String,
+    @Value("\${mapillary.api-url}") private val apiUrl: String,
+) {
+
+    data class MapillaryImage(val imageId: String, val position: LatLong, val photographer: String)
+
+    data class PhotoUrl(val url: String, val expiresAt: Instant)
+
+    internal data class ImageList(val data: List<ImageEntity> = emptyList())
+
+    internal data class ImageEntity(
+        val id: String = "",
+        val geometry: PointGeometry? = null,
+        @JsonProperty("computed_geometry") val computedGeometry: PointGeometry? = null,
+        val creator: Creator? = null,
+        @JsonProperty("thumb_2048_url") val thumb2048Url: String? = null,
+    )
+
+    /** GeoJSON point: [long, lat]. */
+    internal data class PointGeometry(val coordinates: List<Double> = emptyList())
+
+    internal data class Creator(val username: String? = null)
+
+    internal data class ErrorAnswer(val error: ErrorDetail? = null)
+
+    internal data class ErrorDetail(val code: Int? = null, val message: String? = null)
+
+    /** Replaced in tests. */
+    internal var clock: Clock = Clock.System
+
+    private val http: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(CONNECT_TIMEOUT.toJavaDuration())
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build()
+
+    val isConfigured: Boolean get() = accessToken.isNotBlank()
+
+    /** Images inside [bounds], with their position (Mapillary's corrected one where it has it). */
+    fun searchImages(bounds: GeoBounds, limit: Int): List<MapillaryImage>? {
+        require(bounds.areaSquareDegrees() < MAX_SEARCH_AREA_SQUARE_DEGREES) { "Mapillary searches at most $MAX_SEARCH_AREA_SQUARE_DEGREES square degrees" }
+        require(limit in 1..MAX_SEARCH_LIMIT) { "Mapillary returns 1 to $MAX_SEARCH_LIMIT images per search" }
+        if (!isConfigured) return null
+
+        val box = listOf(bounds.west, bounds.south, bounds.east, bounds.north).joinToString(",")
+        val response = send("/images?bbox=$box&fields=$SEARCH_FIELDS&limit=$limit") ?: return null
+        return when {
+            response.statusCode() == 200 -> parse(response.body(), ImageList::class.java)?.data?.mapNotNull { it.toImage() }
+            errorCode(response.body()) == ERROR_CODE_SEARCH_GAVE_UP -> emptyList()
+            else -> {
+                logFailure("search", response)
+                null
+            }
+        }
+    }
+
+    /** Fresh photo URLs; an image Mapillary no longer publishes is missing from the answer. */
+    fun photoUrls(imageIds: Collection<String>): Map<String, PhotoUrl>? =
+        fetchImages(imageIds, PHOTO_FIELDS)?.mapNotNull { (imageId, entity) ->
+            entity.thumb2048Url?.let { url -> imageId to PhotoUrl(url, expiryOf(url)) }
+        }?.toMap()
+
+    /** The ones of [imageIds] Mapillary still publishes. */
+    fun stillPublished(imageIds: Collection<String>): Set<String>? = fetchImages(imageIds, "id")?.keys
+
+    /** Mapillary leaves the images it no longer publishes out of the list. */
+    private fun fetchImages(imageIds: Collection<String>, fields: String): Map<String, ImageEntity>? {
+        if (!isConfigured) return null
+
+        // Ids come from Mapillary or the pool, never from a client; anything else must not reach the query
+        val validIds = imageIds.filter { IMAGE_ID.matches(it) }.distinct()
+        return validIds.chunked(MAX_IDS_PER_CALL).fold(mapOf()) { found, batch ->
+            val response = send("/images?image_ids=${batch.joinToString(",")}&fields=$fields") ?: return null
+            if (response.statusCode() != 200) {
+                logFailure("images", response)
+                return null
+            }
+            val images = parse(response.body(), ImageList::class.java)?.data ?: return null
+            found + images.filter { it.id in batch }.associateBy { it.id }
+        }
+    }
+
+    private fun send(pathAndQuery: String): HttpResponse<ByteArray>? = try {
+        http.send(request(pathAndQuery), HttpResponse.BodyHandlers.ofByteArray())
+    } catch (e: Exception) {
+        AppLogger.warn("Mapillary not reached: ${e.message}", tag = "mapillary_call_failed")
+        null
+    }
+
+    private fun request(pathAndQuery: String): HttpRequest =
+        HttpRequest.newBuilder(URI.create(apiUrl + pathAndQuery))
+            .timeout(REQUEST_TIMEOUT.toJavaDuration())
+            .header("Authorization", "OAuth $accessToken")
+            .GET()
+            .build()
+
+    private fun <T> parse(body: ByteArray, type: Class<T>): T? = try {
+        Json.mapper.readValue(body, type)
+    } catch (e: Exception) {
+        AppLogger.warn("Mapillary answer unreadable: ${e.message}", tag = "mapillary_call_failed")
+        null
+    }
+
+    private fun errorCode(body: ByteArray): Int? = try {
+        Json.mapper.readValue(body, ErrorAnswer::class.java).error?.code
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun logFailure(what: String, response: HttpResponse<ByteArray>) {
+        val error = try {
+            Json.mapper.readValue(response.body(), ErrorAnswer::class.java).error
+        } catch (e: Exception) {
+            null
+        }
+        AppLogger.warn(
+            "Mapillary $what: status ${response.statusCode()}, code ${error?.code}: ${error?.message}",
+            tag = "mapillary_call_failed",
+        )
+    }
+
+    private fun ImageEntity.toImage(): MapillaryImage? {
+        val (long, lat) = (computedGeometry ?: geometry)?.coordinates?.takeIf { it.size >= 2 } ?: return null
+        if (!IMAGE_ID.matches(id) || lat !in -90.0..90.0 || long !in -180.0..180.0) return null
+        return MapillaryImage(imageId = id, position = LatLong(lat = lat, long = long), photographer = creator?.username.orEmpty())
+    }
+
+    /** The CDN refuses a URL after the hex epoch seconds in its `oe` parameter. */
+    private fun expiryOf(url: String): Instant {
+        val expiresAt = try {
+            URI.create(url).rawQuery?.split('&')
+                ?.firstOrNull { it.startsWith("oe=") }
+                ?.removePrefix("oe=")
+                ?.toLongOrNull(16)
+                ?.let(Instant::fromEpochSeconds)
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+        return expiresAt ?: (clock.now() + EXPIRY_WHEN_UNKNOWN)
+    }
+
+    private fun GeoBounds.areaSquareDegrees(): Double = (north - south) * (east - west)
+
+    private companion object {
+        const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator"
+        const val PHOTO_FIELDS = "id,thumb_2048_url"
+        const val MAX_SEARCH_AREA_SQUARE_DEGREES = 0.01
+        const val MAX_SEARCH_LIMIT = 5000
+        // Tried with 100 on 2026-12-21, Mapillary documents no maximum
+        const val MAX_IDS_PER_CALL = 100
+
+        // Also answered for a box that is too large, which is refused before asking
+        const val ERROR_CODE_SEARCH_GAVE_UP = 100
+
+        val IMAGE_ID = Regex("^[0-9]{1,20}$")
+
+        // Short, so a URL of unknown life is never handed out for long
+        val EXPIRY_WHEN_UNKNOWN = 1.days
+
+        val CONNECT_TIMEOUT = 5.seconds
+        val REQUEST_TIMEOUT = 10.seconds
+    }
+}

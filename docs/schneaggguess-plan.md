@@ -69,7 +69,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 ### Mapillary (`games/schneaggguess/MapillaryClient.kt`)
 - Config: `mapillary.access-token=${MAPILLARY_TOKEN:}`, `mapillary.api-url=${MAPILLARY_API_URL:https://graph.mapillary.com}`. Header `Authorization: OAuth <token>` (tested by the client session), never in URLs or logs. Empty token: pool job skips, starts answer 503.
 - Search: `GET /images?bbox=...&fields=id,computed_geometry,geometry,creator&limit=...`. Position = `computed_geometry`, else `geometry`; kept only if inside the outline.
-- URLs: `GET /images?image_ids=a,b,...&fields=id,thumb_2048_url` (one call for all uncached photos of a start); `urlExpiresAt` from the URL's `oe` parameter (hex epoch seconds).
+- URLs: `GET /images?image_ids=a,b,...&fields=id,thumb_2048_url`, 100 ids per call (one call per start); an image Mapillary no longer publishes is left out of the list. `urlExpiresAt` from the URL's `oe` parameter (hex epoch seconds), 1 day when it has none. A failed call makes the answer unknown (start: 503).
 
 ### Pool job (`games/schneaggguess/SchneaggguessPoolService.kt`)
 - At startup (in the background, not blocking it) for regions below their target, and weekly (Monday 03:30 Europe/Vienna).
@@ -113,7 +113,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 ## Steps
 1. ~~**Regions script + seed**~~ - done 2026-12-21 (18 regions, Europe = Natural Earth's Europe: without Turkey, Cyprus and the Caucasus states). `scripts/schneaggguess_regions.py`, `src/main/resources/seed/schneaggguess_regions.json` - run the script, check outline sizes and diagonals - risk: OSM download / simplification quality - rollback: delete both.
 2. ~~**Model + regions**~~ - done 2026-12-21 (6 unit tests; `Game.kt` + `GameScore.kt` moved to step 6, nothing needs them before). `util/GeoUtils.kt`, `games/schneaggguess/model/*`, `games/schneaggguess/SchneaggguessRegionService.kt` - compile, unit test point-in-polygon - rollback: revert.
-3. **Mapillary + pool** - `MapillaryClient.kt`, `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `.env.example`, `docker-compose.yml`, `server_docker/docker-compose.yml` (`MAPILLARY_TOKEN`) - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
+3. **Mapillary + pool** - 3a done 2026-12-21: `MapillaryClient.kt` + 11 unit tests against a fake, `application.properties`, `.env.example`, `server_docker/docker-compose.yml`. 3b: `docker-compose.yml`, pool. Files: `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `.env.example`, `docker-compose.yml`, `server_docker/docker-compose.yml` (`MAPILLARY_TOKEN`) - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
 4. **Region list + start** - `SchneaggguessController.kt`, `SchneaggguessService.kt`, `repository/SchneaggguessSeenRepository.kt`, rate limit (`RateLimitProperties.kt`, `RateLimitService.kt`) - compile.
 5. **Daily** - `SchneaggguessDailyService.kt`, `repository/SchneaggguessDailyRepository.kt`, `repository/SchneaggguessDailyAttemptRepository.kt`, controller routes - compile.
 6. **Scores, boards, overview** (two parts, max 5 files each) - `Game.kt`, `GameScore.kt`, `GamesController.kt`, `GamesService.kt`, `GameScoreRepository.kt`, overview in `SchneaggguessService.kt`, `UserService.kt` (account deletion) - compile.
@@ -129,6 +129,12 @@ Every step: max 5 files, compile (not on the laptop), stop for review.
 - Daily: second daily start returns the same attempt; second daily score upload 409; friends' pins only after the own guess.
 
 ## Open points
-- Mapillary details not checked yet: `image_ids` batch parameter, the largest allowed `bbox` area, and the API rate limits. Checked in step 3 with the real token; if `image_ids` doesn't work, 5 single calls per start.
+- Mapillary, checked with the real token 2026-12-21 (docs: https://www.mapillary.com/developer/api-documentation):
+  - Search `bbox=left,bottom,right,top` smaller than 0.01 square degrees, `limit` up to 5000 (2000 came back in Dornbirn's centre in one call). Too large a box and a search that checked 15,000 images without reaching its limit both answer 500 with code 100.
+  - `image_ids=` on `/images`: 100 ids in one call worked, unknown ids are left out (200). `?ids=` instead fails as a whole (400, code 100, subcode 33) when one id is unknown, so it is not used. A single unknown image: 400, code 100, subcode 33.
+  - `computed_geometry` was filled for 30 of 30 images; `creator` = `{username, id}`.
+  - Photo URLs load without the token and expire after about 30 days.
+  - Panoramas exist (`camera_type` `spherical`, 7680 × 3840, equirectangular); the pool takes them like any photo, nothing in the answer tells them apart (open: client's 3D view, 2026-12-21).
+  - Limits per app (docs): 10,000 searches and 60,000 entity requests per minute; over the limit: code 4.
 - Which first-set regions pass 100 photos (small municipalities like Mäder): known after the first pool run.
 - How the API test reaches a fake Mapillary from the server container (`run.sh` networking): settled in step 7.
