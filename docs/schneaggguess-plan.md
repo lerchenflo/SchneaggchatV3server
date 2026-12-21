@@ -40,6 +40,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | S19 | Account deletion | Daily attempts and seen-photo memory deleted with the account; scores stay like every other game | guesses are location data | 2026-12-21 |
 | S20 | Sample points for big regions | World and Europe pools search around random Natural Earth populated places (public domain, in the seed); small regions use random points in the outline | high hit rate, photos where people live | 2026-12-21 |
 | S21 | Photo size | `thumb_2048_url` | sharp when pinch-zooming (client decision 3) | 2026-12-21 |
+| S22 | Package | The game lives in `games/schneaggguess/` (user); its Mongo interfaces stay in `repository/` | Spring only scans that one package for repositories | 2026-12-21 |
 
 ## Reuse
 - `games/model/Game.kt:5` `Game`: new `SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000)`; `requireValidScore` (`games/GamesService.kt:181`) then refuses > 25,000.
@@ -65,12 +66,12 @@ ranking), region boards, a region overview and one overall board for the shared 
 - Redis `schneaggguess:url:<imageId>` = photo URL, TTL per S3.
 - Seed `resources/seed/schneaggguess_regions.json`: per region `id`, `parentId`, `level`, `names {en, de, it}`, `outline` (MultiPolygon `[[[[lon, lat], ...]]]`, null for World), `diagonalMeters` (geodesic diagonal of the bounding box, computed by the script; World = pole to pole), optional `samplePoints` (S20). `version` = first 16 hex chars of SHA-256 over the seed file plus the ids of the listed regions (so it also changes when a region passes the coverage check).
 
-### Mapillary (`schneaggguess/MapillaryClient.kt`)
+### Mapillary (`games/schneaggguess/MapillaryClient.kt`)
 - Config: `mapillary.access-token=${MAPILLARY_TOKEN:}`, `mapillary.api-url=${MAPILLARY_API_URL:https://graph.mapillary.com}`. Header `Authorization: OAuth <token>` (tested by the client session), never in URLs or logs. Empty token: pool job skips, starts answer 503.
 - Search: `GET /images?bbox=...&fields=id,computed_geometry,geometry,creator&limit=...`. Position = `computed_geometry`, else `geometry`; kept only if inside the outline.
 - URLs: `GET /images?image_ids=a,b,...&fields=id,thumb_2048_url` (one call for all uncached photos of a start); `urlExpiresAt` from the URL's `oe` parameter (hex epoch seconds).
 
-### Pool job (`schneaggguess/SchneaggguessPoolService.kt`)
+### Pool job (`games/schneaggguess/SchneaggguessPoolService.kt`)
 - At startup (in the background, not blocking it) for regions below their target, and weekly (Monday 03:30 Europe/Vienna).
 - Per region: re-check existing photos (batch fetch, drop ids Mapillary no longer returns), then search around random points (in the outline or around `samplePoints`) until the target is reached or a call budget per run is used up. At most 3 photos per ~200 m cell.
 - Pool >= 100: region listed. Logs per region: calls, hits, pool size.
@@ -111,11 +112,11 @@ ranking), region boards, a region overview and one overall board for the shared 
 
 ## Steps
 1. ~~**Regions script + seed**~~ - done 2026-12-21 (18 regions, Europe = Natural Earth's Europe: without Turkey, Cyprus and the Caucasus states). `scripts/schneaggguess_regions.py`, `src/main/resources/seed/schneaggguess_regions.json` - run the script, check outline sizes and diagonals - risk: OSM download / simplification quality - rollback: delete both.
-2. **Model + regions** - `Game.kt`, `GameScore.kt`, `util/GeoUtils.kt`, `schneaggguess/model/*`, `schneaggguess/SchneaggguessRegionService.kt` - compile, unit test point-in-polygon - rollback: revert.
+2. ~~**Model + regions**~~ - done 2026-12-21 (6 unit tests; `Game.kt` + `GameScore.kt` moved to step 6, nothing needs them before). `util/GeoUtils.kt`, `games/schneaggguess/model/*`, `games/schneaggguess/SchneaggguessRegionService.kt` - compile, unit test point-in-polygon - rollback: revert.
 3. **Mapillary + pool** - `MapillaryClient.kt`, `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `.env.example`, `docker-compose.yml`, `server_docker/docker-compose.yml` (`MAPILLARY_TOKEN`) - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
 4. **Region list + start** - `SchneaggguessController.kt`, `SchneaggguessService.kt`, `repository/SchneaggguessSeenRepository.kt`, rate limit (`RateLimitProperties.kt`, `RateLimitService.kt`) - compile.
 5. **Daily** - `SchneaggguessDailyService.kt`, `repository/SchneaggguessDailyRepository.kt`, `repository/SchneaggguessDailyAttemptRepository.kt`, controller routes - compile.
-6. **Scores, boards, overview** - `GamesController.kt`, `GamesService.kt`, `GameScoreRepository.kt`, overview in `SchneaggguessService.kt`, `UserService.kt` (account deletion) - compile.
+6. **Scores, boards, overview** (two parts, max 5 files each) - `Game.kt`, `GameScore.kt`, `GamesController.kt`, `GamesService.kt`, `GameScoreRepository.kt`, overview in `SchneaggguessService.kt`, `UserService.kt` (account deletion) - compile.
 7. **Tests** - `scripts/docker-test/api_test.py` (every route, 2XX once, refusal matrix lines, fake Mapillary server), `scripts/docker-test/run.sh` (`MAPILLARY_API_URL` / token for the fake), unit tests - `run.sh` (whole thing).
 8. **Docs + hand-over** - `README.md` endpoints, `docs/domain-model.html`, Todo.md items ticked, contract reply to the client.
 
