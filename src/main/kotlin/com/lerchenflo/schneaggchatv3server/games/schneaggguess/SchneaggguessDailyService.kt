@@ -10,12 +10,14 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyStartResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessFriendGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhotoResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.mapillaryPageUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.toResponse
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyAttemptRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
+import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
@@ -42,6 +44,7 @@ class SchneaggguessDailyService(
     private val photoUpdates: SchneaggguessPhotoUpdates,
     private val rateLimitService: RateLimitService,
     private val mongoTemplate: MongoTemplate,
+    private val friendsLookupService: FriendsLookupService,
 ) {
 
     /** Replaced in tests. */
@@ -92,6 +95,29 @@ class SchneaggguessDailyService(
         val saved = attemptRepository.findByUserIdAndDay(requesterId, day)?.guesses?.find { it.round == round }
             ?: throw ResponseStatusException(HttpStatus.CONFLICT, "Guess the rounds in order")
         return sameOrConflict(saved, guess)
+    }
+
+    /**
+     * Accepted friends' guesses of [round] on [day], only once the player guessed that round too, so the
+     * pins can't give the answer away. Guess positions leave the server only through here.
+     */
+    fun friendsGuesses(requesterId: ObjectId, day: Long, round: Int): List<SchneaggguessFriendGuessResponse> {
+        val ownGuess = attemptRepository.findByUserIdAndDay(requesterId, day)?.guesses?.find { it.round == round }
+        if (ownGuess == null) throw ResponseStatusException(HttpStatus.FORBIDDEN, "Guess this round first")
+
+        val friends = friendsLookupService.getFriends(requesterId)
+        if (friends.isEmpty()) return emptyList()
+        return attemptRepository.findByDayAndUserIdIn(day, friends).mapNotNull { attempt ->
+            attempt.guesses.find { it.round == round }?.let { guess ->
+                SchneaggguessFriendGuessResponse(
+                    userId = attempt.userId.toHexString(),
+                    lat = guess.lat,
+                    long = guess.long,
+                    points = guess.points,
+                    timeMillis = guess.timeMillis,
+                )
+            }
+        }
     }
 
     private fun sameOrConflict(saved: SchneaggguessDailyGuess, sent: SchneaggguessDailyGuess): SchneaggguessDailyGuessResponse {

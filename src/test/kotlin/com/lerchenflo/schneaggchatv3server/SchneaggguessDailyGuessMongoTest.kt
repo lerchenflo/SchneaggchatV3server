@@ -39,7 +39,7 @@ class SchneaggguessDailyGuessMongoTest {
         val uri = System.getenv("SPRING_DATA_MONGODB_URI")
         assumeTrue(uri != null && "127.0.0.1" in uri, "needs the throwaway MongoDB of run.sh")
         mongoTemplate = MongoTemplate(MongoClients.create(uri!!), "schneaggguess_daily_guess_test")
-        service = SchneaggguessDailyService(mockk(), mockk(), attemptRepository, mockk(), mockk(), mockk(), mongoTemplate).apply {
+        service = SchneaggguessDailyService(mockk(), mockk(), attemptRepository, mockk(), mockk(), mockk(), mongoTemplate, mockk()).apply {
             clock = object : Clock {
                 override fun now() = this@SchneaggguessDailyGuessMongoTest.now
             }

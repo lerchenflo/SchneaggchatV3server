@@ -63,6 +63,15 @@ fun SchneaggguessDailyGuess.toResponse() = SchneaggguessDailyGuessResponse(
     timeMillis = timeMillis,
 )
 
+/** A friend's guess of one daily round, shown as a pin once the player guessed that round too. */
+data class SchneaggguessFriendGuessResponse(
+    val userId: String,
+    val lat: Double,
+    val long: Double,
+    val points: Int,
+    val timeMillis: Long,
+)
+
 fun mapillaryPageUrl(imageId: String) = "https://www.mapillary.com/app/?pKey=$imageId"
 
 fun SchneaggguessRegion.toResponse() = SchneaggguessRegionResponse(

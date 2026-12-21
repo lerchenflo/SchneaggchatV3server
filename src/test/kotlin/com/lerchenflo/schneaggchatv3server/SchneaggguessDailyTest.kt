@@ -14,6 +14,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyAttemptRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
+import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
@@ -50,9 +51,10 @@ class SchneaggguessDailyTest {
     private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
     private val rateLimitService = mockk<RateLimitService>(relaxed = true)
     private val mongoTemplate = mockk<MongoTemplate>()
+    private val friendsLookupService = mockk<FriendsLookupService>()
     private val photoPicker = SchneaggguessPhotoPicker(mockk<MapillaryClient>(), photoUpdates).apply { random = Random(5) }
     private val service = SchneaggguessDailyService(
-        photoRepository, dailyRepository, attemptRepository, photoPicker, photoUpdates, rateLimitService, mongoTemplate,
+        photoRepository, dailyRepository, attemptRepository, photoPicker, photoUpdates, rateLimitService, mongoTemplate, friendsLookupService,
     ).apply {
         random = Random(5)
         clock = object : Clock {
@@ -217,5 +219,27 @@ class SchneaggguessDailyTest {
     fun `a past day is over, a day without a started daily is unknown`() {
         assertEquals(HttpStatus.CONFLICT, assertFailsWith<ResponseStatusException> { guess(1, day = today - 1.days.inWholeMilliseconds) }.statusCode)
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ResponseStatusException> { guess(1) }.statusCode)
+    }
+
+    @Test
+    fun `friends' pins of a round only after the own guess, only accepted friends who guessed it`() {
+        val anna = ObjectId()
+        val bob = ObjectId()
+        every { attemptRepository.findByUserIdAndDay(player, today) } returns attemptWith(1, 2)
+        every { friendsLookupService.getFriends(player) } returns listOf(anna, bob)
+        every { attemptRepository.findByDayAndUserIdIn(today, listOf(anna, bob)) } returns listOf(
+            attemptWith(1, 2).copy(userId = anna),
+            // Bob hasn't guessed round 2 yet
+            attemptWith(1).copy(userId = bob),
+        )
+
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ResponseStatusException> { service.friendsGuesses(player, today, 3) }.statusCode)
+        assertEquals(listOf(anna.toHexString() to 2000), service.friendsGuesses(player, today, 2).map { it.userId to it.points })
+        assertEquals(setOf(anna.toHexString(), bob.toHexString()), service.friendsGuesses(player, today, 1).map { it.userId }.toSet())
+    }
+
+    @Test
+    fun `without a started daily there are no pins`() {
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ResponseStatusException> { service.friendsGuesses(player, today, 1) }.statusCode)
     }
 }
