@@ -40,12 +40,16 @@ data class SchneaggguessPhotoResponse(
     val compassAngle: Double?,
 )
 
-/** [day]: epoch millis of 00:00 Europe/Vienna; [guesses]: the player's guesses so far, to resume. */
+/**
+ * [day]: epoch millis of 00:00 Europe/Vienna; [guesses]: the player's guesses so far, to resume;
+ * [scoreSubmitted]: the final score of that day is uploaded, so the daily is over for the player.
+ */
 data class SchneaggguessDailyStartResponse(
     val day: Long,
     val regionId: String,
     val photos: List<SchneaggguessPhotoResponse>,
     val guesses: List<SchneaggguessDailyGuessResponse>,
+    val scoreSubmitted: Boolean,
 )
 
 data class SchneaggguessDailyGuessResponse(

@@ -14,6 +14,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhotoResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.mapillaryPageUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.toResponse
+import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyAttemptRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
@@ -45,6 +46,7 @@ class SchneaggguessDailyService(
     private val rateLimitService: RateLimitService,
     private val mongoTemplate: MongoTemplate,
     private val friendsLookupService: FriendsLookupService,
+    private val gameScoreRepository: GameScoreRepository,
 ) {
 
     /** Replaced in tests. */
@@ -63,6 +65,7 @@ class SchneaggguessDailyService(
             regionId = DAILY_REGION_ID,
             photos = daily.photos.map { it.toResponse() },
             guesses = attempt.guesses.map { it.toResponse() },
+            scoreSubmitted = gameScoreRepository.existsByUserIdAndDailyDay(requesterId, day),
         )
     }
 

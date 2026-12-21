@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuess
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
+import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyAttemptRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
@@ -33,6 +34,7 @@ import org.springframework.web.server.ResponseStatusException
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -52,9 +54,11 @@ class SchneaggguessDailyTest {
     private val rateLimitService = mockk<RateLimitService>(relaxed = true)
     private val mongoTemplate = mockk<MongoTemplate>()
     private val friendsLookupService = mockk<FriendsLookupService>()
+    private val gameScoreRepository = mockk<GameScoreRepository>()
     private val photoPicker = SchneaggguessPhotoPicker(mockk<MapillaryClient>(), photoUpdates).apply { random = Random(5) }
     private val service = SchneaggguessDailyService(
         photoRepository, dailyRepository, attemptRepository, photoPicker, photoUpdates, rateLimitService, mongoTemplate, friendsLookupService,
+        gameScoreRepository,
     ).apply {
         random = Random(5)
         clock = object : Clock {
@@ -92,6 +96,7 @@ class SchneaggguessDailyTest {
         every { dailyRepository.insert(capture(insertedDaily)) } answers { insertedDaily.captured }
         every { attemptRepository.findByUserIdAndDay(any(), any()) } returns null
         every { attemptRepository.insert(capture(insertedAttempt)) } answers { insertedAttempt.captured }
+        every { gameScoreRepository.existsByUserIdAndDailyDay(any(), any()) } returns false
     }
 
     @Test
@@ -131,8 +136,21 @@ class SchneaggguessDailyTest {
 
         assertEquals(daily.photos.map { it.imageId }, game.photos.map { it.imageId })
         assertEquals(listOf(1 to 4200), game.guesses.map { it.round to it.points })
+        assertFalse(game.scoreSubmitted)
         verify(exactly = 0) { dailyRepository.insert(any<SchneaggguessDaily>()) }
         verify(exactly = 0) { photoUpdates.markSeen(any(), any(), any()) }
+    }
+
+    @Test
+    fun `after the final score upload the start says the daily is over`() {
+        every { dailyRepository.findByDay(today) } returns dailyOf(today, vorarlbergPool(5))
+        every { attemptRepository.findByUserIdAndDay(player, today) } returns SchneaggguessDailyAttempt(
+            userId = player, day = today, startedAt = now - 1.days / 4,
+            guesses = (1..5).map { SchneaggguessDailyGuess(it, 47.4, 9.7, 4000, 9000, now) },
+        )
+        every { gameScoreRepository.existsByUserIdAndDailyDay(player, today) } returns true
+
+        assertTrue(service.start(player).scoreSubmitted)
     }
 
     @Test
