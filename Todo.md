@@ -48,6 +48,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 **At the release** (user)
 
+- [ ] Not before January 2027 (user, 2026-12-20): the app shows the recap until 31 December.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
 ### Release 3.1.2 (shipped 2026-12-20)
@@ -71,6 +72,14 @@ Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (
 None at the moment: all of them ran on production and on the test server and were removed for 3.1.3 (user, 2026-12-20).
 
 A backup from before 3.1.2 has the old data shape. To restore one, start server 3.1.2 (commit `6ef2c8f`) on it once, then the current server.
+
+---
+
+## Recap: rebuild
+
+Source: user 2026-12-20.
+
+- [ ] **Due January 2027**: rebuild the recap. With the end-to-end encryption the server can't read the messages any more, so everything taken from their text has to come from somewhere else or go: longest message, words and characters, top emoji, conversation openers, most reacted message. Interview and plan first, together with the app. The app shows the recap again from 15 December 2027.
 
 ---
 
