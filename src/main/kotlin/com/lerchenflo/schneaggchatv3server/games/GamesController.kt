@@ -107,6 +107,7 @@ class GamesController(
         val game = requireNotNull(Game.fromId(gameid)) { "Unknown game id: $gameid" }
         val difficulty = requireNotNull(Difficulty.fromId(difficultyId)) { "Unknown difficulty: $difficultyId" }
         val period = requireNotNull(LeaderboardPeriod.fromId(periodId)) { "Unknown period: $periodId" }
+        require(regionId == null || regionId.length <= 40) { "Region id is too long" }
         return gamesService.getHighscores(game, difficulty, period, requesterId, regionId)
     }
 

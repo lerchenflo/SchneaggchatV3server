@@ -17,10 +17,10 @@ import kotlin.time.Instant
 @CompoundIndexes(
     CompoundIndex(name = "game_difficulty_score_time_idx", def = "{'game': 1, 'difficulty': 1, 'score': -1, 'timeMillis': 1}"),
     CompoundIndex(name = "game_region_score_time_idx", def = "{'game': 1, 'regionId': 1, 'score': -1, 'timeMillis': 1}"),
-    // One daily score per player and day, also when two uploads race
+    // One daily score per player and day, also when two uploads race; day first for the daily ranking
     CompoundIndex(
-        name = "user_daily_day_idx",
-        def = "{'userId': 1, 'dailyDay': 1}",
+        name = "daily_day_user_idx",
+        def = "{'dailyDay': 1, 'userId': 1}",
         unique = true,
         partialFilter = "{'dailyDay': {'\$exists': true}}",
     ),

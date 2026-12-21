@@ -79,7 +79,7 @@ class GamesSchneaggguessScoreTest {
 
     @Test
     fun `second daily score of a day is refused with 409`() {
-        every { scoreRepository.save(any<GameScore>()) } throws DuplicateKeyException("user_daily_day_idx")
+        every { scoreRepository.save(any<GameScore>()) } throws DuplicateKeyException("daily_day_user_idx")
 
         val error = assertFailsWith<ResponseStatusException> { submit(dailyDay = today) }
 
