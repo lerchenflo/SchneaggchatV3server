@@ -2,6 +2,8 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.MapillaryImage
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.PhotoUrl
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPoolService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
@@ -17,7 +19,10 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 /** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23) with a fake Mapillary and database. */
@@ -27,7 +32,14 @@ class SchneaggguessPoolTest {
     private val mader = regionService.find("AT-8-80412")!!
     private val mapillary = mockk<MapillaryClient>()
     private val repository = mockk<SchneaggguessPhotoRepository>()
-    private val pool = SchneaggguessPoolService(regionService, mapillary, repository).apply { random = Random(1) }
+    private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
+    private val now = Instant.fromEpochSeconds(1_800_000_000)
+    private val pool = SchneaggguessPoolService(regionService, mapillary, repository, photoUpdates).apply {
+        random = Random(1)
+        clock = object : Clock {
+            override fun now() = this@SchneaggguessPoolTest.now
+        }
+    }
 
     private val longAgo = Instant.fromEpochSeconds(1_700_000_000)
     private val saved = mutableListOf<SchneaggguessPhoto>()
@@ -44,9 +56,12 @@ class SchneaggguessPoolTest {
         panorama = panorama, compassAngle = null, addedAt = longAgo, lastCheckedAt = longAgo,
     )
 
+    private fun urlOf(imageId: String) = PhotoUrl("https://cdn.example/$imageId.jpg", now + 30.days)
+
     @BeforeEach
     fun fakes() {
         every { mapillary.isConfigured } returns true
+        every { mapillary.photoUrls(any()) } answers { firstArg<List<String>>().associateWith(::urlOf) }
         val savedPhotos = slot<Iterable<SchneaggguessPhoto>>()
         every { repository.saveAll(capture(savedPhotos)) } answers { savedPhotos.captured.toList().also { saved += it } }
         val deletedPhotos = slot<Iterable<SchneaggguessPhoto>>()
@@ -103,6 +118,7 @@ class SchneaggguessPoolTest {
         assertEquals(listOf("in"), saved.map { it.imageId })
         assertEquals(mader.id, saved.single().regionId)
         assertEquals(90.0, saved.single().compassAngle)
+        assertEquals(urlOf("in"), PhotoUrl(saved.single().url!!, saved.single().urlExpiresAt!!))
         // Nothing new after the first search: it gives up after 15 fruitless ones in a row
         verify(exactly = 16) { mapillary.searchImages(any(), any()) }
     }
@@ -193,31 +209,55 @@ class SchneaggguessPoolTest {
         pool.refreshRegion(mader, onlyEmpty = true)
 
         verify(exactly = 0) { mapillary.searchImages(any(), any()) }
-        verify(exactly = 0) { mapillary.stillPublished(any()) }
+        verify(exactly = 0) { mapillary.photoUrls(any()) }
     }
 
     @Test
-    fun `the weekly run drops photos Mapillary no longer publishes`() {
+    fun `the weekly run drops photos Mapillary no longer publishes and renews the URLs of the others`() {
         val kept = stored("1", inMader(0), true)
         val gone = stored("2", inMader(200), true)
         every { repository.findByRegionId(mader.id) } returns listOf(kept, gone)
-        every { mapillary.stillPublished(listOf("1", "2")) } returns setOf("1")
+        every { mapillary.photoUrls(listOf("1", "2")) } returns mapOf("1" to urlOf("1"))
         every { mapillary.searchImages(any(), any()) } returns emptyList()
 
         pool.refreshRegion(mader, onlyEmpty = false)
 
         assertEquals(listOf(gone), deleted)
-        assertTrue(saved.single { it.imageId == "1" }.lastCheckedAt > longAgo)
+        verify { photoUpdates.storeUrls(mapOf(kept.id to urlOf("1")), now) }
+        // Only field updates on stored photos: a whole save would wipe players marked meanwhile
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
+    fun `the weekly run forgets who got a photo more than 30 days ago`() {
+        every { repository.findByRegionId(mader.id) } returns listOf(stored("1", inMader(0), true))
+        every { mapillary.searchImages(any(), any()) } returns emptyList()
+
+        pool.refreshRegion(mader, onlyEmpty = false)
+
+        verify { photoUpdates.forgetSeenBefore(mader.id, now - 30.days) }
+    }
+
+    @Test
+    fun `a new photo Mapillary gives no URL for yet is still added`() {
+        every { repository.findByRegionId(mader.id) } returns emptyList()
+        every { mapillary.searchImages(any(), any()) } returns listOf(image("in", inMader(0), true))
+        every { mapillary.photoUrls(any()) } returns null
+
+        pool.refreshRegion(mader, onlyEmpty = true)
+
+        assertNull(saved.single().url)
     }
 
     @Test
     fun `when Mapillary can't tell which photos still exist, the pool stays as it is`() {
         every { repository.findByRegionId(mader.id) } returns listOf(stored("1", inMader(0), true))
-        every { mapillary.stillPublished(any()) } returns null
+        every { mapillary.photoUrls(any()) } returns null
 
         pool.refreshRegion(mader, onlyEmpty = false)
 
         verify(exactly = 0) { mapillary.searchImages(any(), any()) }
+        verify(exactly = 0) { photoUpdates.storeUrls(any(), any()) }
         assertTrue(saved.isEmpty() && deleted.isEmpty())
     }
 

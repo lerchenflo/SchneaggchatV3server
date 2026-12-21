@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.M
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegion
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessSeen
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
@@ -32,6 +33,7 @@ class SchneaggguessPoolService(
     private val regionService: SchneaggguessRegionService,
     private val mapillaryClient: MapillaryClient,
     private val photoRepository: SchneaggguessPhotoRepository,
+    private val photoUpdates: SchneaggguessPhotoUpdates,
 ) {
 
     /** Replaced in tests. */
@@ -48,7 +50,10 @@ class SchneaggguessPoolService(
         Thread.ofVirtual().name("schneaggguess-pool").start { refreshPools(onlyEmpty = true) }
     }
 
-    /** Drops photos Mapillary no longer publishes, tops the pools up and swaps normal photos for new panoramas. */
+    /**
+     * Drops photos Mapillary no longer publishes, renews the photo URLs, forgets who saw a photo long ago,
+     * tops the pools up and swaps normal photos for new panoramas.
+     */
     @Scheduled(cron = "0 30 3 * * MON", zone = "Europe/Vienna")
     fun refreshWeekly() = refreshPools(onlyEmpty = false)
 
@@ -81,6 +86,7 @@ class SchneaggguessPoolService(
         if (onlyEmpty && stored.isNotEmpty()) return
 
         val now = clock.now()
+        if (stored.isNotEmpty()) photoUpdates.forgetSeenBefore(region.id, now - SchneaggguessSeen.MEMORY)
         // When Mapillary can't say which photos still exist, the pool stays as it is until next week
         val published = if (stored.isEmpty()) stored else keepPublished(stored, now) ?: return
         val target = targetPoolSize(region)
@@ -88,7 +94,7 @@ class SchneaggguessPoolService(
         val change = planPool(published, search.found.shuffled(random), target)
 
         if (change.removed.isNotEmpty()) photoRepository.deleteAll(change.removed)
-        if (change.added.isNotEmpty()) photoRepository.saveAll(change.added.map { it.toPhoto(region.id, now) })
+        if (change.added.isNotEmpty()) photoRepository.saveAll(newPhotos(change.added, region.id, now))
 
         val poolSize = published.size - change.removed.size + change.added.size
         val panoramas = published.count { it.panorama && it !in change.removed } + change.added.count { it.panorama }
@@ -98,11 +104,19 @@ class SchneaggguessPoolService(
         )
     }
 
+    /** URLs live about 30 days and this runs every 7, so a game start normally needs no Mapillary call (S3). */
     private fun keepPublished(stored: List<SchneaggguessPhoto>, now: Instant): List<SchneaggguessPhoto>? {
-        val publishedIds = mapillaryClient.stillPublished(stored.map { it.imageId }) ?: return null
-        val [published, gone] = stored.partition { it.imageId in publishedIds }
+        val urls = mapillaryClient.photoUrls(stored.map { it.imageId }) ?: return null
+        val [published, gone] = stored.partition { it.imageId in urls }
         if (gone.isNotEmpty()) photoRepository.deleteAll(gone)
-        return photoRepository.saveAll(published.map { it.copy(lastCheckedAt = now) })
+        photoUpdates.storeUrls(published.associate { it.id to urls.getValue(it.imageId) }, checkedAt = now)
+        return published
+    }
+
+    /** A photo Mapillary gives no URL for right now gets one at its first game. */
+    private fun newPhotos(images: List<MapillaryImage>, regionId: String, now: Instant): List<SchneaggguessPhoto> {
+        val urls = mapillaryClient.photoUrls(images.map { it.imageId }).orEmpty()
+        return images.map { it.toPhoto(regionId, now, urls[it.imageId]) }
     }
 
     /**
@@ -187,7 +201,7 @@ class SchneaggguessPoolService(
     private fun SchneaggguessRegion.accepts(position: LatLong): Boolean =
         outline?.let { GeoUtils.contains(it, position) } ?: true
 
-    private fun MapillaryImage.toPhoto(regionId: String, now: Instant) = SchneaggguessPhoto(
+    private fun MapillaryImage.toPhoto(regionId: String, now: Instant, url: MapillaryClient.PhotoUrl?) = SchneaggguessPhoto(
         regionId = regionId,
         imageId = imageId,
         lat = position.lat,
@@ -197,6 +211,8 @@ class SchneaggguessPoolService(
         compassAngle = compassAngle,
         addedAt = now,
         lastCheckedAt = now,
+        url = url?.url,
+        urlExpiresAt = url?.expiresAt,
     )
 
     internal companion object {
