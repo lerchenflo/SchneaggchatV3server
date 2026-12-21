@@ -145,9 +145,9 @@ class MapillaryClientTest {
     @Test
     fun `many images are asked 100 at a time`() {
         val ids = (1..250).map { it.toString() }
-        published = ids.associateWith { """{"id":"$it"}""" }
+        published = ids.associateWith { """{"id":"$it","thumb_2048_url":"https://scontent.example/$it.jpg"}""" }
 
-        assertEquals(ids.toSet(), client.stillPublished(ids))
+        assertEquals(ids.toSet(), client.photoUrls(ids)?.keys)
         assertEquals(listOf(100, 100, 50), received.map { Regex("image_ids=([^&]*)").find(it.pathAndQuery)!!.groupValues[1].split(",").size })
     }
 
@@ -156,15 +156,14 @@ class MapillaryClientTest {
         published = null
 
         assertNull(client.photoUrls(listOf("111")))
-        assertNull(client.stillPublished(listOf("111")))
     }
 
     @Test
     fun `ids that are no Mapillary ids never reach the query`() {
-        published = mapOf("111" to """{"id":"111"}""", "999" to """{"id":"999"}""")
+        published = mapOf("111" to """{"id":"111","thumb_2048_url":"https://scontent.example/t.jpg"}""")
 
-        assertEquals(setOf("111"), client.stillPublished(listOf("111", "../images", "1&x=2")))
-        assertEquals(listOf("/images?image_ids=111&fields=id"), received.map { it.pathAndQuery })
+        assertEquals(setOf("111"), client.photoUrls(listOf("111", "../images", "1&x=2"))?.keys)
+        assertEquals(listOf("/images?image_ids=111&fields=id,thumb_2048_url"), received.map { it.pathAndQuery })
     }
 
     @Test
@@ -173,7 +172,6 @@ class MapillaryClientTest {
 
         assertNull(unconfigured.searchImages(dornbirn, limit = 50))
         assertNull(unconfigured.photoUrls(listOf("111")))
-        assertNull(unconfigured.stillPublished(listOf("111")))
         assertTrue(received.isEmpty())
     }
 

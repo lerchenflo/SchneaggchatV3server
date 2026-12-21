@@ -1,22 +1,20 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUrls
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.RegionLevel
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessSeen
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.GeoUtils
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
-import org.springframework.data.redis.core.StringRedisTemplate
-import org.springframework.data.redis.core.ValueOperations
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import kotlin.random.Random
@@ -28,8 +26,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-import kotlin.time.toJavaDuration
 
 /** GET /games/schneaggguess/regions and POST /games/schneaggguess/start (docs/schneaggguess-plan.md, S3, S7, S14, S23). */
 class SchneaggguessServiceTest {
@@ -37,14 +35,13 @@ class SchneaggguessServiceTest {
     private val now = Instant.fromEpochSeconds(1_800_000_000)
     private val photoRepository = mockk<SchneaggguessPhotoRepository>()
     private val mapillary = mockk<MapillaryClient>()
-    private val cache = mockk<ValueOperations<String, String>>(relaxed = true)
-    private val redis = mockk<StringRedisTemplate> { every { opsForValue() } returns cache }
-    private val photoUrls = SchneaggguessPhotoUrls(mapillary, redis).apply {
+    private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
+    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, mapillary, photoUpdates).apply {
+        random = Random(3)
         clock = object : Clock {
             override fun now() = this@SchneaggguessServiceTest.now
         }
     }
-    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, photoUrls).apply { random = Random(3) }
     private val player = ObjectId()
 
     private fun poolSizes(vararg sizes: Pair<String, Long>) {
@@ -92,11 +89,12 @@ class SchneaggguessServiceTest {
         assertEquals(2, service.regions(knownVersion = before).regions?.size)
     }
 
-    /** [count] photos 300 m apart in a row through Dornbirn, panoramas where [isPanorama] says so. */
+    /** [count] photos 300 m apart in a row through Dornbirn, with URLs valid for 20 more days. */
     private fun dornbirnPool(count: Int, isPanorama: (Int) -> Boolean = { false }) = (0 until count).map {
         SchneaggguessPhoto(
             regionId = "AT-8-803", imageId = "${1000 + it}", lat = 47.400 + it / 10 * 0.0027, long = 9.725 + it % 10 * 0.004,
             photographer = "anna", panorama = isPanorama(it), compassAngle = 12.5, addedAt = now, lastCheckedAt = now,
+            url = "https://cdn.example/stored-${1000 + it}.jpg", urlExpiresAt = now + 20.days,
         )
     }
 
@@ -105,13 +103,15 @@ class SchneaggguessServiceTest {
     private fun givenDornbirnPool(pool: List<SchneaggguessPhoto>) {
         poolSizes("AT-8-803" to pool.size.toLong())
         every { photoRepository.findByRegionId("AT-8-803") } returns pool
-        every { cache.multiGet(any()) } answers { firstArg<Collection<String>>().map { null } }
         every { mapillary.photoUrls(any()) } answers { firstArg<List<String>>().associateWith(::urlOf) }
     }
 
+    private fun startIds() = service.start(player, "AT-8-803").photos.map { it.imageId }.toSet()
+
     @Test
-    fun `a start gets 5 photos far apart with fresh URLs, panoramas first`() {
-        givenDornbirnPool(dornbirnPool(100) { it % 10 == 0 })
+    fun `a start gets 5 photos far apart with stored URLs, panoramas first, and marks them seen`() {
+        val pool = dornbirnPool(100) { it % 10 == 0 }
+        givenDornbirnPool(pool)
 
         val start = service.start(player, "AT-8-803")
 
@@ -119,12 +119,15 @@ class SchneaggguessServiceTest {
         assertEquals(5, start.photos.size)
         assertEquals(5, start.photos.count { it.panorama })
         val photo = start.photos.first()
-        assertEquals("https://cdn.example/${photo.imageId}.jpg?oe=x", photo.url)
-        assertEquals((now + 30.days).toEpochMilliseconds(), photo.urlExpiresAt)
+        assertEquals("https://cdn.example/stored-${photo.imageId}.jpg", photo.url)
+        assertEquals((now + 20.days).toEpochMilliseconds(), photo.urlExpiresAt)
         assertEquals("https://www.mapillary.com/app/?pKey=${photo.imageId}", photo.mapillaryUrl)
         assertEquals(12.5, photo.compassAngle)
         val positions = start.photos.map { LatLong(it.lat, it.long) }
         assertTrue(positions.all { a -> positions.none { b -> a != b && GeoUtils.haversineMeters(a, b) < 200 } })
+        verify(exactly = 0) { mapillary.photoUrls(any()) }
+        val chosenIds = pool.filter { it.imageId in start.photos.map { p -> p.imageId } }.map { it.id }
+        verify { photoUpdates.markSeen(match { it.toSet() == chosenIds.toSet() }, player, now) }
     }
 
     @Test
@@ -135,64 +138,76 @@ class SchneaggguessServiceTest {
     }
 
     @Test
-    fun `photos Mapillary no longer publishes are replaced`() {
-        givenDornbirnPool(dornbirnPool(100))
-        // Only 10 of the 100 photos are still published
-        every { mapillary.photoUrls(any()) } answers { firstArg<List<String>>().filter { it.toInt() >= 1090 }.associateWith(::urlOf) }
+    fun `photos the player got in the last 30 days are skipped, other players' don't count`() {
+        val other = ObjectId()
+        val pool = dornbirnPool(100).mapIndexed { i, photo ->
+            when {
+                i < 95 -> photo.copy(seenBy = listOf(SchneaggguessSeen(player, now - 29.days)))
+                i < 98 -> photo.copy(seenBy = listOf(SchneaggguessSeen(player, now - 31.days)))
+                else -> photo.copy(seenBy = listOf(SchneaggguessSeen(other, now - 1.hours)))
+            }
+        }
+        givenDornbirnPool(pool)
+
+        assertEquals((1095..1099).map { "$it" }.toSet(), startIds())
+    }
+
+    @Test
+    fun `when too few are left, the ones seen longest ago come back first`() {
+        val pool = dornbirnPool(100).mapIndexed { i, photo ->
+            if (i < 3) photo else photo.copy(seenBy = listOf(SchneaggguessSeen(player, now - (i / 4.0).days)))
+        }
+        givenDornbirnPool(pool)
+
+        assertEquals(setOf("1000", "1001", "1002", "1099", "1098"), startIds())
+    }
+
+    @Test
+    fun `missing or soon expiring URLs are asked in one call and stored, unpublished photos replaced`() {
+        val pool = dornbirnPool(100).mapIndexed { i, photo ->
+            when {
+                i % 3 == 0 -> photo.copy(url = null, urlExpiresAt = null)
+                i % 3 == 1 -> photo.copy(urlExpiresAt = now + 20.hours)
+                else -> photo
+            }
+        }
+        givenDornbirnPool(pool)
+        // Every second photo is no longer published
+        every { mapillary.photoUrls(any()) } answers { firstArg<List<String>>().filter { it.toInt() % 2 == 0 }.associateWith(::urlOf) }
 
         val start = service.start(player, "AT-8-803")
 
         assertEquals(5, start.photos.size)
-        assertTrue(start.photos.all { it.imageId.toInt() >= 1090 })
-        verify(atLeast = 2) { mapillary.photoUrls(any()) }
+        val renewed = start.photos.filter { it.url.startsWith("https://cdn.example/1") }
+        assertTrue(renewed.all { it.imageId.toInt() % 2 == 0 })
+        renewed.forEach { photo ->
+            val id = pool.single { it.imageId == photo.imageId }.id
+            verify { photoUpdates.storeUrls(match { it[id] == urlOf(photo.imageId) }, now) }
+        }
+        assertTrue(start.photos.all { it.urlExpiresAt > (now + 1.days).toEpochMilliseconds() })
     }
 
     @Test
-    fun `cached URLs are used and new ones kept until a day before they expire, 20 days at most`() {
-        // The only panorama, so it is always picked
-        givenDornbirnPool(dornbirnPool(100) { it == 0 })
-        val keys = slot<Collection<String>>()
-        every { cache.multiGet(capture(keys)) } answers {
-            keys.captured.map { key -> if (key == "schneaggguess:url:1000") "${(now + 5.days).epochSeconds} https://cdn.example/cached.jpg" else null }
-        }
+    fun `when Mapillary doesn't answer, photos with a stored URL still make a game`() {
+        val pool = dornbirnPool(100).mapIndexed { i, photo -> if (i % 2 == 0) photo.copy(url = null, urlExpiresAt = null) else photo }
+        givenDornbirnPool(pool)
+        every { mapillary.photoUrls(any()) } returns null
 
         val start = service.start(player, "AT-8-803")
 
-        assertEquals("https://cdn.example/cached.jpg", start.photos.single { it.imageId == "1000" }.url)
-        verify { mapillary.photoUrls(match { "1000" !in it }) }
-        verify(exactly = 0) { cache.set("schneaggguess:url:1000", any<String>(), any<java.time.Duration>()) }
-        verify(atLeast = 4) { cache.set(match { it != "schneaggguess:url:1000" }, any<String>(), 20.days.toJavaDuration()) }
+        assertTrue(start.photos.all { it.imageId.toInt() % 2 == 1 })
+        verify(exactly = 1) { mapillary.photoUrls(any()) }
     }
 
     @Test
-    fun `a URL that expires soon is kept only until a day before`() {
-        givenDornbirnPool(dornbirnPool(100))
-        every { mapillary.photoUrls(any()) } answers {
-            firstArg<List<String>>().associateWith { MapillaryClient.PhotoUrl("https://cdn.example/$it.jpg", now + 3.days) }
-        }
-
-        service.start(player, "AT-8-803")
-
-        verify(atLeast = 5) { cache.set(any<String>(), any<String>(), 2.days.toJavaDuration()) }
-    }
-
-    @Test
-    fun `an unknown or unlisted region is 404, a silent Mapillary 503`() {
-        givenDornbirnPool(dornbirnPool(100))
+    fun `an unknown or unlisted region is 404, no URLs and no Mapillary 503, and nobody is marked`() {
+        givenDornbirnPool(dornbirnPool(100).map { it.copy(url = null, urlExpiresAt = null) })
 
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ResponseStatusException> { service.start(player, "AT-9") }.statusCode)
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ResponseStatusException> { service.start(player, "AT-8-80412") }.statusCode)
 
         every { mapillary.photoUrls(any()) } returns null
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ResponseStatusException> { service.start(player, "AT-8-803") }.statusCode)
-    }
-
-    @Test
-    fun `a broken cache doesn't stop a game`() {
-        givenDornbirnPool(dornbirnPool(100))
-        every { cache.multiGet(any()) } throws IllegalStateException("redis down")
-        every { cache.set(any(), any(), any<java.time.Duration>()) } throws IllegalStateException("redis down")
-
-        assertEquals(5, service.start(player, "AT-8-803").photos.size)
+        verify(exactly = 0) { photoUpdates.markSeen(any(), any(), any()) }
     }
 }

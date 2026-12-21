@@ -99,21 +99,18 @@ class MapillaryClient(
 
     /** Fresh photo URLs; an image Mapillary no longer publishes is missing from the answer. */
     fun photoUrls(imageIds: Collection<String>): Map<String, PhotoUrl>? =
-        fetchImages(imageIds, PHOTO_FIELDS)?.mapNotNull { (imageId, entity) ->
+        fetchImages(imageIds)?.mapNotNull { (imageId, entity) ->
             entity.thumb2048Url?.let { url -> imageId to PhotoUrl(url, expiryOf(url)) }
         }?.toMap()
 
-    /** The ones of [imageIds] Mapillary still publishes. */
-    fun stillPublished(imageIds: Collection<String>): Set<String>? = fetchImages(imageIds, "id")?.keys
-
     /** Mapillary leaves the images it no longer publishes out of the list. */
-    private fun fetchImages(imageIds: Collection<String>, fields: String): Map<String, ImageEntity>? {
+    private fun fetchImages(imageIds: Collection<String>): Map<String, ImageEntity>? {
         if (!isConfigured) return null
 
         // Ids come from Mapillary or the pool, never from a client; anything else must not reach the query
         val validIds = imageIds.filter { IMAGE_ID.matches(it) }.distinct()
         return validIds.chunked(MAX_IDS_PER_CALL).fold(mapOf()) { found, batch ->
-            val response = send("/images?image_ids=${batch.joinToString(",")}&fields=$fields") ?: return null
+            val response = send("/images?image_ids=${batch.joinToString(",")}&fields=$PHOTO_FIELDS") ?: return null
             if (response.statusCode() != 200) {
                 logFailure("images", response)
                 return null
