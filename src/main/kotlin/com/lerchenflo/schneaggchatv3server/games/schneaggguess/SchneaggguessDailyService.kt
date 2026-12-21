@@ -197,6 +197,12 @@ class SchneaggguessDailyService(
         urlExpiresAt = url.expiresAt,
     )
 
+    /** Account deletion (S19): guesses and the photos a player got are location data. Scores stay, like every game's. */
+    fun forgetPlayer(userId: ObjectId) {
+        attemptRepository.deleteByUserId(userId)
+        photoUpdates.forgetPlayer(userId)
+    }
+
     companion object {
         private val DAILY_ZONE = TimeZone.of("Europe/Vienna")
 

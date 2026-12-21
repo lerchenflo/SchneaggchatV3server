@@ -8,4 +8,6 @@ interface SchneaggguessDailyAttemptRepository : MongoRepository<SchneaggguessDai
     fun findByUserIdAndDay(userId: ObjectId, day: Long): SchneaggguessDailyAttempt?
 
     fun findByDayAndUserIdIn(day: Long, userIds: Collection<ObjectId>): List<SchneaggguessDailyAttempt>
+
+    fun deleteByUserId(userId: ObjectId)
 }

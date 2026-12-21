@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessDailyService
 import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
@@ -67,6 +68,7 @@ class UserService(
     private val notificationService: NotificationService,
     private val profileAccessService: ProfileAccessService,
     private val tagService: TagService,
+    private val schneaggguessDailyService: SchneaggguessDailyService,
 
     @Value("\${defaultaccount.password}") private val defaultPassword: String,
 
@@ -738,6 +740,8 @@ class UserService(
 
         //Partner links of others pointing at this user go away (their rows stop naming the deleted account)
         tagService.removePartnerLinksTo(userId)
+
+        schneaggguessDailyService.forgetPlayer(userId)
 
         //Every message of the user becomes a tombstone (no content, media gone), sent to the chats'
         //online members. Before leaving the groups, so a group deleted on the way purges them for good.

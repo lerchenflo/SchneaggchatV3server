@@ -48,4 +48,12 @@ class SchneaggguessPhotoUpdates(private val mongoTemplate: MongoTemplate) {
             SchneaggguessPhoto::class.java,
         )
     }
+
+    fun forgetPlayer(userId: ObjectId) {
+        mongoTemplate.updateMulti(
+            Query(Criteria.where("seenBy.userId").`is`(userId)),
+            Update().pull("seenBy", Document("userId", userId)),
+            SchneaggguessPhoto::class.java,
+        )
+    }
 }

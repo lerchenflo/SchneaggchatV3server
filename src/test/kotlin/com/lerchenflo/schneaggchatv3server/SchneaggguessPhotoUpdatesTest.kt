@@ -84,4 +84,17 @@ class SchneaggguessPhotoUpdatesTest {
         assertEquals(listOf(recent), reload(vorarlberg).seenBy)
         assertEquals(listOf(old), reload(dornbirn).seenBy)
     }
+
+    @Test
+    fun `a deleted player is forgotten in every region`() {
+        val annas = SchneaggguessSeen(anna, now - 2.days)
+        val bobs = SchneaggguessSeen(bob, now - 3.days)
+        val vorarlberg = photo("AT-8", annas, bobs)
+        val europe = photo("europe", annas)
+
+        updates.forgetPlayer(anna)
+
+        assertEquals(listOf(bobs), reload(vorarlberg).seenBy)
+        assertEquals(emptyList(), reload(europe).seenBy)
+    }
 }
