@@ -6,7 +6,13 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhot
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDaily
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyAttempt
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuess
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyPhoto
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyStartResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhotoResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.mapillaryPageUrl
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.toResponse
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyAttemptRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
@@ -15,6 +21,10 @@ import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
 import org.bson.types.ObjectId
 import org.springframework.dao.DuplicateKeyException
+import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.query.Criteria
+import org.springframework.data.mongodb.core.query.Query
+import org.springframework.data.mongodb.core.query.Update
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
@@ -31,23 +41,73 @@ class SchneaggguessDailyService(
     private val photoPicker: SchneaggguessPhotoPicker,
     private val photoUpdates: SchneaggguessPhotoUpdates,
     private val rateLimitService: RateLimitService,
+    private val mongoTemplate: MongoTemplate,
 ) {
 
     /** Replaced in tests. */
     internal var clock: Clock = Clock.System
     internal var random: Random = Random.Default
 
-    class DailyGame(val daily: SchneaggguessDaily, val attempt: SchneaggguessDailyAttempt)
-
     /** Today's daily with the player's guesses so far; a later start the same day resumes it. */
-    fun start(requesterId: ObjectId): DailyGame {
+    fun start(requesterId: ObjectId): SchneaggguessDailyStartResponse {
         rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.SCHNEAGGGUESS_START)
         val now = clock.now()
         val day = dayOf(now)
         val daily = dailyRepository.findByDay(day) ?: createDaily(day, now)
         val attempt = attemptRepository.findByUserIdAndDay(requesterId, day) ?: createAttempt(requesterId, daily, now)
-        return DailyGame(daily, attempt)
+        return SchneaggguessDailyStartResponse(
+            day = day,
+            regionId = DAILY_REGION_ID,
+            photos = daily.photos.map { it.toResponse() },
+            guesses = attempt.guesses.map { it.toResponse() },
+        )
     }
+
+    /**
+     * Saves the player's guess of [round] (S18): rounds in order, only while the day lasts. The same guess
+     * sent again answers like the first time (a retry after a lost answer); another one for a guessed round is refused.
+     */
+    fun guess(
+        requesterId: ObjectId,
+        day: Long,
+        round: Int,
+        lat: Double,
+        long: Double,
+        points: Int,
+        timeMillis: Long,
+    ): SchneaggguessDailyGuessResponse {
+        val now = clock.now()
+        if (day < dayOf(now)) throw ResponseStatusException(HttpStatus.CONFLICT, "The day is over")
+        val attempt = attemptRepository.findByUserIdAndDay(requesterId, day)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No daily started for that day")
+        val guess = SchneaggguessDailyGuess(round, lat, long, points, timeMillis, guessedAt = now)
+
+        attempt.guesses.find { it.round == round }?.let { return sameOrConflict(it, guess) }
+        if (round != attempt.guesses.size + 1) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Guess round ${attempt.guesses.size + 1} first")
+        }
+        if (pushAsNextGuess(attempt.id, guess)) return guess.toResponse()
+
+        // Another request of the player saved a guess between the read and the write
+        val saved = attemptRepository.findByUserIdAndDay(requesterId, day)?.guesses?.find { it.round == round }
+            ?: throw ResponseStatusException(HttpStatus.CONFLICT, "Guess the rounds in order")
+        return sameOrConflict(saved, guess)
+    }
+
+    private fun sameOrConflict(saved: SchneaggguessDailyGuess, sent: SchneaggguessDailyGuess): SchneaggguessDailyGuessResponse {
+        if (saved.copy(guessedAt = sent.guessedAt) != sent) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Round ${sent.round} is already guessed")
+        }
+        return saved.toResponse()
+    }
+
+    /** Only when exactly the earlier rounds are saved, so two requests can't both save a round. */
+    private fun pushAsNextGuess(attemptId: ObjectId, guess: SchneaggguessDailyGuess): Boolean =
+        mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(attemptId).and("guesses").size(guess.round - 1)),
+            Update().push("guesses", guess),
+            SchneaggguessDailyAttempt::class.java,
+        ).modifiedCount == 1L
 
     /** Photos of earlier dailies come back only when the pool has no unused ones left, the oldest first. */
     private fun createDaily(day: Long, now: Instant): SchneaggguessDaily {
@@ -83,6 +143,18 @@ class SchneaggguessDailyService(
         photoUpdates.markSeen(daily.photos.map { it.photoId }, requesterId, now)
         return attempt
     }
+
+    private fun SchneaggguessDailyPhoto.toResponse() = SchneaggguessPhotoResponse(
+        imageId = imageId,
+        url = url,
+        lat = lat,
+        long = long,
+        photographer = photographer,
+        mapillaryUrl = mapillaryPageUrl(imageId),
+        urlExpiresAt = urlExpiresAt.toEpochMilliseconds(),
+        panorama = panorama,
+        compassAngle = compassAngle,
+    )
 
     private fun PickedPhoto.toDailyPhoto() = SchneaggguessDailyPhoto(
         photoId = photo.id,

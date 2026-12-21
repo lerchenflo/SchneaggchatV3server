@@ -39,6 +39,32 @@ data class SchneaggguessPhotoResponse(
     val compassAngle: Double?,
 )
 
+/** [day]: epoch millis of 00:00 Europe/Vienna; [guesses]: the player's guesses so far, to resume. */
+data class SchneaggguessDailyStartResponse(
+    val day: Long,
+    val regionId: String,
+    val photos: List<SchneaggguessPhotoResponse>,
+    val guesses: List<SchneaggguessDailyGuessResponse>,
+)
+
+data class SchneaggguessDailyGuessResponse(
+    val round: Int,
+    val lat: Double,
+    val long: Double,
+    val points: Int,
+    val timeMillis: Long,
+)
+
+fun SchneaggguessDailyGuess.toResponse() = SchneaggguessDailyGuessResponse(
+    round = round,
+    lat = lat,
+    long = long,
+    points = points,
+    timeMillis = timeMillis,
+)
+
+fun mapillaryPageUrl(imageId: String) = "https://www.mapillary.com/app/?pKey=$imageId"
+
 fun SchneaggguessRegion.toResponse() = SchneaggguessRegionResponse(
     id = id,
     parentId = parentId,
