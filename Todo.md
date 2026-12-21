@@ -13,6 +13,14 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 ---
 
+## New game JASS_COUNTER
+
+Source: client session 2026-12-21, approved by the user (Jass counter, plan `SchneaggchatV3/docs/jass-counter-plan.md`). Release order (user): deploy this before the app version with the Jass counter ships.
+
+- [x] New game id `"JASS_COUNTER"` for the highscore upload, same behaviour as `FOUR_IN_A_ROW`: every member of the winning team (only platform users) submits score `1`, `timeMillis` always `0`, difficulty always `MEDIUM`; the board shows the sum of wins; does not count for the global ranking. One upload carries at most one win per player (a game has one winner team). Older clients never send it. Please check nothing else lists game ids to older clients (they would not know `JASS_COUNTER`), then reply with the contract you built.
+
+---
+
 ## New map style value NIGHT_CITY
 
 Source: client session 2026-12-10, approved by the user ("tell the server about the new enum").

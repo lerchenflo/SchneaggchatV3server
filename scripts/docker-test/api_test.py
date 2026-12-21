@@ -2761,6 +2761,7 @@ score(ta, 'TETRIS', 1, millis=-1, ok=400)
 for game, value, millis, why in [('WORDLE', 4, 1000, 'cannot be below 5'), ('WORDLE', 31, 1000, 'cannot exceed 30'),
                                  ('SCHNEAGG_RODEO', 201, 3000, 'points per second'), ('SCHNEAGG_RODEO', 500_001, 10**9, 'cannot exceed 500000'),
                                  ('UNDERCOVER', 0, 1000, 'positive number of wins'), ('UNDERCOVER', 2, 1000, 'cannot exceed 1'),
+                                 ('JASS_COUNTER', 0, 0, 'positive number of wins'), ('JASS_COUNTER', 2, 0, 'cannot exceed 1'),
                                  ('YATZI', 1001, 1000, 'cannot exceed 1000'),
                                  ('HONEYCOMB', 1, 60_000, 'cannot exceed 0'), ('HONEYCOMB', 0, 4_999, 'cannot be below 5000 ms')]:
     rejected_for(score(ta, game, value, millis, ok=400), why, f'{game} score {value}')
@@ -2782,6 +2783,12 @@ for _ in range(3):
     score(tc, 'TIC_TAC_TOE', 2, 10_000)
 ttt = dict(board('TIC_TAC_TOE')) if isinstance(board('TIC_TAC_TOE'), list) else {}
 check(ttt.get(c) == 6, f'TIC_TAC_TOE: wins are summed per user: {ttt}')
+# JASS_COUNTER: the winning team (requester and a friend) gets one win each per upload, summed on the board
+for _ in range(2):
+    batch(ta, 'JASS_COUNTER', [{'userId': a, 'score': 1, 'timeMillis': 0}, {'userId': b, 'score': 1, 'timeMillis': 0}], difficulty='MEDIUM')
+jass = board('JASS_COUNTER', difficulty='MEDIUM')
+jass = dict(jass) if isinstance(jass, list) else {}
+check(jass.get(a) == 2 and jass.get(b) == 2, f'JASS_COUNTER: team wins are summed per user: {jass}')
 rejected_for(batch(ta, 'TETRIS', [{'userId': a, 'score': 1, 'timeMillis': 0}], ok=400), 'Batch submission is not allowed', 'batch for a ranked game')
 rejected_for(batch(ta, 'YATZI', [{'userId': a, 'score': 1, 'timeMillis': 0}, {'userId': a, 'score': 2, 'timeMillis': 0}], ok=400),
              'only appear once', 'batch with a player twice')

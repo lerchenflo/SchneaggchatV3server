@@ -75,6 +75,11 @@ enum class Game(
     // In a 2 vs 2 match every team member gets the team's wins. timeMillis is always 0, difficulty always MEDIUM.
     FOUR_IN_A_ROW(higherScoreWins = true, lowerTimeWins = true, countsForGlobalRanking = false, sumsWins = true, maxScore = 100),
 
+    // Jass counter played on one phone: every member of the winning team (platform users only) gets one
+    // submission with score 1 via /games/upsertbatch; a game has one winner team, so one upload carries at
+    // most one win per player. The board shows the sum of wins. timeMillis is always 0, difficulty always MEDIUM.
+    JASS_COUNTER(higherScoreWins = true, lowerTimeWins = true, countsForGlobalRanking = false, sumsWins = true, maxScore = 1),
+
     // Daily C puzzle without a difficulty (always MEDIUM): 100 / 60 / 30 points for solving on the
     // first / second / third try, failed runs submit nothing. The solve time ranks equal points.
     C_CHALLENGE(higherScoreWins = true, lowerTimeWins = true, maxScore = 100),
