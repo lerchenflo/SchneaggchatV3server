@@ -1,0 +1,133 @@
+# Schneaggguess (geo guesser), server side - Plan
+Status: approved · Date: 2026-12-21 · Implementation: 2026-12-22
+
+Client plan with all game decisions: `SchneaggchatV3/docs/geoguesser-plan.md` (37 decisions, not repeated here).
+Release order: the server ships before app 3.1.3.
+
+## Goal
+Serve the new game `SCHNEAGGGUESS`: region list with outlines, 5 Mapillary photos per game (token only on the
+server), the daily challenge (same 5 Vorarlberg photos per day, per-round guesses, friends' pins, today's
+ranking), region boards, a region overview and one overall board for the shared dialog and the global ranking.
+
+## Scope / non-goals
+- In: regions script + seed, photo pool per region with a coverage check, Mapillary client, game start, daily,
+  score upload with region / daily day, region boards, overview, daily ranking, friends' pins, rate limit,
+  account deletion, API test.
+- Not: server-side scoring or anti-cheat beyond `score <= 25,000` (accepted: cheatable), tying uploads to a
+  started game, live multiplayer, admin page for regions, writing abandoned dailies to the boards.
+
+## Decisions
+| # | Question | Decision | Why | Date |
+|---|---|---|---|---|
+| S1 | Photo picking | Photo pool per region in Mongo (imageId, lat, long, photographer, no URLs); start picks 5, fetches fresh URLs | random-point search hit 1 of 5 points in Vorarlberg (client test), World mostly ocean | 2026-12-21 |
+| S2 | Pool upkeep | Built at startup when missing, re-checked and topped up weekly by a job | new regions fill themselves, deleted photos drop out | 2026-12-21 |
+| S3 | URL cache | Photo URLs cached per imageId in Redis for 20 days (never past the URL's own expiry minus 1 day) | fewer Mapillary calls; the app still gets ~10 days of validity at worst | 2026-12-21 |
+| S4 | Region data | Python script turns OSM boundaries into `resources/seed/schneaggguess_regions.json`; loaded at startup; new region = script + server release (no app release) | versioned in git, server single source of truth | 2026-12-21 |
+| S5 | Europe outline | Natural Earth country polygons (public domain) of the European countries, merged, simplified; Russia only west of the Urals, no overseas territories | OSM has no continent boundary | 2026-12-21 |
+| S6 | Region ids | Official codes: `world`, `europe`, ISO 3166 (`AT`, `AT-8`), Austrian district / municipality codes (`AT-8-803`, `AT-8-80301`) | unique, stable, work for any country | 2026-12-21 |
+| S7 | Coverage | A region is listed only with >= 100 pool photos, at most 3 per ~200 m cell | variety, no street shown 5 times | 2026-12-21 |
+| S8 | Daily score | Client uploads the daily total once after round 5 through `/games/upsert`; a second daily upload of the same user for the same day is refused | "simple, like every other game" (user) | 2026-12-21 |
+| S9 | Abandoned daily | Never on the boards; only finished dailies count | simple; client rule "unplayed rounds count 0" is device-only | 2026-12-21 |
+| S10 | Daily ranking | Built from the final daily uploads of that day, all players listed | few users, simple | 2026-12-21 |
+| S11 | Region game upload | `regionId` only, no link to a started game | simple; cheating accepted anyway | 2026-12-21 |
+| S12 | Attempts retention | Daily attempts kept forever | tiny; recap / streak later | 2026-12-21 |
+| S13 | Rate limit | 60 game starts (region + daily) per user per hour, own bucket | protects the Mapillary quota | 2026-12-21 |
+| S14 | Region list changes | `version` field; app sends the version it has, unchanged = no regions in the answer | server single source of truth, cheap check | 2026-12-21 |
+| S15 | Repeats | Region games skip the player's last 50 photos of that region while the pool allows | small pools don't repeat quickly | 2026-12-21 |
+| S16 | Daily repeats | A photo is used for one daily only; when the Vorarlberg pool runs out, the photos of the oldest dailies come back | variety | 2026-12-21 |
+| S17 | Mapillary down / no token | Start answers 503, app shows its Retry | user | 2026-12-21 |
+| S18 | Midnight | Start returns the day key; the final daily score is accepted later for its day (still once); round guesses for a past day are refused | offline queue near midnight | 2026-12-21 |
+| S19 | Account deletion | Daily attempts and seen-photo memory deleted with the account; scores stay like every other game | guesses are location data | 2026-12-21 |
+| S20 | Sample points for big regions | World and Europe pools search around random Natural Earth populated places (public domain, in the seed); small regions use random points in the outline | high hit rate, photos where people live | 2026-12-21 |
+| S21 | Photo size | `thumb_2048_url` | sharp when pinch-zooming (client decision 3) | 2026-12-21 |
+
+## Reuse
+- `games/model/Game.kt:5` `Game`: new `SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000)`; `requireValidScore` (`games/GamesService.kt:181`) then refuses > 25,000.
+- `games/GamesService.kt:198` `rankedBests`: gets an optional `regionId` / `dailyDay` filter. Without it, it already gives the overall board (best per user over all SCHNEAGGGUESS rows, any region or daily), so `getHighscores` and `getGlobalRanking` need no other change.
+- `games/model/GameScoreResponse.kt` `HighscoreEntryResponse`: reused for region boards and the daily ranking.
+- `games/model/LeaderboardPeriod.kt:22` `DAILY.startEpochSeconds()`: the day boundary (00:00 Europe/Vienna) for the daily day key.
+- `website/contributors/ContributorService.kt:56`: pattern for the external HTTP client (`java.net.http.HttpClient`, configurable API URL; `run.sh:173` points it elsewhere in tests).
+- `tags/TagSeedService.kt:241` / `feedback/FeedbackSeedService.kt:65`: loading a seed JSON from `resources/seed/`.
+- `user/friends/FriendsLookupService.kt:28` `getFriends`: accepted friends for the friends' pins.
+- `core/security/ratelimit/RateLimitService.kt:12`: per-user action buckets (like the feedback limits) for S13.
+- `user/UserService.kt:705` `deleteAccount`: add the two Schneaggguess deletes.
+- Duplicates merged: none found.
+- New reusable pieces: `util/GeoUtils.kt` (point in (multi)polygon, bounding box, distance) - usable later for notification areas or map features; `MapillaryClient` in its own class so other features could use it.
+
+## Design
+
+### Data
+- `GameScore` (`gamescores`): two optional fields `regionId: String?` and `dailyDay: Long?` (epoch millis of 00:00 Europe/Vienna). Existing rows and other games leave them null. New indexes: `{game, regionId, score:-1, timeMillis}`; unique partial `{userId, dailyDay}` where `dailyDay` exists (blocks a second daily upload, also under races).
+- `schneaggguess_photos`: `regionId`, `imageId`, `lat`, `long`, `photographer`, `addedAt`, `lastCheckedAt`. Unique `{regionId, imageId}`. Pool targets: 300 photos per region, 1,000 for World, Europe and Vorarlberg (daily).
+- `schneaggguess_dailies`: one row per day: `day`, 5 photos (imageId, lat, long, photographer). Unique `day`. Created by the first daily start of the day (insert, on duplicate key read).
+- `schneaggguess_daily_attempts`: `userId`, `day`, `startedAt`, `guesses: [{round, lat, long, points, timeMillis, guessedAt}]`. Unique `{userId, day}`.
+- `schneaggguess_seen`: `userId`, `regionId`, `imageIds` (last 50, `$push` with `$slice`). Unique `{userId, regionId}`.
+- Redis `schneaggguess:url:<imageId>` = photo URL, TTL per S3.
+- Seed `resources/seed/schneaggguess_regions.json`: per region `id`, `parentId`, `level`, `names {en, de, it}`, `outline` (MultiPolygon `[[[[lon, lat], ...]]]`, null for World), `diagonalMeters` (geodesic diagonal of the bounding box, computed by the script; World = pole to pole), optional `samplePoints` (S20). `version` = first 16 hex chars of SHA-256 over the seed file plus the ids of the listed regions (so it also changes when a region passes the coverage check).
+
+### Mapillary (`schneaggguess/MapillaryClient.kt`)
+- Config: `mapillary.access-token=${MAPILLARY_TOKEN:}`, `mapillary.api-url=${MAPILLARY_API_URL:https://graph.mapillary.com}`. Header `Authorization: OAuth <token>` (tested by the client session), never in URLs or logs. Empty token: pool job skips, starts answer 503.
+- Search: `GET /images?bbox=...&fields=id,computed_geometry,geometry,creator&limit=...`. Position = `computed_geometry`, else `geometry`; kept only if inside the outline.
+- URLs: `GET /images?image_ids=a,b,...&fields=id,thumb_2048_url` (one call for all uncached photos of a start); `urlExpiresAt` from the URL's `oe` parameter (hex epoch seconds).
+
+### Pool job (`schneaggguess/SchneaggguessPoolService.kt`)
+- At startup (in the background, not blocking it) for regions below their target, and weekly (Monday 03:30 Europe/Vienna).
+- Per region: re-check existing photos (batch fetch, drop ids Mapillary no longer returns), then search around random points (in the outline or around `samplePoints`) until the target is reached or a call budget per run is used up. At most 3 photos per ~200 m cell.
+- Pool >= 100: region listed. Logs per region: calls, hits, pool size.
+
+### Endpoints (all need a token; caller id only from the token)
+| Method + path | Request | Answer | Refusals |
+|---|---|---|---|
+| `GET /games/schneaggguess/regions?version=` | `version` optional | `{version, regions: [{id, parentId, level, names{en,de,it}, outline, diagonalMeters}] \| null}`; `regions` null when `version` matches | - |
+| `POST /games/schneaggguess/start` | `{regionId}` | `{regionId, photos: [5 × {imageId, url, lat, long, photographer, mapillaryUrl, urlExpiresAt}]}` | 404 unknown or unlisted region, 429 start limit, 503 Mapillary down / no token |
+| `POST /games/schneaggguess/daily/start` | - | `{day, regionId: "AT-8", photos: [5 as above], guesses: [{round, lat, long, points, timeMillis}], scoreSubmitted}`; first call of the day creates the attempt, later calls return the same attempt | 429, 503 |
+| `POST /games/schneaggguess/daily/guess` | `{day, round 1-5, lat, long, points 0-5000, timeMillis >= 0}` | the saved guess; the same guess sent again answers 200 (retry-safe) | 400 values out of range, 404 no attempt for that day, 409 day is over, 409 round out of order (must be next), 409 round already guessed with other values |
+| `GET /games/schneaggguess/daily/friends?day=&round=` | | `[{userId, lat, long, points, timeMillis}]`: accepted friends who guessed that round | 403 caller has not guessed that round |
+| `GET /games/schneaggguess/daily/ranking?day=` | `day` optional, default today | `{day, entries: [{rank, userId, username, score, timeMillis, achievedAt}]}`: all final daily scores of that day | 400 bad day |
+| `GET /games/schneaggguess/overview` | | `[{regionId, myBestScore?, myBestTimeMillis?, topUserId?, topScore?}]` for every listed region (daily scores count for `AT-8`) | - |
+| `POST /games/upsert` (existing) | new optional `regionId`, `dailyDay` | unchanged | SCHNEAGGGUESS: 400 unless exactly one of `regionId` / `dailyDay`, 400 unknown region, 400 no daily for that day or day in the future, 400 difficulty other than MEDIUM, 400 score > 25,000, 409 daily already submitted for that day. Other games: 400 when either field is set |
+| `GET /games/highscores` (existing) | new optional `regionId` | unchanged shape | 400 `regionId` for another game or unknown |
+
+- Daily upload sets `regionId = "AT-8"` itself, so a daily counts on the Vorarlberg board, the overview (king, conquest) and the overall board.
+- Overall board = `/games/highscores?gameid=SCHNEAGGGUESS` without `regionId`, all periods. Global ranking: unchanged code, SCHNEAGGGUESS is one board (difficulty MEDIUM).
+- Region board = with `regionId`, the app asks `ALL_TIME`; other periods are not refused.
+- `day` everywhere = epoch millis of 00:00 Europe/Vienna of that day.
+- Start of a region game: pick 5 random pool photos not in the player's last 50 of that region (fewer excluded if the pool is too small), at most one per cell, then add them to the seen list. URLs from the Redis cache, the rest in one Mapillary call.
+- Daily set: 5 photos from the `AT-8` pool never used in a daily (S16).
+
+## Compatibility + migration
+- No migration: new fields are optional, existing `gamescores` rows stay as they are.
+- Older clients never send `SCHNEAGGGUESS`, `regionId` or `dailyDay`; their `/games/upsert`, `/games/highscores` and `/games/globalranking` calls behave as before. The global ranking gains one board, which older clients just show as points.
+- Only the admin page lists all games (`AdminController.kt:533`), no client does.
+- `docs/domain-model.html` lists `Game` values: add `SCHNEAGGGUESS` and the new collections.
+- Production: `MAPILLARY_TOKEN` must be in the production `.env` and passed in `server_docker/docker-compose.yml` before the update.
+
+## Security + privacy
+- Token only in env, sent as a header, never logged or returned.
+- Friends' pins: only accepted friends (`getFriends`), only after the caller's own guess of that round, caller id from the token. Guess positions are only ever returned through this endpoint.
+- Rate limit S13 on both starts; guesses and uploads are covered by the general user limit.
+- Bodies validated: lat -90..90, long -180..180, round 1..5, points 0..5000, region id from the seed only (never in a Mongo query as a raw pattern).
+- Credits: OSM (ODbL) and Natural Earth notes in the seed file; Mapillary photographer per photo (the app shows it).
+
+## Steps
+1. **Regions script + seed** - `scripts/schneaggguess_regions.py`, `src/main/resources/seed/schneaggguess_regions.json` - run the script, check outline sizes and diagonals - risk: OSM download / simplification quality - rollback: delete both.
+2. **Model + regions** - `Game.kt`, `GameScore.kt`, `util/GeoUtils.kt`, `schneaggguess/model/*`, `schneaggguess/SchneaggguessRegionService.kt` - compile, unit test point-in-polygon - rollback: revert.
+3. **Mapillary + pool** - `MapillaryClient.kt`, `SchneaggguessPoolService.kt`, `repository/SchneaggguessPhotoRepository.kt`, `application.properties`, `server_docker/docker-compose.yml` - compile; run locally with the real token once and read the pool log (calls, hits) - risk: unverified API details (open points).
+4. **Region list + start** - `SchneaggguessController.kt`, `SchneaggguessService.kt`, `repository/SchneaggguessSeenRepository.kt`, rate limit (`RateLimitProperties.kt`, `RateLimitService.kt`) - compile.
+5. **Daily** - `SchneaggguessDailyService.kt`, `repository/SchneaggguessDailyRepository.kt`, `repository/SchneaggguessDailyAttemptRepository.kt`, controller routes - compile.
+6. **Scores, boards, overview** - `GamesController.kt`, `GamesService.kt`, `GameScoreRepository.kt`, overview in `SchneaggguessService.kt`, `UserService.kt` (account deletion) - compile.
+7. **Tests** - `scripts/docker-test/api_test.py` (every route, 2XX once, refusal matrix lines, fake Mapillary server), `scripts/docker-test/run.sh` (`MAPILLARY_API_URL` / token for the fake), unit tests - `run.sh` (whole thing).
+8. **Docs + hand-over** - `README.md` endpoints, `docs/domain-model.html`, Todo.md items ticked, contract reply to the client.
+
+Every step: max 5 files, compile (not on the laptop), stop for review.
+
+## Done criteria + verification
+- `run.sh` green: every new route answers 2XX once, every refusal of the table is in the refusal matrix, the wrong-value pass gets no 5XX.
+- Local run with the real token: every first-set region either listed (>= 100 photos) or logged as not covered; a region game and the daily start return 5 loadable photos.
+- Older client calls (`/games/upsert` without the new fields, `/games/highscores`, `/games/globalranking`) answer as before.
+- Daily: second daily start returns the same attempt; second daily score upload 409; friends' pins only after the own guess.
+
+## Open points
+- Mapillary details not checked yet: `image_ids` batch parameter, the largest allowed `bbox` area, and the API rate limits. Checked in step 3 with the real token; if `image_ids` doesn't work, 5 single calls per start.
+- Which first-set regions pass 100 photos (small municipalities like Mäder): known after the first pool run.
+- How the API test reaches a fake Mapillary from the server container (`run.sh` networking): settled in step 7.
