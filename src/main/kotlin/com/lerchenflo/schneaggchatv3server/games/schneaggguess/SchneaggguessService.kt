@@ -8,6 +8,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionsResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessSeen
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessStartResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.mapillaryPageUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.toResponse
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import org.bson.types.ObjectId
@@ -67,7 +68,7 @@ class SchneaggguessService(
         lat = photo.lat,
         long = photo.long,
         photographer = photo.photographer,
-        mapillaryUrl = "https://www.mapillary.com/app/?pKey=${photo.imageId}",
+        mapillaryUrl = mapillaryPageUrl(photo.imageId),
         urlExpiresAt = url.expiresAt.toEpochMilliseconds(),
         panorama = photo.panorama,
         compassAngle = photo.compassAngle,

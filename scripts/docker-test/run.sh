@@ -30,6 +30,9 @@ HERE="$ROOT/scripts/docker-test"
 
 MONGO_CONTAINER=schneaggchat-test-mongo
 REDIS_CONTAINER=schneaggchat-test-redis
+MAPILLARY_CONTAINER=schneaggchat-test-mapillary
+MAPILLARY_FAKE_PORT=8000
+MAPILLARY_FAKE_TOKEN=fake-test-token
 SERVER_CONTAINER=schneaggchat-test-server
 SERVER_IMAGE=schneaggchat-test-server
 TEST_NETWORK=schneaggchat-test-net
@@ -61,7 +64,7 @@ LOG_FOLLOWER=""
 
 cleanup() {
     [[ -n "$LOG_FOLLOWER" ]] && kill "$LOG_FOLLOWER" 2>/dev/null || true
-    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" "$MAPILLARY_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
     rm -f "$SERVER_LOG"
 }
@@ -102,11 +105,15 @@ wait_for_docker() {
 }
 
 start_containers() {
-    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" "$MAPILLARY_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
     docker network create "$TEST_NETWORK" >/dev/null
     docker run -d --name "$MONGO_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$MONGO_PORT:27017" mongo:latest >/dev/null
     docker run -d --name "$REDIS_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$REDIS_PORT:6379" redis:7-alpine >/dev/null
+    # Schneaggguess photo pools fill from this fake, so the tests never call the real Mapillary API
+    docker run -d --name "$MAPILLARY_CONTAINER" --network "$TEST_NETWORK" \
+        -v "$HERE/fake_mapillary.py:/fake_mapillary.py:ro" python:3-alpine \
+        python3 -I /fake_mapillary.py "$MAPILLARY_FAKE_PORT" "$MAPILLARY_FAKE_TOKEN" >/dev/null
 
     for _ in $(seq 1 60); do
         mongo_eval 'db.runCommand({ping: 1})' >/dev/null 2>&1 && return
@@ -171,6 +178,7 @@ start_server() {
         -e JWT_SECRET -e DEFAULTACCOUNT_PASSWORD -e EMAIL -e EMAIL_PASSWORD \
         -e APNS_TEAM_ID -e APNS_KEY_ID -e APNS_BUNDLE_ID -e APNS_DEBUG \
         -e GITHUB_API_URL=http://127.0.0.1:9 \
+        -e MAPILLARY_TOKEN="$MAPILLARY_FAKE_TOKEN" -e MAPILLARY_API_URL="http://$MAPILLARY_CONTAINER:$MAPILLARY_FAKE_PORT" \
         "$@" "$SERVER_IMAGE" >/dev/null
     docker logs -f "$SERVER_CONTAINER" >>"$SERVER_LOG" 2>&1 &
     LOG_FOLLOWER=$!
