@@ -12,6 +12,7 @@ import com.lerchenflo.schneaggchatv3server.games.model.HighscoresResponse
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionOverviewResponse
 import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -295,6 +296,45 @@ class GamesService(
     fun getSchneaggguessDailyRanking(day: Long): List<HighscoreEntryResponse> {
         val ranked = rankedBests(Game.SCHNEAGGGUESS, Difficulty.MEDIUM, cutoffEpochSeconds = null, dailyDay = day)
         return toHighscoreEntries(ranked.mapIndexed { index, best -> index to best })
+    }
+
+    private data class RegionBestScore(
+        val regionId: String,
+        val userId: ObjectId,
+        val score: Long,
+        val timeMillis: Long,
+        val achievedAt: Instant,
+    )
+
+    /** Per region of [regionIds]: the requester's best SCHNEAGGGUESS result and the leader (a daily counts for Vorarlberg). */
+    fun getSchneaggguessOverview(requesterId: ObjectId, regionIds: List<String>): List<SchneaggguessRegionOverviewResponse> {
+        val game = Game.SCHNEAGGGUESS
+        val aggregation = Aggregation.newAggregation(
+            Aggregation.match(Criteria.where("game").`is`(game.name).and("regionId").`in`(regionIds)),
+            Aggregation.sort(game.leaderboardSort()),
+            Aggregation.group("regionId", "userId")
+                .first("regionId").`as`("regionId")
+                .first("userId").`as`("userId")
+                .first("score").`as`("score")
+                .first("timeMillis").`as`("timeMillis")
+                .first("createdAt").`as`("achievedAt"),
+        )
+        val bestsByRegion = mongoTemplate.aggregate(aggregation, "gamescores", RegionBestScore::class.java)
+            .mappedResults
+            .groupBy({ it.regionId }, { UserBestScore(it.userId, it.score, it.timeMillis, it.achievedAt) })
+
+        return regionIds.map { regionId ->
+            val ranked = bestsByRegion[regionId].orEmpty().sortedWith(game.leaderboardComparator())
+            val mine = ranked.find { it.userId == requesterId }
+            val top = ranked.firstOrNull()
+            SchneaggguessRegionOverviewResponse(
+                regionId = regionId,
+                myBestScore = mine?.score,
+                myBestTimeMillis = mine?.timeMillis,
+                topUserId = top?.userId?.toHexString(),
+                topScore = top?.score,
+            )
+        }
     }
 
     private fun toHighscoreEntries(rows: List<Pair<Int, UserBestScore>>): List<HighscoreEntryResponse> {

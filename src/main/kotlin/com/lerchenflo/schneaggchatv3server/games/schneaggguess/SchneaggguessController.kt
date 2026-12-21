@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyRankingResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyStartResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessFriendGuessResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionOverviewResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionsResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessStartResponse
 import jakarta.validation.Valid
@@ -35,6 +36,13 @@ class SchneaggguessController(
     fun regions(@RequestParam(required = false) version: String?): SchneaggguessRegionsResponse {
         requireAuth()
         return schneaggguessService.regions(version)
+    }
+
+    @GetMapping("/overview")
+    fun overview(): List<SchneaggguessRegionOverviewResponse> {
+        val requesterId = requireAuth()
+        val regionIds = schneaggguessService.listedRegions().map { it.id }
+        return gamesService.getSchneaggguessOverview(requesterId, regionIds)
     }
 
     data class StartRequest(

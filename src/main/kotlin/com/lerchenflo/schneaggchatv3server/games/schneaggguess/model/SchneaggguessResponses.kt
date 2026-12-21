@@ -83,6 +83,15 @@ data class SchneaggguessDailyRankingResponse(
     val entries: List<HighscoreEntryResponse>,
 )
 
+/** The player's best and the leader of one listed region; all null while nobody played it. */
+data class SchneaggguessRegionOverviewResponse(
+    val regionId: String,
+    val myBestScore: Long?,
+    val myBestTimeMillis: Long?,
+    val topUserId: String?,
+    val topScore: Long?,
+)
+
 fun mapillaryPageUrl(imageId: String) = "https://www.mapillary.com/app/?pKey=$imageId"
 
 fun SchneaggguessRegion.toResponse() = SchneaggguessRegionResponse(
