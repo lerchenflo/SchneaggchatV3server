@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitService
 import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitTier
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoPicker
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
@@ -32,7 +33,10 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
-/** GET /games/schneaggguess/regions and POST /games/schneaggguess/start (docs/schneaggguess-plan.md, S3, S7, S14, S23). */
+/**
+ * GET /games/schneaggguess/regions and POST /games/schneaggguess/start with the real photo choice of
+ * [SchneaggguessPhotoPicker] (docs/schneaggguess-plan.md, S3, S7, S13, S14, S15, S23).
+ */
 class SchneaggguessServiceTest {
 
     private val now = Instant.fromEpochSeconds(1_800_000_000)
@@ -40,7 +44,8 @@ class SchneaggguessServiceTest {
     private val mapillary = mockk<MapillaryClient>()
     private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
     private val rateLimitService = mockk<RateLimitService>(relaxed = true)
-    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, mapillary, photoUpdates, rateLimitService).apply {
+    private val photoPicker = SchneaggguessPhotoPicker(mapillary, photoUpdates).apply { random = Random(3) }
+    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, photoPicker, photoUpdates, rateLimitService).apply {
         random = Random(3)
         clock = object : Clock {
             override fun now() = this@SchneaggguessServiceTest.now
