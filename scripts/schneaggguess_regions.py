@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build src/main/resources/seed/schneaggguess_regions.json: the regions of the game Schneaggguess.
+"""Build the seed files of the game Schneaggguess in src/main/resources/seed:
+
+  schneaggguess_regions.json       the regions with their outlines
+  schneaggguess_settlements.json   the towns and villages photos are taken from
 
 Usage: python3 scripts/schneaggguess_regions.py [--cache DIR]
 
@@ -24,12 +27,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Point, box, mapping, shape
+from shapely.affinity import scale
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, mapping, shape
 from shapely.ops import polygonize, unary_union
 from shapely.prepared import prep
 
 ROOT = Path(__file__).resolve().parent.parent
-SEED_FILE = ROOT / "src" / "main" / "resources" / "seed" / "schneaggguess_regions.json"
+SEED_DIR = ROOT / "src" / "main" / "resources" / "seed"
+REGIONS_FILE = SEED_DIR / "schneaggguess_regions.json"
+SETTLEMENTS_FILE = SEED_DIR / "schneaggguess_settlements.json"
 
 USER_AGENT = "region-outline-builder"
 OVERPASS = "https://overpass-api.de/api/interpreter"
@@ -45,7 +51,11 @@ EARTH_RADIUS_METERS = 6_371_000.0
 
 CREDITS = [
     "Region outlines: © OpenStreetMap contributors, Open Database License (ODbL)",
-    "Outline of Europe and the sample points: Natural Earth, public domain",
+    "Towns and villages of Austria: © OpenStreetMap contributors, Open Database License (ODbL)",
+    "Outline of Europe and the sample points of World and Europe: Natural Earth, public domain",
+]
+SETTLEMENT_CREDITS = [
+    "Settlements: © OpenStreetMap contributors, Open Database License (ODbL)",
 ]
 
 # West of the Azores to the Urals, south of Crete to the North Cape: cuts off overseas territories.
@@ -54,6 +64,23 @@ EUROPE_BOX = box(-25.0, 34.5, 60.0, 72.0)
 EUROPE_MAX_ISLAND_LATITUDE = 72.0
 # The simplified coast must not leave harbours and beaches outside of the outline.
 EUROPE_COAST_BUFFER_DEGREES = 0.05
+
+
+# Regions with exact settlement outlines; they count for every region below them too.
+SETTLEMENT_REGIONS = ["AT-8"]
+# Too big for outlines: photos are searched around the towns and villages instead.
+OSM_PLACE_REGIONS = ["AT"]
+
+SETTLEMENT_LANDUSE = "residential|commercial|retail|industrial"
+# Joins quarters across streets, rivers and small parks, and leaves a rim for the streets at the edge.
+SETTLEMENT_JOIN_METERS = 100
+SETTLEMENT_RIM_METERS = 50
+# Towns and villages, no hamlets, farms or alps.
+SETTLEMENT_MIN_SQUARE_METERS = 250_000
+# Parks, schools and sports grounds inside a town belong to it.
+SETTLEMENT_MAX_GAP_SQUARE_METERS = 100_000
+SETTLEMENT_TOLERANCE_METERS = 25
+SETTLEMENT_DECIMALS = 5
 
 
 @dataclass(frozen=True)
@@ -129,11 +156,51 @@ def cached_json(cache: Path | None, name: str, url: str, form: dict | None = Non
     return parsed
 
 
+def overpass(cache: Path | None, name: str, query: str) -> list[dict]:
+    answer = cached_json(cache, name, OVERPASS, {"data": query})
+    # Overpass answers 200 with a part of the data when a query runs out of time or memory
+    if "remark" in answer:
+        raise SystemExit(f"{name}: {answer['remark']}")
+    return answer["elements"]
+
+
+def load_osm(cache: Path | None) -> tuple[dict[int, dict], dict[str, list[dict]], dict[str, list[dict]]]:
+    """Relations, land use and places one after the other: Overpass allows only a few queries at once."""
+    return load_osm_relations(cache), load_osm_landuse(cache), load_osm_places(cache)
+
+
+def osm_area_id(region_id: str) -> int:
+    return 3_600_000_000 + next(region.osm_relation for region in REGIONS if region.id == region_id)
+
+
+def load_osm_landuse(cache: Path | None) -> dict[str, list[dict]]:
+    return {
+        region_id: overpass(
+            cache, f"osm_landuse_{region_id}.json",
+            f'[out:json][timeout:80];area({osm_area_id(region_id)})->.region;'
+            f'(way(area.region)[landuse~"^({SETTLEMENT_LANDUSE})$"];'
+            f'rel(area.region)[type=multipolygon][landuse~"^({SETTLEMENT_LANDUSE})$"];);out geom;',
+        )
+        for region_id in SETTLEMENT_REGIONS
+    }
+
+
+def load_osm_places(cache: Path | None) -> dict[str, list[dict]]:
+    return {
+        region_id: overpass(
+            cache, f"osm_places_{region_id}.json",
+            f'[out:json][timeout:80];area({osm_area_id(region_id)})->.region;'
+            f'node(area.region)[place~"^(city|town|village)$"];out skel;',
+        )
+        for region_id in OSM_PLACE_REGIONS
+    }
+
+
 def load_osm_relations(cache: Path | None) -> dict[int, dict]:
     ids = sorted(region.osm_relation for region in REGIONS if region.osm_relation)
     query = f"[out:json][timeout:60];rel(id:{','.join(map(str, ids))});out geom;"
     cache_name = f"osm_{'_'.join(map(str, ids))}.json"
-    relations = {element["id"]: element for element in cached_json(cache, cache_name, OVERPASS, {"data": query})["elements"]}
+    relations = {element["id"]: element for element in overpass(cache, cache_name, query)}
     missing = set(ids) - relations.keys()
     if missing:
         raise SystemExit(f"OpenStreetMap returned no relation for {sorted(missing)}")
@@ -223,12 +290,47 @@ def places_inside(places: dict, outline: MultiPolygon | None) -> list:
     return [list(point) for point in sorted(points) if contains(Point(point))]
 
 
-def build_seed(cache: Path | None) -> dict:
+def osm_places_inside(nodes: list[dict], outline: MultiPolygon) -> list:
+    """Three decimals (about 100 m): the search box around a village is only 2 km wide."""
+    contains = prep(outline).contains
+    points = {(round(node["lon"], 3), round(node["lat"], 3)) for node in nodes}
+    return [list(point) for point in sorted(points) if contains(Point(point))]
+
+
+def landuse_polygon(element: dict):
+    if element["type"] == "relation":
+        return relation_outline(element)
+    points = [(point["lon"], point["lat"]) for point in element["geometry"]]
+    return Polygon(points).buffer(0) if len(points) >= 4 and points[0] == points[-1] else Polygon()
+
+
+def settlement_outlines(landuse: list[dict]) -> list[Polygon]:
+    """Towns and villages, the biggest first."""
+    land = unary_union([landuse_polygon(element) for element in landuse])
+    # Buffers and areas in meters: degrees scaled at the middle latitude, exact enough for one state
+    meters_per_degree = math.pi * EARTH_RADIUS_METERS / 180
+    x_scale = meters_per_degree * math.cos(math.radians((land.bounds[1] + land.bounds[3]) / 2))
+    in_meters = scale(land, x_scale, meters_per_degree, origin=(0, 0))
+
+    joined = in_meters.buffer(SETTLEMENT_JOIN_METERS).buffer(SETTLEMENT_RIM_METERS - SETTLEMENT_JOIN_METERS)
+    settlements = []
+    for polygon in sorted(as_polygons(joined), key=lambda part: -part.area):
+        if polygon.area < SETTLEMENT_MIN_SQUARE_METERS:
+            continue
+        gaps = [ring for ring in polygon.interiors if Polygon(ring).area > SETTLEMENT_MAX_GAP_SQUARE_METERS]
+        simplified = Polygon(polygon.exterior, gaps).simplify(SETTLEMENT_TOLERANCE_METERS)
+        in_degrees = scale(simplified, 1 / x_scale, 1 / meters_per_degree, origin=(0, 0))
+        rounded = shapely.set_precision(in_degrees, 10 ** -SETTLEMENT_DECIMALS)
+        settlements += [shapely.geometry.polygon.orient(part) for part in as_polygons(rounded)]
+    return settlements
+
+
+def build_seeds(cache: Path | None) -> tuple[dict, dict]:
     with ThreadPoolExecutor() as pool:
-        relations_job = pool.submit(load_osm_relations, cache)
+        osm_job = pool.submit(load_osm, cache)
         countries_job = pool.submit(cached_json, cache, COUNTRIES_FILE, f"{NATURAL_EARTH}/{COUNTRIES_FILE}")
         places_job = pool.submit(cached_json, cache, PLACES_FILE, f"{NATURAL_EARTH}/{PLACES_FILE}")
-        relations, countries, places = relations_job.result(), countries_job.result(), places_job.result()
+        (relations, landuse, osm_places), countries, places = osm_job.result(), countries_job.result(), places_job.result()
 
     exact_by_level: dict[str, dict[str, object]] = {}
     for region in REGIONS:
@@ -260,10 +362,14 @@ def build_seed(cache: Path | None) -> dict:
         }
         if region.level in ("WORLD", "CONTINENT"):
             entry["samplePoints"] = places_inside(places, outline)
+        elif region.id in OSM_PLACE_REGIONS:
+            entry["samplePoints"] = osm_places_inside(osm_places[region.id], outline)
         entries.append(entry)
 
+    settlements = {region_id: settlement_outlines(landuse[region_id]) for region_id in SETTLEMENT_REGIONS}
     report_quality(exact_by_level, outlines, entries)
-    return {"credits": CREDITS, "regions": entries}
+    report_settlements(settlements, outlines)
+    return {"credits": CREDITS, "regions": entries}, {"credits": SETTLEMENT_CREDITS, "settlements": settlements}
 
 
 def report_quality(exact_by_level: dict, outlines: dict[str, MultiPolygon], entries: list[dict]) -> None:
@@ -286,18 +392,43 @@ def report_quality(exact_by_level: dict, outlines: dict[str, MultiPolygon], entr
               f"{area_error:>12}{in_parent:>11}{len(entry.get('samplePoints', [])):>9}")
 
 
-def write_seed(seed: dict) -> None:
-    """One line per region keeps the git diff of a new region readable."""
-    lines = ",\n".join("    " + json.dumps(region, ensure_ascii=False, separators=(",", ":")) for region in seed["regions"])
-    credits_json = json.dumps(seed["credits"], ensure_ascii=False)
-    SEED_FILE.write_text(f'{{\n  "credits": {credits_json},\n  "regions": [\n{lines}\n  ]\n}}\n', encoding="utf-8")
-    print(f"\n{SEED_FILE.relative_to(ROOT)}: {SEED_FILE.stat().st_size / 1024:.0f} KB")
+def report_settlements(settlements: dict[str, list[Polygon]], outlines: dict[str, MultiPolygon]) -> None:
+    for region_id, polygons in settlements.items():
+        built_up = unary_union(polygons)
+        print(f"\n{region_id}: {len(polygons)} settlements, share of each region:")
+        for region in REGIONS:
+            if region.id == region_id or region.id.startswith(f"{region_id}-"):
+                inside = outlines[region.id].intersection(built_up)
+                print(f"  {region.id:<12}{region.names[1]:<18}{inside.area / outlines[region.id].area:>6.0%}")
+
+
+def one_per_line(values: list, indent: str) -> str:
+    """Keeps the git diff of a new region or settlement readable."""
+    return ",\n".join(indent + json.dumps(value, ensure_ascii=False, separators=(",", ":")) for value in values)
+
+
+def write_file(file: Path, content: str) -> None:
+    file.write_text(content, encoding="utf-8")
+    print(f"{file.relative_to(ROOT)}: {file.stat().st_size / 1024:.0f} KB")
+
+
+def write_seeds(regions: dict, settlements: dict) -> None:
+    print()
+    credits_json = json.dumps(regions["credits"], ensure_ascii=False)
+    write_file(REGIONS_FILE, f'{{\n  "credits": {credits_json},\n  "regions": [\n{one_per_line(regions["regions"], "    ")}\n  ]\n}}\n')
+
+    credits_json = json.dumps(settlements["credits"], ensure_ascii=False)
+    by_region = ",\n".join(
+        f'    "{region_id}": [\n{one_per_line(rounded_coordinates(MultiPolygon(polygons), SETTLEMENT_DECIMALS), "      ")}\n    ]'
+        for region_id, polygons in settlements["settlements"].items()
+    )
+    write_file(SETTLEMENTS_FILE, f'{{\n  "credits": {credits_json},\n  "settlements": {{\n{by_region}\n  }}\n}}\n')
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cache", type=Path)
-    write_seed(build_seed(parser.parse_args().cache))
+    write_seeds(*build_seeds(parser.parse_args().cache))
 
 
 if __name__ == "__main__":

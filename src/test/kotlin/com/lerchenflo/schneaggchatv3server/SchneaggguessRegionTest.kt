@@ -81,10 +81,10 @@ class SchneaggguessRegionTest {
     }
 
     @Test
-    fun `sample points exist for the huge regions only and lie inside of them`() {
+    fun `sample points exist down to countries only and lie inside of their region`() {
         regionService.regions.forEach { region ->
-            val isHuge = region.level <= RegionLevel.CONTINENT
-            assertEquals(isHuge, region.samplePoints.isNotEmpty(), region.id)
+            val hasSamplePoints = region.level <= RegionLevel.COUNTRY
+            assertEquals(hasSamplePoints, region.samplePoints.isNotEmpty(), region.id)
             region.outline?.let { outline ->
                 assertTrue(region.samplePoints.all { (long, lat) -> GeoUtils.contains(outline, LatLong(lat, long)) }, region.id)
             }
