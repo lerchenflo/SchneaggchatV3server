@@ -26,6 +26,7 @@ sealed interface ClientFrame {
     data object Start : ClientFrame
     data object CancelStart : ClientFrame
     data object ToLobby : ClientFrame
+    data object Rematch : ClientFrame
     data class Game(val payload: JsonNode) : ClientFrame
 }
 

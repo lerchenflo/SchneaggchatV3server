@@ -19,6 +19,9 @@ object LiveLimits {
     const val MAX_FRAME_CHARS = 4 * 1024
     const val FRAMES_PER_SECOND = 30
     const val FRAME_BURST = 60
+
+    /** A lobby frame counts like this many frames, so at most 10 per second. */
+    const val LOBBY_FRAME_COST = 3
     const val MAX_FLOOD_MS = 5_000L
 
     /** Outbound characters that may wait for a slow client before it is cut off. */
@@ -27,8 +30,12 @@ object LiveLimits {
 
     const val COUNTDOWN_MS = 3_000L
     const val INVITE_MS = 60_000L
+
+    /** Between two invites from one user to the same friend, also from different lobbies. */
+    const val INVITE_COOLDOWN_MS = 10_000L
     const val DISCONNECT_GRACE_MS = 30_000L
     const val ENDED_MS = 60_000L
+    const val REMATCH_GRACE_MS = 5_000L
     const val ABANDONED_MATCH_MS = 60_000L
 
     const val LOBBY_LIST_INTERVAL_MS = 500L

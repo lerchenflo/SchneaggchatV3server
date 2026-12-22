@@ -27,6 +27,11 @@ class FrameRateLimit(startedAt: Long) {
         return Verdict.DROP_AND_TELL
     }
 
+    /** A lobby frame costs more than a game frame: the whole lobby state goes to every member after it. */
+    fun chargeLobbyFrame() {
+        tokens -= LiveLimits.LOBBY_FRAME_COST - 1
+    }
+
     private companion object {
         const val TELL_INTERVAL_MS = 1_000L
 

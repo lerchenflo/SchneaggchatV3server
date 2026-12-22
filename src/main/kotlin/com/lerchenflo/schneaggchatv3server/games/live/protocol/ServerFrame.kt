@@ -33,6 +33,8 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
         val invites: List<InviteState>,
         val suggestions: List<Suggestion>,
         val results: Any?,
+        /** Players who want to play again, only in phase ENDED. */
+        val rematch: List<String>,
     ) : ServerFrame("lobby")
 
     data class LobbyLeft(val lobbyId: String, val reason: LeaveReason) : ServerFrame("lobbyLeft")

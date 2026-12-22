@@ -44,6 +44,9 @@ class LobbyManager(
     private val lobbies = LinkedHashMap<ObjectId, Lobby>()
     private val lobbyByUser = HashMap<ObjectId, Lobby>()
 
+    /** When a user last invited a friend, so nobody floods a friend with invites from ever new lobbies. */
+    private val lastInvites = HashMap<Pair<ObjectId, ObjectId>, Long>()
+
     private var listChanged = false
     private var listSentAt = 0L
     private var onlineChanged = false
@@ -167,6 +170,7 @@ class LobbyManager(
                 is ClientFrame.SetRole -> change(userId) { setRole(userId, frame.role) }
                 is ClientFrame.SuggestGame -> change(userId) { suggest(userId, frame.gameId?.let { game(it).gameId }) }
                 is ClientFrame.CancelStart -> change(userId) { cancelStart(userId) }
+                is ClientFrame.Rematch -> change(userId) { wantRematch(userId) }
             }
         }
     }
@@ -251,11 +255,12 @@ class LobbyManager(
             userId !in inviter.friends -> refuse(ErrorCode.NOT_FRIENDS, "Only friends can be invited")
             !connections.isOnline(userId) -> refuse(ErrorCode.NOT_ONLINE, "This friend is not on the game screen")
             lobby.isKicked(userId) -> refuse(ErrorCode.KICKED, "This user was kicked from the lobby")
-            userId in lobby.invites -> refuse(ErrorCode.ALREADY_INVITED, "Already invited")
+            userId in lobby.invites || (inviter.userId to userId) in lastInvites -> refuse(ErrorCode.ALREADY_INVITED, "Already invited")
             lobby.invites.size >= LiveLimits.MAX_PENDING_INVITES -> refuse(ErrorCode.TOO_MANY_INVITES, "Too many open invites")
         }
         val invite = LobbyInvite(userId, inviter.userId, now() + LiveLimits.INVITE_MS)
         lobby.invites[userId] = invite
+        lastInvites[inviter.userId to userId] = now()
         connections.send(userId, invite.toFrame(lobby))
         changed(lobby)
     }
@@ -283,10 +288,21 @@ class LobbyManager(
     private fun Step.start(lobby: Lobby, userId: ObjectId) {
         lobby.requireHost(userId)
         lobby.requirePhase(LobbyPhase.LOBBY)
-        if (lobbies.values.count { it.isBusy } >= LiveLimits.MAX_RUNNING_GAMES) refuse(ErrorCode.SERVER_FULL, "Too many matches right now")
+        if (!hasRoomForMatch()) refuse(ErrorCode.SERVER_FULL, "Too many matches right now")
         lobby.startCountdown(userId, now())
         changed(lobby)
     }
+
+    private fun hasRoomForMatch(): Boolean = lobbies.values.count { it.isBusy } < LiveLimits.MAX_RUNNING_GAMES
+
+    private fun Step.startRematch(lobby: Lobby, time: Long) {
+        removeDisconnected(lobby)
+        lobby.startRematch(time)
+        changed(lobby)
+    }
+
+    private fun Step.removeDisconnected(lobby: Lobby) =
+        lobby.members.values.filter { !it.connected }.forEach { leave(lobby, it.userId, LeaveReason.LEFT) }
 
     private fun Step.launch(lobby: Lobby) {
         val match = RunningMatch(
@@ -322,7 +338,7 @@ class LobbyManager(
     }
 
     private fun Step.openAgain(lobby: Lobby) {
-        lobby.members.values.filter { !it.connected }.forEach { leave(lobby, it.userId, LeaveReason.LEFT) }
+        removeDisconnected(lobby)
         lobby.openAgain()
         changed(lobby)
     }
@@ -332,6 +348,7 @@ class LobbyManager(
     /** Everything that happens by time: countdown ends, expiries, abandoned matches, batched lists. */
     internal fun sweep() = step {
         val time = now()
+        lastInvites.values.removeIf { time - it >= LiveLimits.INVITE_COOLDOWN_MS }
         lobbies.values.toList().forEach { lobby ->
             sweepInvites(lobby, time)
             when (lobby.phase) {
@@ -342,7 +359,10 @@ class LobbyManager(
                 LobbyPhase.RUNNING -> if (lobby.isAbandoned(time)) {
                     lobby.match?.let { afterwards += { it.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more") } }
                 }
-                LobbyPhase.ENDED -> if (time - (lobby.endedAt ?: time) >= LiveLimits.ENDED_MS) openAgain(lobby)
+                LobbyPhase.ENDED -> when {
+                    lobby.isRematchAgreed(time) && hasRoomForMatch() -> startRematch(lobby, time)
+                    time - (lobby.endedAt ?: time) >= LiveLimits.ENDED_MS -> openAgain(lobby)
+                }
             }
         }
         if (listChanged && time - listSentAt >= LiveLimits.LOBBY_LIST_INTERVAL_MS) {

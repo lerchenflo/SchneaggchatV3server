@@ -42,6 +42,7 @@ fun Lobby.toState() = ServerFrame.LobbyState(
     },
     suggestions = suggestions.map { (userId, gameId) -> Suggestion(userId.toHexString(), gameId) },
     results = results,
+    rematch = rematch.map { it.toHexString() },
 )
 
 fun Lobby.toListItem(viewerId: ObjectId, friends: Set<ObjectId>, now: Long) = LobbyListItem(

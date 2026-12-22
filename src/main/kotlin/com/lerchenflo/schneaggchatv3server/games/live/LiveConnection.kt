@@ -19,6 +19,8 @@ import java.util.concurrent.Executor
  */
 class LiveConnection(
     val userId: ObjectId,
+    /** The device session of the token, null for a token without one. */
+    val deviceId: ObjectId?,
     private val session: WebSocketSession,
     private val executor: Executor,
     private val now: () -> Long,
@@ -26,7 +28,7 @@ class LiveConnection(
     val connectedAt: Long = now()
     val rateLimit = FrameRateLimit(connectedAt)
 
-    /** Loaded once at hello: friends made later count after the next reconnect. */
+    /** Read again before every join and invite; the lobby list follows with that. */
     @Volatile var friends: Set<ObjectId> = emptySet()
     @Volatile var greeted = false
     @Volatile var lastPongAt: Long = connectedAt

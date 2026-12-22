@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import jakarta.annotation.PostConstruct
 import org.bson.types.ObjectId
+import org.springframework.security.core.Authentication
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
@@ -47,7 +48,8 @@ class LiveGameSocketHandler(
             return
         }
         session.textMessageSizeLimit = LiveLimits.MAX_FRAME_CHARS
-        val connection = LiveConnection(userId, session, scheduler.background, now)
+        val deviceId = ((session.principal as? Authentication)?.details as? String)?.takeIf { ObjectId.isValid(it) }?.let { ObjectId(it) }
+        val connection = LiveConnection(userId, deviceId, session, scheduler.background, now)
         session.attributes[CONNECTION] = connection
         if (!connections.add(connection)) {
             AppLogger.warn("Game socket refused: ${LiveLimits.MAX_CONNECTIONS} connections", user = userId, tag = "live_server_full")
@@ -58,22 +60,15 @@ class LiveGameSocketHandler(
 
     override fun handleTextMessage(session: WebSocketSession, message: TextMessage) {
         val connection = session.connection() ?: return
-        when (connection.rateLimit.check(now())) {
-            Verdict.OK -> Unit
-            Verdict.DROP -> return
-            Verdict.DROP_AND_TELL -> return connection.send(ServerFrame.Error(ErrorCode.RATE_LIMITED.name, "Too many frames", ref = null))
-            Verdict.CLOSE -> {
-                AppLogger.warn("Game socket closed: too many frames", user = connection.userId, tag = "live_rate_limited")
-                return connection.close(LiveConnections.TOO_MANY_FRAMES)
-            }
-        }
+        if (!isWithinRateLimit(connection)) return
         var ref: String? = null
         try {
             val envelope = ClientFrameParser.open(message.payload)
             ref = envelope.ref
             val frame = ClientFrameParser.parse(envelope.node)
+            if (frame !is ClientFrame.Game) connection.rateLimit.chargeLobbyFrame()
             when {
-                connection.greeted -> if (connections.of(connection.userId) === connection) lobbyManager.handle(connection, frame, ref)
+                connection.greeted -> if (connections.of(connection.userId) === connection) handle(connection, frame, ref)
                 frame is ClientFrame.Hello -> hello(connection, frame)
             }
         } catch (e: LiveRefusal) {
@@ -82,6 +77,25 @@ class LiveGameSocketHandler(
         } catch (e: Exception) {
             AppLogger.error("A game frame could not be handled", user = connection.userId, tag = "live_frame_failed", error = e)
         }
+    }
+
+    private fun handle(connection: LiveConnection, frame: ClientFrame, ref: String?) {
+        if (frame is ClientFrame.JoinLobby || frame is ClientFrame.Invite) connection.friends = friends.of(connection.userId)
+        lobbyManager.handle(connection, frame, ref)
+    }
+
+    /** False when the frame has to be dropped; tells the client about it, and closes after a long flood. */
+    private fun isWithinRateLimit(connection: LiveConnection): Boolean {
+        val verdict = connection.rateLimit.check(now())
+        when (verdict) {
+            Verdict.OK, Verdict.DROP -> Unit
+            Verdict.DROP_AND_TELL -> connection.send(ServerFrame.Error(ErrorCode.RATE_LIMITED.name, "Too many frames", ref = null))
+            Verdict.CLOSE -> {
+                AppLogger.warn("Game socket closed: too many frames", user = connection.userId, tag = "live_rate_limited")
+                connection.close(LiveConnections.TOO_MANY_FRAMES)
+            }
+        }
+        return verdict == Verdict.OK
     }
 
     private fun hello(connection: LiveConnection, frame: ClientFrame.Hello) {
@@ -112,7 +126,7 @@ class LiveGameSocketHandler(
                     connection.cutOff()
                     lobbyManager.disconnected(connection)
                 }
-                // Ended devices and logouts don't reach this socket: a fresh handshake checks the token again
+                // The handshake checks the token, so nobody stays connected on an old one for long
                 time - connection.connectedAt > LiveLimits.MAX_CONNECTION_AGE_MS && !lobbyManager.isPlaying(connection.userId) ->
                     drop(connection, LiveConnections.LOG_IN_AGAIN)
             }

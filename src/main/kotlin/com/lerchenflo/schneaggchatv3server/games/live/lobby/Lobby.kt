@@ -68,6 +68,9 @@ class Lobby(
     val suggestions = LinkedHashMap<ObjectId, String>()
     private val kicked = HashSet<ObjectId>()
 
+    /** Players who want to play again after a match. */
+    val rematch = LinkedHashSet<ObjectId>()
+
     val players: List<LobbyMember> get() = members.values.filter { it.isPlayer }
     val hasFreeSeat: Boolean get() = players.size < definition.maxPlayers
     val isFull: Boolean get() = members.size >= LiveLimits.MAX_MEMBERS
@@ -110,6 +113,7 @@ class Lobby(
     fun remove(userId: ObjectId) {
         val gone = members.remove(userId) ?: return
         suggestions.remove(userId)
+        rematch.remove(userId)
         if (gone.isPlayer) cancelCountdown()
         if (hostId == userId) {
             // The longest member, connected ones first
@@ -230,9 +234,45 @@ class Lobby(
         if (current.size < definition.minPlayers) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least ${definition.minPlayers} players needed")
         if (current.size > definition.maxPlayers) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most ${definition.maxPlayers} players allowed")
         if (current.any { !it.ready || !it.connected }) refuse(ErrorCode.NOT_ALL_READY, "Not every player is ready")
+        requireStartable()
+        beginCountdown(now)
+    }
+
+    private fun requireStartable() {
         definition.startCheck(lobbyPlayers(), settings)?.let { refuse(it, "The match can't start like this") }
+    }
+
+    private fun beginCountdown(now: Long) {
         phase = LobbyPhase.STARTING
         startsAt = now + LiveLimits.COUNTDOWN_MS
+    }
+
+    fun wantRematch(userId: ObjectId) {
+        val member = member(userId)
+        requirePhase(LobbyPhase.ENDED)
+        if (!member.isPlayer) refuse(ErrorCode.NOT_ALLOWED, "Only players can ask for a rematch")
+        requireStartable()
+        rematch += userId
+    }
+
+    /** Every player who is there wants it. A short connection loss doesn't cost anybody the seat. */
+    fun isRematchAgreed(now: Long): Boolean {
+        if (phase != LobbyPhase.ENDED) return false
+        val awaited = players.filter { player -> player.disconnectedAt.let { it == null || now - it < LiveLimits.REMATCH_GRACE_MS } }
+        return awaited.size >= definition.minPlayers && awaited.all { it.connected && it.userId in rematch }
+    }
+
+    /** Same settings, seats and teams. The caller removes members who are not connected first. */
+    fun startRematch(now: Long) {
+        clearResults()
+        players.forEach { it.ready = true }
+        beginCountdown(now)
+    }
+
+    private fun clearResults() {
+        results = null
+        endedAt = null
+        rematch.clear()
     }
 
     fun cancelStart(userId: ObjectId) {
@@ -283,8 +323,7 @@ class Lobby(
     fun openAgain() {
         leaveMatch()
         phase = LobbyPhase.LOBBY
-        results = null
-        endedAt = null
+        clearResults()
         resetReady()
         seatWaitingSpectators()
     }
