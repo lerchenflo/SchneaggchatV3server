@@ -17,11 +17,13 @@ script, release the server. The app needs no update.
 import argparse
 import json
 import math
+import random
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +43,7 @@ USER_AGENT = "region-outline-builder"
 OVERPASS = "https://overpass-api.de/api/interpreter"
 NATURAL_EARTH = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson"
 COUNTRIES_FILE = "ne_50m_admin_0_countries.geojson"
+DETAILED_COUNTRIES_FILE = "ne_10m_admin_0_countries.geojson"
 PLACES_FILE = "ne_10m_populated_places_simple.geojson"
 
 DOWNLOAD_ATTEMPTS = 6
@@ -51,8 +54,8 @@ EARTH_RADIUS_METERS = 6_371_000.0
 
 CREDITS = [
     "Region outlines: © OpenStreetMap contributors, Open Database License (ODbL)",
-    "Towns and villages of Austria: © OpenStreetMap contributors, Open Database License (ODbL)",
-    "Outline of Europe and the sample points of World and Europe: Natural Earth, public domain",
+    "Places in the countries: © OpenStreetMap contributors, Open Database License (ODbL)",
+    "Outlines of the continents and of the countries other than Austria and Liechtenstein, sample points of World and continents: Natural Earth, public domain",
 ]
 SETTLEMENT_CREDITS = [
     "Settlements: © OpenStreetMap contributors, Open Database License (ODbL)",
@@ -67,7 +70,7 @@ EUROPE_COAST_BUFFER_DEGREES = 0.05
 
 
 # Regions with exact settlement outlines; they count for every region below them too.
-SETTLEMENT_REGIONS = ["AT-8"]
+SETTLEMENT_REGIONS = ["AT-8", "LI"]
 # Too big for outlines: photos are searched around the towns and villages instead.
 OSM_PLACE_REGIONS = ["AT"]
 
@@ -90,6 +93,32 @@ class Region:
     level: str
     names: tuple[str, str, str]  # en, de, it
     osm_relation: int | None = None
+
+
+@dataclass(frozen=True)
+class NaturalEarthArea:
+    """Outline of a big region: countries of Natural Earth, cut to [clip]."""
+    clip: object
+    tolerance_degrees: float
+    coast_buffer_degrees: float
+    # Where the OpenStreetMap towns of a country come from, a key of TOWN_BOXES; continents have none
+    towns: str | None = None
+
+
+# south, west, north, east: a few big queries instead of one per country
+TOWN_BOXES = {
+    "europe": (35, -11, 72, 32),
+    "usa": (24, -125, 50, -66),
+    "canada": (41, -142, 72, -52),
+    "brazil": (-34, -74, 6, -34),
+    "japan": (24, 122, 46, 146),
+    "australia": (-44, 112, -10, 154),
+}
+# Enough for variety; a pool holds 1 to 3 photos per area anyway (S27)
+TOWNS_PER_AREA = 10
+AREAS_PER_DIAGONAL = 25
+# Islands below this share of the whole region only make the outline bigger
+MIN_ISLAND_SHARE = 0.0002
 
 
 @dataclass(frozen=True)
@@ -129,6 +158,65 @@ REGIONS = [
     Region("AT-8-80414", "AT-8-804", "MUNICIPALITY", ("Rankweil", "Rankweil", "Rankweil"), 75177),
 ]
 
+BIG_REGIONS = [
+    Region("asia", "world", "CONTINENT", ("Asia", "Asien", "Asia")),
+    Region("africa", "world", "CONTINENT", ("Africa", "Afrika", "Africa")),
+    Region("north-america", "world", "CONTINENT", ("North America", "Nordamerika", "America del Nord")),
+    Region("south-america", "world", "CONTINENT", ("South America", "Südamerika", "America del Sud")),
+    Region("oceania", "world", "CONTINENT", ("Oceania", "Ozeanien", "Oceania")),
+    Region("LI", "europe", "COUNTRY", ("Liechtenstein", "Liechtenstein", "Liechtenstein"), 1155955),
+    Region("IT", "europe", "COUNTRY", ("Italy", "Italien", "Italia")),
+    Region("DE", "europe", "COUNTRY", ("Germany", "Deutschland", "Germania")),
+    Region("CH", "europe", "COUNTRY", ("Switzerland", "Schweiz", "Svizzera")),
+    Region("SI", "europe", "COUNTRY", ("Slovenia", "Slowenien", "Slovenia")),
+    Region("HU", "europe", "COUNTRY", ("Hungary", "Ungarn", "Ungheria")),
+    Region("SK", "europe", "COUNTRY", ("Slovakia", "Slowakei", "Slovacchia")),
+    Region("CZ", "europe", "COUNTRY", ("Czechia", "Tschechien", "Cechia")),
+    Region("FR", "europe", "COUNTRY", ("France", "Frankreich", "Francia")),
+    Region("ES", "europe", "COUNTRY", ("Spain", "Spanien", "Spagna")),
+    Region("PT", "europe", "COUNTRY", ("Portugal", "Portugal", "Portogallo")),
+    Region("GB", "europe", "COUNTRY", ("United Kingdom", "Vereinigtes Königreich", "Regno Unito")),
+    Region("IE", "europe", "COUNTRY", ("Ireland", "Irland", "Irlanda")),
+    Region("NL", "europe", "COUNTRY", ("Netherlands", "Niederlande", "Paesi Bassi")),
+    Region("BE", "europe", "COUNTRY", ("Belgium", "Belgien", "Belgio")),
+    Region("PL", "europe", "COUNTRY", ("Poland", "Polen", "Polonia")),
+    Region("HR", "europe", "COUNTRY", ("Croatia", "Kroatien", "Croazia")),
+    Region("GR", "europe", "COUNTRY", ("Greece", "Griechenland", "Grecia")),
+    Region("DK", "europe", "COUNTRY", ("Denmark", "Dänemark", "Danimarca")),
+    Region("SE", "europe", "COUNTRY", ("Sweden", "Schweden", "Svezia")),
+    Region("NO", "europe", "COUNTRY", ("Norway", "Norwegen", "Norvegia")),
+    Region("FI", "europe", "COUNTRY", ("Finland", "Finnland", "Finlandia")),
+    Region("US", "north-america", "COUNTRY", ("USA", "USA", "Stati Uniti")),
+    Region("CA", "north-america", "COUNTRY", ("Canada", "Kanada", "Canada")),
+    Region("BR", "south-america", "COUNTRY", ("Brazil", "Brasilien", "Brasile")),
+    Region("JP", "asia", "COUNTRY", ("Japan", "Japan", "Giappone")),
+    Region("AU", "oceania", "COUNTRY", ("Australia", "Australien", "Australia")),
+]
+
+
+def european_country(clip=EUROPE_BOX) -> NaturalEarthArea:
+    return NaturalEarthArea(clip, 0.01, 0.01, towns="europe")
+
+
+# The boxes cut off overseas areas and everything beyond the 180° meridian, which outlines must not cross.
+NATURAL_EARTH_AREAS = {
+    "asia": NaturalEarthArea(box(25, -12, 180, 72), 0.05, 0.05),
+    "africa": NaturalEarthArea(box(-26, -36, 64, 38), 0.05, 0.05),
+    "north-america": NaturalEarthArea(box(-170, 5, -50, 72), 0.05, 0.05),
+    "south-america": NaturalEarthArea(box(-82, -56, -34, 13), 0.05, 0.05),
+    "oceania": NaturalEarthArea(box(112, -48, 180, 21), 0.05, 0.05),
+    **{country: european_country() for country in "IT DE CH SI HU SK CZ FR ES PT GB IE NL BE PL HR GR DK SE FI".split()},
+    "NO": european_country(box(4, 57, 32, 72)),  # without Jan Mayen and Svalbard
+    "US": NaturalEarthArea(box(-125, 24, -66, 50), 0.03, 0.01, towns="usa"),  # the 48 states on the mainland
+    "CA": NaturalEarthArea(box(-142, 41, -52, 72), 0.03, 0.01, towns="canada"),
+    "BR": NaturalEarthArea(box(-74, -34, -34, 6), 0.03, 0.01, towns="brazil"),
+    "JP": NaturalEarthArea(box(122, 24, 146, 46), 0.02, 0.01, towns="japan"),
+    "AU": NaturalEarthArea(box(112, -44, 154, -10), 0.03, 0.01, towns="australia"),
+}
+# Natural Earth counts all of Russia to Europe and French Guiana to France.
+RUSSIA_IN_ASIA = box(60, 40, 180, 72)
+FRENCH_GUIANA = box(-55, 1.5, -51, 6.5)
+
 CITIES = {"Bludenz", "Bregenz", "Dornbirn", "Feldkirch", "Hohenems"}
 
 
@@ -139,7 +227,7 @@ def town_of(municipality: Region) -> Region:
     return Region(f"{municipality.id}-TOWN", municipality.id, "TOWN", names)
 
 
-REGIONS += [town_of(region) for region in REGIONS if region.level == "MUNICIPALITY"]
+REGIONS += [town_of(region) for region in REGIONS if region.level == "MUNICIPALITY"] + BIG_REGIONS
 
 
 def download(url: str, form: dict | None = None) -> bytes:
@@ -177,9 +265,9 @@ def overpass(cache: Path | None, name: str, query: str) -> list[dict]:
     return answer["elements"]
 
 
-def load_osm(cache: Path | None) -> tuple[dict[int, dict], dict[str, list[dict]], dict[str, list[dict]]]:
-    """Relations, land use and places one after the other: Overpass allows only a few queries at once."""
-    return load_osm_relations(cache), load_osm_landuse(cache), load_osm_places(cache)
+def load_osm(cache: Path | None) -> tuple[dict[int, dict], dict[str, list[dict]], dict[str, list[dict]], dict[str, list[dict]]]:
+    """Relations, land use, places and towns one after the other: Overpass allows only a few queries at once."""
+    return load_osm_relations(cache), load_osm_landuse(cache), load_osm_places(cache), load_osm_towns(cache)
 
 
 def osm_area_id(region_id: str) -> int:
@@ -206,6 +294,16 @@ def load_osm_places(cache: Path | None) -> dict[str, list[dict]]:
             f'node(area.region)[place~"^(city|town|village)$"];out skel;',
         )
         for region_id in OSM_PLACE_REGIONS
+    }
+
+
+def load_osm_towns(cache: Path | None) -> dict[str, list[dict]]:
+    return {
+        name: overpass(
+            cache, f"osm_towns_{name}.json",
+            f'[out:json][timeout:100];node[place~"^(city|town)$"]({",".join(map(str, bounds))});out skel;',
+        )
+        for name, bounds in TOWN_BOXES.items()
     }
 
 
@@ -254,6 +352,30 @@ def europe_outline(countries: dict):
     return clipped.buffer(EUROPE_COAST_BUFFER_DEGREES)
 
 
+def natural_earth_outline(region: Region, countries: dict, detailed_countries: dict) -> MultiPolygon:
+    area = NATURAL_EARTH_AREAS[region.id]
+
+    def parts(features: dict, wanted) -> list:
+        return [shape(feature["geometry"]).buffer(0) for feature in features["features"] if wanted(feature["properties"])]
+
+    if region.level == "COUNTRY":
+        shapes = parts(detailed_countries, lambda country: country["ISO_A2_EH"] == region.id)
+    else:
+        shapes = parts(countries, lambda country: country["CONTINENT"] == region.names[0] and country["ISO_A2_EH"] != "GL")
+        if region.id == "asia":
+            shapes += [part.intersection(RUSSIA_IN_ASIA) for part in parts(countries, lambda country: country["ISO_A2_EH"] == "RU")]
+        if region.id == "south-america":
+            shapes += [part.intersection(FRENCH_GUIANA) for part in parts(countries, lambda country: country["ISO_A2_EH"] == "FR")]
+    if not shapes:
+        raise SystemExit(f"Natural Earth has no country for {region.id}")
+
+    whole = unary_union(shapes).intersection(area.clip).buffer(area.coast_buffer_degrees).simplify(area.tolerance_degrees)
+    rounded = shapely.set_precision(whole.intersection(box(-180, -90, 180, 90)), 10 ** -DETAIL_BY_LEVEL["CONTINENT"].decimals)
+    polygons = [Polygon(polygon.exterior) for polygon in as_polygons(rounded)] if region.level == "CONTINENT" else as_polygons(rounded)
+    kept = [polygon for polygon in polygons if polygon.area >= rounded.area * MIN_ISLAND_SHARE]
+    return MultiPolygon([shapely.geometry.polygon.orient(polygon) for polygon in sorted(kept, key=lambda polygon: -polygon.area)])
+
+
 def is_mainland(polygon) -> bool:
     return polygon.bounds[1] < 60.0
 
@@ -297,6 +419,10 @@ def rounded_coordinates(outline: MultiPolygon, decimals: int) -> list:
     ]
 
 
+def decimals_of(region: Region) -> int:
+    return DETAIL_BY_LEVEL["CONTINENT" if region.id in NATURAL_EARTH_AREAS else region.level].decimals
+
+
 def places_inside(places: dict, outline: MultiPolygon | None) -> list:
     contains = prep(outline).contains if outline else lambda _: True
     points = {tuple(round(value, 2) for value in feature["geometry"]["coordinates"][:2]) for feature in places["features"]}
@@ -308,6 +434,18 @@ def osm_places_inside(nodes: list[dict], outline: MultiPolygon) -> list:
     contains = prep(outline).contains
     points = {(round(node["lon"], 3), round(node["lat"], 3)) for node in nodes}
     return [list(point) for point in sorted(points) if contains(Point(point))]
+
+
+def spread_towns(nodes: list[dict], outline: MultiPolygon, diagonal: int) -> list:
+    """Up to TOWNS_PER_AREA random ones per area of the server's grid, so crowded areas don't fill the seed."""
+    cell_degrees = diagonal / AREAS_PER_DIAGONAL / (math.pi * EARTH_RADIUS_METERS / 180)
+    by_area = defaultdict(list)
+    for lon, lat in osm_places_inside(nodes, outline):
+        row = math.floor(lat / cell_degrees)
+        column = math.floor(lon * math.cos(math.radians((row + 0.5) * cell_degrees)) / cell_degrees)
+        by_area[row, column].append([lon, lat])
+    chooser = random.Random(0)  # the same seed file from the same data
+    return sorted(point for points in by_area.values() for point in chooser.sample(points, min(len(points), TOWNS_PER_AREA)))
 
 
 def landuse_polygon(element: dict):
@@ -350,12 +488,14 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
     with ThreadPoolExecutor() as pool:
         osm_job = pool.submit(load_osm, cache)
         countries_job = pool.submit(cached_json, cache, COUNTRIES_FILE, f"{NATURAL_EARTH}/{COUNTRIES_FILE}")
+        detailed_job = pool.submit(cached_json, cache, DETAILED_COUNTRIES_FILE, f"{NATURAL_EARTH}/{DETAILED_COUNTRIES_FILE}")
         places_job = pool.submit(cached_json, cache, PLACES_FILE, f"{NATURAL_EARTH}/{PLACES_FILE}")
-        (relations, landuse, osm_places), countries, places = osm_job.result(), countries_job.result(), places_job.result()
+        relations, landuse, osm_places, osm_towns = osm_job.result()
+        countries, detailed_countries, places = countries_job.result(), detailed_job.result(), places_job.result()
 
     exact_by_level: dict[str, dict[str, object]] = {}
     for region in REGIONS:
-        if region.level in ("WORLD", "TOWN"):
+        if region.level in ("WORLD", "TOWN") or region.id in NATURAL_EARTH_AREAS:
             continue
         if region.osm_relation:
             check_official_code(region, relations[region.osm_relation])
@@ -373,8 +513,9 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
     settlements = {region_id: settlement_outlines(landuse[region_id]) for region_id in SETTLEMENT_REGIONS}
     all_settlements = [polygon for polygons in settlements.values() for polygon in polygons]
     towns = {region.id: town_outline(all_settlements, outlines[region.parent_id]) for region in REGIONS if region.level == "TOWN"}
-    outlines |= towns
-    exact_by_level["TOWN"] = towns
+    big = {region.id: natural_earth_outline(region, countries, detailed_countries) for region in REGIONS if region.id in NATURAL_EARTH_AREAS}
+    outlines |= towns | big
+    exact_by_level |= {"TOWN": towns, "NATURAL_EARTH": big}
 
     entries = []
     for region in REGIONS:
@@ -385,12 +526,14 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
             "level": region.level,
             "names": dict(zip(("en", "de", "it"), region.names)),
             "diagonalMeters": diagonal_meters(outline),
-            "outline": rounded_coordinates(outline, DETAIL_BY_LEVEL[region.level].decimals) if outline else None,
+            "outline": rounded_coordinates(outline, decimals_of(region)) if outline else None,
         }
         if region.level in ("WORLD", "CONTINENT"):
             entry["samplePoints"] = places_inside(places, outline)
         elif region.id in OSM_PLACE_REGIONS:
             entry["samplePoints"] = osm_places_inside(osm_places[region.id], outline)
+        elif region.level == "COUNTRY" and region.id not in SETTLEMENT_REGIONS:
+            entry["samplePoints"] = spread_towns(osm_towns[NATURAL_EARTH_AREAS[region.id].towns], outline, entry["diagonalMeters"])
         entries.append(entry)
 
     report_quality(exact_by_level, outlines, entries)
