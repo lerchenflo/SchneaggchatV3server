@@ -7,7 +7,7 @@ import org.springframework.data.mongodb.repository.MongoRepository
 interface SchneaggguessDailyAttemptRepository : MongoRepository<SchneaggguessDailyAttempt, ObjectId> {
     fun findByUserIdAndDay(userId: ObjectId, day: Long): SchneaggguessDailyAttempt?
 
-    fun findByDayAndUserIdIn(day: Long, userIds: Collection<ObjectId>): List<SchneaggguessDailyAttempt>
+    fun findByDay(day: Long): List<SchneaggguessDailyAttempt>
 
     fun deleteByUserId(userId: ObjectId)
 }

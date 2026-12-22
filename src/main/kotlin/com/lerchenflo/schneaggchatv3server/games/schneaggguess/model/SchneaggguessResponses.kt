@@ -68,8 +68,8 @@ fun SchneaggguessDailyGuess.toResponse() = SchneaggguessDailyGuessResponse(
     timeMillis = timeMillis,
 )
 
-/** A friend's guess of one daily round, shown as a pin once the player guessed that round too. */
-data class SchneaggguessFriendGuessResponse(
+/** Another player's guess of one daily round, shown as a pin once the caller guessed that round too. */
+data class SchneaggguessPlayerGuessResponse(
     val userId: String,
     val lat: Double,
     val long: Double,

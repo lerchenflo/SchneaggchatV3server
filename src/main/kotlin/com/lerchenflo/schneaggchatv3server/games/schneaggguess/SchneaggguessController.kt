@@ -5,7 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.GamesService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyRankingResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyStartResponse
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessFriendGuessResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPlayerGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionOverviewResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionsResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessStartResponse
@@ -95,11 +95,11 @@ class SchneaggguessController(
         )
     }
 
-    @GetMapping("/daily/friends")
-    fun dailyFriends(@RequestParam day: Long, @RequestParam round: Int): List<SchneaggguessFriendGuessResponse> {
+    @GetMapping("/daily/guesses")
+    fun dailyGuesses(@RequestParam day: Long, @RequestParam round: Int): List<SchneaggguessPlayerGuessResponse> {
         val requesterId = requireAuth()
         require(round in 1..5) { "Round must be 1 to 5" }
-        return dailyService.friendsGuesses(requesterId, day, round)
+        return dailyService.othersGuesses(requesterId, day, round)
     }
 
     @GetMapping("/daily/ranking")

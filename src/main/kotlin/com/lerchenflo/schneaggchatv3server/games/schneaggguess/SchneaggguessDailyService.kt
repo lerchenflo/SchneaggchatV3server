@@ -10,8 +10,8 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyStartResponse
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessFriendGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhotoResponse
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPlayerGuessResponse
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.mapillaryPageUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.toResponse
 import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
@@ -101,27 +101,34 @@ class SchneaggguessDailyService(
     }
 
     /**
-     * Accepted friends' guesses of [round] on [day], only once the player guessed that round too, so the
-     * pins can't give the answer away. Guess positions leave the server only through here.
+     * The other players' guesses of [round] on [day], only once the player guessed that round too, so the
+     * pins can't give the answer away. Guess positions leave the server only through here. Every
+     * friend, then the others with the best points until there are [MAX_PINS] (user 2026-12-22).
      */
-    fun friendsGuesses(requesterId: ObjectId, day: Long, round: Int): List<SchneaggguessFriendGuessResponse> {
-        val ownGuess = attemptRepository.findByUserIdAndDay(requesterId, day)?.guesses?.find { it.round == round }
+    fun othersGuesses(requesterId: ObjectId, day: Long, round: Int): List<SchneaggguessPlayerGuessResponse> {
+        val ownGuess = attemptRepository.findByUserIdAndDay(requesterId, day)?.guessOf(round)
         if (ownGuess == null) throw ResponseStatusException(HttpStatus.FORBIDDEN, "Guess this round first")
 
-        val friends = friendsLookupService.getFriends(requesterId)
-        if (friends.isEmpty()) return emptyList()
-        return attemptRepository.findByDayAndUserIdIn(day, friends).mapNotNull { attempt ->
-            attempt.guesses.find { it.round == round }?.let { guess ->
-                SchneaggguessFriendGuessResponse(
-                    userId = attempt.userId.toHexString(),
-                    lat = guess.lat,
-                    long = guess.long,
-                    points = guess.points,
-                    timeMillis = guess.timeMillis,
-                )
-            }
+        val friends = friendsLookupService.getFriends(requesterId).toSet()
+        val [ofFriends, ofStrangers] = attemptRepository.findByDay(day)
+            .filter { it.userId != requesterId }
+            .mapNotNull { attempt -> attempt.guessOf(round)?.let { attempt.userId to it } }
+            .partition { (userId, _) -> userId in friends }
+        val bestStrangers = ofStrangers
+            .sortedWith(compareByDescending<Pair<ObjectId, SchneaggguessDailyGuess>> { it.second.points }.thenBy { it.second.timeMillis })
+            .take((MAX_PINS - ofFriends.size).coerceAtLeast(0))
+        return (ofFriends + bestStrangers).map { (userId, guess) ->
+            SchneaggguessPlayerGuessResponse(
+                userId = userId.toHexString(),
+                lat = guess.lat,
+                long = guess.long,
+                points = guess.points,
+                timeMillis = guess.timeMillis,
+            )
         }
     }
+
+    private fun SchneaggguessDailyAttempt.guessOf(round: Int): SchneaggguessDailyGuess? = guesses.find { it.round == round }
 
     private fun sameOrConflict(saved: SchneaggguessDailyGuess, sent: SchneaggguessDailyGuess): SchneaggguessDailyGuessResponse {
         if (saved.copy(guessedAt = sent.guessedAt) != sent) {
@@ -205,6 +212,7 @@ class SchneaggguessDailyService(
 
     companion object {
         private val DAILY_ZONE = TimeZone.of("Europe/Vienna")
+        private const val MAX_PINS = 50
 
         /** The day key everywhere in the daily: epoch millis of 00:00 Europe/Vienna. */
         fun dayOf(instant: Instant): Long =

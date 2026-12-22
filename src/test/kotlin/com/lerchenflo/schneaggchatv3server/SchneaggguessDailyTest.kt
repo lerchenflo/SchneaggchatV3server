@@ -241,24 +241,49 @@ class SchneaggguessDailyTest {
     }
 
     @Test
-    fun `friends' pins of a round only after the own guess, only accepted friends who guessed it`() {
+    fun `everyone's pins of a round only after the own guess, without the own one`() {
         val anna = ObjectId()
-        val bob = ObjectId()
+        val stranger = ObjectId()
         every { attemptRepository.findByUserIdAndDay(player, today) } returns attemptWith(1, 2)
-        every { friendsLookupService.getFriends(player) } returns listOf(anna, bob)
-        every { attemptRepository.findByDayAndUserIdIn(today, listOf(anna, bob)) } returns listOf(
-            attemptWith(1, 2).copy(userId = anna),
-            // Bob hasn't guessed round 2 yet
-            attemptWith(1).copy(userId = bob),
+        every { friendsLookupService.getFriends(player) } returns listOf(anna)
+        every { attemptRepository.findByDay(today) } returns listOf(
+            attemptWith(1, 2),
+            // The stranger is further, Anna hasn't guessed round 2 yet
+            attemptWith(1, 2, 3).copy(userId = stranger),
+            attemptWith(1).copy(userId = anna),
         )
 
-        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ResponseStatusException> { service.friendsGuesses(player, today, 3) }.statusCode)
-        assertEquals(listOf(anna.toHexString() to 2000), service.friendsGuesses(player, today, 2).map { it.userId to it.points })
-        assertEquals(setOf(anna.toHexString(), bob.toHexString()), service.friendsGuesses(player, today, 1).map { it.userId }.toSet())
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ResponseStatusException> { service.othersGuesses(player, today, 3) }.statusCode)
+        assertEquals(listOf(stranger.toHexString() to 2000), service.othersGuesses(player, today, 2).map { it.userId to it.points })
+        assertEquals(listOf(anna, stranger).map { it.toHexString() }, service.othersGuesses(player, today, 1).map { it.userId })
+    }
+
+    @Test
+    fun `at most 50 pins, every friend and then the best of the others`() {
+        fun attemptOf(userId: ObjectId, points: Int, timeMillis: Long = 5000) = SchneaggguessDailyAttempt(
+            userId = userId, day = today, startedAt = now, guesses = listOf(SchneaggguessDailyGuess(1, 47.4, 9.7, points, timeMillis, now)),
+        )
+        val friends = List(60) { ObjectId() }
+        val strangers = List(60) { ObjectId() }
+        val slowBest = ObjectId()
+        every { attemptRepository.findByUserIdAndDay(player, today) } returns attemptWith(1)
+        every { attemptRepository.findByDay(today) } returns
+            strangers.mapIndexed { i, id -> attemptOf(id, points = 1000 + i) } +
+            attemptOf(slowBest, points = 1059, timeMillis = 9000) +
+            friends.map { attemptOf(it, points = 0) }
+
+        every { friendsLookupService.getFriends(player) } returns friends.take(2)
+        val pins = service.othersGuesses(player, today, 1).map { it.userId }
+        val bestFirst = listOf(strangers.last(), slowBest) + strangers.dropLast(1).reversed()
+        assertEquals((friends.take(2) + bestFirst.take(48)).map { it.toHexString() }, pins)
+
+        every { friendsLookupService.getFriends(player) } returns friends
+        assertEquals(friends.map { it.toHexString() }, service.othersGuesses(player, today, 1).map { it.userId })
     }
 
     @Test
     fun `without a started daily there are no pins`() {
-        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ResponseStatusException> { service.friendsGuesses(player, today, 1) }.statusCode)
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ResponseStatusException> { service.othersGuesses(player, today, 1) }.statusCode)
+        verify(exactly = 0) { attemptRepository.findByDay(any()) }
     }
 }
