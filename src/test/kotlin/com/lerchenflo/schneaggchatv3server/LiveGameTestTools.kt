@@ -1,0 +1,121 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.LiveResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameScheduler
+import com.lerchenflo.schneaggchatv3server.games.live.lobby.LobbyManager
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
+import com.lerchenflo.schneaggchatv3server.util.Json
+import io.mockk.every
+import io.mockk.mockk
+import org.bson.types.ObjectId
+import org.springframework.web.socket.CloseStatus
+import org.springframework.web.socket.TextMessage
+import org.springframework.web.socket.WebSocketSession
+import tools.jackson.databind.JsonNode
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+
+/** Runs everything at once on the calling thread. */
+internal class DirectExecutor : AbstractExecutorService() {
+    override fun execute(command: Runnable) = command.run()
+    override fun shutdown() = Unit
+    override fun shutdownNow(): List<Runnable> = emptyList()
+    override fun isShutdown() = false
+    override fun isTerminated() = false
+    override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+}
+
+/** A player with a fake socket: sends frames as JSON and keeps what the server sent. */
+internal class LivePlayer(val name: String, private val world: LiveWorld, val id: ObjectId = ObjectId.get()) {
+    val hex: String = id.toHexString()
+    val received: MutableList<JsonNode> = CopyOnWriteArrayList()
+    var closedWith: CloseStatus? = null
+    lateinit var connection: LiveConnection
+
+    fun connect(friends: Set<ObjectId> = emptySet()): LivePlayer {
+        val session = mockk<WebSocketSession>()
+        every { session.sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { received.add(Json.mapper.readTree(it.payload)) } }
+        every { session.close(any()) } answers { closedWith = firstArg() }
+        closedWith = null
+        connection = LiveConnection(id, session, DirectExecutor()) { world.time }
+        connection.friends = friends
+        world.connections.add(connection)
+        world.manager.connected(connection)
+        return this
+    }
+
+    fun disconnect() = world.manager.disconnected(connection)
+
+    /** The error code, null when the frame was accepted. */
+    fun send(json: String): String? {
+        val before = received.size
+        return try {
+            world.manager.handle(connection, ClientFrameParser.parse(Json.mapper.readTree(json)), ref = "r1")
+            received.drop(before).find { it.type == "error" }?.get("code")?.stringValue()
+        } catch (e: LiveRefusal) {
+            e.code.name
+        }
+    }
+
+    fun game(payload: String): String? = send("""{"type":"game","payload":$payload}""")
+
+    fun all(type: String): List<JsonNode> = received.filter { it.type == type }
+
+    fun last(type: String): JsonNode = all(type).last()
+
+    fun games(t: String): List<JsonNode> = all("game").map { it.get("payload") }.filter { it.get("t").stringValue() == t }
+
+    val lobby: JsonNode get() = last("lobby")
+    val phase: String get() = lobby.get("phase").stringValue()
+
+    private val JsonNode.type: String get() = get("type").stringValue()
+}
+
+/** The lobby layer with a hand-moved clock and without threads. */
+internal class LiveWorld(vararg definitions: LiveGameDefinition) {
+    @Volatile var time = 1_800_000_000_000L
+    val connections = LiveConnections()
+    val results = mockk<LiveResults>(relaxed = true)
+    private val ticks = CopyOnWriteArrayList<() -> Unit>()
+    val scheduler = mockk<LiveGameScheduler> {
+        every { every(any(), any()) } answers {
+            val action = secondArg<() -> Unit>()
+            ticks += action
+            mockk(relaxed = true) { every { cancel(any()) } answers { ticks.remove(action) } }
+        }
+        every { background } returns DirectExecutor()
+    }
+    val manager = LobbyManager(definitions.toList(), connections, results, scheduler).also { it.now = { time } }
+
+    val runningTimers: Int get() = ticks.size
+
+    fun player(name: String, friends: Set<ObjectId> = emptySet()) = LivePlayer(name, this).connect(friends)
+
+    /** Moves the clock in steps of 100 ms, with a lobby sweep and a game tick each. */
+    fun pass(millis: Long) {
+        repeat((millis / 100).toInt()) {
+            time += 100
+            manager.sweep()
+            ticks.toList().forEach { it() }
+        }
+    }
+
+    /** A public lobby of the first player with everybody in it and ready. */
+    fun lobby(gameId: String, vararg players: LivePlayer): String {
+        players.first().send("""{"type":"createLobby","gameId":"$gameId","visibility":"PUBLIC"}""")
+        val lobbyId = players.first().lobby.get("lobbyId").stringValue()
+        players.drop(1).forEach { it.send("""{"type":"joinLobby","lobbyId":"$lobbyId"}""") }
+        return lobbyId
+    }
+
+    fun start(vararg players: LivePlayer) {
+        players.forEach { it.send("""{"type":"setReady","ready":true}""") }
+        players.first().send("""{"type":"start"}""")
+        pass(3_000)
+    }
+}

@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""
+Client for the live games socket (/gamews), standard library only. Used by live_test.py, and by hand
+to fill a lobby with players:
+
+  live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
+  live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
+                                                                  [--public] [--skill 0.8] [--wait 60]
+
+With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
+match once everybody in it is ready; --wait gives people in the app that many seconds to join.
+"""
+import argparse, base64, json, math, os, random, socket, struct, sys, threading, time, urllib.error, urllib.request
+
+PROTOCOL = 1
+FAKE_GRID_DEGREES = 0.003  # fake_mapillary.py: the image id in its photo URLs is the position
+
+
+class Http:
+    def __init__(self, port):
+        self.base = f'http://127.0.0.1:{port}'
+
+    def call(self, method, path, token=None, body=None):
+        headers = {'Content-Type': 'application/json', **({'Authorization': f'Bearer {token}'} if token else {})}
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.base + path, data, headers, method=method), timeout=20) as answer:
+                return answer.status, answer.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode(errors='replace')
+
+    def login(self, user, password):
+        code, text = self.call('POST', '/auth/login', body={
+            'username': user, 'password': password, 'deviceName': f'live test - androidId: {user}', 'deviceType': 'ANDROID'})
+        if code != 200:
+            raise SystemExit(f'login of {user} failed: {code} {text[:200]}')
+        return json.loads(text)['accessToken']
+
+
+def user_id(token):
+    part = token.split('.')[1]
+    return json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))['sub']
+
+
+class LiveSocket:
+    """One connection. Every text frame the server sent is in [frames], in order."""
+
+    def __init__(self, port, token, hello=True, path='/gamews'):
+        self.frames, self.close_code, self.closed = [], None, threading.Event()
+        self.news = threading.Condition()
+        self.socket = socket.create_connection(('127.0.0.1', port), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        auth = f'Authorization: Bearer {token}\r\n' if token else ''
+        self.socket.sendall(f'GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                            f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{auth}\r\n'.encode())
+        head = b''
+        while b'\r\n\r\n' not in head:
+            byte = self.socket.recv(1)
+            if not byte:
+                break
+            head += byte
+        self.status = int(head.split(b' ')[1]) if head else 0
+        if self.status != 101:
+            self.socket.close()
+            self.closed.set()
+            return
+        self.socket.settimeout(None)
+        threading.Thread(target=self._read, daemon=True).start()
+        if hello:
+            self.send(type='hello', protocol=PROTOCOL)
+
+    def _exactly(self, count):
+        data = b''
+        while len(data) < count:
+            chunk = self.socket.recv(count - len(data))
+            if not chunk:
+                raise ConnectionError
+            data += chunk
+        return data
+
+    def _read(self):
+        text = b''
+        try:
+            while True:
+                first, second = self._exactly(2)
+                size = second & 127
+                if size == 126:
+                    size = struct.unpack('>H', self._exactly(2))[0]
+                elif size == 127:
+                    size = struct.unpack('>Q', self._exactly(8))[0]
+                data, kind = self._exactly(size), first & 15
+                if kind in (0, 1):
+                    text += data
+                    if first & 128:
+                        with self.news:
+                            self.frames.append(json.loads(text))
+                            self.news.notify_all()
+                        text = b''
+                elif kind == 9:
+                    self.send_raw(data, opcode=10)
+                elif kind == 8:
+                    self.close_code = struct.unpack('>H', data[:2])[0] if len(data) >= 2 else None
+                    return
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.closed.set()
+            with self.news:
+                self.news.notify_all()
+
+    def send(self, **frame):
+        self.send_raw(json.dumps(frame).encode())
+
+    def send_raw(self, data, opcode=1):
+        mask = os.urandom(4)
+        size = bytes([128 | len(data)]) if len(data) < 126 else bytes([128 | 126]) + struct.pack('>H', len(data)) if len(data) < 65536 \
+            else bytes([128 | 127]) + struct.pack('>Q', len(data))
+        repeated = (mask * (len(data) // 4 + 1))[:len(data)]
+        try:
+            self.socket.sendall(bytes([128 | opcode]) + size + mask + bytes(a ^ b for a, b in zip(data, repeated)))
+        except OSError:
+            pass  # the server closed; close_code says why
+
+    def close(self):
+        self.send_raw(struct.pack('>H', 1000), opcode=8)
+        self.closed.wait(3)
+        self.socket.close()
+
+    def vanish(self):
+        """The connection breaks without a close frame."""
+        self.socket.shutdown(socket.SHUT_RDWR)
+        self.socket.close()
+
+    def wait(self, test, timeout=10, start=0):
+        """The first frame from index [start] on for which test(frame) holds, None when none comes."""
+        until = time.time() + timeout
+        with self.news:
+            index = start
+            while True:
+                while index < len(self.frames):
+                    if test(self.frames[index]):
+                        return self.frames[index]
+                    index += 1
+                left = until - time.time()
+                if left <= 0 or self.closed.is_set():
+                    return None
+                self.news.wait(left)
+
+
+class Player:
+    def __init__(self, http, port, name, password):
+        self.http, self.port, self.name = http, port, name
+        self.token = http.login(name, password)
+        self.id = user_id(self.token)
+        self.socket = None
+
+    def connect(self):
+        self.socket = LiveSocket(self.port, self.token)
+        if not self.wait_type('welcome'):
+            raise SystemExit(f'{self.name}: no welcome (HTTP {self.socket.status}, closed with {self.socket.close_code})')
+        return self
+
+    def wait_type(self, kind, timeout=10, start=0, **fields):
+        return self.socket.wait(lambda f: f['type'] == kind and all(f.get(k) == v for k, v in fields.items()), timeout, start)
+
+    def wait_game(self, t, timeout=30, start=0, **fields):
+        frame = self.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == t
+                                 and all(f['payload'].get(k) == v for k, v in fields.items()), timeout, start)
+        return frame and frame['payload']
+
+    def games(self, t):
+        return [f['payload'] for f in self.socket.frames if f['type'] == 'game' and f['payload']['t'] == t]
+
+    def ask(self, timeout=5, **frame):
+        """Sends a frame that must be refused; the error code, None when no error comes."""
+        ref = f'r{random.randrange(10 ** 9)}'
+        self.socket.send(**frame, ref=ref)
+        error = self.wait_type('error', timeout, ref=ref)
+        return error and error['code']
+
+    def game(self, **payload):
+        self.socket.send(type='game', payload=payload)
+
+    def ask_game(self, **payload):
+        return self.ask(type='game', payload=payload)
+
+    def lobby(self):
+        """The newest lobby state."""
+        return next((f for f in reversed(self.socket.frames) if f['type'] == 'lobby'), None)
+
+    def wait_lobby(self, test, timeout=10):
+        """Waits until a lobby state passes the test; looks at the newest one first."""
+        newest = self.lobby()
+        if newest and test(newest):
+            return newest
+        return self.socket.wait(lambda f: f['type'] == 'lobby' and test(f), timeout, start=len(self.socket.frames))
+
+
+def place_of(photo, skill):
+    """A guess near the photo when it is from fake_mapillary.py, else somewhere in Vorarlberg."""
+    image = photo['url'].rsplit('/', 1)[-1].split('.')[0]
+    if 'fake-mapillary' in photo['url'] and image.isdigit():
+        lat, long = (int(image[:-6]) - 100_000) * FAKE_GRID_DEGREES, (int(image[-6:]) - 200_000) * FAKE_GRID_DEGREES
+        spread = (1 - skill) * 0.5
+        return max(-90, min(90, random.gauss(lat, spread))), max(-180, min(180, random.gauss(long, spread)))
+    return random.uniform(46.9, 47.55), random.uniform(9.6, 10.2)
+
+
+def play_guess_match(player, skill, think=(0.5, 3), log=lambda text: None):
+    """Guesses every round until the match ends; the matchEnd payload, None when it stopped."""
+    start = len(player.socket.frames) - 1
+    done = 0
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
+                                              or f['payload']['t'] == 'roundStart' and f['payload']['round'] > done))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and done > 0), 150, max(start, 0))
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        payload = frame['payload']
+        if payload['t'] == 'matchEnd':
+            return payload
+        done = payload['round']
+        me = next((s for s in payload['standings'] if s['userId'] == player.id), None)
+        if me and not me['eliminated']:
+            time.sleep(max(0, payload['startsAt'] / 1000 - time.time()) + random.uniform(*think))
+            lat, long = place_of(payload['photo'], skill)
+            player.game(t='guess', round=done, lat=lat, long=long)
+        end = player.wait_game('roundEnd', 150, round=done)
+        if end and end['nextAt'] and me and not me['eliminated']:
+            mine = next((g for g in end['guesses'] if g['userId'] == player.id), {})
+            log(f"{player.name}: round {done}: {mine.get('points')} points, damage {mine.get('damage')}")
+            time.sleep(random.uniform(*think))
+            player.game(t='continue', round=done)
+
+
+def distance_meters(lat1, long1, lat2, long2):
+    a, b = math.radians(lat1), math.radians(lat2)
+    h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(long2 - long1) / 2) ** 2
+    return 6_371_000 * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h))
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument('--port', type=int, required=True)
+    args.add_argument('--password', required=True)
+    args.add_argument('--users', required=True, help='user names, comma separated')
+    where = args.add_mutually_exclusive_group(required=True)
+    where.add_argument('--join', metavar='LOBBY_ID')
+    where.add_argument('--create', action='store_true')
+    args.add_argument('--mode', default='POINTS', choices=['POINTS', 'DUEL'])
+    args.add_argument('--region')
+    args.add_argument('--public', action='store_true')
+    args.add_argument('--skill', type=float, default=0.8, help='0 to 1, 1 = always the exact place')
+    args.add_argument('--wait', type=float, default=0, help='seconds others have to join')
+    o = args.parse_args()
+
+    http = Http(o.port)
+    players = [Player(http, o.port, name, o.password).connect() for name in o.users.split(',')]
+    lobby_id = o.join
+    if o.create:
+        host = players[0]
+        host.socket.send(type='createLobby', gameId='SCHNEAGGGUESS_LIVE', visibility='PUBLIC' if o.public else 'FRIENDS')
+        lobby_id = host.wait_type('lobby')['lobbyId']
+        host.socket.send(type='setSettings', settings={'mode': o.mode, **({'region': o.region} if o.region else {})})
+    print('lobby', lobby_id, flush=True)
+    for player in players[1 if o.create else 0:]:
+        player.socket.send(type='joinLobby', lobbyId=lobby_id)
+    time.sleep(o.wait)
+    for player in players:
+        if not player.wait_type('lobby'):
+            raise SystemExit(f"{player.name} could not join: {[f for f in player.socket.frames if f['type'] == 'error']}")
+        player.socket.send(type='setReady', ready=True)
+    if o.create:
+        players[0].wait_lobby(lambda l: all(m['ready'] for m in l['members'] if m['role'] == 'PLAYER'), timeout=300)
+        players[0].socket.send(type='start')
+
+    ends = {}
+
+    def play(player):
+        ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
+    threads = [threading.Thread(target=play, args=(player,)) for player in players]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    names = {player.id: player.name for player in players}
+    for standing in (next(iter(ends.values())) or {}).get('standings', []):
+        print(standing['place'], names.get(standing['userId'], standing['userId']), standing['totalPoints'], standing['health'])
+    for player in players:
+        player.socket.close()
+    sys.exit(0 if all(ends.values()) else 1)
+
+
+if __name__ == '__main__':
+    main()

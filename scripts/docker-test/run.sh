@@ -3,9 +3,10 @@
 # Runs the tests against throwaway Mongo and Redis containers. Never touches ./mongodb_data or the
 # docker-compose stack, and removes everything it started when it ends.
 #
-#   scripts/docker-test/run.sh          unit tests, the end-to-end test, then the API test
+#   scripts/docker-test/run.sh          unit tests, the end-to-end test, the live games test, then the API test
 #   scripts/docker-test/run.sh unit     only ./gradlew test (contextLoads needs the containers)
 #   scripts/docker-test/run.sh e2e      only the end-to-end test
+#   scripts/docker-test/run.sh live     only the live games test (/gamews: lobbies, rights, whole matches)
 #   scripts/docker-test/run.sh api      only the API test (fills every field, calls every route)
 #
 # The e2e and API tests run the server in a container built from ./Dockerfile, so /app (images,
@@ -14,8 +15,8 @@
 #
 # On macOS it starts Docker Desktop when the daemon is not running, and leaves it running.
 #
-# COVERAGE=1 scripts/docker-test/run.sh [e2e|api|all]: runs the server with the JaCoCo agent and
-# writes which code the e2e and API tests reached to build/docker-test-coverage/ (html/index.html,
+# COVERAGE=1 scripts/docker-test/run.sh [e2e|live|api|all]: runs the server with the JaCoCo agent and
+# writes which code the e2e, live and API tests reached to build/docker-test-coverage/ (html/index.html,
 # report.xml, uncovered.txt = every line and branch no test reached, per file). A failing test
 # still gets its report; the script fails at the end then. The agent and CLI jars are downloaded
 # once from Maven Central into that folder.
@@ -23,22 +24,28 @@
 set -euo pipefail
 
 MODE="${1:-all}"
-case "$MODE" in all|unit|e2e|api) ;; *) echo "Usage: $0 [all|unit|e2e|api]" >&2; exit 2 ;; esac
+case "$MODE" in all|unit|e2e|live|api) ;; *) echo "Usage: $0 [all|unit|e2e|live|api]" >&2; exit 2 ;; esac
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/scripts/docker-test"
 
-MONGO_CONTAINER=schneaggchat-test-mongo
-REDIS_CONTAINER=schneaggchat-test-redis
-MAPILLARY_CONTAINER=schneaggchat-test-mapillary
+# TEST_SLOT=1 (2, 3, ...): own containers and ports, so several runs can go side by side
+TEST_SLOT="${TEST_SLOT:-0}"
+[[ "$TEST_SLOT" =~ ^[0-9]$ ]] || { echo "TEST_SLOT must be 0 to 9" >&2; exit 2; }
+SLOT_NAME=""
+[[ "$TEST_SLOT" == 0 ]] || SLOT_NAME="-$TEST_SLOT"
+
+MONGO_CONTAINER=schneaggchat-test-mongo$SLOT_NAME
+REDIS_CONTAINER=schneaggchat-test-redis$SLOT_NAME
+MAPILLARY_CONTAINER=schneaggchat-test-mapillary$SLOT_NAME
 MAPILLARY_FAKE_PORT=8000
 MAPILLARY_FAKE_TOKEN=fake-test-token
-SERVER_CONTAINER=schneaggchat-test-server
+SERVER_CONTAINER=schneaggchat-test-server$SLOT_NAME
 SERVER_IMAGE=schneaggchat-test-server
-TEST_NETWORK=schneaggchat-test-net
-MONGO_PORT=27117
-REDIS_PORT=6479
-SERVER_PORT=18080
+TEST_NETWORK=schneaggchat-test-net$SLOT_NAME
+MONGO_PORT=$((27117 + TEST_SLOT))
+REDIS_PORT=$((6479 + TEST_SLOT))
+SERVER_PORT=$((18080 + TEST_SLOT))
 SERVER_LOG="$(mktemp -t schneaggchat-e2e.XXXXXX)"
 COVERAGE="${COVERAGE:-0}"
 JACOCO_VERSION=0.8.16
@@ -241,6 +248,15 @@ run_e2e_test() {
     finish_test "$status"
 }
 
+# Rate limiting of the HTTP routes is off here: many logins and handshakes from one address
+run_live_test() {
+    echo "== Live games test"
+    COV_NAME=live start_server -e RATE_LIMIT_ENABLED=false
+    local status=0
+    python3 -I "$HERE/live_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" || status=$?
+    finish_test "$status"
+}
+
 # Rate limiting is off here: the test sends hundreds of requests in seconds from one address.
 # The media retention job runs every 2 seconds instead of daily, the test moves sendDate back.
 
@@ -282,6 +298,7 @@ start_containers
 
 [[ "$MODE" == all || "$MODE" == unit ]] && run_unit_tests
 [[ "$MODE" == all || "$MODE" == e2e ]] && run_e2e_test
+[[ "$MODE" == all || "$MODE" == live ]] && run_live_test
 [[ "$MODE" == all || "$MODE" == api ]] && run_api_test
 
 [[ "$COVERAGE" == 1 && "$MODE" != unit ]] && coverage_report

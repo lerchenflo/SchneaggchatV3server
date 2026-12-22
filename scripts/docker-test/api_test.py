@@ -5439,6 +5439,12 @@ check(ov.get('AT-8-803', {}).get('myBestScore') == 12_000 and ov.get('AT-8-803',
 check([(ov.get(r, {}).get('myRank'), ov.get(r, {}).get('playerCount')) for r in ('AT-8-803', 'AT-8')] == [(2, 2), (1, 1)],
       'schneaggguess: overview with my place and the player count')
 
+# Live games are written by the server only (games/live, tested in live_test.py)
+deny('Results of SCHNEAGG_IO are recorded by the server', 'POST', '/games/upsert', tg1, 'live game: no score from a client',
+     body={'gameId': 'SCHNEAGG_IO', 'score': 1, 'timeMillis': 0})
+deny('Results of SCHNEAGG_IO are recorded by the server', 'POST', '/games/upsertbatch', tg1, 'live game: no batch from a client',
+     body={'gameId': 'SCHNEAGG_IO', 'scores': [{'userId': ug1, 'score': 1}]})
+
 # Refusals. The start limit (429, SCHNEAGGGUESS_START) can't be reached here: run.sh starts this server with rate limits off.
 deny('Unknown region', 'POST', f'{SG}/start', tg1, 'schneaggguess start: unknown region', ok=404, body={'regionId': 'AT-9'})
 deny('Region id must not be blank', 'POST', f'{SG}/start', tg1, 'schneaggguess start: blank region', body={'regionId': ' '})

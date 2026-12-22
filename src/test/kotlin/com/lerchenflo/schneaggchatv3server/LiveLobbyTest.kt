@@ -1,0 +1,485 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.FrameRateLimit
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
+import com.lerchenflo.schneaggchatv3server.games.model.Game
+import com.lerchenflo.schneaggchatv3server.util.Json
+import io.mockk.verify
+import org.bson.types.ObjectId
+import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
+import kotlin.concurrent.thread
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Lobbies, invites and the match frame around a game (docs/LIVE_GAMES_SERVER_PLAN.md, sections 3 to 6). */
+class LiveLobbyTest {
+
+    /** Two seats, two teams; the input decides what happens. */
+    private class TestGame(override val gameId: String = "TEST", override val maxPlayers: Int = 2) : LiveGameDefinition {
+        override val minPlayers = 1
+        override val supportsTeams = true
+        val events = mutableListOf<String>()
+
+        override fun settings() = listOf(
+            SettingSpec.choice("mode", listOf("A", "B"), "A", resetsReady = true),
+            SettingSpec.bool("rush", false, resetsReady = false),
+        )
+        override fun teamCount(settings: Map<String, Any>) = 2
+        override fun playersPickTeams(settings: Map<String, Any>) = settings["mode"] == "A"
+
+        override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long) = object : LiveGame {
+            override val tickMillis = 100L
+            override fun onInput(userId: ObjectId, payload: JsonNode) {
+                when (payload.get("t").stringValue()) {
+                    "finish" -> context.finish(GameResults(mapOf("won" to userId.toHexString()), listOf(ServerScore(userId, Game.SCHNEAGG_IO, 1, 0))))
+                    "crash" -> error("bug")
+                    "shout" -> context.broadcast(mapOf("t" to "shout"))
+                    else -> context.sendError(userId, "NO_SUCH_MOVE", "?")
+                }
+            }
+            override fun tick(nowMillis: Long) = Unit
+            override fun onDisconnect(userId: ObjectId) { events += "gone $userId" }
+            override fun onArrive(userId: ObjectId) {
+                events += "here $userId"
+                context.send(userId, mapOf("t" to "snapshot"))
+            }
+        }
+    }
+
+    private val game = TestGame()
+    private val world = LiveWorld(game, TestGame("BIG", maxPlayers = 8))
+    private val anna = world.player("anna")
+    private val ben = world.player("ben")
+    private val cleo = world.player("cleo")
+
+    private fun LivePlayer.join(lobbyId: String, asSpectator: Boolean = false) = send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":$asSpectator}""")
+    private fun LivePlayer.ready(ready: Boolean = true) = send("""{"type":"setReady","ready":$ready}""")
+    private fun LivePlayer.member(of: LivePlayer): JsonNode? = lobby.get("members").find { it.get("userId").stringValue() == of.hex }
+    private fun LivePlayer.role(of: LivePlayer) = member(of)?.get("role")?.stringValue()
+    private fun LivePlayer.isReady(of: LivePlayer) = member(of)?.get("ready")?.booleanValue()
+    private val LivePlayer.host get() = lobby.get("hostId").stringValue()
+
+    // ── Connection ──
+
+    @Test
+    fun `hello answers with catalog, online list and lobbies`() {
+        val welcome = anna.last("welcome")
+        assertEquals(anna.hex, welcome.get("userId").stringValue())
+        assertTrue(welcome.get("lobbyId").isNull)
+        assertEquals(listOf("TEST", "BIG"), welcome.get("games").toList().map { it.get("gameId").stringValue() })
+        assertEquals(1, anna.all("online").size)
+        assertEquals(1, anna.all("lobbies").size)
+    }
+
+    @Test
+    fun `a second connection replaces the first and keeps the lobby`() {
+        val lobbyId = world.lobby("TEST", anna, ben)
+        val old = anna.connection
+        val second = LivePlayer("anna2", world, anna.id).connect()
+        assertEquals(LiveConnections.REPLACED, anna.closedWith)
+        assertEquals(lobbyId, second.last("welcome").get("lobbyId").stringValue())
+        world.manager.disconnected(old)
+        assertEquals(true, second.member(second)?.get("connected")?.booleanValue())
+    }
+
+    @Test
+    fun `online shows friends only, and the number of everybody`() {
+        val dora = world.player("dora", friends = setOf(anna.id, ObjectId.get()))
+        assertEquals(listOf(anna.hex), dora.last("online").get("friendIds").toList().map { it.stringValue() })
+        world.pass(2_000)
+        assertEquals(4, anna.last("online").get("total").intValue())
+        assertEquals(0, anna.last("online").get("friendIds").size())
+    }
+
+    // ── Who may see and join ──
+
+    @Test
+    fun `visibility decides who sees and joins a lobby`() {
+        val friend = world.player("friend", friends = setOf(anna.id))
+        val lobbyId = world.lobby("BIG", anna)
+        fun LivePlayer.sees(): Boolean { world.pass(600); return last("lobbies").get("items").size() == 1 }
+
+        assertTrue(ben.sees())
+        anna.send("""{"type":"setVisibility","visibility":"FRIENDS"}""")
+        assertTrue(!ben.sees() && friend.sees())
+        assertEquals("NOT_ALLOWED", ben.join(lobbyId))
+        anna.send("""{"type":"setVisibility","visibility":"PRIVATE"}""")
+        assertTrue(!friend.sees() && anna.sees())
+        assertEquals("NOT_ALLOWED", friend.join(lobbyId))
+        assertEquals("LOBBY_NOT_FOUND", friend.join(ObjectId.get().toHexString()))
+    }
+
+    @Test
+    fun `without a free seat you watch, and move up only if you did not choose to watch`() {
+        val dora = world.player("dora")
+        val lobbyId = world.lobby("TEST", anna, ben, cleo)
+        dora.join(lobbyId, asSpectator = true)
+        assertEquals("SPECTATOR", anna.role(cleo))
+        assertEquals("NO_FREE_SEAT", cleo.send("""{"type":"setRole","role":"PLAYER"}"""))
+
+        world.start(anna, ben)
+        anna.game("""{"t":"finish"}""")
+        ben.send("""{"type":"leaveLobby"}""")
+        anna.send("""{"type":"toLobby"}""")
+        assertEquals("PLAYER", anna.role(cleo))
+        assertEquals("SPECTATOR", anna.role(dora))
+    }
+
+    @Test
+    fun `joining another lobby leaves the old one`() {
+        val first = world.lobby("BIG", anna, ben)
+        world.lobby("BIG", cleo)
+        ben.join(cleo.lobby.get("lobbyId").stringValue())
+        assertEquals("REPLACED", ben.last("lobbyLeft").get("reason").stringValue())
+        assertNull(anna.member(ben))
+        assertEquals("ALREADY_MEMBER", anna.join(first))
+    }
+
+    @Test
+    fun `a refused join keeps the old lobby`() {
+        val hidden = world.lobby("BIG", anna)
+        anna.send("""{"type":"setVisibility","visibility":"PRIVATE"}""")
+        world.lobby("BIG", ben)
+        assertEquals("NOT_ALLOWED", ben.join(hidden))
+        assertEquals(0, ben.all("lobbyLeft").size)
+    }
+
+    @Test
+    fun `a kicked user never comes back`() {
+        val lobbyId = world.lobby("BIG", anna, ben)
+        assertEquals("NOT_HOST", ben.send("""{"type":"kick","userId":"${anna.hex}"}"""))
+        assertEquals("NOT_MEMBER", anna.send("""{"type":"kick","userId":"${cleo.hex}"}"""))
+        assertEquals("NOT_ALLOWED", anna.send("""{"type":"kick","userId":"${anna.hex}"}"""))
+        assertNull(anna.send("""{"type":"kick","userId":"${ben.hex}"}"""))
+        assertEquals("KICKED", ben.last("lobbyLeft").get("reason").stringValue())
+        assertEquals("KICKED", ben.join(lobbyId))
+        world.pass(600)
+        assertEquals(0, ben.last("lobbies").get("items").size())
+    }
+
+    // ── Host ──
+
+    @Test
+    fun `only the host changes the lobby`() {
+        world.lobby("BIG", anna, ben)
+        listOf(
+            """{"type":"setVisibility","visibility":"PRIVATE"}""", """{"type":"setGame","gameId":"TEST"}""",
+            """{"type":"setSettings","settings":{"mode":"B"}}""", """{"type":"shuffleTeams"}""",
+            """{"type":"assignTeam","userId":"${anna.hex}","team":1}""", """{"type":"start"}""",
+        ).forEach { assertEquals("NOT_HOST", ben.send(it), it) }
+        listOf("start", "cancelStart", "toLobby", "leaveLobby", "shuffleTeams").forEach { assertEquals("NOT_MEMBER", cleo.send("""{"type":"$it"}"""), it) }
+    }
+
+    @Test
+    fun `the longest connected member becomes host, and the last one closes the lobby`() {
+        world.lobby("BIG", anna, ben, cleo)
+        ben.disconnect()
+        anna.send("""{"type":"leaveLobby"}""")
+        assertEquals(cleo.hex, cleo.host)
+        cleo.send("""{"type":"leaveLobby"}""")
+        world.pass(31_000)
+        assertEquals(0, cleo.last("lobbies").get("items").size())
+    }
+
+    // ── Settings, ready, teams ──
+
+    @Test
+    fun `settings are checked, and only marked ones reset ready`() {
+        world.lobby("BIG", anna, ben)
+        ben.ready()
+        assertNull(anna.send("""{"type":"setSettings","settings":{"rush":true}}"""))
+        assertEquals(true, anna.isReady(ben))
+        assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"B"}}"""))
+        assertEquals(false, anna.isReady(ben))
+        listOf("""{"mode":"C"}""", """{"mode":true}""", """{"rush":"true"}""", """{"nope":true}""").forEach {
+            assertEquals("BAD_SETTINGS", anna.send("""{"type":"setSettings","settings":$it}"""), it)
+        }
+        assertEquals("""{"mode":"B","rush":true}""", anna.lobby.get("settings").toString())
+    }
+
+    @Test
+    fun `teams only where the game allows it, a move resets ready`() {
+        world.lobby("BIG", anna, ben)
+        ben.ready()
+        assertNull(ben.send("""{"type":"setTeam","team":1}"""))
+        assertEquals(false, anna.isReady(ben))
+        assertEquals("BAD_MESSAGE", ben.send("""{"type":"setTeam","team":2}"""))
+        anna.send("""{"type":"setSettings","settings":{"mode":"B"}}""")
+        assertEquals("NOT_ALLOWED", ben.send("""{"type":"setTeam","team":0}"""))
+        assertNull(anna.send("""{"type":"shuffleTeams"}"""))
+        assertEquals(setOf(0, 1), anna.lobby.get("members").toList().map { it.get("team").intValue() }.toSet())
+    }
+
+    @Test
+    fun `a new game resets ready and suggestions, and leaves too many players without a seat`() {
+        world.lobby("BIG", anna, ben, cleo)
+        ben.ready()
+        assertEquals("UNKNOWN_GAME", ben.send("""{"type":"suggestGame","gameId":"NOPE"}"""))
+        assertNull(ben.send("""{"type":"suggestGame","gameId":"TEST"}"""))
+        assertEquals("TEST", anna.lobby.get("suggestions").single().get("gameId").stringValue())
+        assertNull(anna.send("""{"type":"setGame","gameId":"TEST"}"""))
+        assertEquals(0, anna.lobby.get("suggestions").size())
+        assertEquals(false, anna.isReady(ben))
+        assertEquals("SPECTATOR", anna.role(cleo))
+        anna.send("""{"type":"setGame","gameId":"BIG"}""")
+        assertEquals("PLAYER", anna.role(cleo))
+    }
+
+    // ── Start ──
+
+    @Test
+    fun `the match starts after the countdown, once everybody is ready`() {
+        world.lobby("TEST", anna, ben)
+        anna.ready()
+        assertEquals("NOT_ALL_READY", anna.send("""{"type":"start"}"""))
+        ben.ready()
+        assertNull(anna.send("""{"type":"start"}"""))
+        assertEquals("STARTING", ben.phase)
+        assertEquals("WRONG_PHASE", anna.send("""{"type":"setSettings","settings":{"rush":true}}"""))
+        world.pass(2_900)
+        assertEquals("STARTING", ben.phase)
+        world.pass(100)
+        assertEquals("RUNNING", ben.phase)
+    }
+
+    @Test
+    fun `the countdown stops when a player is not ready, leaves or loses the connection, not for a spectator`() {
+        val lobbyId = world.lobby("TEST", anna, ben, cleo)
+        fun startAgain() { anna.ready(); ben.ready(); anna.send("""{"type":"start"}"""); assertEquals("STARTING", anna.phase) }
+        startAgain()
+        cleo.send("""{"type":"leaveLobby"}""")
+        assertEquals("STARTING", anna.phase)
+        ben.ready(false)
+        assertEquals("LOBBY", anna.phase)
+        startAgain()
+        anna.send("""{"type":"cancelStart"}""")
+        assertEquals("LOBBY", anna.phase)
+        startAgain()
+        ben.disconnect()
+        assertEquals("LOBBY", anna.phase)
+        assertEquals("NOT_ALL_READY", anna.send("""{"type":"start"}"""))
+        ben.connect()
+        startAgain()
+        ben.send("""{"type":"leaveLobby"}""")
+        assertEquals("LOBBY", anna.phase)
+        assertNull(ben.join(lobbyId))
+    }
+
+    // ── Match ──
+
+    @Test
+    fun `results are shown, written, and the lobby opens again by itself`() {
+        world.lobby("TEST", anna, ben)
+        assertEquals("NOT_RUNNING", ben.game("""{"t":"shout"}"""))
+        world.start(anna, ben)
+        assertEquals("NO_SUCH_MOVE", ben.game("""{"t":"dance"}"""))
+        assertEquals("r1", ben.last("error").get("ref").stringValue())
+        assertNull(ben.game("""{"t":"finish"}"""))
+        assertEquals("ENDED", anna.phase)
+        assertEquals(ben.hex, anna.lobby.get("results").get("won").stringValue())
+        verify(exactly = 1) { world.results.write(listOf(ServerScore(ben.id, Game.SCHNEAGG_IO, 1, 0))) }
+        assertEquals(0, world.runningTimers)
+        assertEquals("NOT_RUNNING", ben.game("""{"t":"finish"}"""))
+        world.pass(60_000)
+        assertEquals("LOBBY", anna.phase)
+        assertEquals(false, anna.isReady(ben))
+    }
+
+    @Test
+    fun `a bug in a game ends the match and keeps the lobby`() {
+        world.lobby("TEST", anna, ben)
+        world.start(anna, ben)
+        ben.game("""{"t":"crash"}""")
+        assertEquals("LOBBY", anna.phase)
+        assertEquals("MATCH_ABORTED", anna.last("error").get("code").stringValue())
+        assertEquals(0, world.runningTimers)
+        verify(exactly = 0) { world.results.write(any()) }
+    }
+
+    @Test
+    fun `players get their seat back, and broadcasts only after the snapshot`() {
+        val lobbyId = world.lobby("TEST", anna, ben)
+        world.start(anna, ben)
+        ben.disconnect()
+        ben.received.clear()
+        anna.game("""{"t":"shout"}""")
+        ben.connect()
+        anna.game("""{"t":"shout"}""")
+        assertEquals(listOf("snapshot", "shout"), ben.all("game").map { it.get("payload").get("t").stringValue() })
+        assertEquals(listOf("gone ${ben.id}", "here ${ben.id}"), game.events)
+
+        ben.send("""{"type":"leaveLobby"}""")
+        cleo.join(lobbyId)
+        ben.join(lobbyId)
+        assertEquals("PLAYER", anna.role(ben))
+        assertEquals("SPECTATOR", anna.role(cleo))
+        assertEquals(1, cleo.games("snapshot").size)
+    }
+
+    @Test
+    fun `a match without connected players ends after a minute, spectators stay`() {
+        world.lobby("TEST", anna, ben, cleo)
+        world.start(anna, ben)
+        anna.disconnect()
+        ben.disconnect()
+        world.pass(59_000)
+        assertEquals("RUNNING", cleo.phase)
+        world.pass(1_500)
+        assertEquals("LOBBY", cleo.phase)
+        assertEquals(cleo.hex, cleo.host)
+        assertEquals(1, cleo.lobby.get("members").size())
+        assertEquals(0, world.runningTimers)
+    }
+
+    @Test
+    fun `threads that join, leave and play at once never block each other`() {
+        val lobbyId = world.lobby("BIG", anna)
+        val players = (1..8).map { world.player("p$it") }
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val threads = players.mapIndexed { index, player ->
+            thread {
+                runCatching {
+                    repeat(400) { turn ->
+                        when ((turn + index) % 6) {
+                            0 -> player.join(lobbyId)
+                            1, 2 -> player.ready()
+                            3 -> player.game("""{"t":"shout"}""")
+                            4 -> if (turn % 5 == 0) { player.disconnect(); player.connect() } else player.game("""{"t":"finish"}""")
+                            else -> if (turn % 4 == 0) player.send("""{"type":"leaveLobby"}""")
+                        }
+                    }
+                }.onFailure(failures::add)
+            }
+        }
+        val timer = thread {
+            repeat(1_500) {
+                anna.ready()
+                anna.send("""{"type":"start"}""")
+                world.pass(100)
+            }
+        }
+        (threads + timer).forEach { it.join(30_000); assertTrue(!it.isAlive, "blocked: ${it.stackTrace.take(8)}") }
+        assertEquals(emptyList(), failures.toList())
+    }
+
+    @Test
+    fun `the match stops when everybody left`() {
+        world.lobby("TEST", anna, ben)
+        world.start(anna, ben)
+        listOf(anna, ben).forEach { it.send("""{"type":"leaveLobby"}""") }
+        assertEquals(0, world.runningTimers)
+    }
+
+    // ── Invites ──
+
+    @Test
+    fun `invites open a private lobby for a friend`() {
+        val dora = world.player("dora", friends = setOf(anna.id, ben.id))
+        val eva = world.player("eva", friends = setOf(dora.id))
+        world.lobby("BIG", dora)
+        dora.send("""{"type":"setVisibility","visibility":"PRIVATE"}""")
+        fun invite(who: String) = dora.send("""{"type":"invite","userId":"$who"}""")
+        fun LivePlayer.answer(accept: Boolean) = send("""{"type":"answerInvite","lobbyId":"${dora.lobby.get("lobbyId").stringValue()}","accept":$accept}""")
+
+        assertEquals("NOT_FRIENDS", invite(eva.hex))
+        assertEquals("INVITE_EXPIRED", anna.answer(true))
+        assertNull(invite(anna.hex))
+        assertEquals("ALREADY_INVITED", invite(anna.hex))
+        assertEquals(dora.hex, anna.last("invite").get("fromUserId").stringValue())
+        anna.disconnect(); anna.connect()
+        assertEquals(2, anna.all("invite").size, "an open invite comes again after a reconnect")
+        assertNull(anna.answer(true))
+        assertEquals(1, anna.all("inviteGone").size)
+        assertEquals("ALREADY_MEMBER", invite(anna.hex))
+
+        assertNull(invite(ben.hex))
+        assertNull(ben.answer(false))
+        assertEquals(true, dora.lobby.get("invites").single().get("declined").booleanValue())
+        assertEquals("INVITE_EXPIRED", ben.answer(true))
+        assertEquals("ALREADY_INVITED", invite(ben.hex))
+        world.pass(60_000)
+        assertEquals(0, dora.lobby.get("invites").size())
+        ben.disconnect()
+        assertEquals("NOT_ONLINE", invite(ben.hex))
+    }
+
+    // ── Limits ──
+
+    @Test
+    fun `a lobby holds 50 members`() {
+        val lobbyId = world.lobby("BIG", anna)
+        repeat(49) { assertNull(world.player("p$it").join(lobbyId)) }
+        assertEquals("LOBBY_FULL", ben.join(lobbyId))
+    }
+
+    @Test
+    fun `the server holds 100 lobbies`() {
+        repeat(100) { world.lobby("BIG", world.player("p$it")) }
+        assertEquals("SERVER_FULL", anna.send("""{"type":"createLobby","gameId":"BIG","visibility":"PUBLIC"}"""))
+    }
+
+    @Test
+    fun `too many frames are dropped, and a long flood closes the socket`() {
+        val limit = FrameRateLimit(0)
+        repeat(60) { assertEquals(FrameRateLimit.Verdict.OK, limit.check(0)) }
+        assertEquals(FrameRateLimit.Verdict.DROP_AND_TELL, limit.check(0))
+        assertEquals(FrameRateLimit.Verdict.DROP, limit.check(1))
+        assertEquals(FrameRateLimit.Verdict.OK, limit.check(100))
+        val verdicts = (100L..7_000L step 5).map { limit.check(it) }
+        assertTrue(FrameRateLimit.Verdict.CLOSE in verdicts)
+        // A client at the allowed speed is never touched
+        val calm = FrameRateLimit(0)
+        assertTrue((0L..60_000L step 50).all { calm.check(it) == FrameRateLimit.Verdict.OK })
+    }
+
+    // ── Broken frames ──
+
+    @Test
+    fun `every broken frame is refused as BAD_MESSAGE`() {
+        val id = ObjectId.get().toHexString()
+        val valid = listOf(
+            """{"type":"hello","protocol":1}""", """{"type":"createLobby","gameId":"TEST","visibility":"PUBLIC"}""",
+            """{"type":"joinLobby","lobbyId":"$id"}""", """{"type":"setVisibility","visibility":"FRIENDS"}""",
+            """{"type":"setGame","gameId":"TEST"}""", """{"type":"setSettings","settings":{"a":"b"}}""",
+            """{"type":"assignTeam","userId":"$id"}""", """{"type":"setReady","ready":true}""", """{"type":"setRole","role":"PLAYER"}""",
+            """{"type":"invite","userId":"$id"}""", """{"type":"answerInvite","lobbyId":"$id","accept":true}""",
+            """{"type":"kick","userId":"$id"}""", """{"type":"game","payload":{"t":"x"}}""",
+        )
+        val wrong = listOf("null", "[]", "[1]", "{}", "1.5", "99999999999999999999", "\"\"", "\"nope nope\"", "\"${"x".repeat(500)}\"", "\"1\"", "\"true\"")
+        valid.forEach { text ->
+            ClientFrameParser.parse(ClientFrameParser.open(text).node)
+            val keys = Json.mapper.readTree(text).propertyNames().toList()
+            keys.forEach { key ->
+                val broken = wrong.map { value ->
+                    val node = Json.mapper.readTree(text)
+                    Json.mapper.writeValueAsString((node.properties().associate { it.key to it.value } + (key to Json.mapper.readTree(value))))
+                }
+                broken.forEach { frame ->
+                    val isGameName = key == "gameId" && !frame.contains("\"\"") && !frame.contains("xxx")
+                    val isPayload = key == "payload" && frame.contains("{}")
+                    try {
+                        ClientFrameParser.parse(ClientFrameParser.open(frame).node)
+                        assertTrue(isGameName || isPayload, "accepted: $frame")
+                    } catch (e: LiveRefusal) {
+                        assertEquals("BAD_MESSAGE", e.code.name, frame)
+                    }
+                }
+            }
+        }
+        listOf("", "x", "[]", "5", "null", "{", """{"type":5}""", """{"a":1}""", "[".repeat(3000)).forEach {
+            assertEquals("BAD_MESSAGE", assertFailsWith<LiveRefusal>(it.take(20)) { ClientFrameParser.parse(ClientFrameParser.open(it).node) }.code.name)
+        }
+    }
+}

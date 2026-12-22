@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""
+Test of the live games socket (/gamews) against a running server: connection rules, lobbies, rights,
+broken frames, and whole Schneaggguess matches. Started by `run.sh live`, standard library only.
+
+Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
+"""
+import json, os, re, subprocess, sys, threading, time, traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match
+
+LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+http = Http(PORT)
+results = []
+GUESS = 'SCHNEAGGGUESS_LIVE'
+# ERROR lines every local run has: no push keys in the container
+ALLOWED_ERRORS = ('init_apns', 'init_firebase', 'send_fcm', 'send_apns')
+
+
+def check(ok, label, info=''):
+    results.append((bool(ok), label))
+    print(('ok   ' if ok else 'FAIL ') + label + (f' | {str(info)[:300]}' if info != '' and not ok else ''), flush=True)
+
+
+def equal(got, want, label):
+    check(got == want, label, f'got {got}, want {want}')
+
+
+def mongo(js):
+    done = subprocess.run(['docker', 'exec', MONGO, 'mongosh', '--quiet', 'db', '--eval', js], capture_output=True, text=True)
+    return done.stdout.strip() + done.stderr.strip()
+
+
+def create_users(*names):
+    mongo("const u = db.users.findOne({username: 'testaccount'});" + ''.join(
+        f"db.users.insertOne({{...u, _id: new ObjectId(), username: '{n}', email: '{n}@test.local'}});" for n in names))
+    return [Player(http, PORT, n, PASSWORD) for n in names]
+
+
+def befriend(a, b):
+    http.call('POST', f'/users/addfriend/{b.id}', a.token)
+    http.call('POST', f'/users/addfriend/{a.id}', b.token)
+
+
+def make_lobby(host, *others, visibility='PUBLIC', **settings):
+    host.socket.send(type='createLobby', gameId=GUESS, visibility=visibility)
+    lobby_id = host.wait_lobby(lambda l: l['hostId'] == host.id and len(l['members']) == 1 and l['phase'] == 'LOBBY')['lobbyId']
+    if settings:
+        host.socket.send(type='setSettings', settings=settings)
+    for player in others:
+        player.socket.send(type='joinLobby', lobbyId=lobby_id)
+    host.wait_lobby(lambda l: len(l['members']) == 1 + len(others) and all(l['settings'][k] == v for k, v in settings.items()))
+    return lobby_id
+
+
+def start(host, *players):
+    everybody = (host, *players)
+    for player in everybody:
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(everybody))
+    marks = [len(p.socket.frames) for p in everybody]
+    host.socket.send(type='start')
+    return [p.wait_game('roundStart', 15, start=mark) for p, mark in zip(everybody, marks)]
+
+
+def wait_for_round(payload):
+    time.sleep(max(0, payload['startsAt'] / 1000 - time.time()) + .05)
+
+
+# ── Parts: each has its own users, so they run side by side ──
+
+def connection_rules(p, q):
+    equal(LiveSocket(PORT, None).status, 401, 'no token: 401 at the handshake')
+    equal(LiveSocket(PORT, 'nonsense').status, 401, 'broken token: 401')
+    head, body, sign = p.token.split('.')
+    equal(LiveSocket(PORT, f'{head}.{q.token.split(".")[1]}.{sign}').status, 401, "another user's id under the own signature: 401")
+    equal(LiveSocket(PORT, None, path=f'/gamews?token={p.token}').status, 401, 'a token in the address does not count')
+
+    old = LiveSocket(PORT, p.token, hello=False)
+    old.send(type='hello', protocol=99)
+    old.closed.wait(5)
+    equal(old.close_code, 4001, 'wrong protocol: 4001')
+
+    silent = LiveSocket(PORT, p.token, hello=False)
+    silent.send(type='createLobby', gameId=GUESS, visibility='PUBLIC')
+    silent.send_raw(b'{broken')
+    check(silent.wait(lambda f: True, 1) is None, 'nothing is answered before hello')
+    silent.closed.wait(14)
+    equal(silent.close_code, 4002, 'no hello within 10 s: 4002')
+
+    p.connect()
+    first = p.socket
+    make_lobby(p)
+    p.connect()
+    first.closed.wait(5)
+    equal(first.close_code, 4000, 'a second connection closes the first with 4000')
+    lobby = p.wait_type('lobby')
+    welcome = p.wait_type('welcome')
+    check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
+    equal(welcome['userId'], p.id, 'welcome names the user of the token')
+    equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
+
+
+def broken_frames(p):
+    p.connect()
+    make_lobby(p)
+    frames = [b'', b'{', b'[]', b'null', b'"x"', b'{"type":null}', b'{"type":"nope"}', b'{"type":["start"]}', b'{"type":"setReady","ready":"true"}',
+              b'{"type":"joinLobby","lobbyId":"zzz"}', b'{"type":"kick","userId":{"$ne":null}}', b'{"type":"setSettings","settings":{"mode":5}}',
+              b'{"type":"game"}', b'{"type":"game","payload":"x"}', b'[' * 4000, '{"type":"ä€😀"}'.encode(), b'{"type":"hello","protocol":1e400}']
+    for frame in frames:
+        mark = len(p.socket.frames)
+        p.socket.send_raw(frame)
+        error = p.wait_type('error', 5, start=mark)
+        equal(error and error['code'], 'BAD_MESSAGE', f'broken frame {frame[:45]!r}')
+    check(not p.socket.closed.is_set(), 'broken frames leave the connection open')
+
+    p.socket.send_raw(json.dumps({'type': 'suggestGame', 'gameId': 'x' * 5000}).encode())
+    p.socket.closed.wait(5)
+    equal(p.socket.close_code, 1009, 'a frame over 4 KB: 1009')
+    p.connect()
+    p.socket.send_raw(b'\x00\x01', opcode=2)
+    p.socket.closed.wait(5)
+    equal(p.socket.close_code, 1003, 'a binary frame: 1003')
+
+    p.connect()
+    began = time.time()
+    while not p.socket.closed.is_set() and time.time() - began < 12:
+        p.socket.send(type='setReady', ready=True)
+        time.sleep(.004)
+    codes = [f['code'] for f in p.socket.frames if f['type'] == 'error']
+    check(codes and set(codes) == {'RATE_LIMITED'} and len(codes) <= 7, 'too many frames: RATE_LIMITED, once per second', codes)
+    equal(p.socket.close_code, 4003, 'a flood of 5 s: 4003')
+
+
+def lobby_rights(host, friend, stranger):
+    befriend(host, friend)
+    for player in (host, friend, stranger):
+        player.connect()
+    check(friend.wait_type('online', 5, friendIds=[host.id]), 'online shows the friend')
+    lobby_id = make_lobby(host, visibility='FRIENDS')
+    seen = friend.socket.wait(lambda f: f['type'] == 'lobbies' and any(i['lobbyId'] == lobby_id for i in f['items']), 5)
+    check(seen and next(i for i in seen['items'] if i['lobbyId'] == lobby_id)['joinAs'] == 'PLAYER', 'a friend sees the FRIENDS lobby')
+    check(not any(i['lobbyId'] == lobby_id for f in stranger.socket.frames if f['type'] == 'lobbies' for i in f['items']), 'a stranger does not')
+    equal(stranger.ask(type='joinLobby', lobbyId=lobby_id), 'NOT_ALLOWED', 'a stranger can not join it')
+    equal(stranger.ask(type='kick', userId=host.id), 'NOT_MEMBER', 'a frame for a lobby one is not in')
+    equal(stranger.ask_game(t='guess', round=1, lat=1, long=1), 'NOT_MEMBER', 'a game frame without a lobby')
+    equal(stranger.ask(type='answerInvite', lobbyId=lobby_id, accept=True), 'INVITE_EXPIRED', 'an invite nobody sent')
+    equal(host.ask(type='invite', userId=stranger.id), 'NOT_FRIENDS', 'inviting a stranger')
+
+    host.socket.send(type='setVisibility', visibility='PRIVATE')
+    host.wait_lobby(lambda l: l['visibility'] == 'PRIVATE')
+    equal(friend.ask(type='joinLobby', lobbyId=lobby_id), 'NOT_ALLOWED', 'PRIVATE: also a friend needs an invite')
+    host.socket.send(type='invite', userId=friend.id)
+    check(friend.wait_type('invite', 5, lobbyId=lobby_id, fromUserId=host.id), 'the invite arrives')
+    friend.connect()
+    check(friend.wait_type('invite', 5, lobbyId=lobby_id), 'and comes again after a reconnect')
+    friend.socket.send(type='answerInvite', lobbyId=lobby_id, accept=True)
+    check(host.wait_lobby(lambda l: len(l['members']) == 2), 'and lets the friend in')
+
+    for frame in ({'type': 'setVisibility', 'visibility': 'PUBLIC'}, {'type': 'setGame', 'gameId': GUESS}, {'type': 'start'}, {'type': 'cancelStart'},
+                  {'type': 'setSettings', 'settings': {'rush': True}}, {'type': 'kick', 'userId': host.id}, {'type': 'toLobby'}):
+        equal(friend.ask(**frame), 'NOT_HOST', f"not the host: {frame['type']}")
+    # Ids in a frame never change who sends it
+    equal(friend.ask(type='start', userId=host.id, hostId=host.id), 'NOT_HOST', "the host's id in the frame does not help")
+    equal(host.ask(type='setSettings', settings={'region': 'AT-9'}), 'BAD_SETTINGS', 'an unknown region')
+    equal(host.ask(type='setSettings', settings={'mode': 'DUEL', 'nope': True}), 'BAD_SETTINGS', 'an unknown setting')
+    equal(host.lobby()['settings']['mode'], 'POINTS', 'a refused patch changes nothing')
+    equal(host.ask(type='start'), 'NOT_ALL_READY', 'start before everybody is ready')
+    equal(friend.ask_game(t='guess', round=1, lat=1, long=1), 'NOT_RUNNING', 'a guess before the match')
+
+    host.socket.send(type='kick', userId=friend.id)
+    check(friend.wait_type('lobbyLeft', 5, reason='KICKED'), 'kicked')
+    equal(friend.ask(type='joinLobby', lobbyId=lobby_id), 'KICKED', 'a kicked user stays out')
+    friend.connect()
+    equal(friend.wait_type('welcome')['lobbyId'], None, 'and has no lobby after a reconnect')
+
+
+SECRETS = ('imageId', 'mapillaryUrl', 'lat', 'long')
+
+
+def secrets_before_round_end(player):
+    """Frames with a secret or somebody's guess before the roundEnd of their round."""
+    leaks, ended = [], set()
+    for frame in player.socket.frames:
+        payload = frame.get('payload') if frame['type'] == 'game' else None
+        if payload is None:
+            continue
+        if payload['t'] == 'roundEnd':
+            ended.add(payload['round'])
+            continue
+        rest = {k: v for k, v in payload.items() if k not in ('lastRoundEnd', 'myGuess')}
+        if any(f'"{s}"' in json.dumps(rest) for s in SECRETS):
+            leaks.append(payload)
+        last = payload.get('lastRoundEnd')
+        if last and last['round'] == payload['round'] and last['round'] not in ended and payload['t'] != 'snapshot':
+            leaks.append(payload)
+    return leaks
+
+
+def points_match(host, second, watcher, outsider):
+    regions = {r['id']: r for r in json.loads(http.call('GET', '/games/schneaggguess/regions', host.token)[1])['regions']}
+    region = 'AT-8-803'
+    for player in (host, second, watcher, outsider):
+        player.connect()
+    lobby_id = make_lobby(host, second, region=region)
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    first, _ = start(host, second)
+    check(first and first['round'] == 1 and first['rounds'] == 5 and first['endsAt'] - first['startsAt'] == 60_000, 'round 1 starts', first)
+    equal(host.ask_game(t='guess', round=1, lat=47, long=9.7), 'WRONG_ROUND', 'a guess before the round starts')
+    equal(outsider.ask_game(t='guess', round=1, lat=47, long=9.7), 'NOT_MEMBER', 'an outsider can not guess')
+
+    times = {host.id: 0, second.id: 0}
+    totals = {host.id: 0, second.id: 0}
+    for number in range(1, 6):
+        payload = host.wait_game('roundStart', 20, round=number)
+        wait_for_round(payload)
+        if number == 1:
+            equal(watcher.ask_game(t='guess', round=1, lat=47, long=9.7), 'NOT_PLAYER', 'a spectator can not guess')
+            equal(host.ask_game(t='guess', round=2, lat=47, long=9.7), 'WRONG_ROUND', 'a guess for the wrong round')
+            equal(host.ask_game(t='guess', round=1, lat=147, long=9.7), 'BAD_GUESS', 'a guess outside the world')
+            equal(host.ask_game(t='guess', round=1, lat='47', long=9.7), 'BAD_MESSAGE', 'a guess with a text as latitude')
+            equal(host.ask_game(t='continue', round=1), 'WRONG_ROUND', 'continue during a round')
+        lat, long = place_of(payload['photo'], 1)
+        # points, damage and a foreign userId in the frame must not count
+        host.game(t='guess', round=number, lat=lat, long=long, points=9, userId=second.id)
+        check(second.wait_game('guessed', 5, round=number, userId=host.id), f'round {number}: the others see that the host guessed')
+        if number == 2:
+            equal(host.ask_game(t='guess', round=2, lat=1, long=1), 'ALREADY_GUESSED', 'guessing twice')
+        if number == 3:
+            second.socket.vanish()
+            time.sleep(1)
+            second.connect()
+            snap = second.wait_game('snapshot', 5)
+            check(snap and snap['round'] == 3 and snap['guessedUserIds'] == [host.id] and snap['myGuess'] is None and snap['lastRoundEnd']['round'] == 2,
+                  'reconnect in the middle of a round: snapshot', snap)
+            watcher.connect()
+            check(watcher.wait_game('snapshot', 5, round=3), 'a spectator gets the snapshot too')
+        second.game(t='guess', round=number, lat=max(-90, lat - 0.05), long=long)
+        end = host.wait_game('roundEnd', 5, round=number)
+        check(end and second.wait_game('roundEnd', 5, round=number) == end and watcher.wait_game('roundEnd', 5, round=number) == end,
+              f'round {number} ends for all when everybody guessed')
+        for guess in end['guesses']:
+            distance = distance_meters(guess['lat'], guess['long'], end['lat'], end['long'])
+            want = 5000 if distance <= 25 else int(5000 * 2.718281828459045 ** (-10 * distance / regions[region]['diagonalMeters']))
+            check(abs(guess['points'] - want) <= 1, f'round {number}: the server scores the distance', (guess, want))
+            totals[guess['userId']] += guess['points']
+            times[guess['userId']] += guess['timeMillis']
+        host.game(t='continue', round=number)
+        second.game(t='continue', round=number)
+    ends = [p.wait_game('matchEnd', 5) for p in (host, second, watcher)]
+    check(ends[0] and ends[0] == ends[1] == ends[2] and ends[0]['winnerIds'] == [host.id] and ends[0]['countsForHighscore'], 'the match ends, the host wins', ends[0])
+    equal({s['userId']: s['totalPoints'] for s in ends[0]['standings']}, totals, 'the standings add up')
+    for player in (host, second, watcher):
+        equal(secrets_before_round_end(player), [], f'{player.name}: no secret before a roundEnd')
+    lobby = host.wait_lobby(lambda l: l['phase'] == 'ENDED')
+    equal(lobby and lobby['results'], ends[0], 'the lobby shows the results')
+    time.sleep(1)
+    board = json.loads(http.call('GET', f'/games/highscores?gameid=SCHNEAGGGUESS&regionId={region}', host.token)[1])['entries']
+    rows = {e['userId']: (e['score'], e['timeMillis']) for e in board}
+    equal({k: rows.get(k) for k in totals}, {k: (totals[k], times[k]) for k in totals}, 'both results are on the board of the region')
+    seen = mongo(f"print(db.games_schneaggguess_photos.countDocuments({{regionId: '{region}', $and: [{{'seenBy.userId': ObjectId('{host.id}')}}, {{'seenBy.userId': ObjectId('{second.id}')}}]}}))")
+    equal(seen, '5', 'the 5 photos are marked as seen for both')
+    host.socket.send(type='toLobby')
+    check(host.wait_lobby(lambda l: l['phase'] == 'LOBBY' and l['results'] is None and not any(m['ready'] for m in l['members'])), 'back in the lobby')
+
+
+def duel_match(host, second, third):
+    for player in (host, second, third):
+        player.connect()
+    make_lobby(host, second, third, mode='DUEL', region='AT-8', rush=True)
+    started = start(host, second, third)
+    check(all(started) and started[0]['standings'][0]['health'] == 6000, 'a duel starts with 6000 health', started[0])
+    ends = {}
+
+    def play(player, skill):
+        ends[player.name] = play_guess_match(player, skill, think=(.1, .4))
+    threads = [threading.Thread(target=play, args=a) for a in ((host, 1), (second, .3), (third, 0))]
+    [t.start() for t in threads]
+    [t.join(150) for t in threads]
+    end = ends.get(host.name)
+    check(end and all(e == end for e in ends.values()) and len(ends) == 3, 'the duel ends for everybody', ends)
+    if not end:
+        return
+    rounds = host.games('roundEnd')
+    equal(end['winnerIds'], [host.id], f'the exact guesser wins after {len(rounds)} rounds')
+    check(not end['countsForHighscore'], 'a duel is not on the board')
+    health = {p.id: 6000 for p in (host, second, third)}
+    for row in rounds:
+        best = max(g['points'] for g in row['guesses'])
+        factor = 1 + max(0, row['round'] - 3) * .5
+        for guess in row['guesses']:
+            check(abs(guess['damage'] - (best - guess['points']) * factor) <= 1, f"round {row['round']}: damage", guess)
+            health[guess['userId']] = max(0, health[guess['userId']] - guess['damage'])
+        equal({s['userId']: s['health'] for s in row['standings']}, health, f"round {row['round']}: health")
+
+
+def churn(*players):
+    """Everybody joins, leaves, breaks off and starts at the same time: the server must stay consistent."""
+    for player in players:
+        player.connect()
+    lobby_id = make_lobby(players[0], *players[1:])
+    until = time.time() + 15
+
+    def noise(player, index):
+        turn = index
+        while time.time() < until:
+            turn += 1
+            if turn % 7 == 0:
+                player.socket.vanish()
+                player.connect()
+            elif turn % 5 == 0:
+                player.socket.send(type='leaveLobby')
+                player.socket.send(type='joinLobby', lobbyId=lobby_id)
+            else:
+                player.socket.send(type='setReady', ready=True)
+                player.socket.send(type='start')
+                player.game(t='guess', round=1, lat=47, long=9)
+            time.sleep(.15)
+    threads = [threading.Thread(target=noise, args=(p, i)) for i, p in enumerate(players)]
+    [t.start() for t in threads]
+    [t.join(40) for t in threads]
+    check(not any(t.is_alive() for t in threads), 'churn: nobody hangs')
+    time.sleep(1.5)
+    for player in players:
+        player.connect()
+    for player in players:
+        if player.wait_type('welcome')['lobbyId'] != lobby_id:
+            player.socket.send(type='joinLobby', lobbyId=lobby_id)
+    time.sleep(1)
+    states = [p.lobby() for p in players]
+    check(all(states) and len({(s['lobbyId'], s['version']) for s in states}) == 1 and all(s == states[0] for s in states),
+          'churn: everybody ends with the same lobby state', [s and (s['version'], s['phase']) for s in states])
+    check(states[0] and {m['userId'] for m in states[0]['members']} == {p.id for p in players} and all(m['connected'] for m in states[0]['members']),
+          'churn: everybody is a connected member once', states[0] and states[0]['members'])
+    for player in players:
+        versions = [f['version'] for f in player.socket.frames if f['type'] == 'lobby']
+        check(versions == sorted(versions), f'churn: {player.name} gets lobby states in order', versions)
+
+
+def main():
+    for _ in range(180):
+        try:
+            if http.call('GET', '/public/test')[0] == 200:
+                break
+        except OSError:
+            pass
+        time.sleep(1)
+    else:
+        sys.exit('server not up')
+    names = [f'live{i}' for i in range(1, 21)]
+    users = create_users(*names)
+    for _ in range(120):  # the photo pools fill after startup
+        code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
+        if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
+            break
+        time.sleep(1)
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (churn, 5)]
+
+    def run(part, own):
+        try:
+            part(*own)
+        except Exception:
+            check(False, f'{part.__name__} stopped', traceback.format_exc())
+    threads = []
+    for part, count in parts:
+        own, users = users[:count], users[count:]
+        threads.append(threading.Thread(target=run, args=(part, own)))
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+
+    errors = [re.sub(r'\x1b\[[0-9;]*m', '', line)[:240] for line in open(LOG, errors='ignore')
+              if re.search(r'\bERROR\b', line) and not any(tag in line for tag in ALLOWED_ERRORS)]
+    equal(errors, [], 'no ERROR line in the server log')
+    failed = [label for ok, label in results if not ok]
+    print(f'RESULT {"FAIL" if failed else "PASS"}: {len(results) - len(failed)} of {len(results)}')
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == '__main__':
+    main()
