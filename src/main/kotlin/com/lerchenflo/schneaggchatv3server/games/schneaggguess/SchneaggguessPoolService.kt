@@ -14,12 +14,14 @@ import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -63,32 +65,49 @@ class SchneaggguessPoolService(
             return
         }
         if (!refreshing.compareAndSet(false, true)) return
+        val started = clock.now()
+        val results = ConcurrentLinkedQueue<PoolRefresh>()
         try {
             // A busy search takes seconds; a few regions side by side stay far below Mapillary's limit
             Executors.newFixedThreadPool(PARALLEL_REGIONS, Thread.ofVirtual().name("schneaggguess-pool-", 0).factory()).use { executor ->
-                regionService.regions.forEach { region -> executor.execute { refreshRegionLogged(region, onlyEmpty) } }
+                regionService.regions.forEach { region ->
+                    executor.execute { refreshRegionLogged(region, onlyEmpty)?.let(results::add) }
+                }
             }
         } finally {
             refreshing.set(false)
         }
+        if (results.isNotEmpty()) logSummary(results.toList(), clock.now() - started)
     }
 
-    private fun refreshRegionLogged(region: SchneaggguessRegion, onlyEmpty: Boolean) {
-        try {
-            refreshRegion(region, onlyEmpty)
-        } catch (e: Exception) {
-            AppLogger.error("Schneaggguess pool ${region.id} not refreshed: ${e.message}", tag = "schneaggguess_pool_failed", error = e)
-        }
+    internal data class PoolRefresh(val regionId: String, val size: Int, val target: Int, val added: Int, val removed: Int, val searches: Int)
+
+    private fun logSummary(results: List<PoolRefresh>, took: Duration) {
+        val belowTarget = results.filter { it.size < it.target }.sortedBy { it.regionId }
+            .joinToString { "${it.regionId} ${it.size}/${it.target}" }
+        AppLogger.info(
+            "Schneaggguess pools refreshed in ${took.inWholeMinutes} min: ${results.size} regions, ${results.sumOf { it.size }} photos " +
+                "(+${results.sumOf { it.added }} -${results.sumOf { it.removed }}), ${results.sumOf { it.searches }} searches" +
+                if (belowTarget.isEmpty()) "" else "; below target: $belowTarget",
+        )
     }
 
-    internal fun refreshRegion(region: SchneaggguessRegion, onlyEmpty: Boolean) {
+    private fun refreshRegionLogged(region: SchneaggguessRegion, onlyEmpty: Boolean): PoolRefresh? = try {
+        refreshRegion(region, onlyEmpty)
+    } catch (e: Exception) {
+        AppLogger.error("Schneaggguess pool ${region.id} not refreshed: ${e.message}", tag = "schneaggguess_pool_failed", error = e)
+        null
+    }
+
+    /** Null when the region was left as it is (already filled at startup, or Mapillary not answering). */
+    internal fun refreshRegion(region: SchneaggguessRegion, onlyEmpty: Boolean): PoolRefresh? {
         val stored = photoRepository.findByRegionId(region.id)
-        if (onlyEmpty && stored.isNotEmpty()) return
+        if (onlyEmpty && stored.isNotEmpty()) return null
 
         val now = clock.now()
         if (stored.isNotEmpty()) photoUpdates.forgetSeenBefore(region.id, now - SchneaggguessSeen.MEMORY)
         // When Mapillary can't say which photos still exist, the pool stays as it is until next week
-        val published = if (stored.isEmpty()) stored else keepPublished(stored, now) ?: return
+        val published = if (stored.isEmpty()) stored else keepPublished(stored, now) ?: return null
         val target = targetPoolSize(region)
         val search = searchNewImages(region, published, target)
         val change = planPool(published, search.found.shuffled(random), target)
@@ -96,11 +115,13 @@ class SchneaggguessPoolService(
         if (change.removed.isNotEmpty()) photoRepository.deleteAll(change.removed)
         if (change.added.isNotEmpty()) photoRepository.saveAll(newPhotos(change.added, region.id, now))
 
-        val poolSize = published.size - change.removed.size + change.added.size
-        val panoramas = published.count { it.panorama && it !in change.removed } + change.added.count { it.panorama }
-        AppLogger.info(
-            "Schneaggguess pool ${region.id}: $poolSize of $target photos, $panoramas panoramas " +
-                "(+${change.added.size} -${change.removed.size}), ${search.searches} searches",
+        return PoolRefresh(
+            regionId = region.id,
+            size = published.size - change.removed.size + change.added.size,
+            target = target,
+            added = change.added.size,
+            removed = change.removed.size,
+            searches = search.searches,
         )
     }
 
