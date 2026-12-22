@@ -35,7 +35,7 @@ import kotlin.time.Instant
 
 /**
  * GET /games/schneaggguess/regions and POST /games/schneaggguess/start with the real photo choice of
- * [SchneaggguessPhotoPicker] (docs/schneaggguess-plan.md, S3, S7, S13, S14, S15, S23).
+ * [SchneaggguessPhotoPicker] (docs/schneaggguess-plan.md, S3, S7, S13, S14, S15, S23, S28).
  */
 class SchneaggguessServiceTest {
 
@@ -44,8 +44,9 @@ class SchneaggguessServiceTest {
     private val mapillary = mockk<MapillaryClient>()
     private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
     private val rateLimitService = mockk<RateLimitService>(relaxed = true)
-    private val photoPicker = SchneaggguessPhotoPicker(mapillary, photoUpdates).apply { random = Random(3) }
-    private val service = SchneaggguessService(SchneaggguessRegionService(), photoRepository, photoPicker, photoUpdates, rateLimitService).apply {
+    private val regionService = SchneaggguessRegionService()
+    private val photoPicker = SchneaggguessPhotoPicker(mapillary, photoUpdates, regionService).apply { random = Random(3) }
+    private val service = SchneaggguessService(regionService, photoRepository, photoPicker, photoUpdates, rateLimitService).apply {
         random = Random(3)
         clock = object : Clock {
             override fun now() = this@SchneaggguessServiceTest.now
@@ -118,7 +119,7 @@ class SchneaggguessServiceTest {
     private fun startIds() = service.start(player, "AT-8-803").photos.map { it.imageId }.toSet()
 
     @Test
-    fun `a start gets 5 photos far apart with stored URLs, panoramas first, and marks them seen`() {
+    fun `a start gets 5 photos with stored URLs, panoramas first even when they are close together, and marks them seen`() {
         val pool = dornbirnPool(100) { it % 10 == 0 }
         givenDornbirnPool(pool)
 
@@ -137,6 +138,16 @@ class SchneaggguessServiceTest {
         verify(exactly = 0) { mapillary.photoUrls(any()) }
         val chosenIds = pool.filter { it.imageId in start.photos.map { p -> p.imageId } }.map { it.id }
         verify { photoUpdates.markSeen(match { it.toSet() == chosenIds.toSet() }, player, now) }
+    }
+
+    @Test
+    fun `the photos of a game lie as far apart as the region's areas are wide`() {
+        // Every 500 m over about 4.5 x 4.5 km, the areas of the Dornbirn district are about 1 km wide
+        givenDornbirnPool(dornbirnPool(100).mapIndexed { i, photo -> photo.copy(lat = 47.400 + i / 10 * 0.0045, long = 9.700 + i % 10 * 0.0067) })
+
+        val positions = service.start(player, "AT-8-803").photos.map { LatLong(it.lat, it.long) }
+
+        assertTrue(positions.all { a -> positions.none { b -> a != b && GeoUtils.haversineMeters(a, b) < 1_000 } })
     }
 
     @Test

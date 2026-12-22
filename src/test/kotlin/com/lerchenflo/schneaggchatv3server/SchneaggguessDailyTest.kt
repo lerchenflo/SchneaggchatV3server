@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessDailyService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoPicker
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDaily
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyAttempt
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessDailyGuess
@@ -55,7 +56,7 @@ class SchneaggguessDailyTest {
     private val mongoTemplate = mockk<MongoTemplate>()
     private val friendsLookupService = mockk<FriendsLookupService>()
     private val gameScoreRepository = mockk<GameScoreRepository>()
-    private val photoPicker = SchneaggguessPhotoPicker(mockk<MapillaryClient>(), photoUpdates).apply { random = Random(5) }
+    private val photoPicker = SchneaggguessPhotoPicker(mockk<MapillaryClient>(), photoUpdates, SchneaggguessRegionService()).apply { random = Random(5) }
     private val service = SchneaggguessDailyService(
         photoRepository, dailyRepository, attemptRepository, photoPicker, photoUpdates, rateLimitService, mongoTemplate, friendsLookupService,
         gameScoreRepository,

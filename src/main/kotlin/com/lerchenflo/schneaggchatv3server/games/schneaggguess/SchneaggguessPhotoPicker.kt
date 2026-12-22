@@ -4,20 +4,22 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.P
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.GeoUtils
+import org.bson.types.ObjectId
 import org.springframework.stereotype.Component
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 /**
- * Picks the photos of one game, for region games and the daily (S3, S15, S16, S23): photos not used
- * lately first, panoramas before normal ones, each kind in random order; then the ones used longest
- * ago. No two photos of a game are closer than [MIN_DISTANCE_METERS].
+ * Picks the photos of one game, for region games and the daily (S3, S15, S16, S23, S28): photos not used
+ * lately first, panoramas before normal ones, each kind in random order; then the ones used longest ago.
+ * The photos lie as far apart as the region allows, but never at the price of a panorama or a repeat.
  */
 @Component
 class SchneaggguessPhotoPicker(
     private val mapillaryClient: MapillaryClient,
     private val photoUpdates: SchneaggguessPhotoUpdates,
+    private val regionService: SchneaggguessRegionService,
 ) {
 
     /** Replaced in tests. */
@@ -26,64 +28,88 @@ class SchneaggguessPhotoPicker(
     class PickedPhoto(val photo: SchneaggguessPhoto, val url: PhotoUrl)
 
     /**
-     * [lastUsed]: when a photo was last used, null when never; uses up to [usedLatelyBefore] no longer count.
-     * Null when fewer than [ROUNDS] photos can be loaded.
+     * [pool]: the photos of one region. [lastUsed]: when a photo was last used, null when never; uses up to
+     * [usedLatelyBefore] no longer count. Null when fewer than [ROUNDS] photos can be loaded.
      */
     fun pick(
         pool: List<SchneaggguessPhoto>,
         now: Instant,
         usedLatelyBefore: Instant,
         lastUsed: (SchneaggguessPhoto) -> Instant?,
-    ): List<PickedPhoto>? = withUrls(order(pool, usedLatelyBefore, lastUsed), now)
+    ): List<PickedPhoto>? {
+        val [usedLately, unused] = pool.shuffled(random).partition { photo -> lastUsed(photo)?.let { it > usedLatelyBefore } ?: false }
+        val fresh = unused.sortedByDescending { it.panorama }
+        val urls = UrlLookup(now)
 
-    private fun order(
-        pool: List<SchneaggguessPhoto>,
-        usedLatelyBefore: Instant,
-        lastUsed: (SchneaggguessPhoto) -> Instant?,
-    ): List<SchneaggguessPhoto> {
-        val [usedLately, fresh] = pool.shuffled(random).partition { photo -> lastUsed(photo)?.let { it > usedLatelyBefore } ?: false }
-        val ordered = fresh.sortedByDescending { it.panorama } + usedLately.sortedBy(lastUsed)
-
-        val spread = mutableListOf<SchneaggguessPhoto>()
-        ordered.forEach { photo ->
-            if (spread.none { GeoUtils.haversineMeters(it.position(), photo.position()) < MIN_DISTANCE_METERS }) spread += photo
-        }
-        return spread
+        val mostPanoramas = spread(fresh, MIN_DISTANCE_METERS).take(ROUNDS).count { it.panorama }
+        return distances(pool)
+            .filter { distance -> spread(fresh, distance).take(ROUNDS).count { it.panorama } == mostPanoramas }
+            .firstNotNullOfOrNull { distance -> gameOf(spread(fresh, distance), urls) }
+            ?: gameOf(spread(fresh + usedLately.sortedBy(lastUsed), MIN_DISTANCE_METERS), urls)
     }
 
-    /**
-     * Stored URLs while they last more than [MIN_URL_VALIDITY]; the rest are asked in one call and stored.
-     * Photos Mapillary no longer publishes are skipped. When Mapillary can't be asked, only photos with a
-     * stored URL are left.
-     */
-    private fun withUrls(candidates: List<SchneaggguessPhoto>, now: Instant): List<PickedPhoto>? {
-        val chosen = mutableListOf<PickedPhoto>()
-        var untried = candidates
-        var mapillaryAnswers = true
-        while (chosen.size < ROUNDS && untried.isNotEmpty()) {
-            val batch = untried.take(ROUNDS - chosen.size)
-            untried = untried.drop(batch.size)
-            val withStoredUrl = batch.mapNotNull { photo -> photo.storedUrl(now)?.let { PickedPhoto(photo, it) } }
-            chosen += withStoredUrl
-            val stale = batch.filter { photo -> withStoredUrl.none { it.photo.id == photo.id } }
-            if (stale.isEmpty() || !mapillaryAnswers) continue
+    /** From the size of the region's areas (about 800 km for the World, 4 km for Vorarlberg) down to [MIN_DISTANCE_METERS]. */
+    private fun distances(pool: List<SchneaggguessPhoto>): Sequence<Double> {
+        val farthest = pool.firstOrNull()?.let { regionService.find(it.regionId) }?.areaMeters() ?: MIN_DISTANCE_METERS
+        return generateSequence(farthest) { it / 2 }.takeWhile { it > MIN_DISTANCE_METERS } + MIN_DISTANCE_METERS
+    }
 
-            val fetched = mapillaryClient.photoUrls(stale.map { it.imageId })
-            if (fetched == null) {
-                mapillaryAnswers = false
-                continue
+    /** [photos] in their order, without those closer than [distanceMeters] to an earlier one. */
+    private fun spread(photos: List<SchneaggguessPhoto>, distanceMeters: Double): Sequence<SchneaggguessPhoto> = sequence {
+        val taken = mutableListOf<SchneaggguessPhoto>()
+        photos.forEach { photo ->
+            if (taken.none { GeoUtils.haversineMeters(it.position(), photo.position()) < distanceMeters }) {
+                taken += photo
+                yield(photo)
             }
-            val renewed = stale.mapNotNull { photo -> fetched[photo.imageId]?.let { PickedPhoto(photo, it) } }
-            photoUpdates.storeUrls(renewed.associate { it.photo.id to it.url }, checkedAt = now)
-            chosen += renewed
+        }
+    }
+
+    /** The first [ROUNDS] photos that can be loaded, null when there are fewer. */
+    private fun gameOf(candidates: Sequence<SchneaggguessPhoto>, urls: UrlLookup): List<PickedPhoto>? {
+        val chosen = mutableListOf<PickedPhoto>()
+        val untried = candidates.iterator()
+        while (chosen.size < ROUNDS && untried.hasNext()) {
+            val batch = buildList { while (size < ROUNDS - chosen.size && untried.hasNext()) add(untried.next()) }
+            chosen += urls.loadable(batch)
         }
         return chosen.takeIf { it.size == ROUNDS }
     }
 
-    private fun SchneaggguessPhoto.storedUrl(now: Instant): PhotoUrl? {
-        val url = url ?: return null
-        val expiresAt = urlExpiresAt?.takeIf { it > now + MIN_URL_VALIDITY } ?: return null
-        return PhotoUrl(url, expiresAt)
+    /**
+     * Stored URLs while they last more than [MIN_URL_VALIDITY]; the others are asked and stored, each photo
+     * once per game. Photos Mapillary no longer publishes are left out. When Mapillary can't be asked, only
+     * photos with a stored URL are left.
+     */
+    private inner class UrlLookup(private val now: Instant) {
+        private val urls = HashMap<ObjectId, PhotoUrl>()
+        private val asked = HashSet<ObjectId>()
+        private var mapillaryAnswers = true
+
+        fun loadable(photos: List<SchneaggguessPhoto>): List<PickedPhoto> {
+            photos.forEach { photo -> photo.storedUrl()?.let { urls[photo.id] = it } }
+            val stale = photos.filter { it.id !in urls && it.id !in asked }
+            if (stale.isNotEmpty() && mapillaryAnswers) ask(stale)
+            return photos.mapNotNull { photo -> urls[photo.id]?.let { PickedPhoto(photo, it) } }
+        }
+
+        private fun ask(photos: List<SchneaggguessPhoto>) {
+            val fetched = mapillaryClient.photoUrls(photos.map { it.imageId })
+            if (fetched == null) {
+                mapillaryAnswers = false
+                return
+            }
+            photos.mapTo(asked) { it.id }
+            val renewed = photos.mapNotNull { photo -> fetched[photo.imageId]?.let { photo.id to it } }.toMap()
+            photoUpdates.storeUrls(renewed, checkedAt = now)
+            urls += renewed
+        }
+
+        private fun SchneaggguessPhoto.storedUrl(): PhotoUrl? {
+            val url = url ?: return null
+            val expiresAt = urlExpiresAt?.takeIf { it > now + MIN_URL_VALIDITY } ?: return null
+            return PhotoUrl(url, expiresAt)
+        }
     }
 
     private fun SchneaggguessPhoto.position() = LatLong(lat, long)
