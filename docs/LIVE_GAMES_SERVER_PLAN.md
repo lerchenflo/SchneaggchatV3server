@@ -1,6 +1,22 @@
 # Live games: game socket, lobbies and Schneagg.io (server)
 
-Status: planned 2026-12-06, not built. Contract **not sent to the client yet** (planning first, see "Handover"). Building starts only after the client session confirmed the wire protocol (section 4 + 7) and the user gives the go. Built in two night sessions (section 10).
+Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), and Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)). **Open:** Schneagg.io: its game logic is in work on the branch `schneagg-io-core` and not connected yet (steps 4 to 7). Where the code differs from this plan, the list below counts.
+
+Changes while building:
+
+- Members per lobby: 50 (was 16), because Schneaggguess live has 50 seats.
+- Every frame a client sends counts for one limit of 30 per second; a lobby frame counts like 3.
+- The friend list is read again before every `joinLobby` and `invite`, so an ended friendship gives no rights. New friends show after the next reconnect or after such a frame.
+- The same friend can be invited again by the same user after 10 s at the earliest, also from another lobby (`ALREADY_INVITED`).
+- New frame `rematch` (player, phase ENDED) and `LobbyState.rematch: [userId]`, for every live game: when all connected players sent it and there are enough of them, the lobby goes to STARTING with the same settings, seats and teams. A player who lost the connection is waited for 5 s, then the rematch starts without them.
+- `welcome.lobbyId`: the lobby the user is still a member of. Open invites are sent again after `welcome`.
+- Every player gone for 60 s: the match ends with `MATCH_ABORTED` and the lobby is back in phase LOBBY (not closed).
+- **Invites reach every friend** (user 2026-12-23, replaces "no push" of D8). A friend in the live games area gets the `invite` frame as before, valid 60 s. Everybody else gets a notification, valid 10 minutes: chat socket `gameinvite` for connected devices, push `game_invite` for the others, both with `lobbyId`, `gameId`, `inviterId`, `inviterName`, `message`, `expiresAt`. `welcome` is followed by the open invites, so the friend finds it on arrival. `NOT_ONLINE` is gone.
+- `invite` takes an optional `message` (at most 100 characters; line breaks and control characters become spaces, "" = none); the `invite` frame carries it. It is never logged.
+- Notifications: one per inviter and friend in 2 minutes (`ALREADY_INVITED`), 20 per inviter and hour (`TOO_MANY_INVITES`), across lobbies.
+- Tests: `scripts/docker-test/run.sh live` (`live_test.py`, `live_client.py`) instead of sections in `api_test.py` and `e2e.py`.
+
+Open question for the user: a logout or an ended device closes the chat socket at once, but an open game socket only after up to 60 minutes (section 3, "Re-auth"; during a match after it). Closing it at once needs one call from `DeviceSessions` into `games/live`, which D4 rules out.
 
 Source: client notes `SchneaggchatV3/plans/game-session-lobby-plan.md` and `SchneaggchatV3/plans/schneagg-io-game-plan.md` (both untracked drafts written without project context). This plan replaces their server parts; the client agent rewrites both drafts from the contract here.
 
@@ -159,7 +175,7 @@ Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 
 ### 4.3 Error codes
 
-`BAD_MESSAGE` (unparsable, unknown type, missing or wrong field), `RATE_LIMITED`, `UNKNOWN_GAME`, `LOBBY_NOT_FOUND`, `NOT_ALLOWED` (visibility, not invited), `KICKED`, `LOBBY_FULL` (members cap), `NOT_MEMBER`, `NOT_HOST`, `WRONG_PHASE`, `BAD_SETTINGS`, `NOT_ALL_READY`, `TOO_FEW_PLAYERS`, `TOO_MANY_PLAYERS`, `NO_FREE_SEAT`, `NOT_FRIENDS`, `NOT_ONLINE`, `ALREADY_MEMBER`, `ALREADY_INVITED`, `TOO_MANY_INVITES`, `INVITE_EXPIRED`, `SERVER_FULL` (lobby or running-game cap), plus game codes in section 7.4.
+`BAD_MESSAGE` (unparsable, unknown type, missing or wrong field), `RATE_LIMITED`, `UNKNOWN_GAME`, `LOBBY_NOT_FOUND`, `NOT_ALLOWED` (visibility, not invited), `KICKED`, `LOBBY_FULL` (members cap), `NOT_MEMBER`, `NOT_HOST`, `WRONG_PHASE`, `BAD_SETTINGS`, `NOT_ALL_READY`, `TOO_FEW_PLAYERS`, `TOO_MANY_PLAYERS`, `NO_FREE_SEAT`, `NOT_FRIENDS`, `ALREADY_MEMBER`, `ALREADY_INVITED`, `TOO_MANY_INVITES`, `INVITE_EXPIRED`, `SERVER_FULL` (lobby or running-game cap), plus game codes in section 7.4.
 
 ---
 
@@ -198,7 +214,7 @@ Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 
 ### 5.5 Invites
 
-- Any member invites a friend of their own (`NOT_FRIENDS` otherwise) who is connected to `/gamews` (`NOT_ONLINE`), not a member (`ALREADY_MEMBER`), not already invited (`ALREADY_INVITED`). Max 10 pending per lobby.
+- Any member invites a friend of their own (`NOT_FRIENDS` otherwise) who is not a member (`ALREADY_MEMBER`), not already invited (`ALREADY_INVITED`). Max 10 pending per lobby.
 - Valid 60 s. Declined invites stay in the lobby state (`declined: true`) until they expire, so everyone sees who declined.
 
 ### 5.6 Disconnects

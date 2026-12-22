@@ -9,6 +9,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
 import com.lerchenflo.schneaggchatv3server.games.model.Game
@@ -414,8 +415,48 @@ class LiveLobbyTest {
         assertEquals("ALREADY_INVITED", invite(ben.hex))
         world.pass(60_000)
         assertEquals(0, dora.lobby.get("invites").size())
-        ben.disconnect()
-        assertEquals("NOT_ONLINE", invite(ben.hex))
+    }
+
+    @Test
+    fun `a friend outside the area gets a notification and finds the invite on arrival`() {
+        val dora = world.player("dora", friends = setOf(anna.id, ben.id))
+        anna.disconnect()
+        val lobbyId = world.lobby("BIG", dora)
+        dora.send("""{"type":"setVisibility","visibility":"PRIVATE"}""")
+        val expiresAt = world.time + 600_000
+        assertNull(dora.send("""{"type":"invite","userId":"${anna.hex}","message":"  come\n\nand\u202e play  "}"""))
+        verify(exactly = 1) { world.inviteNotifier.notify(anna.id, dora.id, ObjectId(lobbyId), "BIG", "come and play", expiresAt) }
+
+        world.pass(500_000)
+        anna.connect()
+        val invite = anna.last("invite")
+        assertEquals(listOf("come and play", "BIG", lobbyId), listOf("message", "gameId", "lobbyId").map { invite.get(it).stringValue() })
+        assertEquals(expiresAt, invite.get("expiresAt").longValue())
+        assertNull(anna.send("""{"type":"answerInvite","lobbyId":"$lobbyId","accept":true}"""))
+
+        assertNull(dora.send("""{"type":"invite","userId":"${ben.hex}","message":"${"x".repeat(100)}"}"""))
+        assertEquals("x".repeat(100), ben.last("invite").get("message").stringValue())
+        verify(exactly = 1) { world.inviteNotifier.notify(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `notifications are limited per friend and per hour, also across lobbies`() {
+        val friends = List(21) { ObjectId.get() }
+        val dora = world.player("dora", friends = friends.toSet())
+        fun invite(who: ObjectId): String? {
+            world.lobby("BIG", dora)
+            return dora.send("""{"type":"invite","userId":"${who.toHexString()}"}""")
+        }
+        assertEquals("NOT_FRIENDS", invite(ObjectId.get()))
+        assertNull(invite(friends[0]))
+        assertEquals("ALREADY_INVITED", invite(friends[0]))
+        world.pass(120_000)
+        assertNull(invite(friends[0]))
+        (1..18).forEach { assertNull(invite(friends[it]), "$it") }
+        assertEquals("TOO_MANY_INVITES", invite(friends[19]))
+        world.pass(3_600_000)
+        assertNull(invite(friends[19]))
+        verify(exactly = 21) { world.inviteNotifier.notify(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -586,6 +627,12 @@ class LiveLobbyTest {
                     }
                 }
             }
+        }
+        // The text of an invite may be anything short
+        fun message(value: String) = (ClientFrameParser.parse(ClientFrameParser.open("""{"type":"invite","userId":"$id","message":$value}""").node) as ClientFrame.Invite).message
+        assertEquals(listOf("", "", "", "a b", "👨‍👩‍👧"), listOf("null", "\"\"", "\" \\n \"", "\"a\\r\\u0000\\u2028b\"", "\"👨‍👩‍👧\"").map(::message))
+        listOf("5", "true", "[]", "{}", "\"${"x".repeat(101)}\"").forEach { value ->
+            assertEquals("BAD_MESSAGE", assertFailsWith<LiveRefusal>(value) { message(value) }.code.name)
         }
         listOf("", "x", "[]", "5", "null", "{", """{"type":5}""", """{"a":1}""", "[".repeat(3000)).forEach {
             assertEquals("BAD_MESSAGE", assertFailsWith<LiveRefusal>(it.take(20)) { ClientFrameParser.parse(ClientFrameParser.open(it).node) }.code.name)

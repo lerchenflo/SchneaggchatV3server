@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.LiveInviteNotifier
 import com.lerchenflo.schneaggchatv3server.games.live.LiveResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameScheduler
@@ -42,7 +43,7 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
         every { session.sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { received.add(Json.mapper.readTree(it.payload)) } }
         every { session.close(any()) } answers { closedWith = firstArg() }
         closedWith = null
-        connection = LiveConnection(id, null, session, DirectExecutor()) { world.time }
+        connection = LiveConnection(id, session, DirectExecutor()) { world.time }
         connection.friends = friends
         world.connections.add(connection)
         world.manager.connected(connection)
@@ -81,6 +82,7 @@ internal class LiveWorld(vararg definitions: LiveGameDefinition) {
     @Volatile var time = 1_800_000_000_000L
     val connections = LiveConnections()
     val results = mockk<LiveResults>(relaxed = true)
+    val inviteNotifier = mockk<LiveInviteNotifier>(relaxed = true)
     private val ticks = CopyOnWriteArrayList<() -> Unit>()
     val scheduler = mockk<LiveGameScheduler> {
         every { every(any(), any()) } answers {
@@ -90,7 +92,7 @@ internal class LiveWorld(vararg definitions: LiveGameDefinition) {
         }
         every { background } returns DirectExecutor()
     }
-    val manager = LobbyManager(definitions.toList(), connections, results, scheduler).also { it.now = { time } }
+    val manager = LobbyManager(definitions.toList(), connections, results, scheduler, inviteNotifier).also { it.now = { time } }
 
     val runningTimers: Int get() = ticks.size
 

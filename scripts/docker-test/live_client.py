@@ -6,6 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -233,6 +234,56 @@ def play_guess_match(player, skill, think=(0.5, 3), log=lambda text: None):
             player.game(t='continue', round=done)
 
 
+def has_line(cells, length):
+    """True when [length] of the (row, column) cells are in one line."""
+    return any(all((row + i * down, column + i * right) in cells for i in range(length))
+               for row, column in cells for down, right in ((0, 1), (1, 0), (1, 1), (1, -1)))
+
+
+def pick_move(board, seat):
+    """Wins or blocks when one plain move is enough, else a random free place."""
+    is_drop = 'columns' in board
+    pieces = board['discs'] if is_drop else board['marks']
+    taken = {(p['row'], p['column']): p['seat'] for p in pieces}
+    if is_drop:
+        landing = {c: board['rows'] - 1 - sum(1 for _, column in taken if column == c) for c in range(board['columns'])}
+        free, length = [(row, column) for column, row in landing.items() if row >= 0], 4
+    else:
+        free, length = [(r, c) for r in range(board['size']) for c in range(board['size']) if (r, c) not in taken], board['winLength']
+    if not free:
+        return {'kind': 'POP_OUT', 'column': next(c for (r, c), owner in taken.items() if r == board['rows'] - 1 and owner == seat)}
+    def completes(cell, who):
+        return has_line({place for place, owner in taken.items() if owner == who} | {cell}, length)
+    row, column = next((cell for who in (seat, 1 - seat) for cell in free if completes(cell, who)), random.choice(free))
+    return {'kind': 'DROP', 'column': column} if is_drop else {'kind': 'PLACE', 'row': row, 'column': column}
+
+
+def play_turn_match(player, think=(0.5, 3)):
+    """Plays Tic Tac Toe or Four in a Row until the match ends; the matchEnd payload, None when it stopped."""
+    seen = max(len(player.socket.frames) - 1, 0)
+    played = 0
+    while True:
+        def next_event(frame):
+            if frame['type'] == 'lobby':
+                return frame['phase'] == 'LOBBY' and played > 0
+            if frame['type'] != 'game':
+                return False
+            state = frame['payload']
+            if state['t'] == 'matchEnd':
+                return True
+            mine = next((s['seat'] for s in state['seats'] if s['userId'] == player.id), None)
+            return state['t'] == 'state' and state['currentSeat'] is not None and state['currentSeat'] == mine and state['turn'] > played
+        frame = player.socket.wait(next_event, 150, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        state = frame['payload']
+        if state['t'] == 'matchEnd':
+            return state
+        played = state['turn']
+        time.sleep(random.uniform(*think))
+        player.game(t='move', round=state['round'], turn=played, **pick_move(state['board'], state['currentSeat']))
+
+
 def distance_meters(lat1, long1, lat2, long2):
     a, b = math.radians(lat1), math.radians(lat2)
     h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(long2 - long1) / 2) ** 2
@@ -247,6 +298,7 @@ def main():
     where = args.add_mutually_exclusive_group(required=True)
     where.add_argument('--join', metavar='LOBBY_ID')
     where.add_argument('--create', action='store_true')
+    args.add_argument('--game', default='SCHNEAGGGUESS_LIVE')
     args.add_argument('--mode', default='POINTS', choices=['POINTS', 'DUEL'])
     args.add_argument('--region')
     args.add_argument('--public', action='store_true')
@@ -259,9 +311,10 @@ def main():
     lobby_id = o.join
     if o.create:
         host = players[0]
-        host.socket.send(type='createLobby', gameId='SCHNEAGGGUESS_LIVE', visibility='PUBLIC' if o.public else 'FRIENDS')
+        host.socket.send(type='createLobby', gameId=o.game, visibility='PUBLIC' if o.public else 'FRIENDS')
         lobby_id = host.wait_type('lobby')['lobbyId']
-        host.socket.send(type='setSettings', settings={'mode': o.mode, **({'region': o.region} if o.region else {})})
+        if o.game == 'SCHNEAGGGUESS_LIVE':
+            host.socket.send(type='setSettings', settings={'mode': o.mode, **({'region': o.region} if o.region else {})})
     print('lobby', lobby_id, flush=True)
     for player in players[1 if o.create else 0:]:
         player.socket.send(type='joinLobby', lobbyId=lobby_id)
@@ -277,13 +330,19 @@ def main():
     ends = {}
 
     def play(player):
-        ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
+        if player.wait_type('lobby')['gameId'] == 'SCHNEAGGGUESS_LIVE':
+            ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
+        else:
+            ends[player.name] = play_turn_match(player)
     threads = [threading.Thread(target=play, args=(player,)) for player in players]
     [t.start() for t in threads]
     [t.join() for t in threads]
     names = {player.id: player.name for player in players}
     for standing in (next(iter(ends.values())) or {}).get('standings', []):
         print(standing['place'], names.get(standing['userId'], standing['userId']), standing['totalPoints'], standing['health'])
+    if 'winnerId' in (next(iter(ends.values())) or {}):
+        end = next(iter(ends.values()))
+        print(end['reason'], 'winner:', names.get(end['winnerId'], end['winnerId']))
     for player in players:
         player.socket.close()
     sys.exit(0 if all(ends.values()) else 1)
