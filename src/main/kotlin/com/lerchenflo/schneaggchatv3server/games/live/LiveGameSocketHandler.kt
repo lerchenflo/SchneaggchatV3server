@@ -11,6 +11,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import jakarta.annotation.PostConstruct
 import org.bson.types.ObjectId
+import org.springframework.dao.DataAccessException
+import org.springframework.security.core.Authentication
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
@@ -27,6 +29,7 @@ import kotlin.time.Clock
 class LiveGameSocketHandler(
     private val connections: LiveConnections,
     private val friends: LiveFriends,
+    private val sessions: LiveSessions,
     private val lobbyManager: LobbyManager,
     private val scheduler: LiveGameScheduler,
 ) : TextWebSocketHandler() {
@@ -38,6 +41,7 @@ class LiveGameSocketHandler(
     fun startTimers() {
         scheduler.every(CHECK_INTERVAL_MS) { closeOverdue() }
         scheduler.every(LiveLimits.PING_INTERVAL_MS) { pingAll() }
+        scheduler.every(LiveLimits.SESSION_CHECK_INTERVAL_MS) { scheduler.background.execute { closeEndedSessions() } }
     }
 
     override fun afterConnectionEstablished(session: WebSocketSession) {
@@ -47,7 +51,9 @@ class LiveGameSocketHandler(
             return
         }
         session.textMessageSizeLimit = LiveLimits.MAX_FRAME_CHARS
-        val connection = LiveConnection(userId, session, scheduler.background, now)
+        // JwtAuthFilter keeps the session id of the token there
+        val sessionId = ((session.principal as? Authentication)?.details as? String)?.takeIf { ObjectId.isValid(it) }?.let { ObjectId(it) }
+        val connection = LiveConnection(userId, sessionId, session, scheduler.background, now)
         session.attributes[CONNECTION] = connection
         if (!connections.add(connection)) {
             AppLogger.warn("Game socket refused: ${LiveLimits.MAX_CONNECTIONS} connections", user = userId, tag = "live_server_full")
@@ -124,11 +130,21 @@ class LiveGameSocketHandler(
                     connection.cutOff()
                     lobbyManager.disconnected(connection)
                 }
-                // Ended devices and logouts don't reach this socket: a fresh handshake checks the token again
                 time - connection.connectedAt > LiveLimits.MAX_CONNECTION_AGE_MS && !lobbyManager.isPlaying(connection.userId) ->
                     drop(connection, LiveConnections.LOG_IN_AGAIN)
             }
         }
+    }
+
+    /** Logged out devices and deleted accounts, also in the middle of a match. */
+    internal fun closeEndedSessions() {
+        val ended = try {
+            sessions.ended(connections.online() + connections.waiting())
+        } catch (e: DataAccessException) {
+            AppLogger.warn("Could not check the sessions of the game sockets", tag = "live_session_check_failed", error = e)
+            return
+        }
+        ended.forEach { drop(it, LiveConnections.LOG_IN_AGAIN) }
     }
 
     /** The close callback may never come from a dead connection, so it is unregistered here as well. */

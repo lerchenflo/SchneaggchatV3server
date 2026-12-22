@@ -19,6 +19,8 @@ import java.util.concurrent.Executor
  */
 class LiveConnection(
     val userId: ObjectId,
+    /** The device session of the token, null for a token without one. */
+    val sessionId: ObjectId?,
     private val session: WebSocketSession,
     private val executor: Executor,
     private val now: () -> Long,

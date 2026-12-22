@@ -124,7 +124,8 @@ class Lobby(
     fun kick(userId: ObjectId, by: ObjectId) {
         requireHost(by)
         if (userId == by) refuse(ErrorCode.NOT_ALLOWED, "The host can't kick themselves")
-        member(userId)
+        // Else the host could win by kicking the opponent
+        if (member(userId).isPlayer && phase == LobbyPhase.RUNNING) refuse(ErrorCode.WRONG_PHASE, "Players can't be kicked during a match")
         kicked += userId
         remove(userId)
     }
