@@ -40,7 +40,8 @@ data class SchneaggguessDailyPhoto(
 /** One player's daily of one [day] (S8, S18), created by the player's first daily start that day. */
 @TypeAlias("schneaggguessdailyattempt")
 @Document("games_schneaggguess_daily_attempts")
-@CompoundIndex(name = "user_day_idx", def = "{'userId': 1, 'day': 1}", unique = true)
+// The day first, so the pins of a day (every player's guesses) use it too
+@CompoundIndex(name = "day_user_idx", def = "{'day': 1, 'userId': 1}", unique = true)
 data class SchneaggguessDailyAttempt(
     @Id val id: ObjectId = ObjectId.get(),
     val userId: ObjectId,

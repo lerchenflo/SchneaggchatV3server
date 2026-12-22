@@ -47,6 +47,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | S26 | Only towns and villages | Vorarlberg, its districts and municipalities take photos only inside settlement outlines: OSM land use residential, commercial, retail and industrial, joined over gaps up to 200 m, with a 50 m rim, from 25 ha (`resources/seed/schneaggguess_settlements.json`, one set for all regions below `AT-8`). Austria searches around OSM cities, towns and villages (`samplePoints`), its outlines would be too big. World and Europe stay with S20 | user: the Dornbirn map was mostly forest; measured 2026-12-22: about 84 % of Dornbirn is not built up, of Vorarlberg about 91 % | 2026-12-22 |
 | S27 | Even spread | A region is split into areas of 1/25 of its diagonal (World ~800 km, Vorarlberg ~4 km, at least 200 m). Every area with settlements gets one photo, then a second, and so on up to the target; panoramas still come first (S23) | before, one 2 x 1.5 km search box could give about 250 photos, so a pool came from a few places | 2026-12-22 |
 | S28 | Distance in a game | The 5 photos of a game and of the daily lie at least 1/25 of the region's diagonal apart (at least 200 m); halved step by step when the pool has no 5 that far apart, and before a normal photo replaces a panorama (S23) or an already used photo comes back (S15, S16) | a World game could show one city twice | 2026-12-22 |
+| S29 | Pins of everyone | `GET /daily/guesses` returns the guesses of every player of the round, not of friends only: all friends, then the others with the best points until there are 50; replaces `/daily/friends` | the result map gets a switch "Friends / All", the ranking shows everyone anyway (client request, user approved) | 2026-12-22 |
 
 ## Reuse
 - `games/model/Game.kt:5` `Game`: new `SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000)`; `requireValidScore` (`games/GamesService.kt:181`) then refuses > 25,000.
@@ -67,7 +68,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 - `GameScore` (`gamescores`): two optional fields `regionId: String?` and `dailyDay: Long?` (epoch millis of 00:00 Europe/Vienna). Existing rows and other games leave them null. New indexes: `{game, regionId, score:-1, timeMillis}`; unique partial `{dailyDay, userId}` where `dailyDay` exists (day first, so the daily ranking uses it too) (blocks a second daily upload, also under races).
 - `games_schneaggguess_photos`: `regionId`, `imageId`, `lat`, `long`, `photographer`, `panorama`, `compassAngle`, `addedAt`, `lastCheckedAt`, `url`, `urlExpiresAt` (S3), `seenBy: [{userId, at}]` (S15). Unique `{regionId, imageId}`. Pool refresh and starts change stored photos only with field updates (`SchneaggguessPhotoUpdates.kt`), never a whole save, so neither wipes what the other wrote. Pool targets: 300 photos per region, 1,000 for World, Europe and Vorarlberg (daily).
 - `games_schneaggguess_dailies`: one row per day: `day`, `createdAt`, 5 photos in round order (photoId of the Vorarlberg pool photo, imageId, lat, long, photographer, panorama, compassAngle, url, urlExpiresAt). Unique `day`. Created by the first daily start of the day (insert, on duplicate key read). The URLs are stored with the day: picked with more than 1 day of validity, they last the whole day, so later daily starts need no Mapillary call.
-- `games_schneaggguess_daily_attempts`: `userId`, `day`, `startedAt`, `guesses: [{round, lat, long, points, timeMillis, guessedAt}]`. Unique `{userId, day}`.
+- `games_schneaggguess_daily_attempts`: `userId`, `day`, `startedAt`, `guesses: [{round, lat, long, points, timeMillis, guessedAt}]`. Unique `{day, userId}` (day first for the pins).
 - Seed `resources/seed/schneaggguess_regions.json`: per region `id`, `parentId`, `level`, `names {en, de, it}`, `outline` (MultiPolygon `[[[[lon, lat], ...]]]`, null for World), `diagonalMeters` (geodesic diagonal of the bounding box, computed by the script; World = pole to pole), optional `samplePoints` (S20). `version` = first 16 hex chars of SHA-256 over the seed file plus the ids of the listed regions (so it also changes when a region passes the coverage check).
 
 ### Mapillary (`games/schneaggguess/MapillaryClient.kt`)
@@ -87,7 +88,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | `POST /games/schneaggguess/start` | `{regionId}` | `{regionId, photos: [5 × {imageId, url, lat, long, photographer, mapillaryUrl, urlExpiresAt, panorama, compassAngle?}]}` | 404 unknown or unlisted region, 429 start limit, 503 Mapillary down / no token |
 | `POST /games/schneaggguess/daily/start` | - | `{day, regionId: "AT-8", photos: [5 as above], guesses: [{round, lat, long, points, timeMillis}], scoreSubmitted}`; first call of the day creates the attempt, later calls return the same attempt | 429, 503 |
 | `POST /games/schneaggguess/daily/guess` | `{day, round 1-5, lat, long, points 0-5000, timeMillis >= 0}` | the saved guess; the same guess sent again answers 200 (retry-safe) | 400 values out of range, 404 no attempt for that day, 409 day is over, 409 round out of order (must be next), 409 round already guessed with other values |
-| `GET /games/schneaggguess/daily/friends?day=&round=` | | `[{userId, lat, long, points, timeMillis}]`: accepted friends who guessed that round | 403 caller has not guessed that round |
+| `GET /games/schneaggguess/daily/guesses?day=&round=` | | `[{userId, lat, long, points, timeMillis}]`: the other players who guessed that round, friends first, at most 50 or all friends (S29) | 400 round not 1 to 5, 403 caller has not guessed that round |
 | `GET /games/schneaggguess/daily/ranking?day=` | `day` optional, default today | `{day, entries: [{rank, userId, username, score, timeMillis, achievedAt}]}`: all final daily scores of that day | 400 bad day |
 | `GET /games/schneaggguess/overview` | | `[{regionId, myBestScore?, myBestTimeMillis?, topUserId?, topScore?}]` for every listed region (daily scores count for `AT-8`) | - |
 | `POST /games/upsert` (existing) | new optional `regionId`, `dailyDay` | unchanged | SCHNEAGGGUESS: 400 unless exactly one of `regionId` / `dailyDay`, 400 unknown region, 400 no daily for that day or day in the future, 400 difficulty other than MEDIUM, 400 score > 25,000, 409 daily already submitted for that day. Other games: 400 when either field is set |
@@ -109,7 +110,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 
 ## Security + privacy
 - Token only in env, sent as a header, never logged or returned.
-- Friends' pins: only accepted friends (`getFriends`), only after the caller's own guess of that round, caller id from the token. Guess positions are only ever returned through this endpoint.
+- Daily pins: guesses of every player (S29), only after the caller's own guess of that round, caller id from the token. Guess positions are only ever returned through this endpoint.
 - Rate limit S13 on both starts; guesses and uploads are covered by the general user limit.
 - Bodies validated: lat -90..90, long -180..180, round 1..5, points 0..5000, region id from the seed only (never in a Mongo query as a raw pattern).
 - Credits: OSM (ODbL) and Natural Earth notes in the seed file; Mapillary photographer per photo (the app shows it).
@@ -131,7 +132,7 @@ Every step: max 5 files, compile (not on the laptop), stop for review.
 - `run.sh` green: every new route answers 2XX once, every refusal of the table is in the refusal matrix, the wrong-value pass gets no 5XX.
 - Local run with the real token: every first-set region either listed (>= 100 photos) or logged as not covered; a region game and the daily start return 5 loadable photos.
 - Older client calls (`/games/upsert` without the new fields, `/games/highscores`, `/games/globalranking`) answer as before.
-- Daily: second daily start returns the same attempt; second daily score upload 409; friends' pins only after the own guess.
+- Daily: second daily start returns the same attempt; second daily score upload 409; everyone's pins only after the own guess.
 
 ## Open points
 - Mapillary, checked with the real token 2026-12-21 (docs: https://www.mapillary.com/developer/api-documentation):

@@ -5365,6 +5365,7 @@ DAY_MS = 86_400_000
 ug1, tg1 = make_user('gia')
 ug2, tg2 = make_user('gus')
 ug3, tg3 = make_user('gil')
+ug4, tg4 = make_user('gerd')  # nobody's friend
 befriend(ug1, tg1, ug2, tg2)
 listed = []
 for _ in range(90):  # the pools fill in the background after startup
@@ -5401,12 +5402,15 @@ def sgg_guess(tok, rnd, points=4000, ok=200, **fields):
 
 
 sgg_guess(tg2, 1, 3000)
+call('POST', f'{SG}/daily/start', tg4, ok=200)
+sgg_guess(tg4, 1, 3500)
 for rnd in range(1, 6):
     sgg_guess(tg1, rnd)
 check(isinstance(sgg_guess(tg1, 5), dict), 'schneaggguess: the same guess again answers 200')
-code, pins = call('GET', f'{SG}/daily/friends', tg1, params={'day': day, 'round': 1}, ok=200)
-check(isinstance(pins, list) and [(p.get('userId'), p.get('points')) for p in pins] == [(ug2, 3000)], 'schneaggguess pins: the friend who guessed that round')
-code, pins = call('GET', f'{SG}/daily/friends', tg1, params={'day': day, 'round': 2}, ok=200)
+code, pins = call('GET', f'{SG}/daily/guesses', tg1, params={'day': day, 'round': 1}, ok=200)
+check(isinstance(pins, list) and [(p.get('userId'), p.get('points')) for p in pins] == [(ug2, 3000), (ug4, 3500)],
+      'schneaggguess pins: everyone who guessed that round, friends first, without the own guess')
+code, pins = call('GET', f'{SG}/daily/guesses', tg1, params={'day': day, 'round': 2}, ok=200)
 check(pins == [], 'schneaggguess pins: nobody else guessed round 2')
 
 
@@ -5452,8 +5456,8 @@ rejected_for(sgg_guess(tg2, 3, ok=409), 'Guess round 2 first', 'schneaggguess gu
 for why, fields in (('Round must be 1 to 5', {'round': 0}), ('Round must be 1 to 5', {'round': 6}), ('Latitude must be -90 to 90', {'lat': 90.5}),
                     ('Longitude must be -180 to 180', {'long': -180.5}), ('Points must be 0 to 5000', {'points': 5001}), ('Time must not be negative', {'timeMillis': -1})):
     rejected_for(sgg_guess(tg2, 2, ok=400, **fields), why, f'schneaggguess guess: {fields}')
-deny('Guess this round first', 'GET', f'{SG}/daily/friends', tg2, 'schneaggguess pins: before the own guess', ok=403, params={'day': day, 'round': 2})
-deny('Round must be 1 to 5', 'GET', f'{SG}/daily/friends', tg1, 'schneaggguess pins: round 6', params={'day': day, 'round': 6})
+deny('Guess this round first', 'GET', f'{SG}/daily/guesses', tg2, 'schneaggguess pins: before the own guess', ok=403, params={'day': day, 'round': 2})
+deny('Round must be 1 to 5', 'GET', f'{SG}/daily/guesses', tg1, 'schneaggguess pins: round 6', params={'day': day, 'round': 6})
 for why, fields, label in (('SCHNEAGGGUESS needs either regionId or dailyDay', {}, 'neither region nor daily'),
                            ('SCHNEAGGGUESS needs either regionId or dailyDay', {'regionId': 'AT-8', 'dailyDay': day}, 'region and daily'),
                            ('Unknown region: AT-9', {'regionId': 'AT-9'}, 'unknown region'),
