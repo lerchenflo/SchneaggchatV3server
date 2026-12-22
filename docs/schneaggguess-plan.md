@@ -4,6 +4,20 @@ Status: approved · Date: 2026-12-21 · Implementation: 2026-12-22
 Client plan with all game decisions: `SchneaggchatV3/docs/geoguesser-plan.md` (37 decisions, not repeated here).
 Release order: the server ships before app 3.1.3.
 
+## Handover 2026-12-22 (delete once done)
+Steps 8a to 8d, the daily pins of everyone (S29) and the merge of beta were written on a laptop: **never compiled, no test ever ran**, only simulated in Python.
+
+For the session on the stronger device (user, 2026-12-22):
+1. Pull beta, run `scripts/docker-test/run.sh` (`unit` first, compile errors are likely). Fix what fails, small steps, review before every commit.
+2. New tests that never ran: `SchneaggguessPhotoGroundTest`, `SchneaggguessPhotoPickerTest`, the new ones in `SchneaggguessPoolTest`, `SchneaggguessRegionTest`, `SchneaggguessServiceTest`, `SchneaggguessDailyTest`, and the pins part of `api_test.py`. When a number in a test is off, check the code before changing the number.
+3. Start with the real Mapillary token and read the pool log line ("Schneaggguess pools refreshed ..."): which regions stay below 100 photos and so are not listed (Mäder and the small towns most likely).
+
+Test server, once at the update: drop the collection `games_schneaggguess_photos`. The startup only fills empty pools, else the old forest photos stay until Monday 03:30. No user data in it. The old index `user_day_idx` of `games_schneaggguess_daily_attempts` can go too.
+
+Still in work on the laptop, don't touch meanwhile: big areas (user, 2026-12-22: Italy and other countries, continents; no smaller regions inside, fine detail only in Vorarlberg). Changes `scripts/schneaggguess_regions.py`, both Schneaggguess seed files, `SchneaggguessRegionTest.kt`, later the pool sizes in `SchneaggguessPoolService.kt` with `SchneaggguessPoolTest.kt`.
+
+The client session has the contract for `/daily/guesses` (confirmed) and for the level `TOWN` (S30); it gets the final list with the big areas from the laptop session.
+
 ## Goal
 Serve the new game `SCHNEAGGGUESS`: region list with outlines, 5 Mapillary photos per game (token only on the
 server), the daily challenge (same 5 Vorarlberg photos per day, per-round guesses, friends' pins, today's
