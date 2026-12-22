@@ -147,7 +147,7 @@ class SchneaggguessPoolService(
 
     /** URLs live about 30 days and this runs every 7, so a game start normally needs no Mapillary call (S3). */
     private fun keepPublished(stored: List<SchneaggguessPhoto>, now: Instant): List<SchneaggguessPhoto>? {
-        val urls = mapillaryClient.photoUrls(stored.map { it.imageId }) ?: return null
+        val urls = mapillaryClient.photoUrls(stored.map { it.imageId }, retry = true) ?: return null
         val [published, gone] = stored.partition { it.imageId in urls }
         if (gone.isNotEmpty()) photoRepository.deleteAll(gone)
         photoUpdates.storeUrls(published.associate { it.id to urls.getValue(it.imageId) }, checkedAt = now)
@@ -156,7 +156,7 @@ class SchneaggguessPoolService(
 
     /** A photo Mapillary gives no URL for right now gets one at its first game. */
     private fun newPhotos(images: List<MapillaryImage>, regionId: String, now: Instant): List<SchneaggguessPhoto> {
-        val urls = mapillaryClient.photoUrls(images.map { it.imageId }).orEmpty()
+        val urls = mapillaryClient.photoUrls(images.map { it.imageId }, retry = true).orEmpty()
         return images.map { it.toPhoto(regionId, now, urls[it.imageId]) }
     }
 

@@ -94,6 +94,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 - Config: `mapillary.access-token=${MAPILLARY_TOKEN:}`, `mapillary.api-url=${MAPILLARY_API_URL:https://graph.mapillary.com}`. Header `Authorization: OAuth <token>` (tested by the client session), never in URLs or logs. Empty token: pool job skips, starts answer 503.
 - Search: `GET /images?bbox=...&fields=id,computed_geometry,geometry,creator&limit=...`. Position = `computed_geometry`, else `geometry`; kept only if inside the outline.
 - URLs: `GET /images?image_ids=a,b,...&fields=id,thumb_2048_url`, 100 ids per call (one call per start); an image Mapillary no longer publishes is left out of the list. `urlExpiresAt` from the URL's `oe` parameter (hex epoch seconds), 1 day when it has none. A failed call makes the answer unknown (start: 503).
+- Timeouts (user, 2026-12-22): a call ends after 10 s, the ski slope check (S32) after 30 s, because photos of a failed check stay in the pool unchecked. Calls of the pool job are tried once more after 2 s on a timeout or 5XX; a game start is not, the player waits. The log line (`mapillary_call_failed`) names the call: search, photo URLs or ski slope check.
 
 ### Pool job (`games/schneaggguess/SchneaggguessPoolService.kt`)
 - At startup (in the background, not blocking it) for regions below their target, and weekly (Monday 03:30 Europe/Vienna).
