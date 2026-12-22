@@ -105,6 +105,7 @@ DETAIL_BY_LEVEL = {
     "STATE": OutlineDetail(0.001, 4),
     "DISTRICT": OutlineDetail(0.0006, 5),
     "MUNICIPALITY": OutlineDetail(0.0002, 5),
+    "TOWN": OutlineDetail(0.0, 5),  # cut from the settlements, which are simplified already
 }
 
 REGIONS = [
@@ -127,6 +128,18 @@ REGIONS = [
     Region("AT-8-80412", "AT-8-804", "MUNICIPALITY", ("Mäder", "Mäder", "Mäder"), 75186),
     Region("AT-8-80414", "AT-8-804", "MUNICIPALITY", ("Rankweil", "Rankweil", "Rankweil"), 75177),
 ]
+
+CITIES = {"Bludenz", "Bregenz", "Dornbirn", "Feldkirch", "Hohenems"}
+
+
+def town_of(municipality: Region) -> Region:
+    """The main town of a municipality as a region of its own: no mountains, forests or outlying villages."""
+    kinds = ("city", "Stadt", "città") if municipality.names[1] in CITIES else ("town", "Ort", "paese")
+    names = tuple(f"{name} ({kind})" for name, kind in zip(municipality.names, kinds))
+    return Region(f"{municipality.id}-TOWN", municipality.id, "TOWN", names)
+
+
+REGIONS += [town_of(region) for region in REGIONS if region.level == "MUNICIPALITY"]
 
 
 def download(url: str, form: dict | None = None) -> bytes:
@@ -325,6 +338,14 @@ def settlement_outlines(landuse: list[dict]) -> list[Polygon]:
     return settlements
 
 
+def town_outline(settlements: list[Polygon], municipality: MultiPolygon) -> MultiPolygon:
+    """The biggest settlement inside the municipality, without gaps, so a guess counts anywhere in the town."""
+    parts = [part for settlement in settlements for part in as_polygons(settlement.intersection(municipality))]
+    biggest = max(parts, key=lambda part: part.area)
+    rounded = shapely.set_precision(Polygon(biggest.exterior), 10 ** -DETAIL_BY_LEVEL["TOWN"].decimals)
+    return MultiPolygon([shapely.geometry.polygon.orient(max(as_polygons(rounded), key=lambda part: part.area))])
+
+
 def build_seeds(cache: Path | None) -> tuple[dict, dict]:
     with ThreadPoolExecutor() as pool:
         osm_job = pool.submit(load_osm, cache)
@@ -334,7 +355,7 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
 
     exact_by_level: dict[str, dict[str, object]] = {}
     for region in REGIONS:
-        if region.level == "WORLD":
+        if region.level in ("WORLD", "TOWN"):
             continue
         if region.osm_relation:
             check_official_code(region, relations[region.osm_relation])
@@ -348,6 +369,12 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
         for level, exact in exact_by_level.items()
         for region_id, outline in simplify_level(level, exact).items()
     }
+
+    settlements = {region_id: settlement_outlines(landuse[region_id]) for region_id in SETTLEMENT_REGIONS}
+    all_settlements = [polygon for polygons in settlements.values() for polygon in polygons]
+    towns = {region.id: town_outline(all_settlements, outlines[region.parent_id]) for region in REGIONS if region.level == "TOWN"}
+    outlines |= towns
+    exact_by_level["TOWN"] = towns
 
     entries = []
     for region in REGIONS:
@@ -366,7 +393,6 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
             entry["samplePoints"] = osm_places_inside(osm_places[region.id], outline)
         entries.append(entry)
 
-    settlements = {region_id: settlement_outlines(landuse[region_id]) for region_id in SETTLEMENT_REGIONS}
     report_quality(exact_by_level, outlines, entries)
     report_settlements(settlements, outlines)
     return {"credits": CREDITS, "regions": entries}, {"credits": SETTLEMENT_CREDITS, "settlements": settlements}
@@ -374,7 +400,7 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
 
 def report_quality(exact_by_level: dict, outlines: dict[str, MultiPolygon], entries: list[dict]) -> None:
     exact = {region_id: outline for level in exact_by_level.values() for region_id, outline in level.items()}
-    print(f"{'region':<12}{'polygons':>9}{'points':>8}{'KB':>7}{'diagonal km':>13}{'area error':>12}{'in parent':>11}{'samples':>9}")
+    print(f"{'region':<16}{'polygons':>9}{'points':>8}{'KB':>7}{'diagonal km':>13}{'area error':>12}{'in parent':>11}{'samples':>9}")
     for entry in entries:
         outline = outlines.get(entry["id"])
         parent = exact.get(entry["parentId"])
@@ -388,7 +414,7 @@ def report_quality(exact_by_level: dict, outlines: dict[str, MultiPolygon], entr
                 in_parent = f"{exact[entry['id']].intersection(parent).area / exact[entry['id']].area:.1%}"
         points = shapely.get_num_coordinates(outline) if outline else 0
         polygons = len(outline.geoms) if outline else 0
-        print(f"{entry['id']:<12}{polygons:>9}{points:>8}{kilobytes:>7.1f}{entry['diagonalMeters'] / 1000:>13.1f}"
+        print(f"{entry['id']:<16}{polygons:>9}{points:>8}{kilobytes:>7.1f}{entry['diagonalMeters'] / 1000:>13.1f}"
               f"{area_error:>12}{in_parent:>11}{len(entry.get('samplePoints', [])):>9}")
 
 
@@ -399,7 +425,7 @@ def report_settlements(settlements: dict[str, list[Polygon]], outlines: dict[str
         for region in REGIONS:
             if region.id == region_id or region.id.startswith(f"{region_id}-"):
                 inside = outlines[region.id].intersection(built_up)
-                print(f"  {region.id:<12}{region.names[1]:<18}{inside.area / outlines[region.id].area:>6.0%}")
+                print(f"  {region.id:<16}{region.names[1]:<20}{inside.area / outlines[region.id].area:>6.0%}")
 
 
 def one_per_line(values: list, indent: str) -> str:

@@ -13,13 +13,16 @@ enum class RegionLevel {
     STATE,
     DISTRICT,
     MUNICIPALITY,
+
+    /** The main town of a municipality, without its mountains, forests and outlying villages (S30). */
+    TOWN,
 }
 
 data class RegionNames(val en: String, val de: String, val it: String)
 
 /** One region of `seed/schneaggguess_regions.json`, built by `scripts/schneaggguess_regions.py`. */
 data class SchneaggguessRegion(
-    /** Official code: ISO 3166 for countries and states, then the Austrian district and municipality codes. */
+    /** Official code: ISO 3166 for countries and states, then the Austrian district and municipality codes; a town adds "-TOWN". */
     val id: String,
     val parentId: String?,
     val level: RegionLevel,

@@ -14,7 +14,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The region seed (docs/schneaggguess-plan.md, S4 to S7, S26) and the outline math of [GeoUtils]. */
+/** The region seed (docs/schneaggguess-plan.md, S4 to S7, S26, S30) and the outline math of [GeoUtils]. */
 class SchneaggguessRegionTest {
 
     private val regionService = SchneaggguessRegionService()
@@ -72,7 +72,7 @@ class SchneaggguessRegionTest {
 
     @Test
     fun `known places lie in the right regions`() {
-        assertEquals(listOf("europe", "AT", "AT-8", "AT-8-803", "AT-8-80301"), regionsAt(47.4130, 9.7417), "Dornbirn")
+        assertEquals(listOf("europe", "AT", "AT-8", "AT-8-803", "AT-8-80301", "AT-8-80301-TOWN"), regionsAt(47.4130, 9.7417), "Dornbirn")
         assertEquals(listOf("europe", "AT", "AT-8", "AT-8-801"), regionsAt(47.2080, 10.1417), "Lech")
         assertEquals(listOf("europe", "AT"), regionsAt(48.2085, 16.3727), "Vienna")
         assertEquals(listOf("europe"), regionsAt(47.1410, 9.5215), "Vaduz")
@@ -114,6 +114,25 @@ class SchneaggguessRegionTest {
         listOf(
             "Karren" to LatLong(47.3869, 9.7597), "Hoher Freschen" to LatLong(47.3083, 9.7806), "Piz Buin" to LatLong(46.8442, 10.1186),
         ).forEach { (name, position) -> assertFalse(GeoUtils.contains(settlements, position), name) }
+    }
+
+    @Test
+    fun `every municipality has its main town as a smaller region of its own`() {
+        val municipalities = regionService.regions.filter { it.level == RegionLevel.MUNICIPALITY }
+        val towns = regionService.regions.filter { it.level == RegionLevel.TOWN }
+
+        assertEquals(municipalities.map { it.id }, towns.map { it.parentId })
+        towns.forEach { town ->
+            assertEquals("${town.parentId}-TOWN", town.id)
+            assertEquals(1, town.outline!!.single().size, "${town.id}: one outline without holes")
+            assertTrue(town.diagonalMeters < regionService.find(town.parentId!!)!!.diagonalMeters, town.id)
+        }
+    }
+
+    @Test
+    fun `the town of Dornbirn ends before Ebnit and the mountains`() {
+        assertEquals(listOf("europe", "AT", "AT-8", "AT-8-803", "AT-8-80301"), regionsAt(47.3500, 9.7474), "Ebnit")
+        assertEquals(listOf("europe", "AT", "AT-8", "AT-8-803", "AT-8-80301"), regionsAt(47.3869, 9.7597), "Karren")
     }
 
     @Test
