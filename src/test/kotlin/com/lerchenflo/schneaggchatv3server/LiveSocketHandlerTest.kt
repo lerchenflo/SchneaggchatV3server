@@ -13,11 +13,11 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
 import org.springframework.web.socket.TextMessage
 import org.springframework.web.socket.WebSocketSession
-import java.security.Principal
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -28,15 +28,18 @@ class LiveSocketHandlerTest {
     private val service = mockk<SchneaggguessService> { every { listedRegions() } returns listOf(schneaggguessTestRegions.find("AT-8")!!) }
     private val photos = mockk<GuessPhotos> { every { pick(any(), any(), any()) } returns null }
     private val world = LiveWorld(SchneaggguessLiveDefinition(service, schneaggguessTestRegions, photos, testRoundSeconds = 0))
-    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } returns emptySet() }, world.manager, world.scheduler)
+    private var friendsNow = emptySet<ObjectId>()
+    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } answers { friendsNow } }, world.manager, world.scheduler)
         .also { it.now = { world.time } }
 
     /** A socket as the container hands it over; closing it reports back like the container does. */
-    private inner class Socket(userId: ObjectId? = ObjectId.get(), hello: Boolean = true) {
+    private inner class Socket(userId: ObjectId? = ObjectId.get(), hello: Boolean = true, deviceId: ObjectId = ObjectId.get()) {
         val sent = mutableListOf<String>()
         var closedWith: CloseStatus? = null
         val session = mockk<WebSocketSession>(relaxed = true) {
-            every { principal } returns userId?.let { id -> Principal { id.toHexString() } }
+            every { principal } returns userId?.let { id ->
+                UsernamePasswordAuthenticationToken(id.toHexString(), null, emptyList()).apply { details = deviceId.toHexString() }
+            }
             every { attributes } returns HashMap()
             every { sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { sent += it.payload } }
             every { close(any()) } answers {
@@ -110,6 +113,43 @@ class LiveSocketHandlerTest {
     }
 
     @Test
+    fun `an ended device loses its game socket, the other users stay`() {
+        val device = ObjectId.get()
+        val user = ObjectId.get()
+        val ended = Socket(deviceId = device)
+        val deleted = Socket(user)
+        val deletedBeforeHello = Socket(user, hello = false)
+        val other = Socket()
+
+        world.connections.closeDevice(device)
+        assertEquals(LiveConnections.LOG_IN_AGAIN, ended.closedWith)
+        assertNull(deleted.closedWith)
+
+        world.connections.closeUser(user)
+        assertEquals(LiveConnections.LOG_IN_AGAIN, deleted.closedWith)
+        assertEquals(LiveConnections.LOG_IN_AGAIN, deletedBeforeHello.closedWith)
+        assertNull(other.closedWith)
+        assertEquals(1, world.connections.online().size)
+    }
+
+    @Test
+    fun `a friendship that ended while connected gives no rights any more`() {
+        val hostId = ObjectId.get()
+        val guestId = ObjectId.get()
+        friendsNow = setOf(hostId, guestId)
+        val host = Socket(hostId)
+        val guest = Socket(guestId)
+        host.send("""{"type":"createLobby","gameId":"SCHNEAGGGUESS_LIVE","visibility":"FRIENDS"}""")
+        val lobbyId = Regex("\"lobbyId\":\"(\\w+)\"").find(host.sent.last { "\"type\":\"lobby\"" in it })!!.groupValues[1]
+
+        friendsNow = emptySet()
+        guest.send("""{"type":"joinLobby","lobbyId":"$lobbyId"}""")
+        assertTrue("NOT_ALLOWED" in guest.sent.last())
+        host.send("""{"type":"invite","userId":"${guestId.toHexString()}"}""")
+        assertTrue("NOT_FRIENDS" in host.sent.last())
+    }
+
+    @Test
     fun `connection 501 is refused, a connected user may still reconnect`() {
         val first = ObjectId.get()
         Socket(first)
@@ -129,7 +169,7 @@ class LiveSocketHandlerTest {
     fun `a client that does not read is cut off`() {
         val session = mockk<WebSocketSession>(relaxed = true)
         val held = ArrayDeque<Runnable>()
-        val connection = LiveConnection(ObjectId.get(), session, { held += it }) { world.time }
+        val connection = LiveConnection(ObjectId.get(), null, session, { held += it }) { world.time }
         repeat(LiveLimits.MAX_WAITING_CHARS / 1_000) { connection.sendText("x".repeat(1_000)) }
         assertEquals(1, held.size, "one writer")
         connection.sendText("x".repeat(1_000))

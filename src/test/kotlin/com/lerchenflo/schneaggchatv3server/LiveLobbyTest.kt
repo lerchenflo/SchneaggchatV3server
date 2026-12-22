@@ -27,8 +27,11 @@ import kotlin.test.assertTrue
 class LiveLobbyTest {
 
     /** Two seats, two teams; the input decides what happens. */
-    private class TestGame(override val gameId: String = "TEST", override val maxPlayers: Int = 2) : LiveGameDefinition {
-        override val minPlayers = 1
+    private class TestGame(
+        override val gameId: String = "TEST",
+        override val maxPlayers: Int = 2,
+        override val minPlayers: Int = 1,
+    ) : LiveGameDefinition {
         override val supportsTeams = true
         val events = mutableListOf<String>()
 
@@ -179,7 +182,7 @@ class LiveLobbyTest {
             """{"type":"setSettings","settings":{"mode":"B"}}""", """{"type":"shuffleTeams"}""",
             """{"type":"assignTeam","userId":"${anna.hex}","team":1}""", """{"type":"start"}""",
         ).forEach { assertEquals("NOT_HOST", ben.send(it), it) }
-        listOf("start", "cancelStart", "toLobby", "leaveLobby", "shuffleTeams").forEach { assertEquals("NOT_MEMBER", cleo.send("""{"type":"$it"}"""), it) }
+        listOf("start", "cancelStart", "toLobby", "rematch", "leaveLobby", "shuffleTeams").forEach { assertEquals("NOT_MEMBER", cleo.send("""{"type":"$it"}"""), it) }
     }
 
     @Test
@@ -415,6 +418,100 @@ class LiveLobbyTest {
         assertEquals("NOT_ONLINE", invite(ben.hex))
     }
 
+    @Test
+    fun `new lobbies are no way to flood a friend with invites`() {
+        val dora = world.player("dora", friends = setOf(anna.id))
+        fun invite() = dora.send("""{"type":"invite","userId":"${anna.hex}"}""")
+        world.lobby("BIG", dora)
+        assertNull(invite())
+        world.lobby("BIG", dora)
+        assertEquals("ALREADY_INVITED", invite())
+        world.pass(10_000)
+        assertNull(invite())
+        assertEquals(2, anna.all("invite").size)
+    }
+
+    // ── Rematch ──
+
+    private fun LivePlayer.rematch() = send("""{"type":"rematch"}""")
+    private val LivePlayer.wantRematch get() = lobby.get("rematch").toList().map { it.stringValue() }
+
+    private fun endedMatch(vararg players: LivePlayer, gameId: String = "TEST") {
+        world.lobby(gameId, *players)
+        world.start(*players)
+        assertNull(anna.game("""{"t":"finish"}"""))
+        assertEquals("ENDED", anna.phase)
+    }
+
+    @Test
+    fun `a rematch starts when all players want it, with the same settings`() {
+        world.lobby("TEST", anna, ben)
+        cleo.join(anna.lobby.get("lobbyId").stringValue())
+        anna.send("""{"type":"setSettings","settings":{"rush":true}}""")
+        assertEquals("NOT_MEMBER", world.player("dora").rematch())
+        assertEquals("WRONG_PHASE", anna.rematch())
+        world.start(anna, ben)
+        assertEquals("WRONG_PHASE", anna.rematch())
+        anna.game("""{"t":"finish"}""")
+
+        assertEquals("NOT_ALLOWED", cleo.rematch())
+        assertNull(ben.rematch())
+        assertNull(ben.rematch())
+        assertEquals(listOf(ben.hex), cleo.wantRematch)
+        world.pass(5_000)
+        assertEquals("ENDED", anna.phase)
+
+        assertNull(anna.rematch())
+        world.pass(100)
+        assertEquals("STARTING", anna.phase)
+        assertTrue(anna.lobby.get("results").isNull)
+        assertEquals(emptyList(), anna.wantRematch)
+        world.pass(3_000)
+        assertEquals("RUNNING", anna.phase)
+        assertTrue(anna.lobby.get("settings").get("rush").booleanValue())
+        assertEquals(listOf("PLAYER", "PLAYER", "SPECTATOR"), listOf(anna, ben, cleo).map { anna.role(it) })
+    }
+
+    @Test
+    fun `a lost player does not block the rematch, a short loss costs nothing`() {
+        endedMatch(anna, ben, cleo, gameId = "BIG")
+        anna.rematch()
+        ben.rematch()
+        cleo.disconnect()
+        world.pass(3_000)
+        assertEquals("ENDED", anna.phase)
+        cleo.connect()
+        world.pass(5_000)
+        assertEquals("ENDED", anna.phase, "cleo is back and has not answered")
+        cleo.disconnect()
+        world.pass(5_000)
+        assertEquals("STARTING", anna.phase)
+        assertNull(anna.member(cleo))
+    }
+
+    @Test
+    fun `whoever leaves is out, and too few players get no rematch`() {
+        endedMatch(anna, ben, cleo, gameId = "BIG")
+        anna.rematch()
+        cleo.rematch()
+        ben.send("""{"type":"leaveLobby"}""")
+        world.pass(100)
+        assertEquals("STARTING", anna.phase)
+        cleo.send("""{"type":"setReady","ready":false}""")
+        assertEquals("LOBBY", anna.phase)
+
+        val pair = LiveWorld(TestGame("PAIR", minPlayers = 2))
+        val dora = pair.player("dora")
+        val emil = pair.player("emil")
+        pair.lobby("PAIR", dora, emil)
+        pair.start(dora, emil)
+        dora.game("""{"t":"finish"}""")
+        dora.rematch()
+        emil.send("""{"type":"leaveLobby"}""")
+        pair.pass(1_000)
+        assertEquals("ENDED", dora.phase)
+    }
+
     // ── Limits ──
 
     @Test
@@ -449,6 +546,11 @@ class LiveLobbyTest {
         // A client at the allowed speed is never touched
         val calm = FrameRateLimit(0)
         assertTrue((0L..60_000L step 50).all { calm.check(it) == FrameRateLimit.Verdict.OK })
+        // Lobby frames cost three: 20 at once, then 10 per second
+        val lobby = FrameRateLimit(0)
+        fun sent(at: Long) = (lobby.check(at) == FrameRateLimit.Verdict.OK).also { if (it) lobby.chargeLobbyFrame() }
+        assertEquals(20, (1..30).count { sent(0) })
+        assertEquals(10, (1..30).count { sent(1_000) })
     }
 
     // ── Broken frames ──
