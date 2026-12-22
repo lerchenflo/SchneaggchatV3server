@@ -5,19 +5,23 @@ import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.games.live.LiveFriends
 import com.lerchenflo.schneaggchatv3server.games.live.LiveGameSocketHandler
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
+import com.lerchenflo.schneaggchatv3server.games.live.LiveSessions
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessPhotos
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.SchneaggguessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
+import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
+import com.lerchenflo.schneaggchatv3server.repository.UserRepository
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
+import org.springframework.dao.DataAccessResourceFailureException
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
 import org.springframework.web.socket.TextMessage
 import org.springframework.web.socket.WebSocketSession
-import java.security.Principal
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -28,16 +32,20 @@ class LiveSocketHandlerTest {
     private val service = mockk<SchneaggguessService> { every { listedRegions() } returns listOf(schneaggguessTestRegions.find("AT-8")!!) }
     private val photos = mockk<GuessPhotos> { every { pick(any(), any(), any()) } returns null }
     private val world = LiveWorld(SchneaggguessLiveDefinition(service, schneaggguessTestRegions, photos, testRoundSeconds = 0))
+    private val refreshTokens = mockk<RefreshTokenRepository>()
+    private val users = mockk<UserRepository>()
     private var friendsNow = emptySet<ObjectId>()
-    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } answers { friendsNow } }, world.manager, world.scheduler)
+    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } answers { friendsNow } }, LiveSessions(refreshTokens, users), world.manager, world.scheduler)
         .also { it.now = { world.time } }
 
     /** A socket as the container hands it over; closing it reports back like the container does. */
-    private inner class Socket(userId: ObjectId? = ObjectId.get(), hello: Boolean = true) {
+    private inner class Socket(userId: ObjectId? = ObjectId.get(), hello: Boolean = true, sessionId: ObjectId? = ObjectId.get()) {
         val sent = mutableListOf<String>()
         var closedWith: CloseStatus? = null
         val session = mockk<WebSocketSession>(relaxed = true) {
-            every { principal } returns userId?.let { id -> Principal { id.toHexString() } }
+            every { principal } returns userId?.let { id ->
+                UsernamePasswordAuthenticationToken(id.toHexString(), null, emptyList()).apply { details = sessionId?.toHexString() }
+            }
             every { attributes } returns HashMap()
             every { sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { sent += it.payload } }
             every { close(any()) } answers {
@@ -128,6 +136,34 @@ class LiveSocketHandlerTest {
     }
 
     @Test
+    fun `an ended session closes the socket, also during a match, and a database error closes nobody`() {
+        val session = ObjectId.get()
+        val ended = Socket(sessionId = session)
+        val endedBeforeHello = Socket(hello = false)
+        val deletedUser = Socket(sessionId = null)
+        val keptId = ObjectId.get()
+        val keptSession = ObjectId.get()
+        val kept = Socket(sessionId = keptSession)
+        val keptWithoutSession = Socket(keptId, sessionId = null)
+        ended.send("""{"type":"createLobby","gameId":"SCHNEAGGGUESS_LIVE","visibility":"PUBLIC"}""")
+        ended.send("""{"type":"setReady","ready":true}""")
+        ended.send("""{"type":"start"}""")
+
+        every { refreshTokens.findAllById(any()) } throws DataAccessResourceFailureException("down")
+        handler.closeEndedSessions()
+        assertEquals(4, world.connections.online().size)
+
+        every { refreshTokens.findAllById(any()) } answers { listOf(mockk { every { id } returns keptSession }) }
+        every { users.findAllById(any()) } answers { listOf(mockk { every { id } returns keptId }) }
+        handler.closeEndedSessions()
+        listOf(ended, endedBeforeHello, deletedUser).forEach { assertEquals(LiveConnections.LOG_IN_AGAIN, it.closedWith) }
+        listOf(kept, keptWithoutSession).forEach { assertNull(it.closedWith) }
+        assertEquals(2, world.connections.online().size)
+        verify(exactly = 2) { refreshTokens.findAllById(any()) }
+        verify(exactly = 1) { users.findAllById(any()) }
+    }
+
+    @Test
     fun `connection 501 is refused, a connected user may still reconnect`() {
         val first = ObjectId.get()
         Socket(first)
@@ -147,7 +183,7 @@ class LiveSocketHandlerTest {
     fun `a client that does not read is cut off`() {
         val session = mockk<WebSocketSession>(relaxed = true)
         val held = ArrayDeque<Runnable>()
-        val connection = LiveConnection(ObjectId.get(), session, { held += it }) { world.time }
+        val connection = LiveConnection(ObjectId.get(), null, session, { held += it }) { world.time }
         repeat(LiveLimits.MAX_WAITING_CHARS / 1_000) { connection.sendText("x".repeat(1_000)) }
         assertEquals(1, held.size, "one writer")
         connection.sendText("x".repeat(1_000))

@@ -161,6 +161,20 @@ class LiveLobbyTest {
     }
 
     @Test
+    fun `players can't be kicked during a match, spectators can`() {
+        val lobbyId = world.lobby("TEST", anna, ben, cleo)
+        fun kick(who: LivePlayer) = anna.send("""{"type":"kick","userId":"${who.hex}"}""")
+        world.start(anna, ben)
+        assertEquals("RUNNING", anna.phase)
+        assertEquals("WRONG_PHASE", kick(ben))
+        assertEquals("PLAYER", anna.role(ben))
+        assertNull(kick(cleo))
+        assertEquals("KICKED", cleo.join(lobbyId))
+        anna.game("""{"t":"finish"}""")
+        assertNull(kick(ben), "after the match")
+    }
+
+    @Test
     fun `a kicked user never comes back`() {
         val lobbyId = world.lobby("BIG", anna, ben)
         assertEquals("NOT_HOST", ben.send("""{"type":"kick","userId":"${anna.hex}"}"""))

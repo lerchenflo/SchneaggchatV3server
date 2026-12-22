@@ -102,8 +102,12 @@ def connection_rules(p, q):
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
     equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'], 'welcome lists the games')
 
+    q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
     equal(LiveSocket(PORT, q.token).status, 401, 'after a logout the token opens no game socket')
+    q.socket.closed.wait(63)
+    equal(q.socket.close_code, 4004, 'and an open one closes within 60 s')
+    check(not p.socket.closed.is_set(), 'other users stay connected')
 
 
 def broken_frames(p):
@@ -371,6 +375,7 @@ def spectators(host, second, early, late):
     for frame in ({'t': 'guess', 'round': 1, 'lat': 47, 'long': 9.7}, {'t': 'guess', 'round': 1, 'lat': 47, 'long': 9.7, 'userId': second.id},
                   {'t': 'continue', 'round': 1}):
         equal(late.ask_game(**frame), 'NOT_PLAYER', f'a spectator can not {frame["t"]}')
+    equal(host.ask(type='kick', userId=second.id), 'WRONG_PHASE', 'the host can not kick a player during a match')
     for frame in ({'type': 'toLobby'}, {'type': 'kick', 'userId': second.id}, {'type': 'cancelStart'}):
         equal(late.ask(**frame), 'NOT_HOST', f"a spectator can not {frame['type']}")
     equal(late.ask(type='setRole', role='PLAYER'), 'WRONG_PHASE', 'a spectator can not take a seat during the match')

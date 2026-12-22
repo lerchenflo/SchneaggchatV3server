@@ -43,7 +43,7 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
         every { session.sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { received.add(Json.mapper.readTree(it.payload)) } }
         every { session.close(any()) } answers { closedWith = firstArg() }
         closedWith = null
-        connection = LiveConnection(id, session, DirectExecutor()) { world.time }
+        connection = LiveConnection(id, null, session, DirectExecutor()) { world.time }
         connection.friends = friends
         world.connections.add(connection)
         world.manager.connected(connection)

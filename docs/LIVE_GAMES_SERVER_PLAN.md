@@ -11,12 +11,13 @@ Changes while building:
 - New frame `rematch` (player, phase ENDED) and `LobbyState.rematch: [userId]`, for every live game: when all connected players sent it and there are enough of them, the lobby goes to STARTING with the same settings, seats and teams. A player who lost the connection is waited for 5 s, then the rematch starts without them.
 - `welcome.lobbyId`: the lobby the user is still a member of. Open invites are sent again after `welcome`.
 - Every player gone for 60 s: the match ends with `MATCH_ABORTED` and the lobby is back in phase LOBBY (not closed).
+- `NotificationService` is one more dependency (D4), for the invites below.
 - **Invites reach every friend** (user 2026-12-23, replaces "no push" of D8). A friend in the live games area gets the `invite` frame as before, valid 60 s. Everybody else gets a notification, valid 10 minutes: chat socket `gameinvite` for connected devices, push `game_invite` for the others, both with `lobbyId`, `gameId`, `inviterId`, `inviterName`, `message`, `expiresAt`. `welcome` is followed by the open invites, so the friend finds it on arrival. `NOT_ONLINE` is gone.
 - `invite` takes an optional `message` (at most 100 characters; line breaks and control characters become spaces, "" = none); the `invite` frame carries it. It is never logged.
 - Notifications: one per inviter and friend in 2 minutes (`ALREADY_INVITED`), 20 per inviter and hour (`TOO_MANY_INVITES`), across lobbies.
 - Tests: `scripts/docker-test/run.sh live` (`live_test.py`, `live_client.py`) instead of sections in `api_test.py` and `e2e.py`.
-
-Open question for the user: a logout or an ended device closes the chat socket at once, but an open game socket only after up to 60 minutes (section 3, "Re-auth"; during a match after it). Closing it at once needs one call from `DeviceSessions` into `games/live`, which D4 rules out.
+- **Ended devices and logouts** (decided by the night run's organizer 2026-12-23, for the user to confirm): every 60 s one read checks whether the device sessions of all game sockets still exist (`LiveSessions`; without a session id: the user). Gone: close 4004, also during a match. On a database error nobody is closed. This adds `RefreshTokenRepository` and `UserRepository` (read only) to the dependencies of D4; still nothing outside `games/live` imports from it. The 60 minutes of section 3 stay as well.
+- The host can't kick a player while the match runs (`WRONG_PHASE`), so nobody wins by kicking. Spectators can be kicked at any time.
 
 Source: client notes `SchneaggchatV3/plans/game-session-lobby-plan.md` and `SchneaggchatV3/plans/schneagg-io-game-plan.md` (both untracked drafts written without project context). This plan replaces their server parts; the client agent rewrites both drafts from the contract here.
 
@@ -135,7 +136,7 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `setRole` | `role: PLAYER \| SPECTATOR` | self, phase LOBBY | PLAYER only with a free seat |
 | `invite` | `userId` | member | own friend, on the game screen, not a member |
 | `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
-| `kick` | `userId` | host | kicked user can't rejoin this lobby |
+| `kick` | `userId` | host | kicked user can't rejoin this lobby; no players in phase RUNNING |
 | `suggestGame` | `gameId: String?` | member | null clears own suggestion |
 | `start` | - | host, all humans ready | -> STARTING |
 | `cancelStart` | - | host, phase STARTING | |
