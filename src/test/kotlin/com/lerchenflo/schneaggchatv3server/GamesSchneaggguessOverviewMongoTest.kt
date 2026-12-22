@@ -46,18 +46,19 @@ class GamesSchneaggguessOverviewMongoTest {
     }
 
     @Test
-    fun `per region my best and the leader, untouched regions empty`() {
+    fun `per region my best and place and the leader, untouched regions empty`() {
         score(me, "AT-8", 12_000)
         score(me, "AT-8", 19_000)
         score(anna, "AT-8", 21_000)
         score(anna, "AT-8-803", 15_000, timeMillis = 90_000)
         score(me, "AT-8-803", 15_000, timeMillis = 70_000)
         score(me, "europe", 24_000)
+        score(anna, "LI", 8_000)
         score(anna, null, 9_000, game = Game.TETRIS)
 
-        val overview = service.getSchneaggguessOverview(me, listOf("AT-8", "AT-8-803", "AT")).associateBy { it.regionId }
+        val overview = service.getSchneaggguessOverview(me, listOf("AT-8", "AT-8-803", "AT", "LI")).associateBy { it.regionId }
 
-        assertEquals(listOf("AT-8", "AT-8-803", "AT"), overview.keys.toList())
+        assertEquals(listOf("AT-8", "AT-8-803", "AT", "LI"), overview.keys.toList())
         assertEquals(19_000L, overview.getValue("AT-8").myBestScore)
         assertEquals(anna.toHexString(), overview.getValue("AT-8").topUserId)
         assertEquals(21_000L, overview.getValue("AT-8").topScore)
@@ -65,5 +66,10 @@ class GamesSchneaggguessOverviewMongoTest {
         assertEquals(70_000L, overview.getValue("AT-8-803").myBestTimeMillis)
         assertNull(overview.getValue("AT").topUserId)
         assertNull(overview.getValue("AT").myBestScore)
+        // Two scores of one player count once, and a faster round wins a tie.
+        assertEquals(2 to 2, overview.getValue("AT-8").let { it.myRank to it.playerCount })
+        assertEquals(1 to 2, overview.getValue("AT-8-803").let { it.myRank to it.playerCount })
+        assertEquals(null to 0, overview.getValue("AT").let { it.myRank to it.playerCount })
+        assertEquals(null to 1, overview.getValue("LI").let { it.myRank to it.playerCount })
     }
 }

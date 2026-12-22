@@ -83,11 +83,16 @@ data class SchneaggguessDailyRankingResponse(
     val entries: List<HighscoreEntryResponse>,
 )
 
-/** The player's best and the leader of one listed region; all null while nobody played it. */
+/**
+ * The player's best and place and the leader of one listed region. [myRank] is the place on the region's
+ * all-time board (1 = best), null like the other own values while the player has no score there.
+ */
 data class SchneaggguessRegionOverviewResponse(
     val regionId: String,
     val myBestScore: Long?,
     val myBestTimeMillis: Long?,
+    val myRank: Int?,
+    val playerCount: Int,
     val topUserId: String?,
     val topScore: Long?,
 )
