@@ -41,6 +41,12 @@ class FrameFields(private val node: JsonNode) {
         return value.intValue()
     }
 
+    fun ints(name: String, maxSize: Int): List<Int> {
+        val value = required(name)
+        if (!value.isArray || value.size() > maxSize) bad("$name must be a list of at most $maxSize numbers")
+        return value.toList().map { if (it.isIntegralNumber && it.canConvertToInt()) it.intValue() else bad("$name must only have whole numbers") }
+    }
+
     fun double(name: String): Double {
         val value = required(name)
         if (!value.isNumber) bad("$name must be a number")
