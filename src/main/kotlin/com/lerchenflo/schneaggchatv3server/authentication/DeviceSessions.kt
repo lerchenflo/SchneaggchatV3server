@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.authentication
 
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.notifications.websocket.SocketConnectionHandler
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import org.bson.types.ObjectId
@@ -13,7 +14,7 @@ import kotlin.time.Clock
 
 /**
  * Every way a device session ends goes through here, so an ended device stops getting anything at
- * once: its push target leaves with the row, and its live socket gets closed. The device keeps its
+ * once: its push target leaves with the row, and its live sockets (chat and games) get closed. The device keeps its
  * access token until it expires, so the socket handshake refuses a session that no longer exists.
  */
 @Service
@@ -21,6 +22,7 @@ class DeviceSessions(
     private val refreshTokenRepository: RefreshTokenRepository,
     private val mongoTemplate: MongoTemplate,
     private val sockets: SocketConnectionHandler,
+    private val liveConnections: LiveConnections,
 ) {
 
     /** @return false when [userId] has no session with this id */
@@ -55,6 +57,7 @@ class DeviceSessions(
     fun endAll(userId: ObjectId): Long {
         val ended = refreshTokenRepository.deleteByUserId(userId)
         sockets.disconnectUser(userId)
+        liveConnections.closeUser(userId)
         return ended
     }
 
@@ -71,5 +74,8 @@ class DeviceSessions(
         closeSockets(rows)
     }
 
-    private fun closeSockets(rows: List<RefreshToken>) = rows.forEach { sockets.disconnectDevice(it.id) }
+    private fun closeSockets(rows: List<RefreshToken>) = rows.forEach {
+        sockets.disconnectDevice(it.id)
+        liveConnections.closeDevice(it.id)
+    }
 }
