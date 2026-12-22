@@ -90,6 +90,9 @@ class MapillaryClient(
 
     val isConfigured: Boolean get() = accessToken.isNotBlank()
 
+    /** Asks Mapillary for one photo. False also when it is not reached; the reason is in the log. */
+    fun tokenWorks(): Boolean = searchImages(TOKEN_CHECK_BOX, limit = 1) != null
+
     /** Images inside [bounds], with their position (Mapillary's corrected one where it has it). */
     fun searchImages(bounds: GeoBounds, limit: Int): List<MapillaryImage>? {
         require(bounds.areaSquareDegrees() < MAX_SEARCH_AREA_SQUARE_DEGREES) { "Mapillary searches at most $MAX_SEARCH_AREA_SQUARE_DEGREES square degrees" }
@@ -169,9 +172,9 @@ class MapillaryClient(
         return send(what, pathAndQuery, timeout, retry = false)
     }
 
-    /** A search that gave up also comes as a 500, but asking again gives the same answer. */
+    /** A search that gave up and a wrong token also come as a 500, but asking again gives the same answer. */
     private fun isTemporaryFailure(response: HttpResponse<ByteArray>): Boolean =
-        response.statusCode() >= 500 && errorCode(response.body()) != ERROR_CODE_SEARCH_GAVE_UP
+        response.statusCode() >= 500 && errorCode(response.body()) !in LASTING_ERROR_CODES
 
     private fun request(pathAndQuery: String, timeout: Duration): HttpRequest =
         HttpRequest.newBuilder(URI.create(apiUrl + pathAndQuery))
@@ -252,6 +255,11 @@ class MapillaryClient(
 
         // Also answered for a box that is too large, which is refused before asking
         const val ERROR_CODE_SEARCH_GAVE_UP = 100
+        const val ERROR_CODE_INVALID_TOKEN = 190
+        val LASTING_ERROR_CODES = setOf(ERROR_CODE_SEARCH_GAVE_UP, ERROR_CODE_INVALID_TOKEN)
+
+        // Part of Dornbirn
+        val TOKEN_CHECK_BOX = GeoBounds(south = 47.41, west = 9.74, north = 47.42, east = 9.75)
 
         val IMAGE_ID = Regex("^[0-9]{1,20}$")
 

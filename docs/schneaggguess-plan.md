@@ -100,6 +100,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 - At startup (in the background, not blocking it) for regions below their target, and weekly (Monday 03:30 Europe/Vienna).
 - Per region: re-check existing photos (batch fetch, drop ids Mapillary no longer returns and photos outside of the settlements), then search every area of the region once (S27; boxes of at most 2 x 2 km over the settlements, or around `samplePoints`), then the emptiest areas again until the target is reached, every spot was searched, or 500 searches are used up. A failed search is skipped, three in a row end the run. At most 3 photos per ~200 m cell.
 - Pool >= 50: region listed. Logs per region: calls, hits, pool size.
+- Every run starts with one test call and logs "Mapillary token works, Schneaggguess photo fill started", or a warning when the check failed; the fill runs either way (user, 2026-12-22). A wrong token answers 500 with code 190 and is not tried again.
 
 ### Endpoints (all need a token; caller id only from the token)
 | Method + path | Request | Answer | Refusals |

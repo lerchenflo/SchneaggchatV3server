@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -209,6 +210,17 @@ class MapillaryClientTest {
 
         assertEquals(setOf("1"), client.skiSlopes(listOf("1")))
         assertEquals(2, received.size)
+    }
+
+    @Test
+    fun `the token works when Mapillary answers, a wrong one is asked only once`() {
+        answers["/images"] = 200 to """{"data":[]}"""
+        assertTrue(client.tokenWorks())
+
+        received.clear()
+        answers["/images"] = 500 to """{"error":{"message":"Invalid OAuth 2.0 Access Token","type":"MLYApiException","code":190}}"""
+        assertFalse(client.tokenWorks())
+        assertEquals(1, received.size)
     }
 
     @Test
