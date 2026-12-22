@@ -11,7 +11,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import jakarta.annotation.PostConstruct
 import org.bson.types.ObjectId
-import org.springframework.security.core.Authentication
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
@@ -48,8 +47,7 @@ class LiveGameSocketHandler(
             return
         }
         session.textMessageSizeLimit = LiveLimits.MAX_FRAME_CHARS
-        val deviceId = ((session.principal as? Authentication)?.details as? String)?.takeIf { ObjectId.isValid(it) }?.let { ObjectId(it) }
-        val connection = LiveConnection(userId, deviceId, session, scheduler.background, now)
+        val connection = LiveConnection(userId, session, scheduler.background, now)
         session.attributes[CONNECTION] = connection
         if (!connections.add(connection)) {
             AppLogger.warn("Game socket refused: ${LiveLimits.MAX_CONNECTIONS} connections", user = userId, tag = "live_server_full")
@@ -126,7 +124,7 @@ class LiveGameSocketHandler(
                     connection.cutOff()
                     lobbyManager.disconnected(connection)
                 }
-                // The handshake checks the token, so nobody stays connected on an old one for long
+                // Ended devices and logouts don't reach this socket: a fresh handshake checks the token again
                 time - connection.connectedAt > LiveLimits.MAX_CONNECTION_AGE_MS && !lobbyManager.isPlaying(connection.userId) ->
                     drop(connection, LiveConnections.LOG_IN_AGAIN)
             }

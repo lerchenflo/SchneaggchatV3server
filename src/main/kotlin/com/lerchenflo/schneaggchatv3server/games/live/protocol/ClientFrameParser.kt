@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.protocol
 
+import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
 import com.lerchenflo.schneaggchatv3server.util.Json
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -41,7 +42,7 @@ object ClientFrameParser {
             "shuffleTeams" -> ClientFrame.ShuffleTeams
             "setReady" -> ClientFrame.SetReady(fields.boolean("ready"))
             "setRole" -> ClientFrame.SetRole(fields.enum("role"))
-            "invite" -> ClientFrame.Invite(fields.id("userId"))
+            "invite" -> ClientFrame.Invite(fields.id("userId"), fields.optionalLine("message", LiveLimits.MAX_INVITE_MESSAGE))
             "answerInvite" -> ClientFrame.AnswerInvite(fields.id("lobbyId"), fields.boolean("accept"))
             "kick" -> ClientFrame.Kick(fields.id("userId"))
             "suggestGame" -> ClientFrame.SuggestGame(if (fields.has("gameId")) fields.string("gameId") else null)

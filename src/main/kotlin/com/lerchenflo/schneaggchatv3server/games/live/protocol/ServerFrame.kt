@@ -39,7 +39,8 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
 
     data class LobbyLeft(val lobbyId: String, val reason: LeaveReason) : ServerFrame("lobbyLeft")
 
-    data class Invite(val lobbyId: String, val gameId: String, val fromUserId: String, val expiresAt: Long) : ServerFrame("invite")
+    /** [message]: the inviter's own text, "" = none. */
+    data class Invite(val lobbyId: String, val gameId: String, val fromUserId: String, val expiresAt: Long, val message: String) : ServerFrame("invite")
 
     data class InviteGone(val lobbyId: String) : ServerFrame("inviteGone")
 

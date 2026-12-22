@@ -19,7 +19,8 @@ sealed interface ClientFrame {
     data object ShuffleTeams : ClientFrame
     data class SetReady(val ready: Boolean) : ClientFrame
     data class SetRole(val role: MemberRole) : ClientFrame
-    data class Invite(val userId: ObjectId) : ClientFrame
+    /** [message]: the inviter's own text, "" = none. */
+    data class Invite(val userId: ObjectId, val message: String) : ClientFrame
     data class AnswerInvite(val lobbyId: ObjectId, val accept: Boolean) : ClientFrame
     data class Kick(val userId: ObjectId) : ClientFrame
     data class SuggestGame(val gameId: String?) : ClientFrame

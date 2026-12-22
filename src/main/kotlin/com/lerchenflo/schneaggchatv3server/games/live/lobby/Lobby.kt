@@ -22,7 +22,7 @@ class LobbyMember(val userId: ObjectId, var role: MemberRole, var choseToWatch: 
     val isPlayer: Boolean get() = role == MemberRole.PLAYER
 }
 
-class LobbyInvite(val userId: ObjectId, val invitedBy: ObjectId, val expiresAt: Long) {
+class LobbyInvite(val userId: ObjectId, val invitedBy: ObjectId, val message: String, val expiresAt: Long) {
     var declined = false
 }
 

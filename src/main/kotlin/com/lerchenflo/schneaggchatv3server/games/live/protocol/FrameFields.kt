@@ -20,6 +20,15 @@ class FrameFields(private val node: JsonNode) {
         return value.stringValue().also { if (it.isEmpty() || it.length > maxLength) bad("$name must have 1 to $maxLength characters") }
     }
 
+    /** A user's own text on one line: line breaks and other control characters become spaces. "" when it is missing. */
+    fun optionalLine(name: String, maxLength: Int): String {
+        if (!has(name)) return ""
+        val value = required(name)
+        if (!value.isString) bad("$name must be a text")
+        val line = value.stringValue().replace(NOT_ON_ONE_LINE, " ").trim()
+        return line.also { if (it.length > maxLength) bad("$name must have at most $maxLength characters") }
+    }
+
     fun boolean(name: String): Boolean {
         val value = required(name)
         if (!value.isBoolean) bad("$name must be true or false")
@@ -55,5 +64,8 @@ class FrameFields(private val node: JsonNode) {
 
     companion object {
         const val MAX_ID_LENGTH = 40
+
+        /** Spaces, control characters, line and paragraph separators, and the marks that turn the writing direction around. */
+        private val NOT_ON_ONE_LINE = Regex("[\\s\\p{Cc}\\u2028\\u2029\\u202A-\\u202E\\u2066-\\u2069]+")
     }
 }

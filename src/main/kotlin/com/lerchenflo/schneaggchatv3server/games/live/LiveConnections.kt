@@ -35,15 +35,6 @@ class LiveConnections {
         return greeted.remove(connection.userId, connection)
     }
 
-    /** All of one user, for "log out everywhere" and a deleted account. */
-    fun closeUser(userId: ObjectId) = closeWhere { it.userId == userId }
-
-    fun closeDevice(deviceId: ObjectId) = closeWhere { it.deviceId == deviceId }
-
-    /** Only closes: the socket's close callback unregisters it. */
-    private fun closeWhere(matches: (LiveConnection) -> Boolean) =
-        (greeted.values + waitingForHello.values).filter(matches).forEach { it.close(LOG_IN_AGAIN) }
-
     fun of(userId: ObjectId): LiveConnection? = greeted[userId]
 
     fun isOnline(userId: ObjectId): Boolean = greeted.containsKey(userId)

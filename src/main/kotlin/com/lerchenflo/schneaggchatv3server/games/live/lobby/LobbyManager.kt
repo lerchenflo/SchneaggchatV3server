@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.LiveInviteNotifier
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
 import com.lerchenflo.schneaggchatv3server.games.live.LiveResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
@@ -34,6 +35,7 @@ class LobbyManager(
     private val connections: LiveConnections,
     private val results: LiveResults,
     private val scheduler: LiveGameScheduler,
+    private val inviteNotifier: LiveInviteNotifier,
 ) {
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
@@ -44,8 +46,7 @@ class LobbyManager(
     private val lobbies = LinkedHashMap<ObjectId, Lobby>()
     private val lobbyByUser = HashMap<ObjectId, Lobby>()
 
-    /** When a user last invited a friend, so nobody floods a friend with invites from ever new lobbies. */
-    private val lastInvites = HashMap<Pair<ObjectId, ObjectId>, Long>()
+    private val inviteLimits = InviteLimits()
 
     private var listChanged = false
     private var listSentAt = 0L
@@ -150,7 +151,7 @@ class LobbyManager(
                 is ClientFrame.Game -> Unit
                 is ClientFrame.LeaveLobby -> leave(lobbyOf(userId), userId, LeaveReason.LEFT)
                 is ClientFrame.Kick -> kick(lobbyOf(userId), userId, frame.userId)
-                is ClientFrame.Invite -> invite(lobbyOf(userId), connection, frame.userId)
+                is ClientFrame.Invite -> invite(lobbyOf(userId), connection, frame)
                 is ClientFrame.Start -> start(lobbyOf(userId), userId)
                 is ClientFrame.ToLobby -> lobbyOf(userId).let {
                     it.requireHost(userId)
@@ -249,19 +250,28 @@ class LobbyManager(
 
     // ── Invites ──
 
-    private fun Step.invite(lobby: Lobby, inviter: LiveConnection, userId: ObjectId) {
+    /** A friend in the live games area gets the invite as a frame, everybody else as a notification. */
+    private fun Step.invite(lobby: Lobby, inviter: LiveConnection, frame: ClientFrame.Invite) {
+        val userId = frame.userId
+        val time = now()
+        val isNotification = !connections.isOnline(userId)
         when {
             userId in lobby.members -> refuse(ErrorCode.ALREADY_MEMBER, "Already in this lobby")
             userId !in inviter.friends -> refuse(ErrorCode.NOT_FRIENDS, "Only friends can be invited")
-            !connections.isOnline(userId) -> refuse(ErrorCode.NOT_ONLINE, "This friend is not on the game screen")
             lobby.isKicked(userId) -> refuse(ErrorCode.KICKED, "This user was kicked from the lobby")
-            userId in lobby.invites || (inviter.userId to userId) in lastInvites -> refuse(ErrorCode.ALREADY_INVITED, "Already invited")
+            userId in lobby.invites -> refuse(ErrorCode.ALREADY_INVITED, "Already invited")
             lobby.invites.size >= LiveLimits.MAX_PENDING_INVITES -> refuse(ErrorCode.TOO_MANY_INVITES, "Too many open invites")
         }
-        val invite = LobbyInvite(userId, inviter.userId, now() + LiveLimits.INVITE_MS)
+        inviteLimits.refusal(inviter.userId, userId, isNotification, time)?.let { refuse(it, "Too many invites to this friend or in this hour") }
+        val validFor = if (isNotification) LiveLimits.NOTIFIED_INVITE_MS else LiveLimits.INVITE_MS
+        val invite = LobbyInvite(userId, inviter.userId, frame.message, time + validFor)
         lobby.invites[userId] = invite
-        lastInvites[inviter.userId to userId] = now()
-        connections.send(userId, invite.toFrame(lobby))
+        inviteLimits.record(inviter.userId, userId, isNotification, time)
+        if (isNotification) {
+            inviteNotifier.notify(userId, inviter.userId, lobby.id, lobby.definition.gameId, invite.message, invite.expiresAt)
+        } else {
+            connections.send(userId, invite.toFrame(lobby))
+        }
         changed(lobby)
     }
 
@@ -270,6 +280,7 @@ class LobbyManager(
         gameId = lobby.definition.gameId,
         fromUserId = invitedBy.toHexString(),
         expiresAt = expiresAt,
+        message = message,
     )
 
     private fun Step.answerInvite(connection: LiveConnection, frame: ClientFrame.AnswerInvite) {
@@ -348,7 +359,7 @@ class LobbyManager(
     /** Everything that happens by time: countdown ends, expiries, abandoned matches, batched lists. */
     internal fun sweep() = step {
         val time = now()
-        lastInvites.values.removeIf { time - it >= LiveLimits.INVITE_COOLDOWN_MS }
+        inviteLimits.forgetOld(time)
         lobbies.values.toList().forEach { lobby ->
             sweepInvites(lobby, time)
             when (lobby.phase) {

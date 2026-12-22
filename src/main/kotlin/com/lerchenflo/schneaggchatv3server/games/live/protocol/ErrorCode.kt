@@ -18,7 +18,6 @@ enum class ErrorCode {
     TOO_MANY_PLAYERS,
     NO_FREE_SEAT,
     NOT_FRIENDS,
-    NOT_ONLINE,
     ALREADY_MEMBER,
     ALREADY_INVITED,
     TOO_MANY_INVITES,
