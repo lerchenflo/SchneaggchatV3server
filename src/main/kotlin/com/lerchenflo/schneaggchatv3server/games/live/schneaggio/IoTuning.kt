@@ -1,0 +1,46 @@
+package com.lerchenflo.schneaggchatv3server.games.live.schneaggio
+
+/** All numbers of Schneagg.io in one place: starting values for playtests. Lengths in tiles, times in milliseconds. */
+object IoTuning {
+    const val MIN_SLOTS = 2
+    const val MAX_SLOTS = 8
+
+    // Movement (the client predicts its own snail with these)
+    const val TICK_MILLIS = 66L
+    /** A late tick moves the snails by this much at most, so no snail ever jumps over a tile. */
+    const val MAX_STEP_MILLIS = 100L
+    const val SPEED = 5.0
+    const val TURN_RATE = 2 * Math.PI
+    /** The newest trail tiles never count as a self crash: driving along a tile edge touches them again. */
+    const val SELF_CRASH_GRACE_TILES = 3
+
+    // Life and death
+    const val START_PROTECTION_MILLIS = 5_000L
+    const val RESPAWN_MILLIS = 3_000L
+    const val RESPAWN_PROTECTION_MILLIS = 2_000L
+
+    // Homes
+    const val SPAWN_RING = 0.88
+    const val HOME_RADIUS = 2.5
+    /** A replacement home is a square with this many tiles on each side of its middle tile. */
+    const val NEW_HOME_REACH = 2
+    const val NEW_HOME_ZONE_GAP = 4.0
+    /** A team without any usable land gets a new home after this time. */
+    const val LANDLESS_MILLIS = 5_000L
+
+    // Map
+    const val TILES_PER_SLOT = 1_500.0
+    const val CENTER_RING = 0.3
+    const val OUTER_RING = 0.75
+
+    // Zone
+    const val ZONE_WARNING_MILLIS = 10_000L
+
+    // Scores
+    const val INCOME_MILLIS = 10_000L
+    const val KILL_POINTS = 1
+    const val OUTER_POINTS = 1
+    const val MIDDLE_POINTS = 2
+    const val VILLAGE_BONUS = 1
+    const val CENTER_POINTS = 5
+}
