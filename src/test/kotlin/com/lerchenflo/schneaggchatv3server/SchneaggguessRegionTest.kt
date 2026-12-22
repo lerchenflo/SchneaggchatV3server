@@ -14,7 +14,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The region seed (docs/schneaggguess-plan.md, S4 to S7) and the outline math of [GeoUtils]. */
+/** The region seed (docs/schneaggguess-plan.md, S4 to S7, S26) and the outline math of [GeoUtils]. */
 class SchneaggguessRegionTest {
 
     private val regionService = SchneaggguessRegionService()
@@ -89,6 +89,31 @@ class SchneaggguessRegionTest {
                 assertTrue(region.samplePoints.all { (long, lat) -> GeoUtils.contains(outline, LatLong(lat, long)) }, region.id)
             }
         }
+    }
+
+    @Test
+    fun `Vorarlberg and every region in it share the settlements, the others have none`() {
+        val ofVorarlberg = assertNotNull(regionService.settlementsOf(regionService.find("AT-8")!!))
+
+        regionService.regions.forEach { region ->
+            val expected = if (region.id.startsWith("AT-8")) ofVorarlberg else null
+            assertEquals(expected, regionService.settlementsOf(region), region.id)
+        }
+    }
+
+    @Test
+    fun `settlements are closed outlines around the towns, not the mountains`() {
+        val settlements = regionService.settlementsOf(regionService.find("AT-8")!!)!!
+
+        assertTrue(settlements.size >= 50, "${settlements.size} settlements")
+        assertTrue(settlements.flatten().all { ring -> ring.size >= 4 && ring.first() == ring.last() })
+        listOf(
+            "Dornbirn" to LatLong(47.4130, 9.7417), "Bregenz" to LatLong(47.5031, 9.7471),
+            "Feldkirch" to LatLong(47.2377, 9.5985), "Lech" to LatLong(47.2080, 10.1417),
+        ).forEach { (name, position) -> assertTrue(GeoUtils.contains(settlements, position), name) }
+        listOf(
+            "Karren" to LatLong(47.3869, 9.7597), "Hoher Freschen" to LatLong(47.3083, 9.7806), "Piz Buin" to LatLong(46.8442, 10.1186),
+        ).forEach { (name, position) -> assertFalse(GeoUtils.contains(settlements, position), name) }
     }
 
     @Test

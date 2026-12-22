@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.planPool
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
+import com.lerchenflo.schneaggchatv3server.util.GeoBounds
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -261,6 +262,61 @@ class SchneaggguessPoolTest {
         verify(exactly = spots) { mapillary.searchImages(any(), any()) }
         assertEquals(10, saved.count { it.panorama })
         assertEquals(300, saved.size)
+    }
+
+    /** Photos on a fixed grid of about 330 x 230 m over the whole country, like the fake Mapillary of the docker test. */
+    private fun gridPhotosIn(box: GeoBounds): List<MapillaryImage> {
+        val rows = (box.south / 0.003).toInt() + 1..(box.north / 0.003).toInt()
+        val columns = (box.west / 0.003).toInt() + 1..(box.east / 0.003).toInt()
+        return rows.flatMap { row ->
+            columns.map { column -> image("$row-$column", LatLong(lat = row * 0.003, long = column * 0.003), panorama = true) }
+        }
+    }
+
+    @Test
+    fun `the pool of Dornbirn comes from all over the town, not from a few spots`() {
+        val dornbirn = regionService.find("AT-8-80301")!!
+        val ground = groundOf(dornbirn.id)
+        every { repository.findByRegionId(dornbirn.id) } returns emptyList()
+        every { mapillary.searchImages(any(), any()) } answers { gridPhotosIn(firstArg()) }
+
+        pool.refreshRegion(dornbirn, onlyEmpty = true)
+
+        val positions = saved.map { LatLong(it.lat, it.long) }
+        assertTrue(positions.all(ground::accepts))
+        val perArea = positions.groupingBy(ground::areaOf).eachCount()
+        assertTrue(perArea.size >= 35, "${perArea.size} areas")
+        assertTrue(perArea.values.max() <= saved.size / 10, "$perArea")
+    }
+
+    @Test
+    fun `the weekly run spreads a pool that came from one place`() {
+        val vorarlberg = regionService.find("AT-8")!!
+        val ground = groundOf(vorarlberg.id)
+        val crowded = (0 until 1_000).map { stored("old$it", bludenzSpots[it % 100], panorama = true).copy(regionId = vorarlberg.id) }
+        every { repository.findByRegionId(vorarlberg.id) } returns crowded
+        every { mapillary.searchImages(any(), any()) } answers { gridPhotosIn(firstArg()) }
+
+        pool.refreshRegion(vorarlberg, onlyEmpty = false)
+
+        val gone = deleted.mapTo(HashSet()) { it.imageId }
+        val kept = crowded.filter { it.imageId !in gone }.map { LatLong(it.lat, it.long) } + saved.map { LatLong(it.lat, it.long) }
+        assertEquals(1_000, kept.size)
+        assertTrue(kept.groupingBy(ground::areaOf).eachCount().size >= 80)
+    }
+
+    @Test
+    fun `a run ends after 500 searches, also when nothing is found`() {
+        val austria = regionService.find("AT")!!
+        every { repository.findByRegionId(austria.id) } returns emptyList()
+        every { mapillary.searchImages(any(), any()) } returns emptyList()
+
+        val refresh = pool.refreshRegion(austria, onlyEmpty = true)!!
+
+        assertTrue(spotCount(austria.id) > 500)
+        assertEquals(500, refresh.searches)
+        assertEquals(0, refresh.size)
+        assertTrue(saved.isEmpty())
     }
 
     @Test
