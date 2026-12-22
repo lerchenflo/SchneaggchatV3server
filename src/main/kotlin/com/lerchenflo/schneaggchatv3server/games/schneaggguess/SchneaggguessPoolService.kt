@@ -64,36 +64,40 @@ class SchneaggguessPoolService(
         if (!refreshing.compareAndSet(false, true)) return
         val started = clock.now()
         val results = ConcurrentLinkedQueue<PoolRefresh>()
+        val failedRegionIds = ConcurrentLinkedQueue<String>()
         try {
             // A busy search takes seconds; a few regions side by side stay far below Mapillary's limit
             Executors.newFixedThreadPool(PARALLEL_REGIONS, Thread.ofVirtual().name("schneaggguess-pool-", 0).factory()).use { executor ->
                 regionService.regions.forEach { region ->
-                    executor.execute { refreshRegionLogged(region, onlyEmpty)?.let(results::add) }
+                    executor.execute {
+                        try {
+                            val result = refreshRegion(region, onlyEmpty)
+                            if (result != null) results.add(result)
+                            // At startup null means already filled, in the weekly run that Mapillary didn't answer
+                            else if (!onlyEmpty) failedRegionIds.add(region.id)
+                        } catch (e: Exception) {
+                            failedRegionIds.add(region.id)
+                            AppLogger.error("Schneaggguess pool ${region.id} not refreshed: ${e.message}", tag = "schneaggguess_pool_failed", error = e)
+                        }
+                    }
                 }
             }
         } finally {
             refreshing.set(false)
         }
-        if (results.isNotEmpty()) logSummary(results.toList(), clock.now() - started)
+        logOutcome(results.toList(), failedRegionIds.toList(), clock.now() - started)
     }
 
     internal data class PoolRefresh(val regionId: String, val size: Int, val target: Int, val added: Int, val removed: Int, val searches: Int)
 
-    private fun logSummary(results: List<PoolRefresh>, took: Duration) {
-        val belowTarget = results.filter { it.size < it.target }.sortedBy { it.regionId }
-            .joinToString { "${it.regionId} ${it.size}/${it.target}" }
-        AppLogger.info(
-            "Schneaggguess pools refreshed in ${took.inWholeMinutes} min: ${results.size} regions, ${results.sumOf { it.size }} photos " +
-                "(+${results.sumOf { it.added }} -${results.sumOf { it.removed }}), ${results.sumOf { it.searches }} searches" +
-                if (belowTarget.isEmpty()) "" else "; below target: $belowTarget",
-        )
-    }
-
-    private fun refreshRegionLogged(region: SchneaggguessRegion, onlyEmpty: Boolean): PoolRefresh? = try {
-        refreshRegion(region, onlyEmpty)
-    } catch (e: Exception) {
-        AppLogger.error("Schneaggguess pool ${region.id} not refreshed: ${e.message}", tag = "schneaggguess_pool_failed", error = e)
-        null
+    /** Exactly one line per run: finished, incomplete or FAILED. */
+    private fun logOutcome(results: List<PoolRefresh>, failedRegionIds: List<String>, took: Duration) {
+        val summary = poolSummary(results, failedRegionIds, took)
+        when (outcomeOf(results, failedRegionIds)) {
+            PoolOutcome.FINISHED -> AppLogger.success("Schneaggguess photo pools finished: $summary")
+            PoolOutcome.INCOMPLETE -> AppLogger.warn("Schneaggguess photo pools incomplete: $summary", tag = "schneaggguess_pool_incomplete")
+            PoolOutcome.FAILED -> AppLogger.error("Schneaggguess photo pools FAILED: $summary", tag = "schneaggguess_pool_failed")
+        }
     }
 
     /** Null when the region was left as it is (already filled at startup, or Mapillary not answering). */
@@ -246,6 +250,24 @@ class SchneaggguessPoolService(
             // The daily uses up 5 photos a day
             if (region.level in LARGE_POOL_LEVELS || region.id == DAILY_REGION_ID) LARGE_POOL_SIZE else DEFAULT_POOL_SIZE
     }
+}
+
+internal enum class PoolOutcome { FINISHED, INCOMPLETE, FAILED }
+
+/** FAILED when no refreshed region has a photo, INCOMPLETE when some regions got none or could not be refreshed. */
+internal fun outcomeOf(results: List<SchneaggguessPoolService.PoolRefresh>, failedRegionIds: List<String>): PoolOutcome = when {
+    failedRegionIds.isEmpty() && results.all { it.size > 0 } -> PoolOutcome.FINISHED
+    results.none { it.size > 0 } -> PoolOutcome.FAILED
+    else -> PoolOutcome.INCOMPLETE
+}
+
+internal fun poolSummary(results: List<SchneaggguessPoolService.PoolRefresh>, failedRegionIds: List<String>, took: Duration): String {
+    if (results.isEmpty() && failedRegionIds.isEmpty()) return "every region already has photos, nothing to do"
+    val notListed = results.filter { it.size < SchneaggguessService.MIN_LISTED_POOL_SIZE }.sortedBy { it.regionId }
+    return "${results.size} regions, ${results.sumOf { it.size }} photos " +
+        "(+${results.sumOf { it.added }} -${results.sumOf { it.removed }}), ${results.sumOf { it.searches }} searches, ${took.inWholeMinutes} min" +
+        (if (notListed.isEmpty()) "" else "; too few photos to be listed: ${notListed.joinToString { "${it.regionId} ${it.size}" }}") +
+        (if (failedRegionIds.isEmpty()) "" else "; not refreshed: ${failedRegionIds.sorted().joinToString()}")
 }
 
 internal class PoolChange(val removed: List<SchneaggguessPhoto>, val added: List<MapillaryImage>)

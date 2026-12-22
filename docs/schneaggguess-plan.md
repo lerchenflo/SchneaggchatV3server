@@ -7,7 +7,7 @@ Release order: the server ships before app 3.1.3.
 ## Handover 2026-12-22 (delete once done)
 Steps 8a to 8e and the daily pins of everyone (S29) are compiled and tested (2026-12-22: unit tests, e2e and API test green).
 
-Open: start the debug server with the real Mapillary token and read the pool log line ("Schneaggguess pools refreshed ..."): which regions stay below 100 photos and so are not listed (Mäder and the small towns most likely).
+Open: start the debug server with the real Mapillary token and read the pool log line ("Schneaggguess photo pools finished / incomplete / FAILED: ..."): which regions stay below 100 photos and so are not listed (Mäder and the small towns most likely).
 
 Test server, once at the update: drop the collection `games_schneaggguess_photos`. The startup only fills empty pools, else the old forest photos stay until Monday 03:30. No user data in it. The old index `user_day_idx` of `games_schneaggguess_daily_attempts` can go too.
 

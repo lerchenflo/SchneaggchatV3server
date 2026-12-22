@@ -74,7 +74,7 @@ class SchneaggguessService(
         compassAngle = photo.compassAngle,
     )
 
-    private companion object {
+    internal companion object {
         const val MIN_LISTED_POOL_SIZE = 100
     }
 }

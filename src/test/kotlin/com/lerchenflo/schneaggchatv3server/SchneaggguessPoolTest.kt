@@ -3,11 +3,14 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.MapillaryImage
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.PhotoUrl
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.PoolOutcome
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoGround
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPoolService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.outcomeOf
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.planPool
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.poolSummary
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.GeoBounds
@@ -15,8 +18,6 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
-import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,7 +25,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 
 /** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27) with a fake Mapillary and database. */
 class SchneaggguessPoolTest {
@@ -421,5 +425,27 @@ class SchneaggguessPoolTest {
         pool.refreshPools(onlyEmpty = false)
 
         verify(exactly = 0) { repository.findByRegionId(any()) }
+    }
+
+    private fun refreshed(regionId: String, size: Int) = SchneaggguessPoolService.PoolRefresh(regionId, size, target = 300, added = size, removed = 0, searches = 10)
+
+    @Test
+    fun `the closing log line says whether the pools are filled`() {
+        val italy = refreshed("IT", 300)
+        val nothing = refreshed("FR", 0)
+
+        assertEquals(PoolOutcome.FINISHED, outcomeOf(listOf(italy, refreshed("AT-8-80412", 23)), emptyList()))
+        assertEquals(PoolOutcome.FINISHED, outcomeOf(emptyList(), emptyList()), "every pool was filled before")
+        assertEquals(PoolOutcome.INCOMPLETE, outcomeOf(listOf(italy, nothing), emptyList()))
+        assertEquals(PoolOutcome.INCOMPLETE, outcomeOf(listOf(italy), listOf("FR")))
+        assertEquals(PoolOutcome.FAILED, outcomeOf(listOf(nothing), emptyList()), "Mapillary refused every search")
+        assertEquals(PoolOutcome.FAILED, outcomeOf(emptyList(), listOf("FR")))
+    }
+
+    @Test
+    fun `the closing log line names the regions without enough photos and the failed ones`() {
+        val summary = poolSummary(listOf(refreshed("IT", 300), refreshed("AT-8-80412", 23)), listOf("FR"), 125.seconds)
+
+        assertEquals("2 regions, 323 photos (+323 -0), 20 searches, 2 min; too few photos to be listed: AT-8-80412 23; not refreshed: FR", summary)
     }
 }
