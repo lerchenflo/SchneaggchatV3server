@@ -68,10 +68,17 @@ data class FeedbackEntry(
     val updatedAt: Instant = createdAt,
 
     /**
-     * Last change worth highlighting in the client: creation, a status change, or a comment by
-     * someone other than the creator. Votes and deleted comments do not move it.
+     * Last change worth highlighting in the client: creation, becoming done ([doneAt]), or a comment
+     * by someone other than the creator. Other status changes, votes and deleted comments do not move it.
      */
     val activityAt: Instant = createdAt,
+
+    /**
+     * When the entry became [FeedbackStatus.IMPLEMENTED] or [FeedbackStatus.FIXED], null in every other
+     * status. Also null for entries that were done before this field existed, and for seeded entries
+     * created as implemented (the client counts those by [createdAt]).
+     */
+    val doneAt: Instant? = null,
 
     /**
      * Last edit by the creator or an admin that changed something, null when never edited. Shown as

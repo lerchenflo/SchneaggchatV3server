@@ -2,7 +2,6 @@
 
 package com.lerchenflo.schneaggchatv3server.recap
 
-import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
 import com.lerchenflo.schneaggchatv3server.recap.model.NamedCount
@@ -52,7 +51,7 @@ private fun mostCommon(values: List<String>): TextCount? = values
  */
 internal fun buildWakeRecap(
     wakeLogs: List<Log>,
-    rawMessages: List<Message>,
+    rawMessages: List<RecapMessage>,
     requesterId: ObjectId,
     yearStart: Long,
     yearEnd: Long,
@@ -90,10 +89,10 @@ internal fun buildWakeRecap(
     val wakeMessages = rawMessages.filter {
         it.msgType == MessageType.SYSTEM && it.systemEvent?.eventType == SystemEventType.WAKE_SENT
     }
-    val received = wakeMessages.filter { !it.recapGroup && it.recapTarget == requesterId && it.recapSender != requesterId }
+    val received = wakeMessages.filter { !it.recapGroup && it.recapTarget == requesterId && it.senderId != requesterId }
     val receivedThisYear = received.filter { it.sendDate.epochSeconds in yearStart until yearEnd }
     val topWaker = receivedThisYear
-        .groupBy { it.recapSender }
+        .groupBy { it.senderId }
         .maxByOrNull { (_, wakes) -> wakes.size }
         ?.let { (wakerId, wakes) -> NamedCount(wakerId.toHexString(), nameFor(wakerId, false), false, wakes.size.toLong()) }
     val groupWakesThisYear = wakeMessages.count {

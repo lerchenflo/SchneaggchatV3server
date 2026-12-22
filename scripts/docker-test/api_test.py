@@ -455,13 +455,6 @@ status, ctype, page_html = page_get('/does-not-exist.html', 'application/json')
 check(status == 404 and '<html' not in page_html, f'missing page asked for as JSON: 404 without a page: {status} {ctype}')
 
 # ─── Users ────────────────────────────────────────────────────────────────────
-# Users from before gender and looking-for were limited to friends and group members by default (OLD_TAGS_JS in run.sh)
-old_users = json.loads(mongo("print(JSON.stringify(Object.fromEntries(db.users.find({username: /^old-gender-/}).toArray().map(u => "
-                             "[u.username, [u.settings.tagVisibility, Number(u.updatedAt.epochSeconds) > 1000]]))))"))
-check(old_users == {'old-gender-kept': [{'gender': 'PUBLIC'}, True], 'old-gender-chosen': [{'gender': 'FRIENDS'}, False], 'old-gender-none': [{}, False]},
-      f'new tag default: who has a gender tag and never chose stays public (and syncs it), an own choice stays, the rest gets the new default: {old_users}')
-mongo("db.users.deleteMany({username: /^old-gender-/})")
-
 # testaccount (debug seed) becomes alice, the admin; bob, carol and dave are copies of it.
 mongo("db.users.updateOne({username:'testaccount'},{$set:{role:'ADMIN'}})")
 for name in ['bob', 'carol', 'dave', 'frank']:
@@ -624,8 +617,10 @@ settings = {
     'mapStyle': 'satellite', 'pinnedChats': [{'chatId': direct_chat_id(a, b), 'pinTimePoint': NOW}],
     'quickReactions': ['👍', '😂', '❤️', 'nice'], 'resetQuickReactions': False, 'developerSettings': True,
     'navigationBar': [{'id': 'CHATS', 'visible': True}, {'id': 'MAP', 'visible': False}, {'id': 'A_LATER_SCREEN', 'visible': True}], 'resetNavigationBar': False,
-    'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1, 'profilePicVisibility': 'FRIENDS_AND_GROUPS',
+    'profilePicVisibility': 'FRIENDS_AND_GROUPS',
     'tagVisibility': {'sport': 'PUBLIC'}, 'publicEventPush': 'ALL', 'notificationAreas': [area('wien-1', box(48.2, 16.37), name=' Wien ')],
+    'seen': {'onboardingSeen': True, 'tourTags': ['chat'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.1.1', 'feedbackTabs': {'REQUESTS': NOW - 60_000},
+             'lastContributePopupShown': NOW, 'lastDismissedAnnouncementId': 1},
 }
 # A pin names one of the user's own chats (plan 1.3): everyone pins a DIRECT chat they are in
 for t, pin in ((ta, direct_chat_id(a, b)), (tb, direct_chat_id(a, b)), (tc, direct_chat_id(a, c)), (td, direct_chat_id(a, d))):
@@ -1056,12 +1051,12 @@ add_member(tb, group_p, f, 200)    # already invited: no-op
 add_member(tb, group_p, a, 200)    # already in the group: no-op
 call('POST', '/events/join', tf, body={'eventId': ev_p}, ok=200)
 check(f in members_of(group_p), 'the invited friend joins himself')
-# Full now (alice, bob, frank = maxUsers 3): an admin can not go over the cap, an invite still works
+# Full now (alice, bob, frank = maxUsers 3): an admin can not go over the cap, a member can not invite either
 add_member(ta, group_p, c, 400, why='Event is full')
 check(c not in members_of(group_p), 'admin add in a full event group: rejected')
-add_member(tb, group_p, c, 200)
-ce = event_for(tc, ev_p)
-check(ce is not None and c in ce.get('invitedUsers', []) and c not in members_of(group_p), 'invite into a full event: only on the invite list')
+add_member(tb, group_p, c, 400, why='Event is full')
+check(c not in (event_for(ta, ev_p) or {'invitedUsers': [c]}).get('invitedUsers', []) and event_for(tc, ev_p) is None,
+      'invite into a full event: rejected, carol is not on the invite list and does not get the event')
 # Only the creator sets it, with the event; a member's event edit is rejected and changes nothing
 code, body = upsert_event(tb, {**event_p, 'eventId': ev_p, 'membersCanAdd': False}, 400)
 rejected_for(body, 'you are not the creator', 'member edits the event')
@@ -2127,8 +2122,17 @@ code, fev = upsert_event(ti, {'eventId': None, 'categoryId': 'sport', 'title': '
                               'createGroup': True, 'reminderMinutes': [], 'membersCanAdd': True}, 200)
 fev = fev if isinstance(fev, dict) else {}
 fev_id, fev_chat = fev.get('id', NO_CHAT), fev.get('chatId') or NO_CHAT
+# Whoever joins an event reads its whole chat, also what was written before (user 2026-12-19)
+fev_img = (image_to(ti, fev_chat) or {}).get('messageId', NO_CHAT)
+fev_pre = {(send_to(ti, fev_chat, 'Vor den anderen') or {}).get('messageId'), fev_img}
+refused('CHAT_NOT_MEMBER', 'GET', '/chats/{id}/messages', tj, 'event chat: nothing before the join', vars={'id': fev_chat}, params={'limit': 50})
 for tok in (tj, tl):
     call('POST', '/events/join', tok, body={'eventId': fev_id}, ok=200)
+check((chat_row(tj, fev_chat) or {}).get('historyVisibility') == 'FULL', 'event chat: created with historyVisibility FULL')
+for where, ids in (('sync', set(synced_messages(tj)[0])), ('initial load', {m.get('messageId') for m in initial(tj).get('messages', [])}),
+                   ('backfill', {m.get('messageId') for m in backfill_all(tj, fev_chat)[0]})):
+    check(fev_pre <= ids, f'event chat: the joiner gets the messages from before the join in the {where}')
+call('GET', '/messages/images/{id}', tj, vars={'id': fev_img}, ok=200)
 ev_before, ev_chat_before = event_for(ti, fev_id) or {}, chat_row(ti, fev_chat) or {}
 code, ev_fork = call('POST', '/chats/create', tj, ok=200, **fork_form(fev_chat, 'Wanderung Fork', [ui, ul]))
 ev_fork = ev_fork if isinstance(ev_fork, dict) else {}
@@ -2453,7 +2457,6 @@ for i, data in enumerate(location_datas()):
         map_ids.append(me['id'])
 code, me = call('POST', '/map/upsert', tc, body={'entryId': map_ids[0], 'name': 'Ort geändert', 'description': 'von Carol bearbeitet',
                                                  'coordinates': {'lat': 47.41, 'long': 9.71}, 'locationData': [location_datas()[0], location_datas()[-1]]}, ok=200)
-call('POST', '/map/sync', ta, body=[], params={'page': 0, 'page_size': 400}, ok=200)
 
 
 # Radar / police push by area: testaccount has mapSightingPush and an FCM token (attempts are logged with her name)
@@ -2484,6 +2487,155 @@ check(sighting(47.0, 9.05, 'Polizei in der Pause') == 0, 'radar push: every RADA
 call('POST', '/users/settings', ta, body={'notificationAreas': [], 'mapSightingPush': False}, ok=200)
 check(sighting(47.0, 9.0, 'Polizei ohne Push') == 0, 'radar push: mapSightingPush off, nothing')
 call('POST', '/users/settings', ta, body={'mapSightingPush': True}, ok=200)
+
+
+
+# ─── Map sync by version (docs/map-version-sync-plan.md) ────────────────────────────────────
+def version_sync(route, tok, since=0, page_size=400):
+    """Every entry of a version sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
+    updated, deleted, version, pages = [], [], since, 0
+    while pages < 50:
+        code, body = call('GET', route, tok, params={'since': version, 'page_size': page_size}, ok=200)
+        if not isinstance(body, dict):
+            break
+        updated += body.get('updatedEntries', [])
+        deleted += body.get('deletedEntries', [])
+        version = body.get('newVersion', version)
+        pages += 1
+        if not body.get('moreEntries'):
+            break
+    return updated, deleted, version, pages
+
+
+def map_since(since):
+    """What bob's next map sync brings: ([(id, name)], [deleted ids], newVersion)."""
+    updated, deleted, version, _ = version_sync('/map/sync', tb, since)
+    return [(x['id'], x['name']) for x in updated], deleted, version
+
+
+def save_spot(tok, name, data, entry_id=None, ok=200):
+    code, body = call('POST', '/map/upsert', tok, ok=ok, body={'entryId': entry_id, 'name': name, 'description': 'Sync-Test', 'coordinates': {'lat': 47.5, 'long': 9.8}, 'locationData': [data]})
+    return body if isinstance(body, dict) else {'error': str(body)}
+
+
+def change_log(entry_id):
+    """The change log rows of a spot, oldest first: id, type, editedAt in ms, old and new name."""
+    return json.loads(mongo(f"print(JSON.stringify(db.map_entry_versions.find({{entryId: ObjectId('{entry_id}')}}).sort({{_id: 1}}).toArray().map(v => {{"
+                            "const name = v.changes.find(c => c.field === 'name') || {}; const text = (s) => s ? JSON.parse(s) : null;"
+                            "return {id: v._id.toString(), type: v.changeType, at: Number(v.editedAt.epochSeconds) * 1000 + Math.floor(Number(v.editedAt.nanosecondsOfSecond) / 1e6),"
+                            " old: text(name.oldValue), new: text(name.newValue)}; })))"))
+
+
+def map_traces():
+    """Rows every real change of the map adds: (change log, server log)."""
+    return mongo("print(db.map_entry_versions.countDocuments() + '|' + db.logs.countDocuments({logType: /^MAP_ENTRY_/}))").strip()
+
+
+def mapchanges(ws):
+    """The mapchange frames since the last look."""
+    time.sleep(.6)
+    frames = [m for m in ws.messages if m.get('_class') == 'mapchange']
+    ws.messages.clear()
+    return frames
+
+
+versions_ok = mongo("print(db.map_entries.distinct('version').length === db.map_entries.countDocuments() && db.map_entries.countDocuments({version: {$not: {$gte: 1}}}) === 0)").strip()
+check(versions_ok == 'true', 'map: every spot has a version of its own')
+
+# First sync: all live spots, oldest change first, the same for every page size, no deleted ones
+live_ids = json.loads(mongo("print(JSON.stringify(db.map_entries.find({deleted: false}).sort({version: 1}).toArray().map(e => e._id.toString())))"))
+full, gone, map_head, _ = version_sync('/map/sync', tb)
+check([x['id'] for x in full] == live_ids and gone == [], f'map sync from 0: every live spot once, oldest change first, no deleted ids: {len(full)} of {len(live_ids)}, {gone}')
+small = version_sync('/map/sync', tb, page_size=3)
+check(small[0] == full and small[1] == [] and small[2] == map_head and small[3] >= len(full) // 3, f'map sync: pages of 3 bring the same spots as one page: {len(small[0])} spots in {small[3]} pages')
+check(map_since(map_head) == ([], [], map_head), 'map sync at the newest version: nothing, the cursor stays')
+ahead = version_sync('/map/sync', tb, since=map_head + 1000)
+check(ahead[0] == full and ahead[2] == map_head, f'map sync ahead of the server (database reset): every live spot again, newVersion {ahead[2]}')
+
+# Every change arrives exactly once. A save without a change changes nothing, also for a kind without attributes
+camping = next(x for x in location_datas() if x['_class'] == 'camping')
+ws_map = WS(ta)
+time.sleep(.4)
+ws_map.messages.clear()
+greek, camp = save_spot(tc, 'Grieche', {'_class': 'food_greek'}), save_spot(tc, 'Camping', camping)
+new, gone, v1 = map_since(map_head)
+check(new == [(greek.get('id'), 'Grieche'), (camp.get('id'), 'Camping')] and gone == [] and v1 > map_head, f'map sync after two new spots: exactly those: {new} {gone}')
+check(len(mapchanges(ws_map)) == 2, 'map: one mapchange per new spot')
+traces = map_traces()
+for spot, data in ((greek, {'_class': 'food_greek'}), (camp, camping)):
+    check(save_spot(tb, spot.get('name'), data, spot.get('id')) == spot, f'map save without a change ({data["_class"]}): the unchanged spot, still last edited by carol')
+check(map_since(v1) == ([], [], v1) and mapchanges(ws_map) == [] and map_traces() == traces, 'map save without a change: no new version, no mapchange, no log row')
+save_spot(tb, 'Camping am See', camping, camp.get('id'))
+new, gone, v2 = map_since(v1)
+check(new == [(camp.get('id'), 'Camping am See')] and gone == [] and v2 > v1, f'map sync after an edit: exactly that spot: {new} {gone}')
+check(len(mapchanges(ws_map)) == 1, 'map: one mapchange for the edit')
+call('DELETE', '/map/delete', tc, params={'entryid': camp.get('id')}, ok=200)
+new, gone, v3 = map_since(v2)
+check(new == [] and gone == [camp.get('id')] and v3 > v2, f'map sync after a delete: exactly that id: {new} {gone}')
+check(len(mapchanges(ws_map)) == 1, 'map: one mapchange for the delete')
+traces = map_traces()
+call('DELETE', '/map/delete', tb, params={'entryid': camp.get('id')}, ok=200)
+rejected_for(save_spot(tb, 'Wieder da', camping, camp.get('id'), ok=404), 'Map entry not found', 'map: edit of a deleted spot')
+check(map_since(v3) == ([], [], v3) and mapchanges(ws_map) == [] and map_traces() == traces, 'map: a second delete and an edit of a deleted spot change nothing')
+everything = version_sync('/map/sync', tb)
+check(camp.get('id') not in [x['id'] for x in everything[0]] and everything[1] == [], 'map sync from 0 after the delete: the spot is gone, its id is not sent')
+deleted_spot = camp.get('id')
+ws_map.close()
+
+
+def at_once(*fns):
+    out, start = [None] * len(fns), threading.Barrier(len(fns))
+
+    def one(i):
+        start.wait()
+        out[i] = fns[i]()
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(len(fns))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    return out
+
+
+# Edits at the same moment: none is lost. Every edit starts from the result of the one before it, so the old
+# names in the change log are the first name and every new name but the last
+names = [f'Gleichzeitig {i}' for i in range(8)]
+answers = at_once(*[lambda n=n, t=t: save_spot(t, n, {'_class': 'food_greek'}, greek.get('id')) for n, t in zip(names, [tb, tc] * 4)])
+check([x.get('name') for x in answers] == names, f'map: 8 edits of one spot at once, each answers its own name: {[x.get("name", x) for x in answers]}')
+new, gone, v4 = map_since(v3)
+check(len(new) == 1 and new[0][0] == greek.get('id') and new[0][1] in names and gone == [], f'map sync after 8 edits at once: the spot once, in one of the 8 states: {new} {gone}')
+edits = [x for x in change_log(greek.get('id')) if x['type'] == 'UPDATE']
+check(sorted(x['new'] for x in edits) == names and sorted(x['old'] for x in edits) == sorted(['Grieche'] + [n for n in names if n != new[0][1]]),
+      f'map: 8 edits at once, each logged once and built on the one before: {[(x["old"], x["new"]) for x in edits]}')
+for i in range(4):
+    spot = save_spot(tc, f'Wettlauf {i}', {'_class': 'food_greek'}).get('id')
+    at_once(lambda: save_spot(tb, f'Wettlauf {i} neu', {'_class': 'food_greek'}, spot, ok=(200, 404)), lambda: call('DELETE', '/map/delete', tc, params={'entryid': spot}, ok=200))
+    check(mongo(f"print(db.map_entries.findOne({{_id: ObjectId('{spot}')}}).deleted)").strip() == 'true', f'map race {i}: an edit and a delete at once, the spot stays deleted')
+
+# Admin: undone changes arrive with the next sync like any other change
+undo = save_spot(tc, 'Original', {'_class': 'food_greek'}).get('id')
+save_spot(tb, 'Verunstaltet', {'_class': 'food_greek'}, undo)
+cursor = map_since(v4)[2]
+call('POST', '/chefdev/api/map/changelog/{versionId}/revert', ta, vars={'versionId': change_log(undo)[-1]['id']}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after an admin revert: the spot with its old name: {new} {gone}')
+call('DELETE', '/map/delete', tb, params={'entryid': undo}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([], [undo]), f'map sync after the delete: {new} {gone}')
+call('POST', '/chefdev/api/map/changelog/{versionId}/revert', ta, vars={'versionId': change_log(undo)[-1]['id']}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after an admin restored the deleted spot: it is back: {new} {gone}')
+before_edit = change_log(undo)[-1]['at'] + 1
+time.sleep(.05)
+save_spot(tb, 'Wieder verunstaltet', {'_class': 'food_greek'}, undo)
+cursor = map_since(cursor)[2]
+call('POST', '/chefdev/api/map/restore-to-timestamp', ta, body={'timestampMillis': before_edit}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after "restore map to a time": only the spot changed since: {new} {gone}')
+time.sleep(.05)
+save_spot(tb, 'Noch einmal', {'_class': 'food_greek'}, undo)
+cursor, edited_at = map_since(cursor)[2], change_log(undo)[-1]['at']
+call('POST', '/chefdev/api/map/revert-user', ta, body={'userId': b, 'fromMillis': edited_at, 'toMillis': edited_at + 1}, ok=200)
+new, gone, cursor = map_since(cursor)
+check((new, gone) == ([(undo, 'Original')], []), f'map sync after the changes of a user were undone: {new} {gone}')
 
 # ─── Chat extensions (group chat) ─────────────────────────────────────────────────────────
 ext = {}
@@ -2679,6 +2831,42 @@ check(any(x.get('editedAt') and x.get('canEdit') is False for x in comments) and
 call('DELETE', '/feedback/deletecomment', tc, params={'commentid': cm.get('id') if isinstance(cm, dict) else '0' * 24}, ok=200)
 call('POST', '/feedback/sync', tb, body=[{'id': fe, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
 
+# Being done is the only status change that counts as news: it sets doneAt and moves activityAt
+def set_status(entry_id, status):
+    code, x = call('POST', '/feedback/status', ta, body={'entryId': entry_id, 'status': status}, ok=200)
+    return x if isinstance(x, dict) else {}
+
+
+fresh_rows = {x['id']: x for x in (fs.get('updatedEntries', []) if isinstance(fs, dict) else [])}
+check(seeded and all('doneAt' in fresh_rows[i] and fresh_rows[i]['doneAt'] is None for i in seeded), 'seeded feedback entries: doneAt null')
+for created, between, done in ((fn, ('PLANNED', 'REQUESTED'), 'IMPLEMENTED'), (fn2, ('CONFIRMED', 'OPEN'), 'FIXED')):
+    created = created if isinstance(created, dict) else {}
+    last = created
+    check('doneAt' in created and created['doneAt'] is None, f'feedback {done}: a new entry has doneAt null')
+    for status in between:
+        x = set_status(created.get('id'), status)
+        check(x.get('status') == status and x.get('updatedAt', 0) > last.get('updatedAt', 0) and x.get('activityAt') == created.get('activityAt') and x.get('doneAt') is None,
+              f'feedback {status}: moves updatedAt, not activityAt, doneAt stays null')
+        last = x
+    x = set_status(created.get('id'), done)
+    check(x.get('doneAt') and x['doneAt'] == x.get('activityAt') == x.get('updatedAt') and x['doneAt'] > last.get('updatedAt', 0), f'feedback {done}: doneAt and activityAt are the time of the change')
+    again = set_status(created.get('id'), done)
+    check(again.get('doneAt') == x.get('doneAt') and again.get('activityAt') == x.get('activityAt'), f'feedback {done} set again: doneAt and activityAt stay')
+    code, y = call('POST', '/feedback/sync', td, body=[{'id': created.get('id'), 'timeStamp': str(last.get('updatedAt', 0))}], params={'page': 0, 'page_size': 400}, ok=200)
+    synced = next((r for r in (y.get('updatedEntries', []) if isinstance(y, dict) else []) if r.get('id') == created.get('id')), {})
+    check(synced.get('doneAt') == x.get('doneAt'), f'feedback {done}: the sync brings doneAt to a client with the older row')
+    code, y = call('GET', '/feedback/details', td, params={'entryid': created.get('id')}, ok=200)
+    check(isinstance(y, dict) and (y.get('entry') or {}).get('doneAt') == x.get('doneAt'), f'feedback {done}: details carry doneAt')
+    back = set_status(created.get('id'), between[0])
+    check('doneAt' in back and back['doneAt'] is None and back.get('activityAt') == x.get('activityAt'), f'feedback {done} taken back: doneAt null, activityAt stays')
+    x2 = set_status(created.get('id'), done)
+    check(x2.get('doneAt', 0) > x.get('doneAt', 0) and x2.get('activityAt') == x2.get('doneAt'), f'feedback {done} a second time: a new doneAt')
+    edit = {'entryId': created.get('id'), 'type': created.get('type'), 'title': 'Erledigt', 'description': 'Text', 'tags': ['UI']}
+    code, y = call('POST', '/feedback/edit', td, body=edit, ok=200)
+    check(isinstance(y, dict) and y.get('doneAt') == x2.get('doneAt') and y.get('activityAt') == x2.get('activityAt'), f'feedback {done}: a text edit keeps doneAt')
+    code, y = call('POST', '/feedback/edit', td, body={**edit, 'type': 'BUG' if created.get('type') == 'FEATURE' else 'FEATURE'}, ok=200)
+    check(isinstance(y, dict) and 'doneAt' in y and y['doneAt'] is None and y.get('activityAt') == x2.get('activityAt'), f'feedback {done}: a changed type clears doneAt')
+
 # ─── Announcements ────────────────────────────────────────────────────────────
 texts = {lang: {'title': f'Neu ({lang})', 'body': f'Text ({lang})'} for lang in ('german', 'austrian', 'english', 'italian')}
 code, an = call('POST', '/announcements/admin/create', ta, body={'id': None, **texts, 'expiresAt': NOW + 7 * DAY, 'platforms': ['ANDROID', 'IOS', 'DESKTOP']}, ok=200)
@@ -2724,8 +2912,12 @@ sees(an_some, an_some, an_some, an_some, 'stored without platforms')
 code, listed = call('GET', '/announcements/admin/list', ta, ok=200)
 check(isinstance(listed, list) and [x.get('platforms') for x in listed if x.get('id') == an_some] == [EVERY_PLATFORM], 'admin list: stored without platforms answers all three')
 # One dismissal number per account: the newer one takes the older one with it
-call('POST', '/users/settings', tb, body={'lastDismissedAnnouncementId': an_some}, ok=200)
+call('POST', '/users/settings', tb, body={'seen': {'lastDismissedAnnouncementId': an_some}}, ok=200)
 sees(an_some, None, an_some, an_some, 'bob dismissed it')
+call('POST', '/users/settings', tc, body={'seen': {'lastDismissedAnnouncementId': an_all}}, ok=200)
+sees(an_some, None, an_some, an_some, 'carol dismissed the older one')
+call('POST', '/users/settings', tc, body={'seen': {'lastDismissedAnnouncementId': an_some}}, ok=200)
+sees(an_some, None, None, an_some, 'carol dismissed both (seen block)')
 for x in (an_some, an_all):
     call('DELETE', '/announcements/admin/delete', ta, params={'id': x}, ok=200)
 
@@ -2809,19 +3001,7 @@ print('\n== Tags')
 
 
 def catalog(tok, since=0, page_size=500):
-    """Every entry of /tags/sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
-    updated, deleted, version, pages = [], [], since, 0
-    while pages < 50:
-        code, body = call('GET', '/tags/sync', tok, params={'since': version, 'page_size': page_size}, ok=200)
-        if not isinstance(body, dict):
-            break
-        updated += body.get('updatedEntries', [])
-        deleted += body.get('deletedEntries', [])
-        version = body.get('newVersion', version)
-        pages += 1
-        if not body.get('moreEntries'):
-            break
-    return updated, deleted, version, pages
+    return version_sync('/tags/sync', tok, since, page_size)
 
 
 def fcm_attempts():
@@ -2890,15 +3070,17 @@ check(all(x['group'].get('forEvents') is (x['id'] not in FIXED_GROUPS) for x in 
       'catalog: the flags sit on categories only')
 check(by_id.get('football', {}).get('nameDe') == 'Fußball' and by_id['football'].get('nameIt') == 'Calcio' and by_id['football'].get('nameDeAt') == 'Fuaßball',
       f'catalog: seed names in all four languages: {by_id.get("football")}')
-# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 5
+# Stored before this start without all names (OLD_TAGS_JS in run.sh), at the versions 1 to 3
 old_tags = {x: [by_id.get(x, {}).get(k) for k in ('nameDe', 'nameIt', 'nameDeAt')] for x in ('chess', 'aquariums', 'beekeeping')}
 check(old_tags == {'chess': ['Schach', 'Scacchi', 'Schach'], 'aquariums': ['Aquarien', 'Acquariofilia', None], 'beekeeping': ['Imkern', 'Apicoltura', 'Bienla']},
       f'startup fills the missing names of stored tags, set names and a renamed tag stay: {old_tags}')
-since_old = {x['id'] for x in catalog(ta, since=5)[0]}
+since_old = {x['id'] for x in catalog(ta, since=3)[0]}
 check({'chess', 'beekeeping'} <= since_old and 'aquariums' not in since_old, 'the filled tags have new versions (a client that has the old ones gets them), the renamed one keeps its version')
-check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS' and 'gender' in since_old
-      and mongo("print(db.migrations.countDocuments({_id: 'tag_default_visibility_v1'}))") == '1',
-      f'startup limits the default visibility of the stored gender group once, with a new version: {by_id.get("gender")}')
+# Stored before this start with the fields of the old addressing (OLD_MESSAGES_JS in run.sh)
+old_message = mongo("var m = db.messages.findOne({_id: ObjectId('0000000000000000000000c1')}); print(JSON.stringify(m && [m.content, ['receiverId', 'groupMessage', 'legacySenderId'].filter(f => f in m)]))").strip()
+left_over = mongo("print(db.messages.countDocuments({$or: [{receiverId: {$exists: true}}, {groupMessage: {$exists: true}}, {legacySenderId: {$exists: true}}]}))").strip()
+check(old_message == '["alte Felder",[]]' and left_over == '0', f'startup removes the old message fields and keeps the message: {old_message}, {left_over} left')
+check(by_id.get('gender', {}).get('group', {}).get('defaultVisibility') == 'FRIENDS_AND_GROUPS', f'catalog: gender is limited to friends and groups by default: {by_id.get("gender")}')
 check(by_id.get('beer', {}).get('parentId') == 'food' and by_id.get('horse-riding', {}).get('parentId') == 'animals', 'catalog: the beer and horse-riding tags exist')
 SPORT_BRANCHES = {'ball-sports', 'winter-sports', 'water-sports', 'mountain-sports', 'fitness-endurance', 'cycling'}
 with_children = {x.get('parentId') for x in entries}
@@ -2908,7 +3090,8 @@ check({x['id'] for x in entries if x.get('parentId') == 'sport'} == SPORT_BRANCH
       and by_id.get('skiing', {}).get('parentId') == 'winter-sports' and by_id.get('hiking', {}).get('parentId') == 'outdoor'
       and all(by_id[b].get('group') is None and by_id[by_id[b]['parentId']].get('parentId') is None for b in branches),
       f'catalog: Sport has only its 6 branches, motor, music and work one each, nothing deeper than group -> branch -> tag: {sorted(branches)}')
-check(mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))") == '171', 'catalog seed: createdBy is the testaccount (no admin at startup), the 5 entries stored before keep theirs')
+seeded_by_a = mongo(f"print(db.tags.countDocuments({{createdBy: ObjectId('{a}')}}))").strip()
+check(seeded_by_a == '173', f'catalog seed: createdBy is the testaccount (no admin at startup), the 3 entries stored before keep theirs: {seeded_by_a}')
 check(mongo("print(typeof db.tags.findOne({_id: 'football'})._id)") == 'string', 'catalog: slug id stored as a string')
 code, body = call('GET', '/tags/sync', tb, params={'since': v0}, ok=200)
 check(isinstance(body, dict) and body.get('updatedEntries') == [] and body.get('newVersion') == v0 and body.get('moreEntries') is False,
@@ -3171,11 +3354,13 @@ time.sleep(.3)
 check(isinstance(tag_of(popup_tags(tf, c), 'in-relationship'), dict) and tag_of(popup_tags(tf, c), 'in-relationship').get('partnerId') is None,
       'the partner unlinks: one-sided again, the id disappears')
 
-# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool; erin shows him hers)
+# Friend search: AND across groups, OR inside one, looking-for entries, hidden groups, expiry (frank's pool; erin and carol show him theirs).
+# A gender filter only matches the own gender tag, never the gender somebody looks for
 call('POST', '/users/settings', te, body={'tagVisibility': {'gender': 'PUBLIC', 'looking-for': 'PUBLIC'}}, ok=200)
+call('POST', '/users/settings', tc, body={'tagVisibility': {'gender': 'PUBLIC'}}, ok=200)
 set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female'])])
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
-check(c in ids and e not in ids, f'AND: one looking-for entry covers both groups; a skier with an unrelated entry does not match: {ids}')
+check(c in ids and e not in ids, f'AND with a gender: a woman whose entry links skiing; not a skier without a gender tag who looks for women: {ids}')
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'snowboarding'])]
 check(c in ids and e in ids, f'OR inside one group: own skiing or a linked one: {ids}')
 ids = [u.get('id') for u in found_by_tag(tf, ['winter-sports', 'sports-partner'])]
@@ -3185,13 +3370,22 @@ check(e in ids and c not in ids, f'filter on a looking-for entry itself: {ids}')
 set_tags(te, saved[e] + [{'tagId': 'skiing', 'level': 'BEGINNER'}, lf('new-friends', ['female']), {'tagId': 'female'}])
 ids = [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])]
 check(c in ids and e in ids, f'AND by the own profile: a skier who is female: {ids}')
+for label, links, want in (('a skier with an unrelated "cars" entry does not match', ['cars'], False), ('one entry that links both matches', ['skiing', 'cars'], True)):
+    set_tags(te, saved[e] + ([] if want else [{'tagId': 'skiing', 'level': 'BEGINNER'}]) + [lf('new-friends', links)])
+    check((e in [u.get('id') for u in found_by_tag(tf, ['skiing', 'cars'])]) is want, f'AND across groups: {label}')
+set_tags(te, saved[e] + [lf('date', ['female']), {'tagId': 'male'}])
+found = {x: [u.get('id') for u in found_by_tag(tf, x.split('+'))] for x in ('date+female', 'female', 'date+male', 'date', 'sports-partner+female')}
+check(e not in found['date+female'] + found['female'], 'gender filter: a man with the entry "Date, Female" is not found by "female"')
+check(e in found['date+male'] and e in found['date'], 'gender filter: he is found by his own gender and by the entry')
+check(c in found['sports-partner+female'] and c in found['female'], 'gender filter: a woman with a "sports partner" entry is found by both together and by her gender')
 check(c not in [u.get('id') for u in found_by_tag(tf, ['female'], term='zzz')], 'tag filter with a username term that matches nobody')
 check(c in [u.get('id') for u in found_by_tag(tf, ['english'])], 'search by a language')
 call('POST', '/users/settings', tc, body={'tagVisibility': {'languages': 'FRIENDS', 'gender': 'FRIENDS'}}, ok=200)
 check(c not in [u.get('id') for u in found_by_tag(tf, ['english'])], 'a group hidden from the requester never matches')
-check(c in [u.get('id') for u in found_by_tag(tf, ['female'])], 'a hidden gender is still found through her looking-for entry (what she looks for)')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['female'])], 'a hidden gender never matches, also not through the gender in her looking-for entry')
+check(c in [u.get('id') for u in found_by_tag(tf, ['skiing'])], 'the other linked tags of that entry still match')
 expire(c, 'sports-partner')
-check(c not in [u.get('id') for u in found_by_tag(tf, ['skiing', 'female'])], 'an expired looking-for entry never matches')
+check(c not in [u.get('id') for u in found_by_tag(tf, ['skiing'])], 'an expired looking-for entry never matches')
 check(tag_of(popup_tags(tf, c), 'sports-partner') is None and tag_of((sync_row(ta, c) or {}).get('tags'), 'sports-partner') is None,
       'expired entry hidden from others (popup, friend row)')
 own_sp = tag_of((sync_row(tc, c) or {}).get('tags'), 'sports-partner')
@@ -3253,9 +3447,9 @@ def tag_frames(ws, event_id):
     return [m for m in ws.messages if m.get('_class') == 'publicevent' and (m.get('event') or {}).get('id') == event_id]
 
 
-frames = tag_frames(ws_e, evp)
-check(len(frames) == 1 and frames[0].get('tagId') == sm and frames[0].get('areaName') is None and frames[0]['event'].get('tagIds') == ['motor'],
-      f'tag push: connected receiver gets one publicevent with the event, naming her tag below the tag: {str(frames)[:200]}')
+pushed = tag_frames(ws_e, evp)
+check(len(pushed) == 1 and pushed[0].get('tagId') == sm and pushed[0].get('areaName') is None and pushed[0]['event'].get('tagIds') == ['motor'],
+      f'tag push: connected receiver gets one publicevent with the event, naming her tag below the tag: {str(pushed)[:200]}')
 check(not tag_frames(ws_b, evp) and any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == evp for m in ws_b.messages),
       'tag push: the creator\'s friend only gets the normal event')
 check(not tag_frames(ws_c, evp), 'tag push: setting off, nothing')
@@ -3264,8 +3458,11 @@ check(fcm_attempts() > fcm0, 'tag push: offline receiver with an FCM token, push
 ws_e.messages.clear()
 upsert_event(tf, {**ev_h, 'eventId': evp, 'title': 'Ausfahrt neu', 'tagIds': ['motor', 'motorcycling']}, 200)
 code, ev_fo = upsert_event(tf, {**ev_h, 'visibility': 'FRIENDS_ONLY', 'title': 'Nur Freunde'}, 200)
+# Nobody can join these two from the start: no public push, and the creator's friend does not hear of them
+unjoinable = [(upsert_event(tf, {**ev_h, **patch}, 200)[1] or {}).get('id') for patch in ({'title': 'Nur ich', 'maxUsers': 1}, {'title': 'Zu spät', 'signupDeadline': NOW - HOUR})]
 time.sleep(1)
-check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: never on an edit, never for a FRIENDS_ONLY event')
+check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: never on an edit, for a FRIENDS_ONLY event or for one nobody can join')
+check(not [m for m in ws_b.messages if m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') in unjoinable], 'a new event nobody can join: nothing for the creator\'s friend')
 lo, hi = sorted([e, f])
 instant = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
 mongo(f"db.friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
@@ -3815,14 +4012,70 @@ upsert_event(ta, {**ev_secret, 'eventId': ev_s, 'invitedUsers': [b, c]}, 200)
 rejected_for(call('POST', '/events/join', tc, body={'eventId': ev_s}, ok=400)[1], 'Event is full', 'join a full event')
 add_member(ta, group_s, c, 400, why='Event is full')
 check(c not in members_of(group_s), 'full event: nobody got in')
+
+
+def hidden_from(tok, eid, title):
+    """No access: nothing of the event comes back, and a device that still has it is told to remove it."""
+    code, synced = call('POST', '/events/sync', tok, body=[{'id': eid, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+    return eid in (synced or {}).get('deletedEvents', []) and title not in json.dumps(synced) and event_for(tok, eid) is None
+
+
+def changes_of(ws, eid):
+    return [m for m in ws.messages if m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == eid]
+
+
+# The app decodes the whole event before it looks at the id, so each of these has to be there
+EVENT_KEYS = {'id', 'creatorId', 'categoryId', 'title', 'description', 'chatId', 'location', 'startDate', 'closeDate', 'invitedUsers', 'visibility',
+              'groupDeleteDelay', 'updatedBy'}
+
+
+def only_removed(ws, eid):
+    """The socket only said that the event is gone: every key is there, and none but the id says anything about it."""
+    frames = changes_of(ws, eid)
+    return bool(frames) and all(
+        m.get('deleted') is True and m.get('newEntry') is False and EVENT_KEYS <= set(m['event'])
+        and {k for k, v in m['event'].items() if v not in (None, '', 0, [])} == {'id', 'visibility', 'groupDeleteDelay'}
+        and m['event']['visibility'] == 'INVITED_FRIENDS_ONLY' and m['event']['groupDeleteDelay'] == 'NEVER' for m in frames)
+
+
+def got_event(ws, eid):
+    """The socket brought the event with its content, and nothing about a removal."""
+    frames = changes_of(ws, eid)
+    return bool(frames) and all(m.get('deleted') is False and m['event'].get('title') for m in frames)
+
+
+def clear(*sockets):
+    time.sleep(.6)
+    for ws in sockets:
+        ws.messages.clear()
+
+
+# Full: only who is in still gets it (3.1.2), so nobody without a place sees where and when it is
+check(hidden_from(tc, ev_s, secret_title), 'full event: the invited friend without a place loses it')
+check(event_for(ta, ev_s) is not None and event_for(tb, ev_s) is not None, 'full event: the creator and the member keep it')
+# carol is invited and has not answered: news about a full event are not for her
+ws_b, ws_c = WS(tb), WS(tc)
+time.sleep(.4)
+upsert_event(ta, {**ev_secret, 'eventId': ev_s, 'invitedUsers': [b, c], 'startDate': ev_secret['startDate'] + HOUR}, 200)
+time.sleep(.6)
+moved = [[m.get('changes') for m in ws.messages if m.get('_class') == 'eventupdatealert' and m.get('eventId') == ev_s] for ws in (ws_b, ws_c)]
+check(moved == [[['START']], []] and got_event(ws_b, ev_s) and only_removed(ws_c, ev_s), f'full event moved: alert and event for the member, only the removal for the invited friend: {moved}')
+ws_b.close()
+ws_c.close()
+def status_of(event, uid):
+    return next((x.get('status') for x in (event or {}).get('participations', []) if x.get('userId') == uid), None)
+
+
 # A groupless event with room for one: the creator holds the only place
 solo = upsert_event(ta, {**ev_secret, 'title': 'Allein', 'invitedUsers': [b, c], 'maxUsers': 1, 'createGroup': False}, 200)[1] or {}
 rejected_for(call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'accept a full groupless event')
-call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': 'SEEN'}, ok=200)
+check(hidden_from(tb, solo.get('id'), 'Allein') and event_for(ta, solo.get('id')) is not None, 'full from the start (maxUsers 1): only the creator gets it')
+# The answer of someone without access is saved, but the reply holds nothing of the event
+replies = [call('POST', '/events/participation', tb, body={'eventId': solo.get('id'), 'status': status}, ok=204)[1] for status in ('SEEN', 'DISMISSED', 'SEEN')]
+check(replies == [''] * 3, f'full event: SEEN and DISMISSED of a friend without a place are answered without a body: {replies}')
+check(status_of(event_for(ta, solo.get('id')), b) == 'DISMISSED', 'full event: that answer is saved')
 rejected_for(call('POST', '/events/join', tb, body={'eventId': solo.get('id')}, ok=400)[1], 'no group to join', 'join an event without a chat')
 # MAYBE (client 3.1.2): an answer that counts nowhere as going. The creator is always going, so no maybe for them
-def status_of(event, uid):
-    return next((x.get('status') for x in (event or {}).get('participations', []) if x.get('userId') == uid), None)
 for eid, kind in [(solo.get('id'), 'groupless'), (ev_s, 'group')]:
     rejected_for(call('POST', '/events/participation', ta, body={'eventId': eid, 'status': 'MAYBE'}, ok=400)[1],
                  'you are always going', f'creator says maybe to an own {kind} event')
@@ -3835,12 +4088,14 @@ check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair,
 check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': 'SEEN'}, ok=200)[1], c) == 'MAYBE', 'maybe: SEEN afterwards changes nothing')
 call('POST', '/events/participation', tb, body={'eventId': pair, 'status': 'ACCEPTED'}, ok=200)
 check(status_of(event_for(ta, pair), c) == 'MAYBE', 'maybe: stays when the event fills up')
+check(hidden_from(tc, pair, 'Zu zweit') and event_for(tb, pair) is not None, 'full groupless event: the maybe loses it, the going user keeps it')
 for status in ('ACCEPTED', 'MAYBE'):
     rejected_for(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': status}, ok=400)[1], 'Event is full', f'maybe user sets {status} on the now full event')
 # A going user may still step back to maybe, which frees the place; then carol goes, says no, and maybe again
 check(status_of(call('POST', '/events/participation', tb, body={'eventId': pair, 'status': 'MAYBE'}, ok=200)[1], b) == 'MAYBE', 'maybe: a going user steps back on a full event')
 for status in ('ACCEPTED', 'DISMISSED', 'MAYBE'):
     check(status_of(call('POST', '/events/participation', tc, body={'eventId': pair, 'status': status}, ok=200)[1], c) == status, f'maybe: carol switches to {status}')
+check(status_of(event_for(tb, pair), b) == 'MAYBE', 'a place is free again: bob stepped back and still has it')
 # A group event with room: a maybe does not get into the chat; joining (or an admin add) turns it into ACCEPTED, a member can not say maybe
 roomy = upsert_event(ta, {**ev_secret, 'title': 'Mit Platz', 'invitedUsers': [b, c], 'maxUsers': 5, 'createGroup': True}, 200)[1] or {}
 roomy_id, roomy_chat = roomy.get('id', '0' * 24), roomy.get('chatId')
@@ -3853,6 +4108,70 @@ roomy_now = event_for(ta, roomy_id)
 check(status_of(roomy_now, c) == 'ACCEPTED' and status_of(roomy_now, b) == 'ACCEPTED', f'maybe: join and admin add both turn it into ACCEPTED: {roomy_now}')
 rejected_for(call('POST', '/events/participation', tc, body={'eventId': roomy_id, 'status': 'MAYBE'}, ok=400)[1],
              'leave the group chat first', 'member says maybe to the event he is in')
+# A full public event is hidden from everyone without a place, and comes back by itself when one gets free
+pub_body = {**ev_secret, 'title': 'Fondue für drei', 'visibility': 'PUBLIC', 'invitedUsers': [c], 'maxUsers': 3, 'createGroup': True}
+pub = upsert_event(ta, pub_body, 200)[1] or {}
+pub_id, pub_chat = pub.get('id', '0' * 24), pub.get('chatId')
+# An own friend of alice, who ended the friendship with dave further up
+p, tp = make_user('pubfreund')
+befriend(a, ta, p, tp)
+outside = [(tc, 'an invited friend'), (tp, 'a friend'), (tf, 'a stranger')]
+call('POST', '/events/participation', tc, body={'eventId': pub_id, 'status': 'MAYBE'}, ok=200)
+call('POST', '/events/join', tb, body={'eventId': pub_id}, ok=200)
+check(all(event_for(tok, pub_id) is not None for tok, _ in outside), 'public event with a place left: everyone gets it')
+te_pub = make_user('pubgast')[1]
+ws_b, ws_c, ws_p, ws_f = WS(tb), WS(tc), WS(tp), WS(tf)
+time.sleep(.4)
+call('POST', '/events/join', te_pub, body={'eventId': pub_id}, ok=200)
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and only_removed(ws_c, pub_id) and only_removed(ws_p, pub_id) and not changes_of(ws_f, pub_id),
+      'the last place is taken: live, the member gets the event, invited friend and friend only its removal, the stranger nothing')
+clear(ws_b, ws_c, ws_p, ws_f)
+for tok, who in outside:
+    check(hidden_from(tok, pub_id, 'Fondue'), f'full public event: hidden from {who}')
+check(all(event_for(tok, pub_id) is not None for tok in (ta, tb, te_pub)), 'full public event: the creator and both members keep it, the stranger among them too')
+add_member(tb, pub_chat, b, 200, action='REMOVE_USER')
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and got_event(ws_c, pub_id) and got_event(ws_p, pub_id) and not changes_of(ws_f, pub_id),
+      'a member left: live, the event is back for everyone but the stranger')
+check(not any(m.get('newEntry') for ws in (ws_b, ws_c, ws_p) for m in changes_of(ws, pub_id)), 'a member left: the event comes back silently, not as a new one')
+clear(ws_b, ws_c, ws_p)
+check(all(event_for(tok, pub_id) is not None for tok, _ in outside) and event_for(tb, pub_id) is not None, 'a member left: the event is back for everyone')
+check(status_of(event_for(tc, pub_id), c) == 'MAYBE', 'a member left: the stored maybe is still there')
+add_member(ta, pub_chat, p, 200)
+time.sleep(.6)
+check(only_removed(ws_b, pub_id) and only_removed(ws_c, pub_id) and got_event(ws_p, pub_id), 'an admin add takes the last place: live, only the new member keeps the event')
+clear(ws_b, ws_c, ws_p)
+check(hidden_from(tb, pub_id, 'Fondue') and event_for(tp, pub_id) is not None, 'an admin add takes the last place: hidden again, also from the one who left')
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4}, 200)
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and got_event(ws_c, pub_id), 'the creator raises the limit: live, the event is back')
+clear(ws_b, ws_c, ws_p)
+# Taken off the invite list of an invite-only event: the removal, not the new content
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4, 'visibility': 'INVITED_FRIENDS_ONLY', 'invitedUsers': [p]}, 200)
+time.sleep(.6)
+check(only_removed(ws_b, pub_id) and only_removed(ws_c, pub_id) and got_event(ws_p, pub_id), 'an edit takes the event away from friend and invitee: live, only its removal')
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 4}, 200)
+clear(ws_b, ws_c, ws_p)
+check(all(event_for(tok, pub_id) is not None for tok in (tb, tc, tf)), 'the creator raises the limit: back for everyone')
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 2}, 200)
+check(hidden_from(tf, pub_id, 'Fondue') and all(event_for(tok, pub_id) is not None for tok in (ta, tp, te_pub)), 'the limit drops below the members: hidden, everyone who is in keeps it')
+# A member without an answer entry (joined before participations existed) still counts as in
+mongo(f"db.events.updateOne({{_id: ObjectId('{pub_id}')}}, {{$pull: {{participations: {{userId: ObjectId('{p}')}}}}}})")
+check(event_for(tp, pub_id) is not None, 'full event: a chat member without an answer keeps it')
+# The creator leaves the chat of a full event: his place in it is free
+upsert_event(ta, {**pub_body, 'eventId': pub_id, 'maxUsers': 3}, 200)
+clear(ws_b, ws_c, ws_p)
+add_member(ta, pub_chat, a, 200, action='REMOVE_USER')
+time.sleep(.6)
+check(got_event(ws_b, pub_id) and got_event(ws_c, pub_id) and event_for(tf, pub_id) is not None, 'the creator leaves the chat: a place is free, the event is back')
+clear(ws_b, ws_c, ws_p)
+call('DELETE', '/events/delete', ta, params={'eventid': pub_id, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+time.sleep(.6)
+check(all(only_removed(ws, pub_id) for ws in (ws_b, ws_c, ws_p)), 'deleted event: live, only its removal without any content, also for a member')
+for ws in (ws_b, ws_c, ws_p, ws_f):
+    ws.close()
+call('POST', '/users/removefriend/{id}', ta, vars={'id': p}, ok=200)
 # Sign-up deadline (client 3.1.2): before the start, null or not sent = none. Once passed only the creator and
 # the going users keep the event (every visibility); join, ACCEPTED and MAYBE are closed, stepping out stays
 dl_body = {**ev_secret, 'title': 'Anmeldeschluss', 'invitedUsers': [b, c, d], 'maxUsers': None, 'createGroup': True}
@@ -3868,22 +4187,23 @@ check((upsert_event(ta, {**{k: v for k, v in dl_body.items() if k != 'signupDead
 call('POST', '/events/join', tb, body={'eventId': dl_id}, ok=200)  # bob is going, carol and dave have not answered
 ws_dl_b, ws_dl_d = WS(tb), WS(td)
 time.sleep(.4)
-
-
-def got_change(ws, eid):
-    return any(m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') == eid for m in ws.messages)
-
-
-# A deadline in the past is allowed: it closes sign-up at once. Dave could see the event before this edit, so it still reaches him
+# A deadline in the past is allowed: it closes sign-up at once. Dave could see the event before this edit, so he hears that it is gone
 dl_past = int(time.time() * 1000) - MIN
 upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past}, 200)
 time.sleep(.6)
-check(got_change(ws_dl_d, dl_id), 'deadline moved into the past: the edit still reaches dave, so his app can hide the event')
+check(only_removed(ws_dl_d, dl_id) and got_event(ws_dl_b, dl_id), 'deadline moved into the past: dave only gets the removal, the going user the event')
 ws_dl_b.messages.clear()
 ws_dl_d.messages.clear()
-upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past, 'description': 'Anmeldung geschlossen'}, 200)
+upsert_event(ta, {**dl_body, 'eventId': dl_id, 'signupDeadline': dl_past, 'description': 'Anmeldung geschlossen', 'membersCanAdd': True}, 200)
 time.sleep(.6)
-check(got_change(ws_dl_b, dl_id) and not got_change(ws_dl_d, dl_id), 'deadline passed: an edit reaches the going user, not the invitee without access')
+check(got_event(ws_dl_b, dl_id) and only_removed(ws_dl_d, dl_id), 'deadline passed: an edit reaches the going user, the invitee without access only gets the removal')
+# Nobody can join any more, so a member can not invite either (frank is bob's friend)
+ws_f = WS(tf)
+time.sleep(.4)
+add_member(tb, dl_chat, f, 400, why='Sign-up is closed')
+time.sleep(.6)
+check(f not in (event_for(ta, dl_id) or {'invitedUsers': [f]}).get('invitedUsers', []) and not changes_of(ws_f, dl_id), 'invite after the deadline: not on the invite list, frank hears nothing')
+ws_f.close()
 ws_dl_b.close()
 ws_dl_d.close()
 check(event_for(tc, dl_id) is None and event_for(td, dl_id) is None, 'deadline passed: invitees who are not going no longer get the event')
@@ -3893,7 +4213,8 @@ check(event_for(tb, dl_id) is not None and event_for(ta, dl_id) is not None, 'de
 for status in ('ACCEPTED', 'MAYBE'):
     rejected_for(call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': status}, ok=400)[1], 'Sign-up is closed', f'deadline passed: {status}')
 rejected_for(call('POST', '/events/join', tc, body={'eventId': dl_id}, ok=400)[1], 'Sign-up is closed', 'deadline passed: join')
-call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': 'DISMISSED'}, ok=200)  # stepping out stays
+check(call('POST', '/events/participation', tc, body={'eventId': dl_id, 'status': 'DISMISSED'}, ok=204)[1] == '', 'deadline passed: stepping out stays, without the event in the reply')
+check(status_of(event_for(ta, dl_id), c) == 'DISMISSED', 'deadline passed: that answer is saved')
 add_member(ta, dl_chat, c, 200)
 check(status_of(event_for(tc, dl_id), c) == 'ACCEPTED', 'deadline passed: an admin add still works, carol is going and has the event again')
 upsert_event(ta, {**dl_body, 'eventId': dl_id}, 200)  # moved later again
@@ -3913,6 +4234,10 @@ rem = upsert_event(ta, {**dl_body, 'title': 'Erinnerung Anmeldeschluss', 'signup
 rem_id = rem.get('id', '0' * 24)
 call('POST', '/events/participation', tc, body={'eventId': rem_id, 'status': 'MAYBE'}, ok=200)  # carol maybe, bob no answer
 call('POST', '/events/join', td, body={'eventId': rem_id}, ok=200)  # dave going
+# Full (alice + dave): bob and carol have nothing to decide any more, so no reminder for them
+rem_full = (upsert_event(ta, {**dl_body, 'title': 'Erinnerung voll', 'maxUsers': 2, 'signupDeadline': rem_at}, 200)[1] or {}).get('id', '0' * 24)
+call('POST', '/events/participation', tc, body={'eventId': rem_full, 'status': 'MAYBE'}, ok=200)
+call('POST', '/events/join', td, body={'eventId': rem_full}, ok=200)
 rem_short = (upsert_event(ta, {**dl_body, 'title': 'Anmeldeschluss bald', 'signupDeadline': int(time.time() * 1000) + DAY - HOUR}, 200)[1] or {}).get('id', '0' * 24)
 
 
@@ -3958,6 +4283,102 @@ check(ev_fr in (synced or {}).get('deletedEvents', []) and 'Unter Freunden' not 
 rejected_for(call('POST', '/events/join', te, body={'eventId': ev_fr}, ok=400)[1], 'You can not access this event', 'old friend joins after the unfriend')
 for eid, tok in ((ev_s, ta), (solo.get('id'), ta), (ev_fr, td)):
     call('DELETE', '/events/delete', tok, params={'eventid': eid, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
+
+# ─── Events without an end date: over 8 hours after the start (docs/open-end-event-plan.md) ──
+print('\n== Events without an end date')
+TIMER_OVER = "The group's delete timer is already over"
+u_olga, t_olga = make_user('olga')
+u_otto, t_otto = make_user('otto')
+u_omar, t_omar = make_user('omar')
+for uid, tok in ((u_otto, t_otto), (u_omar, t_omar)):
+    befriend(u_olga, t_olga, uid, tok)
+oe_now = int(time.time() * 1000)
+
+
+def open_event(title, started_ago, ok=200, **changed):
+    """olga's event that started [started_ago] ms ago, without an end date and a group unless changed."""
+    return upsert_event(t_olga, {**event_a, 'eventId': None, 'title': title, 'startDate': oe_now - started_ago, 'closeDate': None, 'invitedUsers': [], 'visibility': 'FRIENDS_ONLY',
+                                 'maxUsers': None, 'groupDeleteDelay': 'ONE_DAY', 'createGroup': False, 'reminderMinutes': [], 'signupDeadline': None, **changed}, ok)[1] or {}
+
+
+def oe_alerts(ws, eid):
+    return [m.get('changes') for m in ws.messages if m.get('_class') == 'eventupdatealert' and m.get('eventId') == eid]
+
+
+def sync_says_gone(tok, eid):
+    code, synced = call('POST', '/events/sync', tok, body=[{'id': eid, 'timeStamp': '0'}], params={'page': 0, 'page_size': 400}, ok=200)
+    return eid in (synced or {}).get('deletedEvents', []) and event_for(tok, eid) is None
+
+
+# The sync: until 8 hours after the start, with an end date only until then
+for title, ago, close, there in [('eben gestartet', MIN, None, True), ('kurz vor 8 Stunden', 8 * HOUR - 5 * MIN, None, True), ('nach 8 Stunden', 8 * HOUR + 5 * MIN, None, False),
+                                 ('laeuft noch', 12 * HOUR, oe_now + HOUR, True), ('Ende vorbei', 3 * HOUR, oe_now - MIN, False)]:
+    eid = open_event(f'Offen {title}', ago, closeDate=close).get('id', NO_CHAT)
+    check((event_for(t_otto, eid) is not None) == there and sync_says_gone(t_otto, eid) != there, f'open end: "{title}" is {"still synced" if there else "gone"}')
+
+# Deleted: before the start it is a cancellation, after it cleanup without an alert, and the recap counts it
+ws_otto, ws_omar = WS(t_otto), WS(t_omar)
+time.sleep(.4)
+planned = open_event('Offen geplant', -3 * HOUR).get('id', NO_CHAT)
+running = open_event('Offen laeuft', 3 * HOUR).get('id', NO_CHAT)
+for eid in (planned, running):
+    call('POST', '/events/participation', t_otto, body={'eventId': eid, 'status': 'ACCEPTED'}, ok=200)
+clear(ws_otto, ws_omar)
+open_event('Offen laeuft', 2 * HOUR, eventId=running)
+time.sleep(.6)
+check(oe_alerts(ws_otto, running) == [['START']], f'open end: moved after its start, the going user is alerted: {oe_alerts(ws_otto, running)}')
+clear(ws_otto, ws_omar)
+counted = (recap_of(t_otto).get('events') or {}).get('eventsJoinedAllTime')
+for eid in (planned, running):
+    call('DELETE', '/events/delete', t_olga, params={'eventid': eid, 'deleteevent': 'true'}, ok=200)
+time.sleep(.6)
+check(oe_alerts(ws_otto, planned) == [['CANCELLED']], f'open end: deleted before its start is cancelled: {oe_alerts(ws_otto, planned)}')
+check(not oe_alerts(ws_otto, running) and only_removed(ws_otto, running), f'open end: deleted after its start, only the removal and no alert: {oe_alerts(ws_otto, running)}')
+left = (recap_of(t_otto).get('events') or {}).get('eventsJoinedAllTime')
+check(counted == 1 and left == 1, f'open end: deleted after its start it still counts in the recap: {counted} -> {left}')
+
+# Leaving the chat after the start: the accept and the place stay, so the event stays full for the others
+full = open_event('Offen voll', 3 * HOUR, maxUsers=2, createGroup=True)
+full_id, full_chat = full.get('id', NO_CHAT), full.get('chatId') or NO_CHAT
+call('POST', '/events/join', t_otto, body={'eventId': full_id}, ok=200)
+check(event_for(t_omar, full_id) is None, 'open end: full after its start, a friend without a place does not get it')
+clear(ws_otto, ws_omar)
+call('POST', '/chats/changemembers', t_otto, body={'action': 'REMOVE_USER', 'chatId': full_chat, 'userId': u_otto}, ok=200)
+time.sleep(.6)
+check(stored_event(full_id)['participations'].get(u_otto) == 'ACCEPTED', f'open end: leaving the chat after the start keeps the accept: {stored_event(full_id)}')
+check(not got_event(ws_omar, full_id) and event_for(t_omar, full_id) is None, 'open end: his place stays taken, a friend without one still does not get the event')
+rejected_for(call('POST', '/events/join', t_omar, body={'eventId': full_id}, ok=400)[1], 'Event is full', 'open end: join on the place of someone who left after the start')
+rejected_for(call('POST', '/events/participation', t_omar, body={'eventId': full_id, 'status': 'ACCEPTED'}, ok=400)[1], 'Event is full', 'open end: accept on the place of someone who left after the start')
+call('POST', '/events/participation', t_otto, body={'eventId': full_id, 'status': 'ACCEPTED'}, ok=200)  # he holds his place
+check(event_for(t_otto, full_id) is not None, 'open end: who left after the start keeps the event')
+call('POST', '/events/join', t_otto, body={'eventId': full_id}, ok=200)
+check(sorted(m.get('userId') for m in group_of(t_olga, full_chat).get('members', [])) == sorted([u_olga, u_otto]), 'open end: who left after the start can join again on the own place')
+for ws in (ws_otto, ws_omar):
+    ws.close()
+
+# A group whose delete timer is already over is refused, and nothing is saved
+for label, changed in [('a new event', {}), ('a new event with an end date', {'startDate': oe_now - 5 * HOUR, 'closeDate': oe_now - 2 * HOUR})]:
+    rejected_for(open_event('Offen zu spaet', 2 * HOUR, 400, groupDeleteDelay='ONE_HOUR', createGroup=True, **changed), TIMER_OVER, f'group timer over: {label}')
+check(mongo("print(db.events.countDocuments({title: 'Offen zu spaet'}) + db.chats.countDocuments({name: 'Offen zu spaet'}))").strip() == '0', 'group timer over: no event and no chat left behind')
+kept_ev = open_event('Offen getrennt', -3 * HOUR, createGroup=True, groupDeleteDelay='ONE_HOUR')
+kept_id, kept_chat = kept_ev.get('id', NO_CHAT), kept_ev.get('chatId') or NO_CHAT
+call('DELETE', '/events/delete', t_olga, params={'eventid': kept_id, 'deletegroup': 'false', 'deleteevent': 'false'}, ok=200)
+rejected_for(open_event('Offen umbenannt', 2 * HOUR, 400, eventId=kept_id, createGroup=True, groupDeleteDelay='ONE_HOUR'), TIMER_OVER, 'group timer over: reconnect the old chat')
+kept_now = event_for(t_olga, kept_id) or {}
+check((kept_now.get('title'), kept_now.get('startDate'), kept_now.get('chatId')) == ('Offen getrennt', oe_now + 3 * HOUR, None)
+      and [m.get('userId') for m in group_of(t_olga, kept_chat).get('members', [])] == [u_olga],
+      f'group timer over: the event and the old chat are unchanged: {kept_now}')
+check(open_event('Offen umbenannt', 2 * HOUR, eventId=kept_id, createGroup=True, groupDeleteDelay='NEVER').get('chatId') == kept_chat, 'group without a timer: reconnected after the start')
+
+# By the schedulers, checked at the end: the group goes with its timer and the event stays, a deadline set after the start is resolved
+oe_timed = open_event('Offen Timer', 30 * MIN, createGroup=True, groupDeleteDelay='ONE_HOUR')
+oe_timed_id, oe_timed_chat = oe_timed.get('id', NO_CHAT), oe_timed.get('chatId') or NO_CHAT
+call('POST', '/events/join', t_otto, body={'eventId': oe_timed_id}, ok=200)
+mongo(f"db.events.updateOne({{_id: ObjectId('{oe_timed_id}')}}, {{$set: {{startDate: {mongo_instant(oe_now - 2 * HOUR)}}}}})")
+mongo(f"db.chats.updateOne({{_id: ObjectId('{oe_timed_chat}')}}, {{$set: {{expiresAt: {mongo_instant(oe_now - HOUR)}}}}})")
+oe_closed = open_event('Offen Anmeldeschluss', 2 * HOUR).get('id', NO_CHAT)
+call('POST', '/events/participation', t_otto, body={'eventId': oe_closed, 'status': 'MAYBE'}, ok=200)
+open_event('Offen Anmeldeschluss', 2 * HOUR, eventId=oe_closed, signupDeadline=oe_now - 3 * HOUR)
 
 # ─── Live locations: only friends it is shared with, only the fields shared ──
 print('\n== Location privacy')
@@ -4142,6 +4563,88 @@ check((row.get('nickName'), row.get('userDescription')) == ('Pit', 'Segelt'), f'
 for on in (True, True, False):
     row = user_answer('/users/setwakepermission', t_nele, u_piet, 'friend', f'wake permission {on}', body={'friendId': u_piet, 'allowWake': on})
     check(row.get('allowWake') is on, f'wake permission {on}: in the answer')
+
+# Private settings only reach the own devices; a friend only hears of who may see the picture and the tags
+ws_nele, ws_nele2, ws_piet = WS(t_nele), WS(t_nele), WS(t_piet)
+
+
+def newer_row(tok, uid, since):
+    """uid's row in a sync of a client that has the row from `since`, None when it gets nothing."""
+    body = call('POST', '/users/sync', tok, body=[{'id': uid, 'timeStamp': str(since)}], ok=200)[1]
+    return next((r for r in body.get('updatedUsers', []) if r.get('id') == uid), None)
+
+
+def settings_reach(body, label, own=True, friends=False):
+    """Changes nele's settings and checks who hears of it, by socket and by the next sync."""
+    own_before, friend_before = sync_row(t_nele, u_nele)['updatedAt'], sync_row(t_piet, u_nele)['updatedAt']
+    time.sleep(.3)
+    for w in (ws_nele, ws_nele2, ws_piet):
+        w.messages.clear()
+    answer = user_answer('/users/settings', t_nele, u_nele, 'self', f'settings {label}', body=body)
+    time.sleep(.6)
+    for w in (ws_nele, ws_nele2):
+        got = [m['user'].get('updatedAt') for m in user_changes(w, u_nele)]
+        check(got == ([answer.get('updatedAt')] if own else []), f'settings {label}: own device, socket: {got}')
+    got = [m['user'].get('_class') for m in user_changes(ws_piet, u_nele)]
+    check(got == (['friend'] if friends else []), f'settings {label}: friend, socket: {got}')
+    check((answer.get('updatedAt', 0) > own_before) is own and (newer_row(t_nele, u_nele, own_before) is not None) is own, f'settings {label}: own devices, sync')
+    check((newer_row(t_piet, u_nele, friend_before) is not None) is friends and (sync_row(t_piet, u_nele)['updatedAt'] > friend_before) is friends, f'settings {label}: friend, sync')
+    return answer
+
+
+# make_user copied bob's settings: start from known values
+call('POST', '/users/settings', t_nele, body={'mapSightingPush': False, 'developerSettings': False, 'notificationAreas': [], 'quickReactions': [], 'tagVisibility': {},
+                                              'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, ok=200)
+for body, label in (({'theme': 'nur-fuer-mich'}, 'theme'), ({'quickReactions': ['👍']}, 'quick reactions'), ({'notificationAreas': [area('nele-1', box(47.0, 9.0))]}, 'notification area'),
+                    ({'mapSightingPush': True, 'developerSettings': True}, 'two private ones')):
+    settings_reach(body, label)
+settings_reach({'theme': 'nur-fuer-mich', 'mapSightingPush': True}, 'without a change', own=False)
+settings_reach({'profilePicVisibility': 'PUBLIC'}, 'picture visibility', friends=True)
+settings_reach({'tagVisibility': {'sport': 'FRIENDS'}}, 'tag visibility', friends=True)
+settings_reach({'theme': 'wieder-hell', 'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, 'private and visible in one request', friends=True)
+settings_reach({'theme': 'und-dunkel', 'profilePicVisibility': 'FRIENDS_AND_GROUPS'}, 'visible one sent unchanged')
+
+# What the user has already seen: every device sends its whole block, the server adds it up and nothing goes back
+def seen_after(body, label, expected, own=True):
+    got = (settings_reach({'seen': body}, f'seen: {label}', own=own).get('settings') or {}).get('seen')
+    check(got == expected, f'seen: {label}: {got}')
+
+
+mongo(f"db.users.updateOne({{_id: ObjectId('{u_nele}')}}, {{$unset: {{'settings.seen': ''}}}})")  # an account from before the block
+nothing_seen = {'onboardingSeen': False, 'tourTags': [], 'privacySetupVersion': None, 'changelogVersion': None, 'feedbackTabs': {}, 'lastContributePopupShown': 0, 'lastDismissedAnnouncementId': 0}
+seen_after({}, 'an empty block', nothing_seen, own=False)
+seen_after({**nothing_seen, 'tourTags': None, 'feedbackTabs': None}, 'a block with nothing in it', nothing_seen, own=False)
+first_seen = {'onboardingSeen': True, 'tourTags': ['chat', 'about_me'], 'privacySetupVersion': '3.1.0', 'changelogVersion': '3.9.1', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 2000},
+              'lastContributePopupShown': NOW - 3000, 'lastDismissedAnnouncementId': 2}
+seen_after(first_seen, 'the first block', first_seen)
+seen_after(first_seen, 'the same block again', first_seen, own=False)
+seen_after(nothing_seen, 'a new device with an empty block', first_seen, own=False)
+seen_after({'onboardingSeen': False, 'tourTags': ['chat'], 'privacySetupVersion': '3.0.9', 'changelogVersion': '3.9', 'feedbackTabs': {'REQUESTS': NOW - 5000},
+            'lastContributePopupShown': NOW - 9000, 'lastDismissedAnnouncementId': 1}, 'a device that knows less', first_seen, own=False)
+seen_after({'privacySetupVersion': '3.1'}, 'the same version written shorter', first_seen, own=False)
+more_seen = {**first_seen, 'tourTags': ['chat', 'about_me', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'REQUESTS': NOW - 1000, 'BUGS': NOW - 1500, 'GAMES': NOW - 1}}
+seen_after({'tourTags': ['map', 'chat', 'map'], 'changelogVersion': '3.10.0', 'feedbackTabs': {'BUGS': NOW - 1500, 'GAMES': NOW - 1}}, 'another device adds its part, 3.10.0 is above 3.9.1', more_seen)
+seen_after({'changelogVersion': '3.9.9'}, '3.9.9 is below 3.10.0', more_seen, own=False)
+more_seen = {**more_seen, 'lastContributePopupShown': NOW - 2000, 'lastDismissedAnnouncementId': 6}
+seen_after({'lastContributePopupShown': NOW - 2000, 'lastDismissedAnnouncementId': 6}, 'popup and announcement inside the block', more_seen)
+row = settings_reach({'theme': 'mit-seen'}, 'theme after the seen block')
+check(row['settings']['seen'] == more_seen, 'seen: a request without the block leaves it alone')
+check('"seen"' not in json.dumps([sync_row(t_piet, u_nele), lookup(t_piet, [u_nele])]), 'seen: never in another user\'s row')
+row = settings_reach({'seen': {'feedbackTabs': {'IMPLEMENTED': NOW + 30 * DAY}, 'lastContributePopupShown': NOW + 30 * DAY}}, 'seen: times in the future')
+future_times = [row['settings']['seen']['feedbackTabs'].get('IMPLEMENTED', 0), row['settings']['seen']['lastContributePopupShown']]
+check(all(abs(t - time.time() * 1000) < 10_000 for t in future_times), f'seen: times in the future are stored as the server\'s time: {future_times}')
+row = sync_row(te, e)
+check(row['settings']['seen'] == {**nothing_seen, 'lastContributePopupShown': row['createdAt']}, f'seen: a new account starts with its registration time for the contribute popup, rest empty: {row["settings"]["seen"]}')
+# Devices at the same moment: a user is saved as a whole, none may undo the other
+at_once(*[lambda i=i: call('POST', '/users/settings', t_nele, body={'seen': {'tourTags': [f'gleichzeitig_{i}']}}, ok=200) for i in range(8)],
+        lambda: call('POST', '/users/settings', t_nele, body={'language': 'it'}, ok=200), lambda: call('POST', '/users/settings', t_nele, body={'mapStyle': 'zugleich'}, ok=200))
+own_settings = sync_row(t_nele, u_nele)['settings']
+check({f'gleichzeitig_{i}' for i in range(8)} | set(more_seen['tourTags']) == set(own_settings['seen']['tourTags']) and own_settings['language'] == 'it' and own_settings['mapStyle'] == 'zugleich',
+      f'settings: ten changes at the same moment, none is lost: {own_settings["seen"]["tourTags"]}, {own_settings["language"]}, {own_settings["mapStyle"]}')
+row = user_answer('/users/changeprofile', t_nele, u_nele, 'self', 'own profile after a private setting', body=profile(u_nele, newStatus='Zurück'))
+check((newer_row(t_piet, u_nele, row.get('updatedAt', 0) - 1) or {}).get('userStatus') == 'Zurück', 'own profile after a private setting: the friend still gets it')
+for w in (ws_nele, ws_nele2, ws_piet):
+    w.close()
 
 # Location sharing: the own row only when its locationShared flips (first friend on, last friend off)
 for friend, on, speed, own in [(u_piet, True, True, True), (u_piet, True, False, False), (u_piet, True, False, False), (u_quin, True, True, False),
@@ -4585,7 +5088,9 @@ deny('Invalid credentials', 'POST', '/auth/login', None, 'login by email: only t
 code, body = call('POST', '/auth/refresh', body={'refreshToken': '  ', 'deviceName': 'x', 'deviceType': 'ANDROID'}, ok=400)
 check(re.search(r'(?i)refresh token|token must not be blank', str(body)) is not None, f'refresh: blank token: {str(body)[:100]}')
 deny('isAndroid required with a notification token', 'POST', '/auth/logout', None, 'logout: notification token without platform', body={'notificationToken': 'ab' * 32})
-deny('Invalid notification token', 'POST', '/auth/logout', None, 'logout: an APNs token that is not 64 hex', body={'notificationToken': 'nope', 'isAndroid': False})
+BAD_APNS_TOKENS = (('too short', 'a' * 63), ('too long', 'a' * 401), ('not hex', 'xy' * 32))
+for label, token in BAD_APNS_TOKENS:
+    deny('Invalid notification token', 'POST', '/auth/logout', None, f'logout: APNs token {label}', body={'notificationToken': token, 'isAndroid': False})
 call('POST', '/auth/logout', body={'allDevices': False}, ok=200)  # nothing to end: a logout always completes
 for route in ('/auth/send_reset_email', '/auth/send_delete_email'):
     deny('Invalid email', 'POST', route, None, f'{route}: bad email', params={'email': 'keine-mail'})
@@ -4622,8 +5127,19 @@ deny('Invalid session id', 'DELETE', '/sessions/{sessionId}', tn, 'end session: 
 deny('Session not found', 'DELETE', '/sessions/{sessionId}', tn, 'end session: unknown session', ok=404, vars={'sessionId': '0' * 24})
 
 # Users and friends
-deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, 'push token: APNs token that is not 64 hex', body={'token': 'nope', 'isAndroid': False})
+for label, token in BAD_APNS_TOKENS:
+    deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, f'push token: APNs token {label}', body={'token': token, 'isAndroid': False})
+for length in (120, 160, 400):  # longer than an iPhone's 64: simulators send 120 and 160
+    token = 'ef' * (length // 2)
+    with_token = lambda: mongo(f"print(db.refreshTokens.countDocuments({{userId: ObjectId('{un}'), pushToken: '{token}', pushProvider: 'APNS'}}))").strip()
+    call('POST', '/users/setnotificationtoken', tn, body={'token': token, 'isAndroid': False}, ok=200)
+    check(with_token() == '1', f'push token: an APNs token of {length} characters is stored')
+    call('POST', '/auth/logout', tn, body={'notificationToken': token, 'isAndroid': False}, ok=200)
+    check(with_token() == '0', f'logout: an APNs token of {length} characters is removed')
 deny('Token must not be blank', 'POST', '/users/setnotificationtoken', tn, 'push token: blank', body={'token': ' ', 'isAndroid': True})
+no_device = sign({'sub': un, 'type': 'access_token', 'jti': str(uuid.uuid4()), 'iat': int(time.time()), 'exp': int(time.time()) + 600})
+deny('Session not found', 'POST', '/users/setnotificationtoken', no_device, 'push token: access token without a device', ok=404, body={'token': 'fcm-no-device', 'isAndroid': True})
+check(mongo("print(db.refreshTokens.countDocuments({pushToken: 'fcm-no-device'}))").strip() == '0', 'push token: nothing stored for an access token without a device')
 for route in ('/users/addfriend/{id}', '/users/denyfriend/{id}', '/users/removefriend/{id}'):
     deny('Invalid user ID', 'POST', route, tn, f'{route}: id not an id', vars={'id': 'nope'})
 deny('Invalid user ID', 'GET', '/users/profilepic/{id}', tn, 'profile picture: id not an id', vars={'id': 'nope'})
@@ -4690,6 +5206,23 @@ for label, areas_ in [('null point', [{**area('z', box(47.0, 9.0)), 'polygon': [
     deny('Invalid request body', 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
 check(mongo(f"var u = db.users.findOne({{_id: ObjectId('{un}')}}); print((u.settings.notificationAreas || []).length)").strip() == '0',
       'refused area lists left the stored areas alone')
+noa_settings = lambda: mongo(f"var s = db.users.findOne({{_id: ObjectId('{un}')}}).settings; print(JSON.stringify([s.theme, s.seen]))").strip()
+mongo(f"db.users.updateOne({{_id: ObjectId('{un}')}}, {{$unset: {{'settings.seen': ''}}}})")
+call('POST', '/users/settings', tn, body={'seen': {'tourTags': [f'{i:060}' for i in range(200)], 'changelogVersion': '999999.0.0.1', 'feedbackTabs': {f'{"Tab_-" * 7}{i:05}': 0 for i in range(20)}}}, ok=200)
+noa_before = noa_settings()
+for why, bad_seen, label in [
+    ('Too many tour tags', {'tourTags': ['one more']}, 'tag 201'), ('Too many feedback tabs', {'feedbackTabs': {'ONE_MORE': 1}}, 'tab 21'),
+    ('Invalid tour tag', {'tourTags': [' ']}, 'blank tag'), ('Invalid tour tag', {'tourTags': ['x' * 61]}, 'tag of 61'),
+    *[('Invalid app version', {field: version}, f'{field} "{version}"') for field in ('privacySetupVersion', 'changelogVersion')
+      for version in ('unknown', '', '3.1.2-beta', '3..1', '1.2.3.4.5', '9999999', '-3.1')],
+    *[('Invalid feedback tab', {'feedbackTabs': {tab: 1}}, f'tab "{tab[:8]}"') for tab in ('', 'A.B', '$set', 'Ä', 'x' * 41)],
+    ('Invalid feedback tab time', {'feedbackTabs': {'BUGS': -1}}, 'negative time'),
+    ('Invalid contribute popup time', {'lastContributePopupShown': -1}, 'negative popup time'), ('Invalid announcement number', {'lastDismissedAnnouncementId': -1}, 'negative announcement number'),
+    ('Invalid request body', {'tourTags': [None]}, 'null tag'), ('Invalid request body', {'feedbackTabs': {'BUGS': None}}, 'null time'),
+    ('Invalid request body', {'feedbackTabs': {'BUGS': 'gestern'}}, 'time as text'), ('Invalid request body', 'alles', 'text instead of the block'),
+]:
+    deny(why, 'POST', '/users/settings', tn, f'settings: seen, {label}', body={'theme': 'nicht-speichern', 'seen': bad_seen})
+check(noa_settings() == noa_before and 'nicht-speichern' not in noa_before, 'a refused seen block changes nothing, also not the rest of the request')
 deny('Invalid recap year', 'GET', '/recap', tn, 'recap: year before the first', params={'year': 1999})
 deny('Invalid recap year', 'GET', '/recap', tn, 'recap: a future year', params={'year': 3000})
 deny('Invalid chat ID', 'POST', '/wake/send', tn, 'wake: chat id not an id', body={'chatId': 'nope', 'reason': 'x'})
@@ -4789,23 +5322,154 @@ deny('You created this event, you are always going', 'POST', '/events/participat
 full_solo = (ev_upsert(tm, {**ev_ok, 'maxUsers': 1}, 200) or {}).get('id', NO_CHAT)
 deny('Event is full', 'POST', '/events/participation', tn, 'accept a full groupless event', body={'eventId': full_solo, 'status': 'ACCEPTED'})
 deny('Event is full', 'POST', '/events/participation', tn, 'say maybe to a full event', body={'eventId': full_solo, 'status': 'MAYBE'})
+# With a group the app joins. An accept alone must not bring a full event (place, time) to someone without a place
+full_group = (ev_upsert(tm, {**ev_ok, 'maxUsers': 1, 'createGroup': True}, 200) or {}).get('id', NO_CHAT)
+deny('Event is full', 'POST', '/events/participation', tn, 'accept a full event with a group', body={'eventId': full_group, 'status': 'ACCEPTED'})
+check(event_for(tn, full_group) is None and un not in stored_event(full_group)['participations'], 'a refused accept is not saved and does not bring the full event')
 rejected_for(ev_upsert(tm, {**ev_ok, 'signupDeadline': ev_ok['startDate']}, 400), 'Sign-up deadline must be before the start', 'event: sign-up deadline at the start')
 closed = (ev_upsert(tm, {**ev_ok, 'createGroup': True, 'signupDeadline': NOW - HOUR}, 200) or {}).get('id', NO_CHAT)
 for status in ('ACCEPTED', 'MAYBE'):
     deny('Sign-up is closed', 'POST', '/events/participation', tn, f'{status} after the sign-up deadline', body={'eventId': closed, 'status': status})
 deny('Sign-up is closed', 'POST', '/events/join', tn, 'join after the sign-up deadline', body={'eventId': closed})
+# A member invites a friend who could not join any more
+u_nils, t_nils = make_user('nils')
+befriend(un, tn, u_nils, t_nils)
+for why, over in [('Event is full', {'maxUsers': 2}), ('Sign-up is closed', {'signupDeadline': NOW - HOUR})]:
+    body = {**ev_ok, 'createGroup': True, 'membersCanAdd': True}
+    inv = ev_upsert(tm, body, 200) or {}
+    call('POST', '/events/join', tn, body={'eventId': inv.get('id', NO_CHAT)}, ok=200)
+    ev_upsert(tm, {**body, **over, 'eventId': inv.get('id')}, 200)
+    deny(why, 'POST', '/chats/changemembers', tn, f'member invites a friend: {why}', body={'action': 'ADD_USER', 'chatId': inv.get('chatId'), 'userId': u_nils})
 deny('Event not found', 'POST', '/events/participation', tn, 'participation in an unknown event', ok=404, body={'eventId': '0' * 24, 'status': 'ACCEPTED'})
 deny('Invalid page number', 'POST', '/events/sync', tn, 'event sync: page -1', params={'page': -1}, body=[])
 deny('Invalid page size', 'POST', '/events/sync', tn, 'event sync: page size 0', params={'page_size': 0}, body=[])
 
 # Map and tags
-deny('Invalid page number', 'POST', '/map/sync', tn, 'map sync: page -1', params={'page': -1}, body=[])
-deny('Invalid page size', 'POST', '/map/sync', tn, 'map sync: page size 0', params={'page_size': 0}, body=[])
+deny('Invalid since version', 'GET', '/map/sync', tn, 'map sync: negative cursor', params={'since': -1})
+deny('Invalid page size', 'GET', '/map/sync', tn, 'map sync: page size 0', params={'page_size': 0})
+deny('Invalid page size', 'GET', '/map/sync', tn, 'map sync: page size 1001', params={'page_size': 1001})
+check(request('POST', '/map/sync', tn, body=[], params={'page': 0, 'page_size': 400})[0] == 405, 'map sync of apps up to 3.1.1 (POST): 405')
+spot_ok = {'entryId': None, 'name': 'Ort', 'description': '', 'coordinates': {'lat': 47.5, 'long': 9.8}, 'locationData': [{'_class': 'food_greek'}]}
+deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: unknown entry', ok=404, body={**spot_ok, 'entryId': '0' * 24})
+deny('Map entry not found', 'POST', '/map/upsert', tn, 'map save: deleted entry', ok=404, body={**spot_ok, 'entryId': deleted_spot})
 deny('Invalid entry ID', 'DELETE', '/map/delete', tn, 'map delete: id not an id', params={'entryid': 'nope'})
 deny('Map entry not found', 'DELETE', '/map/delete', tn, 'map delete: unknown entry', ok=404, params={'entryid': '0' * 24})
 deny('Invalid since version', 'GET', '/tags/sync', tn, 'tag sync: negative cursor', params={'since': -1})
 deny('Invalid page size', 'GET', '/tags/sync', tn, 'tag sync: page size 0', params={'page_size': 0})
 deny('Invalid user ID', 'GET', '/tags/user/{id}', tn, 'tags of a user: id not an id', vars={'id': 'nope'})
+
+
+# ─── Schneaggguess: regions, games, the daily, scores and boards (photos from fake_mapillary.py) ──
+SG = '/games/schneaggguess'
+DAY_MS = 86_400_000
+ug1, tg1 = make_user('gia')
+ug2, tg2 = make_user('gus')
+ug3, tg3 = make_user('gil')
+befriend(ug1, tg1, ug2, tg2)
+listed = []
+for _ in range(90):  # the pools fill in the background after startup
+    code, text = request('GET', f'{SG}/regions', tg1)
+    listed = [r.get('id') for r in (json.loads(text).get('regions') or [])] if code == 200 else []
+    if {'AT-8', 'AT-8-803'} <= set(listed):
+        break
+    time.sleep(2)
+code, regions = call('GET', f'{SG}/regions', tg1, ok=200)
+check({'AT-8', 'AT-8-803'} <= set(listed), f'schneaggguess: pools filled from the fake Mapillary ({len(listed)} regions listed)')
+version = regions.get('version') if isinstance(regions, dict) else None
+code, same = call('GET', f'{SG}/regions', tg1, params={'version': version}, ok=200)
+check(isinstance(same, dict) and same.get('regions') is None and same.get('version') == version, 'schneaggguess: an unchanged region list is left out')
+
+code, game = call('POST', f'{SG}/start', tg1, body={'regionId': 'AT-8-803'}, ok=200)
+photos = game.get('photos', []) if isinstance(game, dict) else []
+check(len(photos) == 5 and all(p.get('url', '').startswith('https://fake-mapillary.invalid/') and p.get('urlExpiresAt', 0) > NOW for p in photos),
+      'schneaggguess: a region game has 5 photos with URLs')
+check(all(p.get('mapillaryUrl') == f"https://www.mapillary.com/app/?pKey={p.get('imageId')}" for p in photos), 'schneaggguess: photo page links')
+
+code, daily = call('POST', f'{SG}/daily/start', tg1, ok=200)
+daily = daily if isinstance(daily, dict) else {}
+day = daily.get('day', 0)
+check(daily.get('regionId') == 'AT-8' and len(daily.get('photos', [])) == 5 and daily.get('guesses') == [] and daily.get('scoreSubmitted') is False,
+      'schneaggguess: the daily starts with 5 Vorarlberg photos')
+code, daily2 = call('POST', f'{SG}/daily/start', tg2, ok=200)
+check(isinstance(daily2, dict) and [p.get('imageId') for p in daily2.get('photos', [])] == [p.get('imageId') for p in daily.get('photos', [])],
+      'schneaggguess: everyone plays the same daily')
+
+
+def sgg_guess(tok, rnd, points=4000, ok=200, **fields):
+    body = {'day': day, 'round': rnd, 'lat': 47.4, 'long': 9.7, 'points': points, 'timeMillis': 9000, **fields}
+    return call('POST', f'{SG}/daily/guess', tok, body=body, ok=ok)[1]
+
+
+sgg_guess(tg2, 1, 3000)
+for rnd in range(1, 6):
+    sgg_guess(tg1, rnd)
+check(isinstance(sgg_guess(tg1, 5), dict), 'schneaggguess: the same guess again answers 200')
+code, pins = call('GET', f'{SG}/daily/friends', tg1, params={'day': day, 'round': 1}, ok=200)
+check(isinstance(pins, list) and [(p.get('userId'), p.get('points')) for p in pins] == [(ug2, 3000)], 'schneaggguess pins: the friend who guessed that round')
+code, pins = call('GET', f'{SG}/daily/friends', tg1, params={'day': day, 'round': 2}, ok=200)
+check(pins == [], 'schneaggguess pins: nobody else guessed round 2')
+
+
+def sgg_score(tok, value=20_000, ok=200, game='SCHNEAGGGUESS', difficulty='MEDIUM', **fields):
+    body = {'gameId': game, 'difficulty': difficulty, 'score': value, 'timeMillis': 45_000, **fields}
+    return call('POST', '/games/upsert', tok, body=body, ok=ok)[1]
+
+
+sgg_score(tg1, dailyDay=day)
+code, resumed = call('POST', f'{SG}/daily/start', tg1, ok=200)
+check(isinstance(resumed, dict) and resumed.get('scoreSubmitted') is True and len(resumed.get('guesses', [])) == 5, 'schneaggguess: a finished daily resumes as submitted')
+sgg_score(tg2, 15_000, regionId='AT-8-803')
+sgg_score(tg1, 12_000, regionId='AT-8-803')
+code, ranking = call('GET', f'{SG}/daily/ranking', tg2, params={'day': day}, ok=200)
+check(isinstance(ranking, dict) and [(e.get('userId'), e.get('score')) for e in ranking.get('entries', [])] == [(ug1, 20_000)], 'schneaggguess: daily ranking')
+code, ranking = call('GET', f'{SG}/daily/ranking', tg2, ok=200)
+check(isinstance(ranking, dict) and ranking.get('day') == day, 'schneaggguess: the daily ranking defaults to today')
+for region, expected in (('AT-8-803', [(ug2, 15_000), (ug1, 12_000)]), ('AT-8', [(ug1, 20_000)])):
+    code, x = call('GET', '/games/highscores', tg1, params={'gameid': 'SCHNEAGGGUESS', 'regionId': region}, ok=200)
+    check(isinstance(x, dict) and [(e.get('userId'), e.get('score')) for e in x.get('entries', [])] == expected, f'schneaggguess: {region} board (a daily counts for AT-8)')
+code, overview = call('GET', f'{SG}/overview', tg1, ok=200)
+ov = {o.get('regionId'): o for o in overview} if isinstance(overview, list) else {}
+check(ov.get('AT-8-803', {}).get('myBestScore') == 12_000 and ov.get('AT-8-803', {}).get('topUserId') == ug2 and ov.get('AT-8', {}).get('myBestScore') == 20_000,
+      'schneaggguess: overview with my best and the leader')
+
+# Refusals. The start limit (429, SCHNEAGGGUESS_START) can't be reached here: run.sh starts this server with rate limits off.
+deny('Unknown region', 'POST', f'{SG}/start', tg1, 'schneaggguess start: unknown region', ok=404, body={'regionId': 'AT-9'})
+deny('Region id must not be blank', 'POST', f'{SG}/start', tg1, 'schneaggguess start: blank region', body={'regionId': ' '})
+deny('Region id is too long', 'POST', f'{SG}/start', tg1, 'schneaggguess start: region id too long', body={'regionId': 'r' * 41})
+gone = next((r for r in listed if r not in ('AT-8', 'AT-8-803')), None)
+if gone:
+    mongo(f"db.games_schneaggguess_photos.updateMany({{regionId: '{gone}'}}, [{{$set: {{imageId: {{$concat: ['gone', '$imageId']}}}}}}, {{$unset: ['url', 'urlExpiresAt']}}])")
+    # call() counts every 5XX as a failure, so this intended 503 goes through request()
+    code, text = request('POST', f'{SG}/start', tg1, body={'regionId': gone})
+    check(code == 503 and "Photos can't be loaded right now" in text, f'schneaggguess start: Mapillary has none of the photos any more: 503 ({code})')
+check(gone is not None, 'schneaggguess: a third listed region for the 503 case')
+deny('The day is over', 'POST', f'{SG}/daily/guess', tg2, 'schneaggguess guess: a past day', ok=409, body={'day': day - DAY_MS, 'round': 2, 'lat': 47.4, 'long': 9.7, 'points': 1, 'timeMillis': 1})
+deny('No daily started for that day', 'POST', f'{SG}/daily/guess', tg3, 'schneaggguess guess: no daily started', ok=404,
+     body={'day': day, 'round': 1, 'lat': 47.4, 'long': 9.7, 'points': 1, 'timeMillis': 1})
+rejected_for(sgg_guess(tg2, 1, 3001, ok=409), 'Round 1 is already guessed', 'schneaggguess guess: another guess for a guessed round')
+rejected_for(sgg_guess(tg2, 3, ok=409), 'Guess round 2 first', 'schneaggguess guess: a round skipped')
+# "Guess the rounds in order" (409) only answers a race of two requests of the same player; SchneaggguessDailyGuessMongoTest covers it
+for why, fields in (('Round must be 1 to 5', {'round': 0}), ('Round must be 1 to 5', {'round': 6}), ('Latitude must be -90 to 90', {'lat': 90.5}),
+                    ('Longitude must be -180 to 180', {'long': -180.5}), ('Points must be 0 to 5000', {'points': 5001}), ('Time must not be negative', {'timeMillis': -1})):
+    rejected_for(sgg_guess(tg2, 2, ok=400, **fields), why, f'schneaggguess guess: {fields}')
+deny('Guess this round first', 'GET', f'{SG}/daily/friends', tg2, 'schneaggguess pins: before the own guess', ok=403, params={'day': day, 'round': 2})
+deny('Round must be 1 to 5', 'GET', f'{SG}/daily/friends', tg1, 'schneaggguess pins: round 6', params={'day': day, 'round': 6})
+for why, fields, label in (('SCHNEAGGGUESS needs either regionId or dailyDay', {}, 'neither region nor daily'),
+                           ('SCHNEAGGGUESS needs either regionId or dailyDay', {'regionId': 'AT-8', 'dailyDay': day}, 'region and daily'),
+                           ('Unknown region: AT-9', {'regionId': 'AT-9'}, 'unknown region'),
+                           ('Region id is too long', {'regionId': 'r' * 41}, 'region id too long'),
+                           ('No daily for that day', {'dailyDay': day + DAY_MS}, 'a day without a daily'),
+                           ('SCHNEAGGGUESS has no difficulty', {'regionId': 'AT-8', 'difficulty': 'HIGH'}, 'a difficulty'),
+                           ('SCHNEAGGGUESS scores cannot exceed 25000', {'regionId': 'AT-8', 'value': 25_001}, 'more than 25000 points'),
+                           ('regionId and dailyDay are only for SCHNEAGGGUESS', {'game': 'TETRIS', 'regionId': 'AT-8'}, 'region on another game'),
+                           ('regionId and dailyDay are only for SCHNEAGGGUESS', {'game': 'TETRIS', 'dailyDay': day}, 'daily on another game')):
+    rejected_for(sgg_score(tg3, ok=400, **fields), why, f'schneaggguess score: {label}')
+rejected_for(sgg_score(tg1, dailyDay=day, ok=409), 'The daily score of that day is already submitted', 'schneaggguess score: a second daily score')
+check(isinstance(sgg_score(tg3, 1, game='TETRIS', regionId=None, dailyDay=None), dict), 'schneaggguess score: explicit nulls on another game are fine')
+for why, params, label in (('regionId is only for SCHNEAGGGUESS', {'gameid': 'TETRIS', 'regionId': 'AT-8'}, 'region on another game'),
+                           ('Unknown region: AT-9', {'gameid': 'SCHNEAGGGUESS', 'regionId': 'AT-9'}, 'unknown region'),
+                           ('Region id is too long', {'gameid': 'SCHNEAGGGUESS', 'regionId': 'r' * 41}, 'region id too long')):
+    deny(why, 'GET', '/games/highscores', tg1, f'schneaggguess board: {label}', params=params)
 
 
 # ─── Refusal matrix: games, announcements and the admin panel ───────────────────────────────
@@ -4905,7 +5569,7 @@ adm('Invalid user id', 'POST', '/chefdev/api/users/{id}/logout', 'force logout: 
 # is dropped, only sent ids are ever dropped, duplicates change nothing, and a page past the end is empty.
 ID_SYNCS = [('/users/sync', 'updatedUsers', 'deletedUsers', False), ('/chats/sync', 'updatedChats', 'deletedChats', False),
             ('/events/sync', 'updatedEvents', 'deletedEvents', True), ('/feedback/sync', 'updatedEntries', 'deletedEntries', True),
-            ('/map/sync', 'updatedEntries', 'deletedEntries', True), ('/chatextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
+            ('/chatextensions/sync', 'updatedExtensions', 'deletedExtensions', True)]
 FUTURE = str(int(time.time() * 1000) + 365 * DAY)
 for route, upd, dele, paged in ID_SYNCS:
     params = {'page': 0, 'page_size': 1000} if paged else None
@@ -5014,18 +5678,6 @@ check(files_after == (files_before[0] + 1, files_before[1] + 1), f'race: one ima
 # ─── Friendship at the same moment: both send, or one user accepts from two devices ─────────
 # The end state must be the one of the same calls one after the other: friends, one row, one
 # DIRECT chat with both members, one "friends now" system message, and no call fails.
-def at_once(*fns):
-    out, start = [None] * len(fns), threading.Barrier(len(fns))
-
-    def one(i):
-        start.wait()
-        out[i] = fns[i]()
-    threads = [threading.Thread(target=one, args=(i,)) for i in range(len(fns))]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    return out
-
-
 def add_now(tok, other):
     return lambda: call('POST', '/users/addfriend/{id}', tok, vars={'id': other}, ok=200)[0]
 
@@ -5607,7 +6259,8 @@ check(status_of(grp_now, b) == 'ACCEPTED' and b in members_of(res_grp_chat), 're
 check(status_of(grp_now, c) == 'DISMISSED' and status_of(grp_now, d) == 'DISMISSED', 'resolution: invitees without an answer or with SEEN are dismissed')
 check(alert_kinds(ws_res_c, res_solo) == [['SIGNED_UP']] and alert_kinds(ws_res_b, res_solo) == [['NOT_SIGNED_UP']] and alert_kinds(ws_res_b, res_grp_id) == [['SIGNED_UP']],
       f'resolution alerts: carol {alert_kinds(ws_res_c, res_solo)}, bob {alert_kinds(ws_res_b, res_solo)} / {alert_kinds(ws_res_b, res_grp_id)}')
-check(got_change(ws_res_b, res_solo), 'resolution: the dismissed maybe still gets the event update with the new answer')
+check((changes_of(ws_res_b, res_solo) or [{}])[-1].get('deleted') is True and (changes_of(ws_res_c, res_solo) or [{}])[-1].get('deleted') is False,
+      'resolution: live, the dismissed maybe is told the event is gone, the signed up one gets it')
 check(event_for(tb, res_solo) is None and event_for(tc, res_solo) is not None, 'resolution: the dismissed maybe loses the event, the signed up one keeps it')
 ws_res_b.close()
 ws_res_c.close()
@@ -5619,15 +6272,16 @@ def reminders(u, eid):
 
 
 for _ in range(150):
-    if reminder_handled(rem_id):
+    if reminder_handled(rem_id) and reminder_handled(rem_full):
         break
     time.sleep(1)
-check(reminder_handled(rem_id), 'sign-up reminder: sent by the scheduler within 150 s')
+check(reminder_handled(rem_id) and reminder_handled(rem_full), 'sign-up reminder: sent by the scheduler within 150 s')
 time.sleep(1)
 check(reminders(b, rem_id) == [(1440, rem_at)] and reminders(c, rem_id) == [(1440, rem_at)],
       f'sign-up reminder: once to the maybe and to the invitee without an answer, with the deadline: bob {reminders(b, rem_id)}, carol {reminders(c, rem_id)}')
 check(not reminders(a, rem_id) and not reminders(d, rem_id), 'sign-up reminder: not to the creator or the going user')
 check(not any(reminders(u, rem_short) for u in ws_rem), 'sign-up reminder: none for a deadline set less than a day ahead')
+check(not any(reminders(u, rem_full) for u in ws_rem), 'sign-up reminder: none for a full event')
 for w in ws_rem.values():
     w.close()
 print('\n== Event chat timer')
@@ -5641,6 +6295,18 @@ check(timed_left == {'deleted': True, 'chatId': None, 'participations': {rita: '
 # Her access token may have expired by now (15 min)
 t_rita = login('rita', 'rita phone - androidId: rita1', 'ANDROID')['accessToken']
 check((recap_of(t_rita).get('events') or {}).get('eventsCreatedThisYear') == 2, 'recap: an event the chat timer deleted still counts')
+print('\n== Events without an end date: schedulers')
+for _ in range(150):
+    if stored_event(oe_timed_id)['chatId'] is None and resolved(oe_closed):
+        break
+    time.sleep(1)
+oe_left = stored_event(oe_timed_id)
+check(oe_left == {'deleted': False, 'chatId': None, 'participations': {u_olga: 'ACCEPTED', u_otto: 'ACCEPTED'}}
+      and mongo(f"print(db.chats.findOne({{_id: ObjectId('{oe_timed_chat}')}}).deleted)") == 'true', f'open end: the 1 hour timer deletes the chat, the event stays: {oe_left}')
+t_otto = login('otto', 'otto phone - androidId: otto1', 'ANDROID')['accessToken']
+t_olga = login('olga', 'olga phone - androidId: olga1', 'ANDROID')['accessToken']
+check((event_for(t_otto, oe_timed_id) or {'chatId': '-'}).get('chatId') is None, 'open end: without its chat the event is still synced')
+check(resolved(oe_closed) and stored_event(oe_closed)['participations'].get(u_otto) == 'ACCEPTED', f'open end: a deadline set after the start is resolved: {stored_event(oe_closed)}')
 print('\n== Name fields replaced by user ids')
 
 

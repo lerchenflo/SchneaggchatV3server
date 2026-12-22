@@ -9,14 +9,12 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Reader
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEvent
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
+import com.lerchenflo.schneaggchatv3server.recap.RecapMessage
 import com.lerchenflo.schneaggchatv3server.recap.RecapTextStats
 import com.lerchenflo.schneaggchatv3server.recap.buildChatHabitsRecap
 import com.lerchenflo.schneaggchatv3server.recap.buildWakeRecap
 import com.lerchenflo.schneaggchatv3server.recap.crashDetails
 import com.lerchenflo.schneaggchatv3server.recap.forRecap
-import com.lerchenflo.schneaggchatv3server.recap.recapGroup
-import com.lerchenflo.schneaggchatv3server.recap.recapSender
-import com.lerchenflo.schneaggchatv3server.recap.recapTarget
 import com.lerchenflo.schneaggchatv3server.recap.recapWindow
 import com.lerchenflo.schneaggchatv3server.recap.median
 import com.lerchenflo.schneaggchatv3server.recap.model.EmojiCount
@@ -58,20 +56,22 @@ class RecapStatsTest {
         groupMessage: Boolean = false,
         type: MessageType = MessageType.TEXT,
         systemEvent: SystemEvent? = null,
-    ) = Message(
-        // Already in the shape forRecap gives (sender, target, group), so the chat id plays no part
-        chatId = ObjectId(),
+    ) = RecapMessage(
+        Message(
+            chatId = ObjectId(),
+            senderId = from,
+            msgType = type,
+            answerId = null,
+            content = content,
+            systemEvent = systemEvent,
+            sendDate = at,
+            lastChanged = at,
+            deleted = false,
+            readers = listOfNotNull(readBy?.let { Reader(it, at + readAfter) }),
+        ),
         senderId = from,
-        receiverId = to,
-        groupMessage = groupMessage,
-        msgType = type,
-        answerId = null,
-        content = content,
-        systemEvent = systemEvent,
-        sendDate = at,
-        lastChanged = at,
-        deleted = false,
-        readers = listOfNotNull(readBy?.let { Reader(it, at + readAfter) }),
+        recapTarget = to,
+        recapGroup = groupMessage,
     )
 
     private fun names(id: ObjectId) = if (id == friend) "Friend" else "Other"
@@ -92,7 +92,7 @@ class RecapStatsTest {
             message(friend, me, t0 + 20.hours + 1.minutes, "um 8"),
             message(me, friend, t0 + 20.hours + 4.minutes, "passt"),
             // Last year: ignored for every count, but still the previous message of the chat
-            message(friend, other, yearStartInstant - 1.hours, "old").copy(senderId = other, receiverId = me),
+            message(other, me, yearStartInstant - 1.hours, "old"),
             // Group message: no conversation stats
             message(me, group, t0, "hoi", groupMessage = true),
         )
@@ -211,7 +211,7 @@ class RecapStatsTest {
         )
 
         val fromFriend = raw(direct.id, friend).forRecap(chats)!!
-        assertEquals(friend, fromFriend.recapSender)
+        assertEquals(friend, fromFriend.senderId)
         assertEquals(me, fromFriend.recapTarget)
         assertEquals(false, fromFriend.recapGroup)
 
@@ -221,7 +221,7 @@ class RecapStatsTest {
 
         // SYSTEM messages have no sender: the actor counts
         val wake = raw(direct.id, null, SystemEvent(eventType = SystemEventType.WAKE_SENT, actorId = friend)).forRecap(chats)!!
-        assertEquals(friend, wake.recapSender)
+        assertEquals(friend, wake.senderId)
         assertEquals(me, wake.recapTarget)
 
         // A chat the user is not in (any more) is left out

@@ -62,8 +62,8 @@ data class Chat(
     val membershipVersion: Long = 0,
 
     /**
-     * Fixed at create, never changed. New GROUP chats: picked by the creator (default SINCE_JOIN).
-     * Migrated groups and DIRECT chats: FULL.
+     * Fixed at create, never changed. DIRECT chats and the chat created for an event: FULL. Other GROUP
+     * chats: picked by the creator (default SINCE_JOIN); migrated groups: SINCE_JOIN.
      */
     val historyVisibility: HistoryVisibility,
 

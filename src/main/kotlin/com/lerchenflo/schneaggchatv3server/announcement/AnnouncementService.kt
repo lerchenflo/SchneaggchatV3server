@@ -48,7 +48,7 @@ class AnnouncementService(
         val platform = deviceId?.let { refreshTokenRepository.findById(it).getOrNull() }?.deviceType
 
         return announcementLookupService.findActive(
-            aboveId = user.settings.lastDismissedAnnouncementId,
+            aboveId = user.settings.seen.lastDismissedAnnouncementId,
             now = Clock.System.now(),
         )
             .firstOrNull { platform in it.platforms || it.platforms == Announcement.ALL_PLATFORMS }

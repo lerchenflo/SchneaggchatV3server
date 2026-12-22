@@ -2,14 +2,19 @@
 
 package com.lerchenflo.schneaggchatv3server.events
 
+import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.OPEN_END_DURATION
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isFull
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.placesTaken
 import com.lerchenflo.schneaggchatv3server.repository.EventRepository
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.FindAndModifyOptions
@@ -24,10 +29,14 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/** Who hears live about an event change: [withAccess] get the event, [withoutAccess] only that it is gone. */
+data class EventAudience(val withAccess: Set<ObjectId>, val withoutAccess: Set<ObjectId>)
+
 @Service
 class EventsLookupService(
     private val eventRepository: EventRepository,
     private val mongoTemplate: MongoTemplate,
+    private val chatLookupService: ChatLookupService,
 ) {
     /** The event [eventId] while it is not soft-deleted: the base of every write to an event. */
     private fun live(eventId: ObjectId): Criteria =
@@ -71,22 +80,20 @@ class EventsLookupService(
         return mongoTemplate.updateFirst(query, update, Event::class.java).modifiedCount > 0
     }
 
-    /**
-     * Every event that has not ended yet - see [hasEnded]: still before its close date, or, when it
-     * has none, before its start. Filtering on the start date alone would report a running event
-     * as deleted to every client the moment it starts (worst for multi-day events), while its
-     * group chat lives on until the close date plus the creator's delete delay.
-     */
-    fun getActiveEvents(): List<Event> {
-        val now = Clock.System.now()
-        val query = Query(
-            Criteria.where("deletedAt").`is`(null).orOperator(
-                Criteria.where("closeDate").gt(now),
-                Criteria.where("closeDate").`is`(null).and("startDate").gt(now),
-            )
+    /** [hasEnded] as a query: the event is live and not over at [now]. */
+    private fun notEnded(now: Instant): Criteria =
+        Criteria.where("deletedAt").`is`(null).orOperator(
+            Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
+            Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt((now - OPEN_END_DURATION).epochSeconds),
         )
-        return mongoTemplate.find(query, Event::class.java)
-    }
+
+    /**
+     * Every event that has not ended yet, see [hasEnded]. Filtering on the start date alone would
+     * report a running event as deleted to every client the moment it starts, while people are
+     * still on their way to it.
+     */
+    fun getActiveEvents(): List<Event> =
+        mongoTemplate.find(Query(notEnded(Clock.System.now())), Event::class.java)
 
     /**
      * Recap only: every event [userId] created or accepted that started by [now], soft-deleted ones
@@ -105,22 +112,81 @@ class EventsLookupService(
         return mongoTemplate.find(query, Event::class.java)
     }
 
-    /**
-     * Who gets [event]: the visibility rule, and once sign-up is closed only the creator and the going
-     * users (every visibility). [friends] are the accepted friends of [requesterId].
-     */
+    /** [accessibleEvents] for a single event. */
     fun canAccess(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
-        canSeeByVisibility(requesterId, event, friends) &&
-            (!event.isSignupClosed(Clock.System.now()) || event.keepsAccessAfterDeadline(requesterId))
+        accessibleEvents(requesterId, listOf(event), friends).isNotEmpty()
 
-    /** The visibility rule alone, without the sign-up deadline. */
-    fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean {
-        if (event.creatorId == requesterId) return true
+    /**
+     * Those of [events] that [requesterId] gets: the visibility rule, and once nobody can join any more
+     * (sign-up closed or event full) only the people who are in. So nobody without a place sees where
+     * and when it is. [friends] are the accepted friends of [requesterId].
+     */
+    fun accessibleEvents(requesterId: ObjectId, events: List<Event>, friends: List<ObjectId>): List<Event> {
+        val visible = events.filter { canSeeByVisibility(requesterId, it, friends) }
+        val members = chatMembersOf(visible.filter { it.maxUsers != null })
+        val now = Clock.System.now()
+        return visible.filter { hasPlaceOrCanJoin(requesterId, it, members[it.chatId].orEmpty(), now) }
+    }
+
+    /**
+     * Who hears live about a change of [event]: its creator, the invited users, [also], and unless it is
+     * invite-only the creator's friends. Split by the same rule as [accessibleEvents]. Strangers with a
+     * public event are not in it, they get changes with their next sync (user 2026-12-19).
+     */
+    fun audienceOf(event: Event, creatorFriends: Set<ObjectId>, also: Collection<ObjectId> = emptyList()): EventAudience {
+        val users = buildSet {
+            add(event.creatorId)
+            addAll(event.invitedUsers)
+            addAll(also)
+            if (event.visibility != EventVisibility.INVITED_FRIENDS_ONLY) addAll(creatorFriends)
+        }
+        val members = if (event.maxUsers == null) emptySet() else chatMembersOf(listOf(event))[event.chatId].orEmpty()
+        val now = Clock.System.now()
+        val [withAccess, withoutAccess] = users.partition {
+            isVisibleTo(it, event, isCreatorsFriend = it in creatorFriends) && hasPlaceOrCanJoin(it, event, members, now)
+        }
+        return EventAudience(withAccess.toSet(), withoutAccess.toSet())
+    }
+
+    /** The access rule without the visibility. [members] are the members of the event's chat, needed only with a user limit. */
+    private fun hasPlaceOrCanJoin(userId: ObjectId, event: Event, members: Set<ObjectId>, now: Instant): Boolean =
+        (!event.isSignupClosed(now) || event.keepsAccessAfterDeadline(userId)) &&
+            (!event.isFull(members, now) || event.isGoing(userId) || userId in members)
+
+    /** The members of the chats of [events], by chat id, in one query. */
+    private fun chatMembersOf(events: List<Event>): Map<ObjectId, Set<ObjectId>> =
+        chatLookupService.getMembersOfChats(events.mapNotNull { it.chatId })
+            .groupBy({ it.chatId }, { it.userId })
+            .mapValues { it.value.toSet() }
+
+    /** False once nobody new gets in any more: sign-up is closed or the event is full. */
+    fun canBeJoined(event: Event): Boolean = !event.isSignupClosed(Clock.System.now()) && !isFull(event)
+
+    fun isFull(event: Event): Boolean =
+        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty(), Clock.System.now())
+
+    /**
+     * True when [userId] could not join [event] any more because its places are taken. Someone already
+     * in keeps their place, so they may still step back to MAYBE (which frees it).
+     */
+    fun isFullFor(event: Event, userId: ObjectId): Boolean {
+        if (event.maxUsers == null) return false
+        val members = chatMembersOf(listOf(event))[event.chatId].orEmpty()
+        val now = Clock.System.now()
+        return userId !in event.placesTaken(members, now) && event.isFull(members, now)
+    }
+
+    /** The visibility rule alone, whether or not the event can still be joined. */
+    fun canSeeByVisibility(requesterId: ObjectId, event: Event, friends: List<ObjectId>): Boolean =
+        isVisibleTo(requesterId, event, isCreatorsFriend = event.creatorId in friends)
+
+    private fun isVisibleTo(userId: ObjectId, event: Event, isCreatorsFriend: Boolean): Boolean {
+        if (event.creatorId == userId) return true
         return when (event.visibility) {
             EventVisibility.PUBLIC -> true //Public events all get synched
             //The creator's friends, plus whoever got invited (a group member may invite their own friends)
-            EventVisibility.FRIENDS_ONLY -> event.creatorId in friends || requesterId in event.invitedUsers
-            EventVisibility.INVITED_FRIENDS_ONLY -> requesterId in event.invitedUsers //Only explicitly invited users can access
+            EventVisibility.FRIENDS_ONLY -> isCreatorsFriend || userId in event.invitedUsers
+            EventVisibility.INVITED_FRIENDS_ONLY -> userId in event.invitedUsers //Only explicitly invited users can access
         }
     }
 
@@ -311,12 +377,7 @@ class EventsLookupService(
      * for the current deadline is checked by the caller and by [claimSignupResolution].
      */
     fun getEventsDueForSignupResolution(now: Instant): List<Event> {
-        val query = Query(
-            Criteria.where("deletedAt").`is`(null).and("signupDeadline.epochSeconds").lte(now.epochSeconds).orOperator(
-                Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
-                Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt(now.epochSeconds),
-            )
-        )
+        val query = Query(notEnded(now).and("signupDeadline.epochSeconds").lte(now.epochSeconds))
         return mongoTemplate.find(query, Event::class.java)
     }
 

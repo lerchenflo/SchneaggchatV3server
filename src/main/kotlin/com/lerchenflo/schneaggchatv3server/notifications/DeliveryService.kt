@@ -66,16 +66,14 @@ class DeliveryService(
         val sessions = sockets.sessionsOf(userId)
 
         val sessionsByDevice = sessions.filter { it.deviceId != null }.groupBy { it.deviceId!! }
-        val targetsByDevice = targets.filter { it.deviceId != null }.groupBy { it.deviceId!! }
+        val targetsByDevice = targets.groupBy { it.deviceId }
 
         (sessionsByDevice.keys + targetsByDevice.keys).forEach { deviceId ->
             deliverToDevice(deviceId, alert, sessionsByDevice[deviceId].orEmpty(), targetsByDevice[deviceId].orEmpty())
         }
 
-        // Neither side knows its device yet (see DeviceDirectory): sessions only get the write, and
-        // a legacy token always gets the push, so nobody misses anything.
+        // A session without a device (admin page token) has no push target, it only gets the write
         write(sessions.filter { it.deviceId == null }, alert.socket)
-        pushNow(targets.filter { it.deviceId == null }, alert)
     }
 
     private fun deliverToDevice(deviceId: ObjectId, alert: Delivery.Alert, sessions: List<SocketConnection>, targets: List<PushTarget>) {

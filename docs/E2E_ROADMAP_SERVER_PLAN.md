@@ -64,7 +64,8 @@ chats                           renamed from groups
                                 in GROUP chats); friendship changes do not touch it
   historyVisibility  FULL | SINCE_JOIN   picked at create (default SINCE_JOIN), never changed;
                                          migrated groups SINCE_JOIN (members at join version 0),
-                                         DIRECT chats FULL (user 2026-12-05)
+                                         DIRECT chats FULL (user 2026-12-05); the chat created
+                                         for an event FULL (user 2026-12-19)
 
 chatmembers                     renamed from groupmembers (userid -> userId, groupId -> chatId,
                                 admin -> role); unique {chatId, userId}, index {userId}
@@ -167,6 +168,7 @@ Execution rules:
 - Idempotent and resumable: marker document `migrations{_id: "chat_based_v1", step}`; every step uses upserts and `chatId: {$exists: false}` guards.
 - No dry run on a copy of production (user 2026-12-05: production data never leaves the server). Instead: `server_docker/migration_check.sh` read-only on the server before the update (what the migration will do, expected run time) and after it; backup before the deploy. The migration logs counts and the run time per step.
 - **Additive for messages** (review 2026-11-13): the migration does not remove `receiverId` / `groupMessage` from messages and does not overwrite the old sender of SYSTEM messages without keeping it (`legacySenderId`). A cleanup release, after stage 2b has run in production for some weeks, removes the old fields, together with every one-time startup step of this release (user 2026-12-06: remove all together when fully shipped): `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` (the dropped `love` group). The group collections are renamed in place (user, 2026-12-03), not copied: the rename and the member field renames can be reversed by hand, the full way back is the backup.
+- **Done (user, 2026-12-20, release 3.1.3):** the migration ran on production and on the test server. `ChatBasedMigration.kt`, `server_docker/migration_check.sh` and `scripts/docker-test/migration_test.sh` / `.py` are removed (still in the git history before `56dee24`). `OldMessageFieldsCleanup` deletes `receiverId`, `groupMessage` and `legacySenderId` from the messages at the first start with 3.1.3; the recap reads sender and target through its own `RecapMessage`.
 - **Verify before the marker is written**: every message has a `chatId` that exists in `chats`; message count before = after + logged orphans; group and member counts before the rename = GROUP chats and their members after; every ACCEPTED friendship has exactly one DIRECT chat with two members. If a check fails: no marker, the server does not serve, the log names the check.
 - **Way back**: the backup taken right before the deploy (the group collections are renamed, not copied). Until the new clients are released (client plan section 3.8, step 3) restoring it loses nothing of value: old clients cannot write to the new server, only testers did. After that step there is no way back without losing what was sent since. Because the migration is additive, a wrong step can also be repaired in place (the old fields are still there to compute from).
 
@@ -311,6 +313,7 @@ Before the release, two extended test runs; both must pass.
 - Extensions in direct chats: not now (2026-12-03).
 - `membersCanAdd`: members may add their own friends; in an event's chat that only invites them to the event (2026-11-27).
 - The creator may pick `historyVisibility` at `/chats/create`, default `SINCE_JOIN` (2026-12-03). It never changes afterwards (2026-12-04).
+- The chat created for an event is `FULL`: whoever joins reads everything in it (2026-12-19). Event chats from before that stay `SINCE_JOIN`. The rest of `docs/group-history-sharing-plan.md` waits for the encryption, see section 6.
 - A DIRECT chat is writable only while the friendship is ACCEPTED; the client reads that from the friendship status, friendship changes do not touch the chat, `membershipVersion` counts only real member changes (2026-12-04).
 - Account deletion keeps both member rows of every DIRECT chat; the partner keeps a read-only chat with the deleted user's messages as tombstones (2026-12-04).
 - Read receipts stay a `readers` list per message (read pointer rejected, 2026-12-04). Backfill kept instead of bumping old messages on a join (2026-12-04).
@@ -334,6 +337,12 @@ Before the release, two extended test runs; both must pass.
 ---
 
 ## 6. Stage 3, Phase 0: fields, key endpoints, share store, backup store
+
+**Decide first, together with the client: old messages for new members** (user 2026-12-19, put off until now; details in `docs/group-history-sharing-plan.md`):
+- How a joiner gets the keys of the old encrypted messages. Event chats show every joiner the whole history since 2026-12-19, so without those keys a joiner would only see unreadable messages.
+- Normal groups: the person who adds a member decides whether they see the old messages.
+- Reading a chat for the first time must not mark the old messages as read: today each one gets a new version and goes out to every member again. The app then needs to know the join version (`ownJoinedAtVersion`), else it shows the old messages as unread forever.
+- The setting sits on the chat today, so it stays `FULL` after the event is gone. The plan moves it to the member row.
 
 Deployable alone and inert (no client uses it until client Phase 1). Do it only after stage 2 is live. The protocol itself (ratchet, key shares, backup, safety numbers) is in the client plan, section 4.3; the server only stores opaque strings.
 

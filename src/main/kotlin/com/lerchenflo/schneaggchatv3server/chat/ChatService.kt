@@ -17,7 +17,9 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.toResponse
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasHappened
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasRoomFor
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.chat.extensions.ChatExtensionLookupService
 import com.lerchenflo.schneaggchatv3server.message.MessageLookupService
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.SystemEventType
@@ -434,7 +436,8 @@ class ChatService(
         var pendingEvent: SystemEventType? = null
 
         // Same idea for the connected event's participation change, emitted after the chat update
-        // so the added member knows the chat before they are told they are attending its event.
+        // so the added member knows the chat before they are told they are attending its event, and
+        // a leaving member no longer counts when the event's free places are checked.
         var pendingEventUpdate: Event? = null
 
         // A member who left or got removed is no longer in the chat response, but still has to
@@ -456,7 +459,7 @@ class ChatService(
                 }
 
                 // The same cap /events/join enforces, an admin can not get around it
-                addMember(chatId = chatId, memberId = targetUserId, timeStamp = now, maxMembers = connectedEvent?.maxUsers)
+                addMember(chatId = chatId, memberId = targetUserId, timeStamp = now, event = connectedEvent)
 
                 // Being in an event's chat is what counts as accepting that event, so an admin
                 // putting someone in has to write that accept as well - the mirror image of the
@@ -498,16 +501,14 @@ class ChatService(
                 }
                 // The creator counts as going for as long as the event exists, so their own entry
                 // is never taken back - leaving the chat is not cancelling the event.
-                // After the event ended the accept stays too: whoever was there was there, leaving
-                // the chat then is only tidying up (the recap counts the accepts).
-                eventsLookupService.findByChatId(chatId)?.takeIf { targetUserId != it.creatorId && !it.hasEnded(now) }?.let { event ->
-                    eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)?.let { updated ->
-                        notificationService.notifyEventUpdate(
-                            eventResponse = updated.toResponse(),
-                            newEntry = false,
-                            deleted = false
-                        )
-                    }
+                // Once the event happened the accept and the place stay too: whoever was there was there,
+                // leaving the chat then is only tidying up (the recap counts the accepts).
+                eventsLookupService.findByChatId(chatId)?.takeIf { !it.hasHappened(now) }?.let { event ->
+                    val updated = if (targetUserId == event.creatorId) null
+                        else eventsLookupService.setParticipationIfPresent(event.id, targetUserId, statusAfterRemoval)
+                    // Sent even without a changed answer, and only once the member is out of the chat:
+                    // the free place can open a full event for others again
+                    pendingEventUpdate = updated ?: event
                 }
 
                 // If user is leaving and is the last admin, promote someone
@@ -564,7 +565,7 @@ class ChatService(
 
         pendingEventUpdate?.let { event ->
             notificationService.notifyEventUpdate(
-                eventResponse = event.toResponse(),
+                event = event,
                 newEntry = false,
                 deleted = false
             )
@@ -621,17 +622,21 @@ class ChatService(
      * A member's ADD_USER in an event's chat: [inviteeId] only goes on the event's invite list,
      * whatever the visibility, and joins through `/events/join` later. No chat change, no
      * participation, no system message. Somebody already in the chat, already invited or the
-     * creator is a no-op. The invitee gets the visible invite push (naming [inviterId]) while the
-     * event has not ended, everyone else only the silent event update.
+     * creator is a no-op. Refused once the event can't be joined any more: the invitee would not even
+     * see it. The invitee gets the visible invite push (naming [inviterId]) while the event has not
+     * ended, everyone else only the silent event update.
      */
     private fun inviteToEvent(event: Event, inviterId: ObjectId, inviteeId: ObjectId) {
         if (inviteeId == event.creatorId || inviteeId in event.invitedUsers) return
         if (event.chatId != null && chatLookupService.isMember(inviteeId, event.chatId)) return
 
+        require(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
+        require(!eventsLookupService.isFull(event)) { "Event is full" }
+
         val invited = eventsLookupService.addInvitedUser(event.id, inviteeId) ?: return // invited meanwhile, or gone
 
         notificationService.notifyEventInvite(
-            eventResponse = invited.toResponse(),
+            event = invited,
             inviteeId = inviteeId,
             inviterId = inviterId,
             alert = !invited.hasEnded(Clock.System.now()),
@@ -642,10 +647,10 @@ class ChatService(
      * Adds [memberId] to a GROUP chat (admin add, event join): the member row with `joinedAtVersion`
      * = the current message version, then `membershipVersion + 1`. The caller writes the system
      * message about the join afterwards, so the new member sees it (also with SINCE_JOIN).
-     * [maxMembers] is an event's cap; it is checked under the chat's lock, so two joins at the same
-     * moment can not both take the last place.
+     * [event] is the chat's event when its user limit applies; it is checked under the chat's lock,
+     * so two joins at the same moment can not both take the last place.
      */
-    fun addMember(chatId: ObjectId, memberId: ObjectId, timeStamp: Instant = Clock.System.now(), maxMembers: Int? = null) {
+    fun addMember(chatId: ObjectId, memberId: ObjectId, timeStamp: Instant = Clock.System.now(), event: Event? = null) {
         synchronized(ChatLocks.of(chatId)) {
             // No new members for a deleted chat (a join can race the chat's delete)
             val chat = chatLookupService.getChat(chatId) ?: chatError(ChatError.CHAT_NOT_FOUND)
@@ -653,7 +658,7 @@ class ChatService(
 
             val members = chatLookupService.getMembers(chatId)
             require(members.none { it.userId == memberId }) { "User is already in this group" }
-            maxMembers?.let { max -> require(members.size < max) { "Event is full" } }
+            require(event == null || event.hasRoomFor(memberId, members.map { it.userId }.toSet(), timeStamp)) { "Event is full" }
 
             val newColor = ColorGenerator.generateUniqueColorsForGroup(members.mapNotNull { it.color }.toSet(), 1).first()
 
@@ -733,7 +738,7 @@ class ChatService(
             if (deleteConnectedEvent) {
                 eventsLookupService.deleteEvent(event)
                 notificationService.notifyEventUpdate(
-                    eventResponse = event.toResponse(),
+                    event = event,
                     newEntry = false,
                     deleted = true
                 )
@@ -741,7 +746,7 @@ class ChatService(
                 // Atomic, so an edit of the event running at the same moment can not undo it
                 eventsLookupService.detachChat(event.id, chatId, previousChatId = null, updatedBy = deletedBy)?.let { detached ->
                     notificationService.notifyEventUpdate(
-                        eventResponse = detached.toResponse(),
+                        event = detached,
                         newEntry = false,
                         deleted = false
                     )
@@ -763,7 +768,7 @@ class ChatService(
             .forEach { event ->
                 eventsLookupService.clearPreviousChat(event.id, chatId)?.let { updated ->
                     notificationService.notifyEventUpdate(
-                        eventResponse = updated.toResponse(),
+                        event = updated,
                         newEntry = false,
                         deleted = false
                     )
@@ -774,10 +779,10 @@ class ChatService(
     /**
      * Permanently deletes every GROUP chat whose [Chat.expiresAt] has passed. The timer of an event
      * chat normally fires after the event (close date, or start date, plus the creator's delay),
-     * so the event goes with the chat. Should the timer ever sit ahead of the event's own end
-     * (moved by hand, or the dates were edited apart), the chat still goes but the event is only
-     * detached - an event that has not happened yet must never be deleted as a side effect of its
-     * chat's timer.
+     * so the event goes with the chat. When the timer sits ahead of the event's own end (one hour
+     * after the start of an event without a close date, moved by hand, or the dates were edited
+     * apart), the chat still goes but the event is only detached - an event that is not over yet
+     * must never be deleted as a side effect of its chat's timer.
      */
     fun deleteExpiredChats() {
         val now = Clock.System.now()

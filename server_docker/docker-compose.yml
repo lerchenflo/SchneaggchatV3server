@@ -79,6 +79,9 @@ services:
       IMPRESSUM_NAME: ${IMPRESSUM_NAME}
       IMPRESSUM_RESIDENCE: ${IMPRESSUM_RESIDENCE}
 
+      # Street photos of Schneaggguess; empty = the game lists no regions
+      MAPILLARY_TOKEN: ${MAPILLARY_TOKEN:-}
+
       # Redis — host/port are fixed to the internal service; no .env entry needed
       SPRING_DATA_REDIS_HOST: schneaggchat_redis
       SPRING_DATA_REDIS_PORT: 6379

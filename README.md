@@ -52,8 +52,6 @@ The server will run on port 8080
 
 Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body()`, `send_text()`, `mark_read()`, `synced_messages()`); every message route takes a `chatId`.
 
-`migration_test.sh` tests the startup migration to the chat model (`ChatBasedMigration`) on data the old server wrote: edge cases, 200 000 generated messages, kills during the run, a second start, the refusal without the marker, a missing media folder and the new API on the migrated data. `DUMP=<mongodump folder> MEDIA=<media folder>` runs the same checks on a kept dump of old-shape data (never production data). On a server, `server_docker/migration_check.sh` checks read-only what the migration will do (before the update) or did (after it).
-
 
 # Features
 
@@ -71,7 +69,7 @@ Chats are addressed through a few helpers (`dm()`, `group_chat()`, `message_body
 | `GET` | `/auth/delete_account` | Delete account via token | **Query**:<br>`token`: String |
 
 ## Chats
-Every conversation is a chat: `DIRECT` (two users, one per pair, it outlives the friendship and is read-only without an ACCEPTED friendship) or `GROUP`. Members are rows in `chatmembers` (`role` `ADMIN`/`MEMBER`, `muted`, `joinedAt`, `joinedAtVersion`). `historyVisibility`: `SINCE_JOIN` (default, also every group from before the chat model) shows a member only messages created after their join; `FULL` shows the whole history (DIRECT chats, or picked at create). Refusals answer the code as body: `CHAT_NOT_FOUND` 404, `CHAT_NOT_MEMBER` 403, `CHAT_NOT_FRIENDS` 403, `CHAT_DIRECT_NOT_ALLOWED` 400, `CHAT_ADMIN_ONLY` 403. Every change answers with the changed chat as `/chats/sync` would send it (`/chats/delete` answers empty), also when nothing changed.
+Every conversation is a chat: `DIRECT` (two users, one per pair, it outlives the friendship and is read-only without an ACCEPTED friendship) or `GROUP`. Members are rows in `chatmembers` (`role` `ADMIN`/`MEMBER`, `muted`, `joinedAt`, `joinedAtVersion`). `historyVisibility`: `SINCE_JOIN` (default, also every group from before the chat model) shows a member only messages created after their join; `FULL` shows the whole history (DIRECT chats, the chat created for an event, or picked at create). Refusals answer the code as body: `CHAT_NOT_FOUND` 404, `CHAT_NOT_MEMBER` 403, `CHAT_NOT_FRIENDS` 403, `CHAT_DIRECT_NOT_ALLOWED` 400, `CHAT_ADMIN_ONLY` 403. Every change answers with the changed chat as `/chats/sync` would send it (`/chats/delete` answers empty), also when nothing changed.
 
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
@@ -157,7 +155,8 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
   `FRIENDS`); a group without a choice uses its `defaultVisibility`. Applies to sync rows, `userchange`,
   search results and the popup.
 - **Search**: `tagids` of different groups combine with AND, of one group with OR. A user matches by their
-  own visible tags, or by one visible looking-for entry (entry + linked tags).
+  own visible tags, or by one visible looking-for entry (entry + linked tags). A gender filter only matches the
+  user's own visible gender tag, never a gender linked to a looking-for entry.
 - **Events** carry `categoryId` (a group with `forEvents`), up to 10 `tagIds` and `targetLevels`. Creating a public
   event pushes users with a matching tag and, with `publicEventPush` `ALL`, users with a notification area around
   the event (`publicevent` socket, `public_event` push, see "Location-based notifications").

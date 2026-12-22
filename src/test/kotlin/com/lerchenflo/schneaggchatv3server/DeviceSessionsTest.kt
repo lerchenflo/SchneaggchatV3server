@@ -2,7 +2,6 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
-import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.notifications.websocket.SocketConnectionHandler
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import io.mockk.every
@@ -21,10 +20,9 @@ class DeviceSessionsTest {
 
     private val refreshTokens = mockk<RefreshTokenRepository>(relaxed = true)
     private val mongoTemplate = mockk<MongoTemplate>(relaxed = true)
-    private val deviceDirectory = mockk<DeviceDirectory>(relaxed = true)
     private val sockets = mockk<SocketConnectionHandler>(relaxed = true)
 
-    private val sessions = DeviceSessions(refreshTokens, mongoTemplate, deviceDirectory, sockets)
+    private val sessions = DeviceSessions(refreshTokens, mongoTemplate, sockets)
 
     private val user = ObjectId()
 
@@ -38,7 +36,6 @@ class DeviceSessionsTest {
         assertTrue(sessions.endDevice(user, device.id))
 
         verify(exactly = 1) { refreshTokens.delete(device) }
-        verify(exactly = 1) { deviceDirectory.forgetEndedDevices(listOf(device)) }
         verify(exactly = 1) { sockets.disconnectDevice(device.id) }
     }
 
@@ -64,12 +61,12 @@ class DeviceSessionsTest {
     }
 
     @Test
-    fun `ending all sessions leaves no token and no socket`() {
+    fun `ending all sessions leaves no session and no socket`() {
         every { refreshTokens.deleteByUserId(user) } returns 3L
 
         assertEquals(3L, sessions.endAll(user))
 
-        verify(exactly = 1) { deviceDirectory.forgetLegacyTokensOf(user) }
+        verify(exactly = 1) { refreshTokens.deleteByUserId(user) }
         verify(exactly = 1) { sockets.disconnectUser(user) }
     }
 

@@ -17,7 +17,7 @@ import kotlin.time.Instant
  * language.
  *
  * [id] is a running number handed out by [com.lerchenflo.schneaggchatv3server.announcement.AnnouncementLookupService.nextId]
- * and never reused. The read state is only `PersonalUserSettings.lastDismissedAnnouncementId`, so
+ * and never reused. The read state is only `SeenState.lastDismissedAnnouncementId`, so
  * an edit keeps the number: whoever dismissed it never sees it again.
  *
  * German is mandatory because the app falls back to it whenever a translation is missing.

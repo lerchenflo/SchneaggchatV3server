@@ -10,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventSyncResponse
 import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -89,18 +90,20 @@ class EventsController(
         )
     }
 
+    /** 200 with the event, or 204 without a body: the answer is saved, but the user does not get the event any more. */
     @PostMapping("/participation")
     fun setParticipation(
         @RequestBody requestBody: EventParticipationRequest,
-    ): EventResponse {
+    ): ResponseEntity<EventResponse> {
         require(ValidationUtils.validateObjectId(requestBody.eventId)) { "Invalid event id" }
 
         val requestingUserId = requireAuth()
 
-        return eventService.setParticipation(
+        val event = eventService.setParticipation(
             requestingUser = requestingUserId,
             request = requestBody
         )
+        return if (event != null) ResponseEntity.ok(event) else ResponseEntity.noContent().build()
     }
 
     @PostMapping("/join")

@@ -13,11 +13,11 @@ import org.bson.types.ObjectId
  * building it twice by hand previously let fields (e.g. allowWakeGlobal) silently drop out of the
  * socket push.
  */
-fun User.toSelfUserResponse(locationShared: Boolean, updatedAt: Long? = null): UserResponse.SelfUserResponse {
+fun User.toSelfUserResponse(locationShared: Boolean): UserResponse.SelfUserResponse {
     return UserResponse.SelfUserResponse(
         id = id.toHexString(),
         username = username,
-        updatedAt = updatedAt ?: this.updatedAt.toEpochMilliseconds(),
+        updatedAt = ownRowUpdatedAt().toEpochMilliseconds(),
         profilePicUpdatedAt = profilePicUpdatedAt.toEpochMilliseconds(),
         tags = tags.toOwnTagResponses(),
         birthDate = birthDate,

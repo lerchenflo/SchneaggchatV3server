@@ -427,7 +427,8 @@ object ValidationUtils {
         return true
     }
 
-    private val APNS_TOKEN_REGEX = "^[0-9a-fA-F]{64}$".toRegex()
+    // 64 characters on today's iPhones, 120 and 160 seen on simulators. Apple: the length is variable, don't hard-code it
+    private val APNS_TOKEN_REGEX = "^[0-9a-fA-F]{64,400}$".toRegex()
 
     fun validateNotificationToken(token: String, isAndroid: Boolean): Boolean {
         return if (isAndroid) validateFirebaseToken(token)

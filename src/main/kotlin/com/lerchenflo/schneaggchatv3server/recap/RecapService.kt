@@ -91,23 +91,34 @@ internal fun growthPercent(now: Long, before: Long): Int? =
 private fun recapDay(year: Int): Long = LocalDate(year, 12, 15).atStartOfDayIn(RECAP_ZONE).epochSeconds
 
 /**
- * The recap reads every message as "from a user, to a GROUP chat or to a DIRECT partner". [forRecap]
- * works that out once per message from its chat: the user is the sender, for a SYSTEM message the
- * actor; the target is the GROUP chat, or the sender's partner in a DIRECT chat. It is kept in the
- * message's old `senderId` / `receiverId` / `groupMessage` fields of this in-memory copy only and read
- * through [recapSender], [recapTarget], [recapGroup]. Messages of chats not in [chats] are dropped.
- * The cleanup release that removes the old fields from Message has to give the recap its own.
+ * A message as the recap reads it: "from a user, to a GROUP chat or to a DIRECT partner", worked out
+ * once per message by [forRecap].
  */
-internal fun Message.forRecap(chats: Map<ObjectId, Chat>): Message? {
+internal class RecapMessage(
+    private val message: Message,
+    /** The sender, for a SYSTEM message the actor. */
+    val senderId: ObjectId,
+    /** The GROUP chat, or the sender's partner in a DIRECT chat. */
+    val recapTarget: ObjectId,
+    val recapGroup: Boolean,
+) {
+    val id get() = message.id
+    val msgType get() = message.msgType
+    val content get() = message.content
+    val poll get() = message.poll
+    val systemEvent get() = message.systemEvent
+    val sendDate get() = message.sendDate
+    val readers get() = message.readers
+    val reactions get() = message.reactions
+}
+
+/** Null for a message of a chat that is not in [chats]. */
+internal fun Message.forRecap(chats: Map<ObjectId, Chat>): RecapMessage? {
     val chat = chats[chatId] ?: return null
     val sender = senderId ?: systemEvent?.actorId ?: return null
     val target = if (chat.type == ChatType.GROUP) chat.id else runCatching { chat.directPartnerOf(sender) }.getOrNull() ?: return null
-    return copy(senderId = sender, receiverId = target, groupMessage = chat.type == ChatType.GROUP)
+    return RecapMessage(this, senderId = sender, recapTarget = target, recapGroup = chat.type == ChatType.GROUP)
 }
-
-internal val Message.recapSender: ObjectId get() = checkNotNull(senderId) { "Message not prepared with forRecap" }
-internal val Message.recapTarget: ObjectId get() = checkNotNull(receiverId) { "Message not prepared with forRecap" }
-internal val Message.recapGroup: Boolean get() = checkNotNull(groupMessage) { "Message not prepared with forRecap" }
 
 @Service
 class RecapService(
@@ -145,7 +156,7 @@ class RecapService(
             if (message.recapGroup) {
                 groupIds += message.recapTarget
             } else {
-                userIds += message.recapSender
+                userIds += message.senderId
                 userIds += message.recapTarget
             }
             message.reactions.forEach { userIds += it.userId }
@@ -301,11 +312,11 @@ class RecapService(
     }
 
     // Vienna wall-clock time of the send date, for calendar/hour bucketing.
-    private fun Message.sentLocal(): LocalDateTime = sendDate.local()
+    private fun RecapMessage.sentLocal(): LocalDateTime = sendDate.local()
 
     private fun buildMessagingRecap(
-        allMessages: List<Message>,
-        yearMessages: List<Message>,
+        allMessages: List<RecapMessage>,
+        yearMessages: List<RecapMessage>,
         requesterId: ObjectId,
         nameFor: (ObjectId) -> String,
         groupNameFor: (ObjectId) -> String,
@@ -377,8 +388,8 @@ class RecapService(
     }
 
     private fun buildReactionsRecap(
-        allMessages: List<Message>,
-        yearMessages: List<Message>,
+        allMessages: List<RecapMessage>,
+        yearMessages: List<RecapMessage>,
         requesterId: ObjectId,
     ): ReactionsRecap {
         val givenAllTime = allMessages.sumOf { m -> m.reactions.count { it.userId == requesterId }.toLong() }
@@ -412,8 +423,8 @@ class RecapService(
     }
 
     private fun buildPollsRecap(
-        allMessages: List<Message>,
-        yearMessages: List<Message>,
+        allMessages: List<RecapMessage>,
+        yearMessages: List<RecapMessage>,
         requesterId: ObjectId,
         yearStart: Long,
         yearEnd: Long,
@@ -445,7 +456,7 @@ class RecapService(
     }
 
     private fun buildTopPartners(
-        yearMessages: List<Message>,
+        yearMessages: List<RecapMessage>,
         requesterId: ObjectId,
         nameFor: (ObjectId) -> String,
         groupNameFor: (ObjectId) -> String,
@@ -458,7 +469,7 @@ class RecapService(
             val key = if (message.recapGroup) {
                 Key(message.recapTarget, true)
             } else {
-                Key(if (message.recapSender == requesterId) message.recapTarget else message.recapSender, false)
+                Key(if (message.senderId == requesterId) message.recapTarget else message.senderId, false)
             }
             val bucket = counts.getOrPut(key) { Counts() }
             bucket.total++
@@ -516,7 +527,7 @@ class RecapService(
 
     private fun buildGroupsRecap(
         requesterId: ObjectId,
-        yearMessages: List<Message>,
+        yearMessages: List<RecapMessage>,
         groupNameFor: (ObjectId) -> String,
     ): GroupsRecap {
         val memberGroups = chatLookupService.getAccesses(requesterId).map { it.chat }.filter { it.type == ChatType.GROUP }

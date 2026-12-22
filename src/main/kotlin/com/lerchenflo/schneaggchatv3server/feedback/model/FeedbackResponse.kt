@@ -37,6 +37,8 @@ data class FeedbackEntryResponse(
     val updatedAt: Long,
     /** Epoch millis, see [FeedbackEntry.activityAt]. Compare with a stored `serverTime`, not the device clock. */
     val activityAt: Long,
+    /** Epoch millis, see [FeedbackEntry.doneAt]. */
+    val doneAt: Long?,
 )
 
 data class FeedbackSyncResponse(

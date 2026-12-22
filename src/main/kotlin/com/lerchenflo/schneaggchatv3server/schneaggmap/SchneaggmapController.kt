@@ -3,7 +3,6 @@ package com.lerchenflo.schneaggchatv3server.schneaggmap
 import com.lerchenflo.schneaggchatv3server.core.security.requireAuth
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.*
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
-import com.lerchenflo.schneaggchatv3server.user.UserService
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
@@ -50,16 +49,19 @@ class SchneaggmapController(
         schneaggmapService.deleteMapEntry(ObjectId(entryid), requesterId)
     }
 
-    @PostMapping("/sync")
+    /**
+     * Delta sync of the saved entries, the same for everyone. The client sends the highest version it
+     * has (0 on the first sync) and loops with `newVersion` until `moreEntries` is false.
+     */
+    @GetMapping("/sync")
     fun syncMapEntries(
-        @RequestParam(value = "page", defaultValue = "0") page: Int,
+        @RequestParam(value = "since", defaultValue = "0") since: Long,
         @RequestParam(value = "page_size", defaultValue = "400") pageSize: Int,
-        @RequestBody clientEntries: List<UserService.IdTimeStamp>,
     ): MapSyncResponse {
-        require(ValidationUtils.validatePaginationPage(page)) { "Invalid page number" }
+        require(ValidationUtils.validateSyncVersion(since)) { "Invalid since version" }
         require(ValidationUtils.validatePaginationPageSize(pageSize)) { "Invalid page size" }
         requireAuth()
-        return schneaggmapService.mapSync(clientEntries, page, pageSize)
+        return schneaggmapService.mapSync(since = since, pageSize = pageSize)
     }
 
 }

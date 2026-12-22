@@ -17,4 +17,6 @@ interface GameScoreRepository : MongoRepository<GameScore, ObjectId> {
     fun findByUserId(userId: ObjectId): List<GameScore>
 
     fun deleteByUserId(userId: ObjectId)
+
+    fun existsByUserIdAndDailyDay(userId: ObjectId, dailyDay: Long): Boolean
 }

@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.push.DeviceDirectory
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PersonalUserSettings
+import com.lerchenflo.schneaggchatv3server.user.usermodel.SeenState
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.util.*
 import org.bson.types.ObjectId
@@ -99,7 +100,7 @@ class AuthService(
             // after signup, rather than immediately.
             settings = PersonalUserSettings(
                 language = language?.ifBlank { null } ?: PersonalUserSettings().language,
-                lastContributePopupShown = now.toEpochMilliseconds(),
+                seen = SeenState(lastContributePopupShown = now.toEpochMilliseconds()),
             )
         )
 
@@ -246,8 +247,8 @@ class AuthService(
      * no access token blacklist.
      *
      * The device's push target goes with the session, otherwise a logged out device keeps receiving
-     * notifications for the account it just left. [notificationToken] only still matters for a
-     * legacy token that is not linked to a session yet.
+     * notifications for the account it just left. [notificationToken] matters when the client has no
+     * usable refresh token left: its session row stays then, but stops being a push target.
      */
     fun logout(
         refreshToken: String?,

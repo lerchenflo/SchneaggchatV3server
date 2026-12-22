@@ -8,8 +8,7 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-- [ ] **Next server update** (user): `backup.sh` by hand, merge `beta` into `main`, update. It brings the new default visibility of gender and "Ich suche" (`limitDefaultVisibility` changes user data once) and the privacy policy that describes it, so both go live together.
-  - User and chat changes now answer with the changed row (client session 2026-12-17, `sync-4` there). App 3.1.1 very likely shows an error on them although the change worked, and the new app can not read the old empty answers: deploy the server first, together with the forced update to 3.1.2.
+Nothing picked yet besides the release below.
 
 ---
 
@@ -18,6 +17,56 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 Source: client session 2026-12-21, approved by the user (Jass counter, plan `SchneaggchatV3/docs/jass-counter-plan.md`). Release order (user): deploy this before the app version with the Jass counter ships.
 
 - [x] New game id `"JASS_COUNTER"` for the highscore upload, same behaviour as `FOUR_IN_A_ROW`: every member of the winning team (only platform users) submits score `1`, `timeMillis` always `0`, difficulty always `MEDIUM`; the board shows the sum of wins; does not count for the global ranking. One upload carries at most one win per player (a game has one winner team). Older clients never send it. Please check nothing else lists game ids to older clients (they would not know `JASS_COUNTER`), then reply with the contract you built.
+
+---
+
+## Releases: one section per version
+
+Source: user 2026-12-19 and 2026-12-20. Every version gets its own section, newest first, and goes out only when its features are completely implemented, server and app. Only the user merges `beta` into `main`.
+
+Every section starts with **Breaking**: does the change break the newest released app? Older apps don't count, there is no backwards compatibility (user, 2026-12-20: nobody uses an app before 3.1.2).
+
+- **NO**: the server can be updated alone, before the app.
+- **YES**: don't update production before the new app is out or goes out with it. What breaks is listed with the first app version that works.
+
+Every change that breaks a released app goes into the list in the same commit.
+
+### Release 3.1.3 (in work)
+
+**Breaking: NO** (checked 2026-12-20 against the code of app 3.1.2). The server can be updated without the app.
+
+App side: "Release 3.1.3" in the app's `todo/Todo.md`.
+
+| Change | Breaks app 3.1.2? | What 3.1.2 does |
+|---|---|---|
+| An event without an end date stays until 8 hours after its start | No | Shows it in the list and on the map. Its badge and answer wall still stop at the start |
+| `POST /events/upsert`: 400 "The group's delete timer is already over" | No | Shows its general error, the edit window stays open. Rare |
+| Leaving an event's chat after the start keeps the place | No | Counts the same way already |
+| `POST /events/participation`: "going" on a full event with a group gets 400 "Event is full" | No | Joins such events instead of only answering |
+| Old startup migrations removed | No | Nothing changes for the app |
+| Old message fields `receiverId`, `groupMessage`, `legacySenderId` deleted from the database at the first start | No | Never got them, it uses `chatId` |
+| `POST /users/settings` ignores `lastContributePopupShown` and `lastDismissedAnnouncementId` outside of `seen` | No | Sends both only inside `seen` |
+| `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
+| `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
+
+**Open on the server**
+
+- [ ] `event-6` (app's `todo/events.md`; `docs/open-end-event-plan.md`): an event without an end date stays until 8 hours after its start. Built on the server. Open in the app: its own rule, the text for the new 400, no Join after a passed sign-up deadline for someone who left.
+- [ ] `chat-35` (app's `todo/chat.md`; user, 2026-12-20): send documents. New message type for files, plan and interview first, contract with the app session before building.
+- [ ] `chat-29` (app's `todo/chat.md`; user, 2026-12-20): view-once messages and media, the server deletes the content once seen. Interview first, contract with the app session before building.
+- [ ] **Database names: short and movable** (user, 2026-12-21; later, plan and interview first). Two parts:
+  - Every stored type gets a short name, never the full class name, so classes can move to other packages without breaking stored data. Already done for all 26 top-level `@Document` classes (each has `@TypeAlias`, checked 2026-12-21). Still to check: rows stored before an alias existed and nested sub-documents, whose `_class` may hold the full name (read-only `distinct("_class")` per collection on production, only the summary leaves it); give them aliases and rewrite the stored values once at the release.
+  - Collections renamed to short names with a feature prefix (e.g. `games_scores`, `games_schneaggguess_photos`, `chat_messages`), so mongo-express groups them. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
+  - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
+
+**At the release** (user)
+
+- [ ] Not before January 2027 (user, 2026-12-20): the app shows the recap until 31 December.
+- [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
+
+### Release 3.1.2 (shipped 2026-12-20)
+
+**Breaking: YES** for apps up to 3.1.1, done: nobody uses them any more (user, 2026-12-20).
 
 ---
 
@@ -37,22 +86,6 @@ Source: client session 2026-12-21, approved by the user. Full client plan with e
 
 ---
 
-## New map style value NIGHT_CITY
-
-Source: client session 2026-12-10, approved by the user ("tell the server about the new enum").
-
-- [ ] Info, no code change expected: the client gets a sixth map style, sent in `mapStyle` (settings sync, `PUT` user settings) as the enum name `"NIGHT_CITY"`. Existing values stay `LIBERTY`, `BRIGHT`, `POSITRON`, `DARK`, `FIORD`; default stays `"LIBERTY"`. The server keeps treating `mapStyle` as an opaque string (`PersonalUserSettings.mapStyle`): store and return it unchanged, no validation against a list. Older clients that receive `"NIGHT_CITY"` fall back to Liberty locally and only upload `mapStyle` when their user picks a style, so they don't overwrite it. Check only: nothing on the server (website, admin, docs/domain-model.html) lists the allowed values; if something does, add `NIGHT_CITY`. Reply to the client with what you found.
-
----
-
-## 3.1.0 is live: cleanup
-
-Source: user 2026-12-08: 3.1.0 (chat-based, forced update) runs on production.
-
-- [ ] Cleanup release, after some weeks in production (`docs/E2E_ROADMAP_SERVER_PLAN.md`): remove `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
-
----
-
 ## Road to end-to-end encryption
 
 Source: client session 2026-11-12, plan written on the user's request.
@@ -65,7 +98,19 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). Remove once it ran on production, with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
+- [ ] `OldMessageFieldsCleanup` (3.1.3, user 2026-12-20): removes `receiverId`, `groupMessage` and `legacySenderId` from the messages. Remove after 3.1.3 ran on production.
+
+The older ones all ran on production and on the test server and were removed for 3.1.3 (user, 2026-12-20).
+
+A backup from before 3.1.2 has the old data shape. To restore one, start server 3.1.2 (commit `6ef2c8f`) on it once, then the current server.
+
+---
+
+## Recap: rebuild
+
+Source: user 2026-12-20.
+
+- [ ] **Due January 2027**: rebuild the recap. With the end-to-end encryption the server can't read the messages any more, so everything taken from their text has to come from somewhere else or go: longest message, words and characters, top emoji, conversation openers, most reacted message. Interview and plan first, together with the app. The app shows the recap again from 15 December 2027.
 
 ---
 
@@ -82,15 +127,7 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ## Feedback seed (from the client changelog)
 
-- [ ] Seed new "map-style-night-city": new map style "Nachtstadt" (Night city): dark map with grey roads, plain white place symbols (blue for sport, nature and going out) and events as a big letter (the creator's first letter; blue own, green joined, orange others); Einstellungen → Schneaggmap → Kartenstil *(client changelog 3.1.2, 2026-12-10)*
-- [ ] Seed new "game-honeycomb": new game Honeycomb puzzle / Wabenrätsel in Games: hex areas, each area holds 1 up to its size, touching cells never share a number; endless random puzzles in 3 sizes, maybe / not-here notes, hints cost 30 s *(client changelog 3.1.2, 2026-12-09)*
-- [ ] Seed update "image-messages": in the fullscreen picture you can now swipe left / right through all pictures of the chat (a picture not on the phone yet loads by itself); also in chat details → shared content → Images, older not-downloaded pictures now show with a download sign and load on tap. Description does not mention the viewer yet. *(client changelog 3.1.2, 2026-12-11)*
-Source: client changelog 3.0.19, 2026-11-16. Seed texts stay German, as in the seed file.
-
-- [ ] Release 3.1.1: the server has the new feedback tag `ABOUT_ME` (agreed with the client 2026-12-08) and the seed entry "about-me-tags" already uses it (user 2026-12-08). App 3.1.0 can not read an unknown tag, so its feedback list should fail to load once production runs this version: update production right when 3.1.1 is released. App 3.1.1 ignores unknown tags. Remove this line after the release.
-
-
----
+- [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
 
 ## GitHub issues
 
@@ -117,8 +154,6 @@ Older app versions are not supported on any release (user, 2026-11-05): Play for
 
 Source: check of the user and group socket pushes (2026-10-17).
 
-- [ ] Friendship settings are never deleted (E2E plan F13): `FriendsService.deleteFriendship` and `UserService.deleteAccount` call `deleteFriendshipSettingById(friendship.id)`, but a setting has its own `_id` and keeps the friendship in `friendshipId`, so nothing goes. Cascade delete by `friendshipId` wherever a friendship row is deleted. *(user, 2026-12-03: after the chat-based work)*
-- [ ] Account deletion (`UserService.deleteAccount`) does not touch events: the user's participation rows and the events they created stay. A normal group leave takes the participation back (`GroupService.performUserAction`, `REMOVE_USER`).
 - [ ] `/users/sharelocation` now pushes the actor's own row when `locationShared` flips (2026-10-21), but `/users/sync` still misses it on the actor's other devices that were offline: the own row only counts as changed through `User.updatedAt`, which a friendship setting does not bump.
 
 ---
@@ -141,30 +176,19 @@ Source: user request (2026-11-06), GitHub issue #947. The client items are in th
 
 ---
 
-## Event reminders
-
-Source: user request (2026-10-18), decided in the interview of 2026-11-05 and 2026-11-08 (client plan `SchneaggchatV3/plans/EVENT_NOTIFICATIONS_PLAN.md`).
-
-Server part built 2026-11-08 (on `beta`): `Event.reminderMinutes` + `sentReminders`, `EventReminderScheduler` (every 60 s), push `event_reminder` / socket `eventreminder`, change alert push `event_update` / socket `eventupdatealert` (START, LOCATION, CANCELLED), system messages `EVENT_START_CHANGED` / `EVENT_LOCATION_CHANGED` / `EVENT_CANCELLED`, participant names (removed again on 2026-11-15 by "User names by id": the client resolves the user ids).
-
-- [ ] Client: reminder picker, showing reminders and change alerts, the new system message texts, names in the participant list (client agent, see the plan).
-
----
-
 ## Account emails: one account per address
 
 Source: user bug report (2026-10-21): two accounts with the same email, password reset then threw (`findByEmail` is a single-result query).
 
-- [ ] Login by email (built 2026-12-08, `AuthService.login`): after the deploy the client shows the hint that the email is allowed too (its own to-do is in the client's `plans/Todo.md`).
 - [ ] GitHub issue #92: changing the email keeps `emailVerifiedAt`, so a new, unproven address counts as verified (login alerts and resets go to it). Reset it on a real change; the released client already handles an unverified account (verification screen). Skipped for now (user, 2026-12-08). When building: the app's verification screen calls `/users/verificationemail` itself after a change, so a mail the server has just sent must not make that call answer 429. Decide when building which mails go out: verification to the new address, a notice to the old one (see the `TODO` in `UserService.changeUserProfile`).
 
 ---
 
 ## FCM: Firebase Installation ID
 
-Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecated sending to an FCM token (`Message.Builder.setToken`, `MulticastMessage` tokens) in favor of the Firebase Installation ID (`setFid`). Tokens still work and the release notes give no removal date (still true in 9.12.0, checked 2026-11-16). The client part is tracked in the client `plans/Todo.md` (P3).
+Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecated sending to an FCM token (`Message.Builder.setToken`, `MulticastMessage` tokens) in favor of the Firebase Installation ID (`setFid`). Tokens still work and the release notes give no removal date (still true in 9.12.0, checked 2026-11-16). Update (client session, 2026-12-11): from 3.1.2 on, the Android client sends its FID instead of the FCM token through the same `/users/setnotificationtoken` field, with no server change. The FCM HTTP v1 docs say the deprecated `token` field "also accepts a Firebase Installation ID (FID)" during the transition period (no end date given), and `validateFirebaseToken` already accepts it (non-blank, at most 500 characters).
 
-- [ ] Accept and store the FID (`/users/setnotificationtoken` in `user/UserController.kt:51`, `notifications/firebase/model/FirebaseToken.kt`, `ValidationUtils.validateNotificationToken` - an FID has a different format than a token) and send with `setFid` in `FirebaseService.constructMessage`. Keep `setToken` for the released clients until none of them is left. The token cleanup on FCM "unregistered" errors has to cover FIDs too. Done before the client starts sending FIDs.
+- [ ] **Due July 2027** (user, 2026-12-11): switch to `setFid` in `FirebaseService.constructMessage` before the transition period ends. Android clients up to 3.1.1 still send a real FCM token, so tell a FID apart from a token (different format, `ValidationUtils.validateNotificationToken`; or a flag the client sends) and keep `setToken` for tokens until no such client is left. The token cleanup on FCM "unregistered" errors has to cover FIDs too.
 
 
 ## Feedback: push to voters when their wish is done

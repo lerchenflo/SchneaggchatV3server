@@ -33,6 +33,10 @@ class GamesController(
         val score: Long,
         @field:Min(0, message = "Time must not be negative")
         val timeMillis: Long,
+        // Only SCHNEAGGGUESS: either the region played or the day of the daily
+        @field:Size(max = 40, message = "Region id is too long")
+        val regionId: String? = null,
+        val dailyDay: Long? = null,
     )
 
     @PostMapping("/upsert")
@@ -46,6 +50,8 @@ class GamesController(
             score = request.score,
             timeMillis = request.timeMillis,
             requesterId = requesterId,
+            regionId = request.regionId,
+            dailyDay = request.dailyDay,
         ).toGameScoreResponse()
     }
 
@@ -95,12 +101,14 @@ class GamesController(
         @RequestParam gameid: String,
         @RequestParam(value = "difficulty", defaultValue = "MEDIUM") difficultyId: String,
         @RequestParam(value = "period", defaultValue = "ALL_TIME") periodId: String,
+        @RequestParam(required = false) regionId: String?,
     ): HighscoresResponse {
         val requesterId = requireAuth()
         val game = requireNotNull(Game.fromId(gameid)) { "Unknown game id: $gameid" }
         val difficulty = requireNotNull(Difficulty.fromId(difficultyId)) { "Unknown difficulty: $difficultyId" }
         val period = requireNotNull(LeaderboardPeriod.fromId(periodId)) { "Unknown period: $periodId" }
-        return gamesService.getHighscores(game, difficulty, period, requesterId)
+        require(regionId == null || regionId.length <= 40) { "Region id is too long" }
+        return gamesService.getHighscores(game, difficulty, period, requesterId, regionId)
     }
 
     @GetMapping("/globalranking")

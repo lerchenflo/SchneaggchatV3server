@@ -1,6 +1,6 @@
 # Unified notification delivery - plan
 
-Status: phases 1-4 built on `beta` (2026-11-06), live with 3.1.0 (2026-12). Phases 5-8 open. Revised 2026-11-06 after a design review, see [Review](#review). Replaces the client's old plan `plans/DEVICE_AWARE_PUSH_PLAN.md`, deleted there on 2026-11-15 (`4f29a16f`); its text is in the client's git history (e.g. `ca7d0ee7`).
+Status: phases 1-4 built on `beta` (2026-11-06), on production between 2026-11-06 and 2026-11-21. The token part of phase 7 built 2026-12-18, ships with 3.1.2. Phases 5, 6, 8 and the rest of phase 7 open. Revised 2026-11-06 after a design review, see [Review](#review). Replaces the client's old plan `plans/DEVICE_AWARE_PUSH_PLAN.md`, deleted there on 2026-11-15 (`4f29a16f`); its text is in the client's git history (e.g. `ca7d0ee7`).
 
 ## Goal
 
@@ -189,7 +189,7 @@ Existing FCM / APNs rows cannot be matched to a device, because they only know t
 - `setnotificationtoken` writes the row **and** the old collection, so a rollback loses nothing.
 - `DeviceDirectory.targetsOf` adds old rows whose token is on no device row, with `deviceId = null`. They are always pushed.
 - `endAll` deletes the user's old rows too.
-- Phase 7 drops the old collections and this code. All of it sits in `DeviceDirectory`.
+- Phase 7 drops the old collections and this code. All of it sits in `DeviceDirectory`. Done 2026-12-18 (`OldPushTokenCleanup` drops the collections at the first start).
 
 ### Delivery matrix
 
@@ -242,7 +242,7 @@ All on one branch from `beta`. Each phase compiles and works on its own.
 
 **Phase 6 - actor's other devices.** Client: no notification for own messages. Server: `Actor(userId, deviceId)` on `notifyMessageUpdate`, `notifyMapUpdate` and the reaction path (12 call sites), plus the extra `Live` delivery.
 
-**Phase 7 - cleanup.** Remove `MessageAck`, the old token collections and their code, and `notificationToken` / `isAndroid` on logout.
+**Phase 7 - cleanup.** Remove `MessageAck`, the old token collections and their code, and `notificationToken` / `isAndroid` on logout. The collections and their code are gone (2026-12-18, user). Still open, because apps up to 3.1.2 use them: `MessageAck` (until phase 5) and the two logout fields (a logout without a usable refresh token clears the push target with them).
 
 **Phase 8 - read elsewhere.** Socket message and silent push that clear a chat's notification. Silent types need a flag the client skips, because Android shows a generic notification for an unknown push type. So the client learns the flag first.
 

@@ -63,6 +63,12 @@ class ImageManager {
         return filename
     }
 
+    fun hasProfilePic(id: String, group: Boolean): Boolean = File("/app/images", getProfilePicFileName(id, group)).exists()
+
+    /** Stores a picture that ships with the server, shaped like an uploaded one. */
+    fun writeBundledProfilePic(image: BufferedImage, userId: String, group: Boolean): String =
+        writeProfilePic(downscaleIfNeeded(makeImageRound(image)), userId, group)
+
     fun getProfilePicFileName(userId: String, group: Boolean): String {
         return "${if (group) "group" else "user"}_${userId}_profilepic.jpg"
     }

@@ -2,7 +2,6 @@
 
 package com.lerchenflo.schneaggchatv3server.feedback
 
-import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitProperties
 import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitService
 import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitTier
 import com.lerchenflo.schneaggchatv3server.feedback.model.*
@@ -24,7 +23,6 @@ import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.data.mongodb.core.query.Update
 import org.springframework.http.HttpStatus
-import org.springframework.http.HttpStatusCode
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 import kotlin.jvm.optionals.getOrNull
@@ -46,16 +44,15 @@ class FeedbackService(
     private val userLookupService: UserLookupService,
     private val loggingService: LoggingService,
     private val rateLimitService: RateLimitService,
-    private val rateLimitProperties: RateLimitProperties,
     private val mongoTemplate: MongoTemplate,
 ) {
 
     // ─── Reads ────────────────────────────────────────────────────────────────
 
     /**
-     * Id/timestamp diff like `/map/sync`, over all live entries of both types: entries the client
-     * lacks or has with an older [FeedbackEntry.updatedAt], newest first, plus (page 0 only) the ids
-     * the client has that are gone. Every user may see every entry, so nothing is filtered by viewer.
+     * Id/timestamp diff over all live entries of both types: entries the client lacks or has with an
+     * older [FeedbackEntry.updatedAt], newest first, plus (page 0 only) the ids the client has that
+     * are gone. Every user may see every entry, so nothing is filtered by viewer.
      */
     fun sync(
         clientEntries: List<UserService.IdTimeStamp>,
@@ -123,7 +120,7 @@ class FeedbackService(
         require(ValidationUtils.validateFeedbackAppVersion(trimmedAppVersion)) { "App version too long" }
         require(ValidationUtils.validateFeedbackPlatform(trimmedPlatform)) { "Platform too long" }
 
-        requireWithinRateLimit(requesterId, RateLimitTier.FEEDBACK_CREATE)
+        rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.FEEDBACK_CREATE)
 
         val saved = entryRepository.save(
             FeedbackEntry(
@@ -147,7 +144,7 @@ class FeedbackService(
     }
 
     fun vote(entryId: ObjectId, vote: FeedbackVote, requesterId: ObjectId): FeedbackEntryResponse {
-        requireWithinRateLimit(requesterId, RateLimitTier.FEEDBACK_VOTE)
+        rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.FEEDBACK_VOTE)
 
         val voterKey = requesterId.toHexString()
         val saved = withOptimisticRetry {
@@ -186,7 +183,7 @@ class FeedbackService(
         require(ValidationUtils.validateFeedbackPlatform(trimmedPlatform)) { "Platform too long" }
 
         val entry = findActiveEntry(entryId)
-        requireWithinRateLimit(requesterId, RateLimitTier.FEEDBACK_COMMENT)
+        rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.FEEDBACK_COMMENT)
 
         val author = userLookupService.findById(requesterId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
@@ -242,7 +239,7 @@ class FeedbackService(
         if (current.seedKey != null) throw ResponseStatusException(HttpStatus.FORBIDDEN, "Seeded entries can't be edited")
         val isOwn = current.creatorId != null && current.creatorId == requesterId
         if (!(isOwn || requesterIsAdmin)) throw entryNotFound()
-        requireWithinRateLimit(requesterId, RateLimitTier.FEEDBACK_EDIT)
+        rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.FEEDBACK_EDIT)
 
         var changed = false
         val saved = withOptimisticRetry {
@@ -255,6 +252,7 @@ class FeedbackService(
                 tags = tags,
                 location = fields.location,
                 status = if (typeChanged) FeedbackStatus.initialFor(type) else entry.status,
+                doneAt = if (typeChanged) null else entry.doneAt,
                 premium = (premium ?: entry.premium) && type == FeedbackType.FEATURE,
                 votes = if (!typeChanged) entry.votes else entry.votes.filterValues {
                     it != FeedbackVote.DIDNT_KNOW && !(it == FeedbackVote.NOT_NEEDED && type == FeedbackType.BUG)
@@ -286,7 +284,7 @@ class FeedbackService(
             ?: throw commentNotFound()
         val requesterIsAdmin = isAdmin(requesterId)
         if (comment.text == trimmedText) return comment.toResponse(requesterId, requesterIsAdmin)
-        requireWithinRateLimit(requesterId, RateLimitTier.FEEDBACK_EDIT)
+        rateLimitService.requireWithinUserLimit(requesterId, RateLimitTier.FEEDBACK_EDIT)
 
         // Update in place instead of save(): a comment deleted in the meantime must stay deleted.
         val saved = mongoTemplate.findAndModify(
@@ -346,13 +344,19 @@ class FeedbackService(
             else entry.votes.filterValues { it != FeedbackVote.DIDNT_KNOW }
 
             val stamp = nextStamp(entry)
+            // Only being done is news. Setting the same status again is none.
+            val becameDone = status.isDone && status != entry.status
             entryRepository.save(
                 entry.copy(
                     status = status,
                     votes = newVotes,
                     updatedAt = stamp,
-                    // Setting the same status again is no news for the creator.
-                    activityAt = if (status != entry.status) stamp else entry.activityAt,
+                    activityAt = if (becameDone) stamp else entry.activityAt,
+                    doneAt = when {
+                        becameDone -> stamp
+                        status.isDone -> entry.doneAt
+                        else -> null
+                    },
                 )
             )
         }
@@ -475,6 +479,7 @@ class FeedbackService(
                 createdAt = entry.createdAt.toEpochMilliseconds(),
                 updatedAt = entry.updatedAt.toEpochMilliseconds(),
                 activityAt = entry.activityAt.toEpochMilliseconds(),
+                doneAt = entry.doneAt?.toEpochMilliseconds(),
             )
         }
     }
@@ -506,31 +511,4 @@ class FeedbackService(
         createdAt = createdAt.toEpochMilliseconds(),
         editedAt = editedAt?.toEpochMilliseconds(),
     )
-
-    /**
-     * Per-user action limit on top of the global IP/USER tiers in RateLimitFilter. Fails open when
-     * Redis is unavailable, matching the filter's behaviour for non-auth paths.
-     */
-    private fun requireWithinRateLimit(userId: ObjectId, tier: RateLimitTier) {
-        if (!rateLimitProperties.enabled) return
-
-        val key = "rl:${tier.name.lowercase()}:${userId.toHexString()}"
-        val probe = try {
-            rateLimitService.tryConsume(key, tier)
-        } catch (e: Exception) {
-            AppLogger.warn("RATELIMIT ${tier.name} unavailable, failing open: ${e.message}", user = userId, tag = "check_feedback_rate_limit_unavailable")
-            return
-        }
-
-        if (!probe.isConsumed) {
-            val limit = rateLimitProperties.tierConfig(tier)
-            AppLogger.warn(
-                "RATELIMIT ${tier.name} exceeded (more than ${limit.capacity} per ${limit.refillPeriod}), " +
-                        "429",
-                user = userId,
-                tag = "exceed_feedback_rate_limit",
-            )
-            throw ResponseStatusException(HttpStatusCode.valueOf(429), "Too many requests. Please try again later.")
-        }
-    }
 }

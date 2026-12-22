@@ -14,6 +14,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.NotificationArea
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PinnedChat
 import com.lerchenflo.schneaggchatv3server.user.usermodel.PublicEventPush
 import com.lerchenflo.schneaggchatv3server.user.usermodel.ProfileVisibility
+import com.lerchenflo.schneaggchatv3server.user.usermodel.SeenStateRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserLookupResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRequest
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
@@ -295,8 +296,8 @@ class UserController(
         val notificationAreas: List<NotificationArea>? = null,
         // Unknown value: the body can't be read, so 400
         val publicEventPush: PublicEventPush? = null,
-        val lastContributePopupShown: Long? = null,
-        val lastDismissedAnnouncementId: Long? = null,
+        // Added to the stored state, never replaces it (see SeenState); checked in the service
+        val seen: SeenStateRequest? = null,
     )
 
     /** Answers with the caller's own row. */
@@ -327,8 +328,7 @@ class UserController(
             tagVisibility = request.tagVisibility,
             notificationAreas = request.notificationAreas,
             publicEventPush = request.publicEventPush,
-            lastContributePopupShown = request.lastContributePopupShown,
-            lastDismissedAnnouncementId = request.lastDismissedAnnouncementId,
+            seen = request.seen,
         )
         return profileAccessService.getUserRow(requestingUserId, requestingUserId)
     }

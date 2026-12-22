@@ -113,8 +113,8 @@ sealed interface SocketConnectionMessage {
 
     /**
      * INBOUND (client -> server): the client received the new message [messageId] from a
-     * [MessageChange], so its held push fallback is not needed. Only sent by clients that
-     * announced it in the handshake - see `PendingPushRegistry`.
+     * [MessageChange], so its held push fallback is not needed. Without it the push goes out
+     * after a few seconds - see `PendingPushRegistry`.
      */
     data class MessageAck(val messageId: String) : SocketConnectionMessage
 
