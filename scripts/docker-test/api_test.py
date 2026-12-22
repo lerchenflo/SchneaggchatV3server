@@ -5352,6 +5352,119 @@ deny('Invalid page size', 'GET', '/tags/sync', tn, 'tag sync: page size 0', para
 deny('Invalid user ID', 'GET', '/tags/user/{id}', tn, 'tags of a user: id not an id', vars={'id': 'nope'})
 
 
+# ─── Schneaggguess: regions, games, the daily, scores and boards (photos from fake_mapillary.py) ──
+SG = '/games/schneaggguess'
+DAY_MS = 86_400_000
+ug1, tg1 = make_user('gia')
+ug2, tg2 = make_user('gus')
+ug3, tg3 = make_user('gil')
+befriend(ug1, tg1, ug2, tg2)
+listed = []
+for _ in range(90):  # the pools fill in the background after startup
+    code, text = request('GET', f'{SG}/regions', tg1)
+    listed = [r.get('id') for r in (json.loads(text).get('regions') or [])] if code == 200 else []
+    if {'AT-8', 'AT-8-803'} <= set(listed):
+        break
+    time.sleep(2)
+code, regions = call('GET', f'{SG}/regions', tg1, ok=200)
+check({'AT-8', 'AT-8-803'} <= set(listed), f'schneaggguess: pools filled from the fake Mapillary ({len(listed)} regions listed)')
+version = regions.get('version') if isinstance(regions, dict) else None
+code, same = call('GET', f'{SG}/regions', tg1, params={'version': version}, ok=200)
+check(isinstance(same, dict) and same.get('regions') is None and same.get('version') == version, 'schneaggguess: an unchanged region list is left out')
+
+code, game = call('POST', f'{SG}/start', tg1, body={'regionId': 'AT-8-803'}, ok=200)
+photos = game.get('photos', []) if isinstance(game, dict) else []
+check(len(photos) == 5 and all(p.get('url', '').startswith('https://fake-mapillary.invalid/') and p.get('urlExpiresAt', 0) > NOW for p in photos),
+      'schneaggguess: a region game has 5 photos with URLs')
+check(all(p.get('mapillaryUrl') == f"https://www.mapillary.com/app/?pKey={p.get('imageId')}" for p in photos), 'schneaggguess: photo page links')
+
+code, daily = call('POST', f'{SG}/daily/start', tg1, ok=200)
+daily = daily if isinstance(daily, dict) else {}
+day = daily.get('day', 0)
+check(daily.get('regionId') == 'AT-8' and len(daily.get('photos', [])) == 5 and daily.get('guesses') == [] and daily.get('scoreSubmitted') is False,
+      'schneaggguess: the daily starts with 5 Vorarlberg photos')
+code, daily2 = call('POST', f'{SG}/daily/start', tg2, ok=200)
+check(isinstance(daily2, dict) and [p.get('imageId') for p in daily2.get('photos', [])] == [p.get('imageId') for p in daily.get('photos', [])],
+      'schneaggguess: everyone plays the same daily')
+
+
+def sgg_guess(tok, rnd, points=4000, ok=200, **fields):
+    body = {'day': day, 'round': rnd, 'lat': 47.4, 'long': 9.7, 'points': points, 'timeMillis': 9000, **fields}
+    return call('POST', f'{SG}/daily/guess', tok, body=body, ok=ok)[1]
+
+
+sgg_guess(tg2, 1, 3000)
+for rnd in range(1, 6):
+    sgg_guess(tg1, rnd)
+check(isinstance(sgg_guess(tg1, 5), dict), 'schneaggguess: the same guess again answers 200')
+code, pins = call('GET', f'{SG}/daily/friends', tg1, params={'day': day, 'round': 1}, ok=200)
+check(isinstance(pins, list) and [(p.get('userId'), p.get('points')) for p in pins] == [(ug2, 3000)], 'schneaggguess pins: the friend who guessed that round')
+code, pins = call('GET', f'{SG}/daily/friends', tg1, params={'day': day, 'round': 2}, ok=200)
+check(pins == [], 'schneaggguess pins: nobody else guessed round 2')
+
+
+def sgg_score(tok, value=20_000, ok=200, game='SCHNEAGGGUESS', difficulty='MEDIUM', **fields):
+    body = {'gameId': game, 'difficulty': difficulty, 'score': value, 'timeMillis': 45_000, **fields}
+    return call('POST', '/games/upsert', tok, body=body, ok=ok)[1]
+
+
+sgg_score(tg1, dailyDay=day)
+code, resumed = call('POST', f'{SG}/daily/start', tg1, ok=200)
+check(isinstance(resumed, dict) and resumed.get('scoreSubmitted') is True and len(resumed.get('guesses', [])) == 5, 'schneaggguess: a finished daily resumes as submitted')
+sgg_score(tg2, 15_000, regionId='AT-8-803')
+sgg_score(tg1, 12_000, regionId='AT-8-803')
+code, ranking = call('GET', f'{SG}/daily/ranking', tg2, params={'day': day}, ok=200)
+check(isinstance(ranking, dict) and [(e.get('userId'), e.get('score')) for e in ranking.get('entries', [])] == [(ug1, 20_000)], 'schneaggguess: daily ranking')
+code, ranking = call('GET', f'{SG}/daily/ranking', tg2, ok=200)
+check(isinstance(ranking, dict) and ranking.get('day') == day, 'schneaggguess: the daily ranking defaults to today')
+for region, expected in (('AT-8-803', [(ug2, 15_000), (ug1, 12_000)]), ('AT-8', [(ug1, 20_000)])):
+    code, x = call('GET', '/games/highscores', tg1, params={'gameid': 'SCHNEAGGGUESS', 'regionId': region}, ok=200)
+    check(isinstance(x, dict) and [(e.get('userId'), e.get('score')) for e in x.get('entries', [])] == expected, f'schneaggguess: {region} board (a daily counts for AT-8)')
+code, overview = call('GET', f'{SG}/overview', tg1, ok=200)
+ov = {o.get('regionId'): o for o in overview} if isinstance(overview, list) else {}
+check(ov.get('AT-8-803', {}).get('myBestScore') == 12_000 and ov.get('AT-8-803', {}).get('topUserId') == ug2 and ov.get('AT-8', {}).get('myBestScore') == 20_000,
+      'schneaggguess: overview with my best and the leader')
+
+# Refusals. The start limit (429, SCHNEAGGGUESS_START) can't be reached here: run.sh starts this server with rate limits off.
+deny('Unknown region', 'POST', f'{SG}/start', tg1, 'schneaggguess start: unknown region', ok=404, body={'regionId': 'AT-9'})
+deny('Region id must not be blank', 'POST', f'{SG}/start', tg1, 'schneaggguess start: blank region', body={'regionId': ' '})
+deny('Region id is too long', 'POST', f'{SG}/start', tg1, 'schneaggguess start: region id too long', body={'regionId': 'r' * 41})
+gone = next((r for r in listed if r not in ('AT-8', 'AT-8-803')), None)
+if gone:
+    mongo(f"db.games_schneaggguess_photos.updateMany({{regionId: '{gone}'}}, [{{$set: {{imageId: {{$concat: ['gone', '$imageId']}}}}}}, {{$unset: ['url', 'urlExpiresAt']}}])")
+    # call() counts every 5XX as a failure, so this intended 503 goes through request()
+    code, text = request('POST', f'{SG}/start', tg1, body={'regionId': gone})
+    check(code == 503 and "Photos can't be loaded right now" in text, f'schneaggguess start: Mapillary has none of the photos any more: 503 ({code})')
+check(gone is not None, 'schneaggguess: a third listed region for the 503 case')
+deny('The day is over', 'POST', f'{SG}/daily/guess', tg2, 'schneaggguess guess: a past day', ok=409, body={'day': day - DAY_MS, 'round': 2, 'lat': 47.4, 'long': 9.7, 'points': 1, 'timeMillis': 1})
+deny('No daily started for that day', 'POST', f'{SG}/daily/guess', tg3, 'schneaggguess guess: no daily started', ok=404,
+     body={'day': day, 'round': 1, 'lat': 47.4, 'long': 9.7, 'points': 1, 'timeMillis': 1})
+rejected_for(sgg_guess(tg2, 1, 3001, ok=409), 'Round 1 is already guessed', 'schneaggguess guess: another guess for a guessed round')
+rejected_for(sgg_guess(tg2, 3, ok=409), 'Guess round 2 first', 'schneaggguess guess: a round skipped')
+# "Guess the rounds in order" (409) only answers a race of two requests of the same player; SchneaggguessDailyGuessMongoTest covers it
+for why, fields in (('Round must be 1 to 5', {'round': 0}), ('Round must be 1 to 5', {'round': 6}), ('Latitude must be -90 to 90', {'lat': 90.5}),
+                    ('Longitude must be -180 to 180', {'long': -180.5}), ('Points must be 0 to 5000', {'points': 5001}), ('Time must not be negative', {'timeMillis': -1})):
+    rejected_for(sgg_guess(tg2, 2, ok=400, **fields), why, f'schneaggguess guess: {fields}')
+deny('Guess this round first', 'GET', f'{SG}/daily/friends', tg2, 'schneaggguess pins: before the own guess', ok=403, params={'day': day, 'round': 2})
+deny('Round must be 1 to 5', 'GET', f'{SG}/daily/friends', tg1, 'schneaggguess pins: round 6', params={'day': day, 'round': 6})
+for why, fields, label in (('SCHNEAGGGUESS needs either regionId or dailyDay', {}, 'neither region nor daily'),
+                           ('SCHNEAGGGUESS needs either regionId or dailyDay', {'regionId': 'AT-8', 'dailyDay': day}, 'region and daily'),
+                           ('Unknown region: AT-9', {'regionId': 'AT-9'}, 'unknown region'),
+                           ('Region id is too long', {'regionId': 'r' * 41}, 'region id too long'),
+                           ('No daily for that day', {'dailyDay': day + DAY_MS}, 'a day without a daily'),
+                           ('SCHNEAGGGUESS has no difficulty', {'regionId': 'AT-8', 'difficulty': 'HIGH'}, 'a difficulty'),
+                           ('SCHNEAGGGUESS scores cannot exceed 25000', {'regionId': 'AT-8', 'value': 25_001}, 'more than 25000 points'),
+                           ('regionId and dailyDay are only for SCHNEAGGGUESS', {'game': 'TETRIS', 'regionId': 'AT-8'}, 'region on another game'),
+                           ('regionId and dailyDay are only for SCHNEAGGGUESS', {'game': 'TETRIS', 'dailyDay': day}, 'daily on another game')):
+    rejected_for(sgg_score(tg3, ok=400, **fields), why, f'schneaggguess score: {label}')
+rejected_for(sgg_score(tg1, dailyDay=day, ok=409), 'The daily score of that day is already submitted', 'schneaggguess score: a second daily score')
+check(isinstance(sgg_score(tg3, 1, game='TETRIS', regionId=None, dailyDay=None), dict), 'schneaggguess score: explicit nulls on another game are fine')
+for why, params, label in (('regionId is only for SCHNEAGGGUESS', {'gameid': 'TETRIS', 'regionId': 'AT-8'}, 'region on another game'),
+                           ('Unknown region: AT-9', {'gameid': 'SCHNEAGGGUESS', 'regionId': 'AT-9'}, 'unknown region'),
+                           ('Region id is too long', {'gameid': 'SCHNEAGGGUESS', 'regionId': 'r' * 41}, 'region id too long')):
+    deny(why, 'GET', '/games/highscores', tg1, f'schneaggguess board: {label}', params=params)
+
+
 # ─── Refusal matrix: games, announcements and the admin panel ───────────────────────────────
 def score(tok, game, value, millis=60_000, difficulty='MEDIUM', ok=400):
     return call('POST', '/games/upsert', tok, body={'gameId': game, 'difficulty': difficulty, 'score': value, 'timeMillis': millis}, ok=ok)[1]
