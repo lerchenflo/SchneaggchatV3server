@@ -31,7 +31,8 @@ class LiveGameSocketHandler(
     private val scheduler: LiveGameScheduler,
 ) : TextWebSocketHandler() {
 
-    private fun now(): Long = Clock.System.now().toEpochMilliseconds()
+    /** Replaced in tests. */
+    internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 
     @PostConstruct
     fun startTimers() {
@@ -46,7 +47,7 @@ class LiveGameSocketHandler(
             return
         }
         session.textMessageSizeLimit = LiveLimits.MAX_FRAME_CHARS
-        val connection = LiveConnection(userId, session, scheduler.background, ::now)
+        val connection = LiveConnection(userId, session, scheduler.background, now)
         session.attributes[CONNECTION] = connection
         if (!connections.add(connection)) {
             AppLogger.warn("Game socket refused: ${LiveLimits.MAX_CONNECTIONS} connections", user = userId, tag = "live_server_full")
@@ -102,7 +103,7 @@ class LiveGameSocketHandler(
         session.connection()?.let(lobbyManager::disconnected)
     }
 
-    private fun closeOverdue() {
+    internal fun closeOverdue() {
         val time = now()
         connections.waiting().filter { time - it.connectedAt > LiveLimits.HELLO_TIMEOUT_MS }.forEach { drop(it, LiveConnections.NO_HELLO) }
         connections.online().forEach { connection ->
