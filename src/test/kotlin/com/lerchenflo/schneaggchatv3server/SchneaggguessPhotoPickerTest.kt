@@ -4,7 +4,6 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.PhotoUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoPicker
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import io.mockk.every
 import io.mockk.mockk
@@ -22,7 +21,7 @@ class SchneaggguessPhotoPickerTest {
 
     private val now = Instant.fromEpochSeconds(1_800_000_000)
     private val mapillary = mockk<MapillaryClient>()
-    private val picker = SchneaggguessPhotoPicker(mapillary, mockk<SchneaggguessPhotoUpdates>(relaxed = true), SchneaggguessRegionService())
+    private val picker = SchneaggguessPhotoPicker(mapillary, mockk<SchneaggguessPhotoUpdates>(relaxed = true), schneaggguessTestRegions)
         .apply { random = Random(7) }
 
     private fun photo(id: String, lat: Double, long: Double, regionId: String, hasUrl: Boolean = true) = SchneaggguessPhoto(

@@ -5,7 +5,6 @@ import com.lerchenflo.schneaggchatv3server.core.security.ratelimit.RateLimitTier
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoPicker
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.RegionLevel
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
@@ -44,7 +43,7 @@ class SchneaggguessServiceTest {
     private val mapillary = mockk<MapillaryClient>()
     private val photoUpdates = mockk<SchneaggguessPhotoUpdates>(relaxed = true)
     private val rateLimitService = mockk<RateLimitService>(relaxed = true)
-    private val regionService = SchneaggguessRegionService()
+    private val regionService = schneaggguessTestRegions
     private val photoPicker = SchneaggguessPhotoPicker(mapillary, photoUpdates, regionService).apply { random = Random(3) }
     private val service = SchneaggguessService(regionService, photoRepository, photoPicker, photoUpdates, rateLimitService).apply {
         random = Random(3)

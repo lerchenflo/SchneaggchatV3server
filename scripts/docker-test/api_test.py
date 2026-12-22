@@ -517,9 +517,10 @@ def as_client(method, path, headers, tok=None):
             return r.status, r.headers.get('Content-Type', ''), r.read().decode(errors='replace')
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get('Content-Type', ''), e.read().decode(errors='replace')
-for app, headers, tok in (('android app', ANDROID_APP, ta), ('ios app', IOS_APP, A2['accessToken'])):
+# dave and bob are copies without a picture file; the testaccount has one from the start (the snail)
+for app, headers, tok, own_id in (('android app', ANDROID_APP, td, d), ('ios app', IOS_APP, tb, b)):
     for method, path, want, want_type in (('GET', '/users/availableusers', 200, 'application/json'),  # logged in: data
-                                          ('GET', f'/users/profilepic/{a}', 404, ''),               # logged in, no picture uploaded yet
+                                          ('GET', f'/users/profilepic/{own_id}', 404, ''),          # logged in, no picture uploaded yet
                                           ('GET', '/users/does-not-exist', 404, ''),                # logged in, unknown route
                                           ('POST', '/users/availableusers', 405, '')):              # logged in, wrong method
         status, ctype, body = as_client(method, path, headers, tok)

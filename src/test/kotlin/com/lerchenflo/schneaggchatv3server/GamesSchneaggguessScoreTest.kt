@@ -5,7 +5,6 @@ import com.lerchenflo.schneaggchatv3server.games.model.Difficulty
 import com.lerchenflo.schneaggchatv3server.games.model.Game
 import com.lerchenflo.schneaggchatv3server.games.model.GameScore
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.repository.GameScoreRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.user.UserLookupService
@@ -43,7 +42,7 @@ class GamesSchneaggguessScoreTest {
         userLookupService = userLookupService,
         loggingService = mockk(relaxed = true),
         friendsLookupService = mockk(),
-        schneaggguessRegionService = SchneaggguessRegionService(),
+        schneaggguessRegionService = schneaggguessTestRegions,
         schneaggguessDailyRepository = dailyRepository,
     )
 

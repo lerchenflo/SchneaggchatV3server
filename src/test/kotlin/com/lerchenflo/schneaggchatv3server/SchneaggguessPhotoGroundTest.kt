@@ -3,7 +3,6 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.GridCell
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoGround
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPoolService
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.areaMeters
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.gridCellOf
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.RegionLevel
@@ -22,7 +21,7 @@ import kotlin.test.assertTrue
 /** Where a region's photos come from and how it is split into areas (docs/schneaggguess-plan.md, S26, S27). */
 class SchneaggguessPhotoGroundTest {
 
-    private val regionService = SchneaggguessRegionService()
+    private val regionService = schneaggguessTestRegions
 
     private fun groundOf(regionId: String): SchneaggguessPhotoGround {
         val region = regionService.find(regionId)!!
