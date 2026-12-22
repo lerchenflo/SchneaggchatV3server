@@ -1,6 +1,5 @@
 package com.lerchenflo.schneaggchatv3server
 
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.RegionLevel
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
@@ -17,7 +16,7 @@ import kotlin.test.assertTrue
 /** The region seed (docs/schneaggguess-plan.md, S4 to S7, S26, S30) and the outline math of [GeoUtils]. */
 class SchneaggguessRegionTest {
 
-    private val regionService = SchneaggguessRegionService()
+    private val regionService = schneaggguessTestRegions
 
     private fun square(west: Double, south: Double, size: Double) = listOf(
         listOf(west, south), listOf(west + size, south), listOf(west + size, south + size),
@@ -75,15 +74,35 @@ class SchneaggguessRegionTest {
         assertEquals(listOf("europe", "AT", "AT-8", "AT-8-803", "AT-8-80301", "AT-8-80301-TOWN"), regionsAt(47.4130, 9.7417), "Dornbirn")
         assertEquals(listOf("europe", "AT", "AT-8", "AT-8-801"), regionsAt(47.2080, 10.1417), "Lech")
         assertEquals(listOf("europe", "AT"), regionsAt(48.2085, 16.3727), "Vienna")
-        assertEquals(listOf("europe"), regionsAt(47.1410, 9.5215), "Vaduz")
-        assertEquals(emptyList(), regionsAt(28.12, -15.43), "Las Palmas")
-        assertEquals(emptyList(), regionsAt(56.84, 60.6), "Yekaterinburg")
+        assertEquals(listOf("europe", "LI"), regionsAt(47.1410, 9.5215), "Vaduz")
+        assertEquals(listOf("asia"), regionsAt(56.84, 60.6), "Yekaterinburg")
     }
 
     @Test
-    fun `sample points exist down to countries only and lie inside of their region`() {
+    fun `big cities lie in their continent and their country`() {
+        assertEquals(listOf("europe", "IT"), regionsAt(41.9000, 12.5000), "Rome")
+        assertEquals(listOf("europe", "FR"), regionsAt(48.8570, 2.3520), "Paris")
+        assertEquals(listOf("europe", "GB"), regionsAt(51.5070, -0.1280), "London")
+        assertEquals(listOf("north-america", "US"), regionsAt(40.7128, -74.0060), "New York")
+        assertEquals(listOf("asia", "JP"), regionsAt(35.6812, 139.7671), "Tokyo")
+        assertEquals(listOf("south-america", "BR"), regionsAt(-22.9068, -43.1729), "Rio")
+        assertEquals(listOf("oceania", "AU"), regionsAt(-33.8688, 151.2093), "Sydney")
+        assertEquals(listOf("africa"), regionsAt(-1.2864, 36.8172), "Nairobi")
+        assertEquals(listOf("south-america"), regionsAt(-34.6037, -58.3816), "Buenos Aires")
+        assertEquals(listOf("oceania"), regionsAt(-36.8485, 174.7633), "Auckland")
+    }
+
+    @Test
+    fun `overseas areas count to no country`() {
+        assertEquals(listOf("north-america"), regionsAt(21.3069, -157.8583), "Honolulu")
+        assertEquals(listOf("south-america"), regionsAt(4.9224, -52.3135), "Cayenne")
+        assertEquals(emptyList(), regionsAt(28.12, -15.43), "Las Palmas")
+    }
+
+    @Test
+    fun `sample points exist down to countries without settlements and lie inside of their region`() {
         regionService.regions.forEach { region ->
-            val hasSamplePoints = region.level <= RegionLevel.COUNTRY
+            val hasSamplePoints = region.level <= RegionLevel.COUNTRY && regionService.settlementsOf(region) == null
             assertEquals(hasSamplePoints, region.samplePoints.isNotEmpty(), region.id)
             region.outline?.let { outline ->
                 assertTrue(region.samplePoints.all { (long, lat) -> GeoUtils.contains(outline, LatLong(lat, long)) }, region.id)
@@ -92,11 +111,17 @@ class SchneaggguessRegionTest {
     }
 
     @Test
-    fun `Vorarlberg and every region in it share the settlements, the others have none`() {
+    fun `Vorarlberg with every region in it and Liechtenstein have settlements, the others none`() {
         val ofVorarlberg = assertNotNull(regionService.settlementsOf(regionService.find("AT-8")!!))
+        val ofLiechtenstein = assertNotNull(regionService.settlementsOf(regionService.find("LI")!!))
+        assertTrue(GeoUtils.contains(ofLiechtenstein, LatLong(47.1410, 9.5215)), "Vaduz")
 
         regionService.regions.forEach { region ->
-            val expected = if (region.id.startsWith("AT-8")) ofVorarlberg else null
+            val expected = when {
+                region.id.startsWith("AT-8") -> ofVorarlberg
+                region.id == "LI" -> ofLiechtenstein
+                else -> null
+            }
             assertEquals(expected, regionService.settlementsOf(region), region.id)
         }
     }

@@ -4,25 +4,29 @@
   schneaggguess_regions.json       the regions with their outlines
   schneaggguess_settlements.json   the towns and villages photos are taken from
 
-Usage: python3 scripts/schneaggguess_regions.py [--cache DIR]
+Usage: python3 scripts/schneaggguess_regions.py [--cache DIR] [--osm-files DIR]
 
-  --cache DIR   keep the downloads in DIR and reuse them on the next run
+  --cache DIR       keep the downloads in DIR and reuse them on the next run
+  --osm-files DIR   folder with OpenStreetMap files of whole countries from download.geofabrik.de
+                    (e.g. austria-latest.osm.pbf), only read; countries without a file come from Overpass
 
-Needs shapely >= 2.1 (python3 -m venv venv && venv/bin/pip install shapely).
+Needs Python >= 3.10 and shapely >= 2.1, with --osm-files also osmium
+(python3 -m venv venv && venv/bin/pip install shapely osmium).
 
 A new region: add a line to REGIONS with its official code and its OpenStreetMap relation id, run the
 script, release the server. The app needs no update.
 """
 
 import argparse
+import io
 import json
 import math
 import random
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -40,13 +44,20 @@ REGIONS_FILE = SEED_DIR / "schneaggguess_regions.json"
 SETTLEMENTS_FILE = SEED_DIR / "schneaggguess_settlements.json"
 
 USER_AGENT = "region-outline-builder"
-OVERPASS = "https://overpass-api.de/api/interpreter"
+# Tried in turn: each of them is often too busy to answer
+OVERPASS_SERVERS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+]
 NATURAL_EARTH = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson"
 COUNTRIES_FILE = "ne_50m_admin_0_countries.geojson"
 DETAILED_COUNTRIES_FILE = "ne_10m_admin_0_countries.geojson"
+GEONAMES = "https://download.geonames.org/export/dump/cities1000.zip"
 PLACES_FILE = "ne_10m_populated_places_simple.geojson"
 
-DOWNLOAD_ATTEMPTS = 6
+DOWNLOAD_ATTEMPTS = 12
+DOWNLOAD_MAX_WAIT_SECONDS = 30
 DOWNLOAD_TIMEOUT_SECONDS = 90
 
 # Same radius as GeoUtils on the server.
@@ -54,7 +65,8 @@ EARTH_RADIUS_METERS = 6_371_000.0
 
 CREDITS = [
     "Region outlines: © OpenStreetMap contributors, Open Database License (ODbL)",
-    "Places in the countries: © OpenStreetMap contributors, Open Database License (ODbL)",
+    "Towns and villages of Austria: © OpenStreetMap contributors, Open Database License (ODbL)",
+    "Towns of the other countries: GeoNames (geonames.org), CC BY 4.0",
     "Outlines of the continents and of the countries other than Austria and Liechtenstein, sample points of World and continents: Natural Earth, public domain",
 ]
 SETTLEMENT_CREDITS = [
@@ -73,6 +85,11 @@ EUROPE_COAST_BUFFER_DEGREES = 0.05
 SETTLEMENT_REGIONS = ["AT-8", "LI"]
 # Too big for outlines: photos are searched around the towns and villages instead.
 OSM_PLACE_REGIONS = ["AT"]
+# Names of the files in --osm-files, by country code
+OSM_FILES = {
+    "AT": "austria-latest.osm.pbf",
+    "LI": "liechtenstein-latest.osm.pbf",
+}
 
 SETTLEMENT_LANDUSE = "residential|commercial|retail|industrial"
 # Joins quarters across streets, rivers and small parks, and leaves a rim for the streets at the edge.
@@ -101,24 +118,21 @@ class NaturalEarthArea:
     clip: object
     tolerance_degrees: float
     coast_buffer_degrees: float
-    # Where the OpenStreetMap towns of a country come from, a key of TOWN_BOXES; continents have none
-    towns: str | None = None
 
 
-# south, west, north, east: a few big queries instead of one per country
-TOWN_BOXES = {
-    "europe": (35, -11, 72, 32),
-    "usa": (24, -125, 50, -66),
-    "canada": (41, -142, 72, -52),
-    "brazil": (-34, -74, 6, -34),
-    "japan": (24, 122, 46, 146),
-    "australia": (-44, 112, -10, 154),
-}
+# Places with fewer people only count where an area has no town
+TOWN_MIN_POPULATION = 5000
+# Quarters of a city, and places nobody lives in any more
+GEONAMES_NO_TOWN = {"PPLX", "PPLH", "PPLCH", "PPLQ", "PPLW"}
 # Enough for variety; a pool holds 1 to 3 photos per area anyway (S27)
 TOWNS_PER_AREA = 10
 AREAS_PER_DIAGONAL = 25
 # Islands below this share of the whole region only make the outline bigger
 MIN_ISLAND_SHARE = 0.0002
+# On a continent islands of the size of Oahu (Honolulu) stay
+CONTINENT_MIN_ISLAND_SQUARE_DEGREES = 0.3
+# Twice the tolerance, so simplifying cuts off no city at the coast (Rio)
+CONTINENT_COAST_BUFFER_DEGREES = 0.1
 
 
 @dataclass(frozen=True)
@@ -195,23 +209,23 @@ BIG_REGIONS = [
 
 
 def european_country(clip=EUROPE_BOX) -> NaturalEarthArea:
-    return NaturalEarthArea(clip, 0.01, 0.01, towns="europe")
+    return NaturalEarthArea(clip, 0.01, 0.01)
 
 
 # The boxes cut off overseas areas and everything beyond the 180° meridian, which outlines must not cross.
 NATURAL_EARTH_AREAS = {
-    "asia": NaturalEarthArea(box(25, -12, 180, 72), 0.05, 0.05),
-    "africa": NaturalEarthArea(box(-26, -36, 64, 38), 0.05, 0.05),
-    "north-america": NaturalEarthArea(box(-170, 5, -50, 72), 0.05, 0.05),
-    "south-america": NaturalEarthArea(box(-82, -56, -34, 13), 0.05, 0.05),
-    "oceania": NaturalEarthArea(box(112, -48, 180, 21), 0.05, 0.05),
+    "asia": NaturalEarthArea(box(25, -12, 180, 72), 0.05, CONTINENT_COAST_BUFFER_DEGREES),
+    "africa": NaturalEarthArea(box(-26, -36, 64, 38), 0.05, CONTINENT_COAST_BUFFER_DEGREES),
+    "north-america": NaturalEarthArea(box(-170, 5, -50, 72), 0.05, CONTINENT_COAST_BUFFER_DEGREES),
+    "south-america": NaturalEarthArea(box(-82, -56, -34, 13), 0.05, CONTINENT_COAST_BUFFER_DEGREES),
+    "oceania": NaturalEarthArea(box(112, -48, 180, 21), 0.05, CONTINENT_COAST_BUFFER_DEGREES),
     **{country: european_country() for country in "IT DE CH SI HU SK CZ FR ES PT GB IE NL BE PL HR GR DK SE FI".split()},
     "NO": european_country(box(4, 57, 32, 72)),  # without Jan Mayen and Svalbard
-    "US": NaturalEarthArea(box(-125, 24, -66, 50), 0.03, 0.01, towns="usa"),  # the 48 states on the mainland
-    "CA": NaturalEarthArea(box(-142, 41, -52, 72), 0.03, 0.01, towns="canada"),
-    "BR": NaturalEarthArea(box(-74, -34, -34, 6), 0.03, 0.01, towns="brazil"),
-    "JP": NaturalEarthArea(box(122, 24, 146, 46), 0.02, 0.01, towns="japan"),
-    "AU": NaturalEarthArea(box(112, -44, 154, -10), 0.03, 0.01, towns="australia"),
+    "US": NaturalEarthArea(box(-125, 24, -66, 50), 0.03, 0.01),  # the 48 states on the mainland
+    "CA": NaturalEarthArea(box(-142, 41, -52, 72), 0.03, 0.01),
+    "BR": NaturalEarthArea(box(-74, -34, -34, 6), 0.03, 0.01),
+    "JP": NaturalEarthArea(box(122, 24, 146, 46), 0.02, 0.01),
+    "AU": NaturalEarthArea(box(112, -44, 154, -10), 0.03, 0.01),
 }
 # Natural Earth counts all of Russia to Europe and French Guiana to France.
 RUSSIA_IN_ASIA = box(60, 40, 180, 72)
@@ -230,81 +244,148 @@ def town_of(municipality: Region) -> Region:
 REGIONS += [town_of(region) for region in REGIONS if region.level == "MUNICIPALITY"] + BIG_REGIONS
 
 
-def download(url: str, form: dict | None = None) -> bytes:
+def download(urls: list[str], parse, form: dict | None = None):
+    """What [parse] makes of the answer; when it raises a ValueError, the download is tried again."""
     body = urllib.parse.urlencode(form).encode() if form else None
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        url = urls[(attempt - 1) % len(urls)]
         try:
             request = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-                return response.read()
-        except (urllib.error.URLError, TimeoutError) as error:
+                return parse(response.read())
+        # ValueError: a busy Overpass server also answers 200 with an error page
+        except (OSError, ValueError) as error:
             if attempt == DOWNLOAD_ATTEMPTS:
                 raise
-            wait_seconds = 2 ** attempt
+            wait_seconds = min(2 ** attempt, DOWNLOAD_MAX_WAIT_SECONDS)
             print(f"{url}: {error}, next try in {wait_seconds} s", file=sys.stderr)
             time.sleep(wait_seconds)
     raise AssertionError("unreachable")
 
 
-def cached_json(cache: Path | None, name: str, url: str, form: dict | None = None) -> dict:
+def overpass_answer(content: bytes) -> dict:
+    answer = json.loads(content)
+    # Overpass answers 200 with a part of the data when a query runs out of time or memory
+    if "remark" in answer:
+        raise ValueError(answer["remark"])
+    return answer
+
+
+def cached(cache: Path | None, name: str, load) -> dict:
     if cache and (cache / name).exists():
         return json.loads((cache / name).read_bytes())
-    content = download(url, form)
-    parsed = json.loads(content)
+    content = load()
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
-        (cache / name).write_bytes(content)
-    return parsed
+        (cache / name).write_text(json.dumps(content), encoding="utf-8")
+    return content
+
+
+def natural_earth(cache: Path | None, name: str) -> dict:
+    return cached(cache, name, lambda: download([f"{NATURAL_EARTH}/{name}"], json.loads))
 
 
 def overpass(cache: Path | None, name: str, query: str) -> list[dict]:
-    answer = cached_json(cache, name, OVERPASS, {"data": query})
-    # Overpass answers 200 with a part of the data when a query runs out of time or memory
-    if "remark" in answer:
-        raise SystemExit(f"{name}: {answer['remark']}")
-    return answer["elements"]
+    return cached(cache, name, lambda: download(OVERPASS_SERVERS, overpass_answer, {"data": query}))["elements"]
 
 
-def load_osm(cache: Path | None) -> tuple[dict[int, dict], dict[str, list[dict]], dict[str, list[dict]], dict[str, list[dict]]]:
-    """Relations, land use, places and towns one after the other: Overpass allows only a few queries at once."""
-    return load_osm_relations(cache), load_osm_landuse(cache), load_osm_places(cache), load_osm_towns(cache)
+def osm_file(osm_files: Path | None, region_id: str) -> Path | None:
+    """The file of the country [region_id] lies in, null when there is none."""
+    name = OSM_FILES.get(region_id.split("-")[0])
+    return osm_files / name if osm_files and name and (osm_files / name).exists() else None
+
+
+def places_in_file(file: Path, kinds: list[str]) -> dict:
+    """Like the answer of an Overpass query for the nodes with one of these place tags."""
+    import osmium
+
+    print(f"Reading the places of {file.name}", file=sys.stderr)
+    wanted = osmium.filter.TagFilter(*(("place", kind) for kind in kinds))
+    nodes = osmium.FileProcessor(str(file), osmium.osm.NODE).with_filter(wanted)
+    return {"elements": [{"type": "node", "id": node.id, "lat": node.lat, "lon": node.lon} for node in nodes]}
+
+
+def landuse_in_file(file: Path, outline) -> dict:
+    """Like the answer of an Overpass query for the settlement land use in [outline], every area as a relation."""
+    import osmium
+
+    print(f"Reading the land use of {file.name}", file=sys.stderr)
+
+    def member(role: str, ring) -> dict:
+        return {"type": "way", "role": role, "geometry": [{"lat": node.lat, "lon": node.lon} for node in ring]}
+
+    wanted = osmium.filter.TagFilter(*(("landuse", kind) for kind in SETTLEMENT_LANDUSE.split("|")))
+    elements = []
+    for area in osmium.FileProcessor(str(file)).with_areas(wanted).with_filter(wanted):
+        if not area.is_area():
+            continue
+        members = []
+        for ring in area.outer_rings():
+            members.append(member("outer", ring))
+            members += [member("inner", hole) for hole in area.inner_rings(ring)]
+        element = {"type": "relation", "id": area.orig_id(), "members": members}
+        if relation_outline(element).intersects(outline):
+            elements.append(element)
+    return {"elements": elements}
+
+
+def geonames_towns(content: bytes) -> dict[str, list[dict]]:
+    """By country code."""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        lines = archive.read("cities1000.txt").decode("utf-8").splitlines()
+    towns = defaultdict(list)
+    for columns in (line.split("\t") for line in lines):
+        lat, lon, kind, country, population = columns[4], columns[5], columns[7], columns[8], columns[14]
+        if country in NATURAL_EARTH_AREAS and kind not in GEONAMES_NO_TOWN:
+            towns[country].append({"lat": float(lat), "lon": float(lon), "population": int(population or 0)})
+    return towns
+
+
+def load_towns(cache: Path | None) -> dict[str, list[dict]]:
+    return cached(cache, "geonames_towns.json", lambda: download([GEONAMES], geonames_towns))
+
+
+def load_osm(cache: Path | None, osm_files: Path | None) -> tuple[dict[int, dict], dict[str, list[dict]], dict[str, list[dict]]]:
+    relations = load_osm_relations(cache)
+    return relations, load_osm_landuse(cache, osm_files, relations), load_osm_places(cache, osm_files)
+
+
+def osm_relation_of(region_id: str) -> int:
+    return next(region.osm_relation for region in REGIONS if region.id == region_id)
 
 
 def osm_area_id(region_id: str) -> int:
-    return 3_600_000_000 + next(region.osm_relation for region in REGIONS if region.id == region_id)
+    return 3_600_000_000 + osm_relation_of(region_id)
 
 
-def load_osm_landuse(cache: Path | None) -> dict[str, list[dict]]:
-    return {
-        region_id: overpass(
-            cache, f"osm_landuse_{region_id}.json",
+def load_osm_landuse(cache: Path | None, osm_files: Path | None, relations: dict[int, dict]) -> dict[str, list[dict]]:
+    def load(region_id: str) -> list[dict]:
+        name = f"osm_landuse_{region_id}.json"
+        if file := osm_file(osm_files, region_id):
+            outline = relation_outline(relations[osm_relation_of(region_id)])
+            return cached(cache, name, lambda: landuse_in_file(file, outline))["elements"]
+        return overpass(
+            cache, name,
             f'[out:json][timeout:80];area({osm_area_id(region_id)})->.region;'
             f'(way(area.region)[landuse~"^({SETTLEMENT_LANDUSE})$"];'
             f'rel(area.region)[type=multipolygon][landuse~"^({SETTLEMENT_LANDUSE})$"];);out geom;',
         )
-        for region_id in SETTLEMENT_REGIONS
-    }
+
+    return {region_id: load(region_id) for region_id in SETTLEMENT_REGIONS}
 
 
-def load_osm_places(cache: Path | None) -> dict[str, list[dict]]:
-    return {
-        region_id: overpass(
-            cache, f"osm_places_{region_id}.json",
+def load_osm_places(cache: Path | None, osm_files: Path | None) -> dict[str, list[dict]]:
+    def load(region_id: str) -> list[dict]:
+        name = f"osm_places_{region_id}.json"
+        if file := osm_file(osm_files, region_id):
+            return cached(cache, name, lambda: places_in_file(file, ["city", "town", "village"]))["elements"]
+        return overpass(
+            cache, name,
             f'[out:json][timeout:80];area({osm_area_id(region_id)})->.region;'
             f'node(area.region)[place~"^(city|town|village)$"];out skel;',
         )
-        for region_id in OSM_PLACE_REGIONS
-    }
 
-
-def load_osm_towns(cache: Path | None) -> dict[str, list[dict]]:
-    return {
-        name: overpass(
-            cache, f"osm_towns_{name}.json",
-            f'[out:json][timeout:100];node[place~"^(city|town)$"]({",".join(map(str, bounds))});out skel;',
-        )
-        for name, bounds in TOWN_BOXES.items()
-    }
+    return {region_id: load(region_id) for region_id in OSM_PLACE_REGIONS}
 
 
 def load_osm_relations(cache: Path | None) -> dict[int, dict]:
@@ -372,7 +453,10 @@ def natural_earth_outline(region: Region, countries: dict, detailed_countries: d
     whole = unary_union(shapes).intersection(area.clip).buffer(area.coast_buffer_degrees).simplify(area.tolerance_degrees)
     rounded = shapely.set_precision(whole.intersection(box(-180, -90, 180, 90)), 10 ** -DETAIL_BY_LEVEL["CONTINENT"].decimals)
     polygons = [Polygon(polygon.exterior) for polygon in as_polygons(rounded)] if region.level == "CONTINENT" else as_polygons(rounded)
-    kept = [polygon for polygon in polygons if polygon.area >= rounded.area * MIN_ISLAND_SHARE]
+    min_island = rounded.area * MIN_ISLAND_SHARE
+    if region.level == "CONTINENT":
+        min_island = min(min_island, CONTINENT_MIN_ISLAND_SQUARE_DEGREES)
+    kept = [polygon for polygon in polygons if polygon.area >= min_island]
     return MultiPolygon([shapely.geometry.polygon.orient(polygon) for polygon in sorted(kept, key=lambda polygon: -polygon.area)])
 
 
@@ -436,16 +520,21 @@ def osm_places_inside(nodes: list[dict], outline: MultiPolygon) -> list:
     return [list(point) for point in sorted(points) if contains(Point(point))]
 
 
-def spread_towns(nodes: list[dict], outline: MultiPolygon, diagonal: int) -> list:
+def spread_towns(towns: list[dict], outline: MultiPolygon, diagonal: int) -> list:
     """Up to TOWNS_PER_AREA random ones per area of the server's grid, so crowded areas don't fill the seed."""
     cell_degrees = diagonal / AREAS_PER_DIAGONAL / (math.pi * EARTH_RADIUS_METERS / 180)
-    by_area = defaultdict(list)
-    for lon, lat in osm_places_inside(nodes, outline):
-        row = math.floor(lat / cell_degrees)
-        column = math.floor(lon * math.cos(math.radians((row + 0.5) * cell_degrees)) / cell_degrees)
-        by_area[row, column].append([lon, lat])
+
+    def by_area(places: list[dict]) -> dict[tuple, list]:
+        areas = defaultdict(list)
+        for lon, lat in osm_places_inside(places, outline):
+            row = math.floor(lat / cell_degrees)
+            column = math.floor(lon * math.cos(math.radians((row + 0.5) * cell_degrees)) / cell_degrees)
+            areas[row, column].append([lon, lat])
+        return areas
+
+    chosen = by_area(towns) | by_area([town for town in towns if town["population"] >= TOWN_MIN_POPULATION])
     chooser = random.Random(0)  # the same seed file from the same data
-    return sorted(point for points in by_area.values() for point in chooser.sample(points, min(len(points), TOWNS_PER_AREA)))
+    return sorted(point for points in chosen.values() for point in chooser.sample(points, min(len(points), TOWNS_PER_AREA)))
 
 
 def landuse_polygon(element: dict):
@@ -484,13 +573,14 @@ def town_outline(settlements: list[Polygon], municipality: MultiPolygon) -> Mult
     return MultiPolygon([shapely.geometry.polygon.orient(max(as_polygons(rounded), key=lambda part: part.area))])
 
 
-def build_seeds(cache: Path | None) -> tuple[dict, dict]:
+def build_seeds(cache: Path | None, osm_files: Path | None) -> tuple[dict, dict]:
     with ThreadPoolExecutor() as pool:
-        osm_job = pool.submit(load_osm, cache)
-        countries_job = pool.submit(cached_json, cache, COUNTRIES_FILE, f"{NATURAL_EARTH}/{COUNTRIES_FILE}")
-        detailed_job = pool.submit(cached_json, cache, DETAILED_COUNTRIES_FILE, f"{NATURAL_EARTH}/{DETAILED_COUNTRIES_FILE}")
-        places_job = pool.submit(cached_json, cache, PLACES_FILE, f"{NATURAL_EARTH}/{PLACES_FILE}")
-        relations, landuse, osm_places, osm_towns = osm_job.result()
+        osm_job = pool.submit(load_osm, cache, osm_files)
+        countries_job = pool.submit(natural_earth, cache, COUNTRIES_FILE)
+        detailed_job = pool.submit(natural_earth, cache, DETAILED_COUNTRIES_FILE)
+        places_job = pool.submit(natural_earth, cache, PLACES_FILE)
+        towns_job = pool.submit(load_towns, cache)
+        (relations, landuse, osm_places), country_towns = osm_job.result(), towns_job.result()
         countries, detailed_countries, places = countries_job.result(), detailed_job.result(), places_job.result()
 
     exact_by_level: dict[str, dict[str, object]] = {}
@@ -533,7 +623,7 @@ def build_seeds(cache: Path | None) -> tuple[dict, dict]:
         elif region.id in OSM_PLACE_REGIONS:
             entry["samplePoints"] = osm_places_inside(osm_places[region.id], outline)
         elif region.level == "COUNTRY" and region.id not in SETTLEMENT_REGIONS:
-            entry["samplePoints"] = spread_towns(osm_towns[NATURAL_EARTH_AREAS[region.id].towns], outline, entry["diagonalMeters"])
+            entry["samplePoints"] = spread_towns(country_towns[region.id], outline, entry["diagonalMeters"])
         entries.append(entry)
 
     report_quality(exact_by_level, outlines, entries)
@@ -597,7 +687,9 @@ def write_seeds(regions: dict, settlements: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cache", type=Path)
-    write_seeds(*build_seeds(parser.parse_args().cache))
+    parser.add_argument("--osm-files", type=Path)
+    args = parser.parse_args()
+    write_seeds(*build_seeds(args.cache, args.osm_files))
 
 
 if __name__ == "__main__":
