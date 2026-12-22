@@ -431,6 +431,13 @@ class LiveLobbyTest {
     }
 
     @Test
+    fun `30 matches run at once, the next start is refused`() {
+        val hosts = (1..31).map { world.player("p$it").also { host -> world.lobby("BIG", host) } }
+        val answers = hosts.map { it.ready(); it.send("""{"type":"start"}""") }
+        assertEquals(List(30) { null } + "SERVER_FULL", answers)
+    }
+
+    @Test
     fun `too many frames are dropped, and a long flood closes the socket`() {
         val limit = FrameRateLimit(0)
         repeat(60) { assertEquals(FrameRateLimit.Verdict.OK, limit.check(0)) }

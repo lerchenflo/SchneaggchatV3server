@@ -1,0 +1,140 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.LiveFriends
+import com.lerchenflo.schneaggchatv3server.games.live.LiveGameSocketHandler
+import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessPhotos
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.SchneaggguessLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.bson.types.ObjectId
+import org.junit.jupiter.api.Test
+import org.springframework.web.socket.CloseStatus
+import org.springframework.web.socket.PongMessage
+import org.springframework.web.socket.TextMessage
+import org.springframework.web.socket.WebSocketSession
+import java.security.Principal
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Connection rules that depend on time or on a full server (docs/LIVE_GAMES_SERVER_PLAN.md, section 3), with the real limits. */
+class LiveSocketHandlerTest {
+
+    private val service = mockk<SchneaggguessService> { every { listedRegions() } returns listOf(schneaggguessTestRegions.find("AT-8")!!) }
+    private val photos = mockk<GuessPhotos> { every { pick(any(), any(), any()) } returns null }
+    private val world = LiveWorld(SchneaggguessLiveDefinition(service, schneaggguessTestRegions, photos, testRoundSeconds = 0))
+    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } returns emptySet() }, world.manager, world.scheduler)
+        .also { it.now = { world.time } }
+
+    /** A socket as the container hands it over; closing it reports back like the container does. */
+    private inner class Socket(userId: ObjectId? = ObjectId.get(), hello: Boolean = true) {
+        val sent = mutableListOf<String>()
+        var closedWith: CloseStatus? = null
+        val session = mockk<WebSocketSession>(relaxed = true) {
+            every { principal } returns userId?.let { id -> Principal { id.toHexString() } }
+            every { attributes } returns HashMap()
+            every { sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { sent += it.payload } }
+            every { close(any()) } answers {
+                if (closedWith == null) {
+                    closedWith = firstArg()
+                    handler.afterConnectionClosed(self as WebSocketSession, firstArg())
+                }
+            }
+        }
+
+        init {
+            handler.afterConnectionEstablished(session)
+            if (hello) send("""{"type":"hello","protocol":1}""")
+        }
+
+        fun send(text: String) = handler.handleMessage(session, TextMessage(text))
+        fun pong() = handler.handleMessage(session, PongMessage())
+    }
+
+    private fun pass(millis: Long, vararg answering: Socket) {
+        repeat((millis / 1_000).toInt()) {
+            world.time += 1_000
+            answering.forEach { it.pong() }
+            handler.closeOverdue()
+        }
+    }
+
+    @Test
+    fun `a socket without a user is closed`() {
+        assertEquals(CloseStatus.POLICY_VIOLATION.code, Socket(userId = null).closedWith?.code)
+    }
+
+    @Test
+    fun `no hello within 10 seconds closes with 4002`() {
+        val silent = Socket(hello = false)
+        pass(10_000)
+        assertNull(silent.closedWith)
+        pass(1_000)
+        assertEquals(LiveConnections.NO_HELLO, silent.closedWith)
+        assertEquals(0, world.connections.waiting().size)
+    }
+
+    @Test
+    fun `without a pong for 40 seconds the connection counts as dead`() {
+        val dead = Socket()
+        val alive = Socket()
+        pass(40_000, alive)
+        assertNull(dead.closedWith)
+        pass(1_000, alive)
+        assertEquals(CloseStatus.SESSION_NOT_RELIABLE, dead.closedWith)
+        assertNull(alive.closedWith)
+        assertEquals(1, world.connections.online().size)
+    }
+
+    @Test
+    fun `after an hour the token is checked again, but never during a match`() {
+        val idle = Socket()
+        val player = Socket()
+        player.send("""{"type":"createLobby","gameId":"SCHNEAGGGUESS_LIVE","visibility":"PUBLIC"}""")
+        pass(LiveLimits.MAX_CONNECTION_AGE_MS - 1_000, idle, player)
+        player.send("""{"type":"setReady","ready":true}""")
+        player.send("""{"type":"start"}""")
+        assertTrue("STARTING" in player.sent.last { "\"lobby\"" in it })
+        pass(2_000, idle, player)
+        assertEquals(LiveConnections.LOG_IN_AGAIN, idle.closedWith)
+        assertNull(player.closedWith)
+
+        player.send("""{"type":"cancelStart"}""")
+        pass(1_000, player)
+        assertEquals(LiveConnections.LOG_IN_AGAIN, player.closedWith)
+    }
+
+    @Test
+    fun `connection 501 is refused, a connected user may still reconnect`() {
+        val first = ObjectId.get()
+        Socket(first)
+        repeat(LiveLimits.MAX_CONNECTIONS - 1) { Socket() }
+        val refused = Socket()
+        assertTrue("SERVER_FULL" in refused.sent.single())
+        assertEquals(CloseStatus.SERVICE_OVERLOAD, refused.closedWith)
+        assertEquals(LiveLimits.MAX_CONNECTIONS, world.connections.online().size)
+
+        val again = Socket(first)
+        assertNull(again.closedWith)
+        assertTrue("welcome" in again.sent.first())
+        assertEquals(LiveLimits.MAX_CONNECTIONS, world.connections.online().size)
+    }
+
+    @Test
+    fun `a client that does not read is cut off`() {
+        val session = mockk<WebSocketSession>(relaxed = true)
+        val held = ArrayDeque<Runnable>()
+        val connection = LiveConnection(ObjectId.get(), session, { held += it }) { world.time }
+        repeat(LiveLimits.MAX_WAITING_CHARS / 1_000) { connection.sendText("x".repeat(1_000)) }
+        assertEquals(1, held.size, "one writer")
+        connection.sendText("x".repeat(1_000))
+        held.toList().forEach { it.run() }
+        verify(exactly = 0) { session.sendMessage(any()) }
+        verify(exactly = 1) { session.close(CloseStatus.SESSION_NOT_RELIABLE) }
+    }
+}
