@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_yatzi_match, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -100,7 +100,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -258,6 +258,51 @@ def odd_one_out_crowd(*players):
               f"round {r['round']}: the fastest right tap wins", r)
     won = [r['winnerId'] for r in rounds]
     check(ends[0] and all(s['points'] == won.count(s['userId']) for s in ends[0]['standings']), 'points = rounds won')
+
+
+def yatzi(host, second, third, watcher):
+    """A whole match with three players, one of them reconnects in between; refused moves."""
+    players = (host, second, third)
+    for player in (*players, watcher):
+        player.connect()
+    lobby_id = make_lobby(host, second, third)
+    host.socket.send(type='setGame', gameId='YATZI_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'YATZI_LIVE')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 4)
+    for player in players:
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == 3)
+    host.socket.send(type='start')
+    first = watcher.wait_game('state', 10, turn=1)
+    check(first and first['dice'] == [] and first['rollsLeft'] == 3 and len(first['players']) == 3, 'yatzi starts', first)
+    mover = next(p for p in players if p.id == first['currentPlayerId'])
+    other = next(p for p in players if p is not mover)
+    equal(mover.ask_game(t='score', turn=1, category='CHANCE'), 'BAD_MOVE', 'nothing rolled yet')
+    equal(mover.ask_game(t='roll', turn=1, keep=[1]), 'BAD_MOVE', 'nothing to keep yet')
+    equal(mover.ask_game(t='roll', turn=1, keep=['1']), 'BAD_MESSAGE', 'a text as die')
+    equal(other.ask_game(t='roll', turn=1, keep=[]), 'NOT_YOUR_TURN', 'not your turn')
+    equal(watcher.ask_game(t='roll', turn=1, keep=[]), 'NOT_PLAYER', 'a spectator can not roll')
+    mover.game(t='roll', turn=1, keep=[], dice=[6, 6, 6, 6, 6])
+    equal(mover.ask_game(t='roll', turn=1, keep=[]), 'NOT_YOUR_TURN', 'a double tap rolls once')
+    rolled = watcher.wait_game('state', 5, turn=2)
+    check(rolled and len(rolled['dice']) == 5 and rolled['rollsLeft'] == 2, 'everybody sees the dice', rolled)
+    other.connect()
+    equal(other.wait_game('state', 5), rolled, 'a reconnect brings back the whole match')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_yatzi_match(p, (0, .03))})) for p in players]
+    [t.start() for t in threads]
+    [t.join(150) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
+    check(end and all(len(p['scores']) == 15 for p in end['players']), 'all cards are full')
+    turns = {s['lastTurn']['userId'] + s['lastTurn']['category']: s['lastTurn'] for s in watcher.games('state') if s['lastTurn']}
+    check(len(turns) >= 44 and all(yatzi_points(t['dice'])[t['category']] == t['points'] for t in turns.values()), 'every score is right', len(turns))
+    values = [d['value'] for s in watcher.games('state') for d in s['dice'] if not d['isKept']]
+    check(set(values) == {1, 2, 3, 4, 5, 6}, 'the server rolls all numbers', set(values))
+    best = max(p['totalScore'] for p in end['players'])
+    equal(set(end['winnerIds']), {p['userId'] for p in end['players'] if p['totalScore'] == best}, 'most points win')
 
 
 def invite_as_notification(host, friend):
@@ -638,14 +683,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 53)]
+    names = [f'live{i}' for i in range(1, 57)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (churn, 5)]
 
     def run(part, own):
         try:

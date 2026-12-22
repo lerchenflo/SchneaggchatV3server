@@ -1,6 +1,6 @@
 # Live games: game socket, lobbies and Schneagg.io (server)
 
-Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), and Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)). **Open:** Schneagg.io: its game logic is in work on the branch `schneagg-io-core` and not connected yet (steps 4 to 7). Where the code differs from this plan, the list below counts.
+Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)) and Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)). **Open:** Schneagg.io: its game logic is in work on the branch `schneagg-io-core` and not connected yet (steps 4 to 7). Where the code differs from this plan, the list below counts.
 
 Changes while building:
 

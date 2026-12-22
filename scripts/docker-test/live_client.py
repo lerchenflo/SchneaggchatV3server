@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -305,6 +305,43 @@ def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mist
         player.game(t='tap', round=played, index=index, reactionMillis=int(reaction * 1000))
 
 
+YATZI_UPPER = ('ONES', 'TWOS', 'THREES', 'FOURS', 'FIVES', 'SIXES')
+
+
+def yatzi_points(dice):
+    """What five dice are worth in every category, written independently of the server."""
+    counts = sorted((dice.count(v) for v in set(dice)), reverse=True) + [0]
+    runs = [set(range(s, s + n)) <= set(dice) for n in (4, 5) for s in range(1, 8 - n)]
+    return {**{name: dice.count(face) * face for face, name in enumerate(YATZI_UPPER, 1)},
+            'ONE_PAIR': 10 * (counts[0] >= 2), 'TWO_PAIRS': 20 * (counts[1] >= 2),
+            'THREE_OF_A_KIND': sum(dice) * (counts[0] >= 3), 'FOUR_OF_A_KIND': sum(dice) * (counts[0] >= 4),
+            'SMALL_STRAIGHT': 30 * any(runs[:3]), 'LARGE_STRAIGHT': 40 * any(runs[3:]),
+            'FULL_HOUSE': 25 * (counts[0] >= 3 and counts[1] >= 2), 'CHANCE': sum(dice), 'YAHTZEE': (50 + sum(dice)) * (counts[0] == 5)}
+
+
+def play_yatzi_match(player, think=(.5, 2)):
+    """Plays Yatzi until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = max(len(player.socket.frames) - 1, 0), 0
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'state'
+                                              and f['payload']['currentPlayerId'] == player.id and f['payload']['turn'] > played))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 300, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        state = frame['payload']
+        if state['t'] == 'matchEnd':
+            return state
+        played, dice = state['turn'], [d['value'] for d in state['dice']]
+        time.sleep(random.uniform(*think))
+        if state['rollsLeft'] and len(set(dice)) != 1:
+            best = max(set(dice), key=lambda v: (dice.count(v), v), default=None)
+            player.game(t='roll', turn=played, keep=[i for i, v in enumerate(dice) if v == best])
+        else:
+            card = next(p['scores'] for p in state['players'] if p['userId'] == player.id)
+            points = {c: p for c, p in yatzi_points(dice).items() if c not in card}
+            player.game(t='score', turn=played, category=max(points, key=points.get))
+
+
 def distance_meters(lat1, long1, lat2, long2):
     a, b = math.radians(lat1), math.radians(lat2)
     h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(long2 - long1) / 2) ** 2
@@ -355,6 +392,8 @@ def main():
             ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
         elif player.lobby()['gameId'] == 'ODD_ONE_OUT_LIVE':
             ends[player.name] = play_odd_match(player)
+        elif player.lobby()['gameId'] == 'YATZI_LIVE':
+            ends[player.name] = play_yatzi_match(player)
         else:
             ends[player.name] = play_turn_match(player)
     threads = [threading.Thread(target=play, args=(player,)) for player in players]
@@ -365,6 +404,8 @@ def main():
         print(standing['place'], names.get(standing['userId'], standing['userId']), standing['totalPoints'], standing['health'])
     for standing in (next(iter(ends.values())) or {}).get('standings', []) if o.game == 'ODD_ONE_OUT_LIVE' else []:
         print(standing['place'], names.get(standing['userId'], standing['userId']), standing['points'], standing['bestReactionMillis'])
+    for standing in (next(iter(ends.values())) or {}).get('standings', []) if o.game == 'YATZI_LIVE' else []:
+        print(standing['place'], names.get(standing['userId'], standing['userId']), standing['totalScore'])
     if 'winnerId' in (next(iter(ends.values())) or {}):
         end = next(iter(ends.values()))
         print(end['reason'], 'winner:', names.get(end['winnerId'], end['winnerId']))
