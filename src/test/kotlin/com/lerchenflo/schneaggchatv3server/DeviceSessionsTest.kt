@@ -2,7 +2,6 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken
-import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.notifications.websocket.SocketConnectionHandler
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import io.mockk.every
@@ -22,9 +21,8 @@ class DeviceSessionsTest {
     private val refreshTokens = mockk<RefreshTokenRepository>(relaxed = true)
     private val mongoTemplate = mockk<MongoTemplate>(relaxed = true)
     private val sockets = mockk<SocketConnectionHandler>(relaxed = true)
-    private val liveConnections = mockk<LiveConnections>(relaxed = true)
 
-    private val sessions = DeviceSessions(refreshTokens, mongoTemplate, sockets, liveConnections)
+    private val sessions = DeviceSessions(refreshTokens, mongoTemplate, sockets)
 
     private val user = ObjectId()
 
@@ -39,7 +37,6 @@ class DeviceSessionsTest {
 
         verify(exactly = 1) { refreshTokens.delete(device) }
         verify(exactly = 1) { sockets.disconnectDevice(device.id) }
-        verify(exactly = 1) { liveConnections.closeDevice(device.id) }
     }
 
     @Test
