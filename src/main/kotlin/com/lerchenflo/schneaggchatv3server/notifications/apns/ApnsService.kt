@@ -173,6 +173,7 @@ class ApnsService(
             is NotificationResponse.EventUpdateNotificationResponse -> notification.eventTitle
             is NotificationResponse.MapSightingNotificationResponse -> notification.entryName
             is NotificationResponse.PublicEventNotificationResponse -> notification.eventTitle
+            is NotificationResponse.GameInviteNotificationResponse -> notification.inviterName
         }
         val fallbackBody = when (notification) {
             is NotificationResponse.MessageNotificationResponse ->
@@ -205,6 +206,7 @@ class ApnsService(
             } + (notification.areaName?.let { " in $it" } ?: "")
             is NotificationResponse.PublicEventNotificationResponse ->
                 notification.areaName?.let { "New event in $it" } ?: "New event near you"
+            is NotificationResponse.GameInviteNotificationResponse -> notification.message.ifEmpty { "invites you to a game" }
         }
 
         // No interruption-level, so iOS uses active: shown at once with sound, and Focus and the

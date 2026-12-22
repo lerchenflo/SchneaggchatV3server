@@ -22,7 +22,8 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
     JsonSubTypes.Type(value = NotificationResponse.EventReminderNotificationResponse::class, name = "event_reminder"),
     JsonSubTypes.Type(value = NotificationResponse.EventUpdateNotificationResponse::class, name = "event_update"),
     JsonSubTypes.Type(value = NotificationResponse.MapSightingNotificationResponse::class, name = "map_sighting"),
-    JsonSubTypes.Type(value = NotificationResponse.PublicEventNotificationResponse::class, name = "public_event")
+    JsonSubTypes.Type(value = NotificationResponse.PublicEventNotificationResponse::class, name = "public_event"),
+    JsonSubTypes.Type(value = NotificationResponse.GameInviteNotificationResponse::class, name = "game_invite"),
 )
 
 sealed interface NotificationResponse {
@@ -141,5 +142,16 @@ sealed interface NotificationResponse {
         val entryName: String,
         val sightingType: MapSightingType,
         val areaName: String? = null, // the receiver's matching RADAR area, when it has a name
+    ) : NotificationResponse
+
+    //A friend invites the receiver to a live game lobby. gameId is the wire id (e.g. TIC_TAC_TOE_LIVE),
+    //message the inviter's own text ("" = none), expiresAt epoch millis.
+    data class GameInviteNotificationResponse(
+        val lobbyId: String,
+        val gameId: String,
+        val inviterId: String,
+        val inviterName: String,
+        val message: String,
+        val expiresAt: Long,
     ) : NotificationResponse
 }
