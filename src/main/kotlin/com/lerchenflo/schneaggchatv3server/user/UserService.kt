@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.user
 
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessDailyService
 import com.lerchenflo.schneaggchatv3server.tags.TagService
 import com.lerchenflo.schneaggchatv3server.authentication.DeviceSessions
 import com.lerchenflo.schneaggchatv3server.core.security.HashEncoder
@@ -31,6 +32,8 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.toLookedUpUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSelfUserResponse
 import com.lerchenflo.schneaggchatv3server.user.usermodel.toSimpleUserResponse
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
+import org.springframework.core.io.ClassPathResource
+import javax.imageio.ImageIO
 import com.lerchenflo.schneaggchatv3server.util.ImageManager
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
@@ -67,6 +70,7 @@ class UserService(
     private val notificationService: NotificationService,
     private val profileAccessService: ProfileAccessService,
     private val tagService: TagService,
+    private val schneaggguessDailyService: SchneaggguessDailyService,
 
     @Value("\${defaultaccount.password}") private val defaultPassword: String,
 
@@ -75,6 +79,8 @@ class UserService(
     companion object {
         /** Username of the Google Play / App Store review account, see [ensureTestaccount]. */
         const val TESTACCOUNT_USERNAME = "testaccount"
+
+        private const val TESTACCOUNT_PICTURE = "static/web_images/Icon.png"
 
         /** Most ids one `/users/lookup` call may ask for. Part of the client contract. */
         const val LOOKUP_MAX_IDS = 100
@@ -91,7 +97,7 @@ class UserService(
 
     fun ensureTestaccount(): User {
         val username = TESTACCOUNT_USERNAME
-        return userLookupService.findByUsername(username) ?: run {
+        val testaccount = userLookupService.findByUsername(username) ?: run {
 
             val now = Clock.System.now()
             userLookupService.save(
@@ -108,7 +114,23 @@ class UserService(
                 )
             )
         }
+        return withTestaccountPicture(testaccount)
+    }
 
+    /** The snail of the app icon, also put back when the picture file is gone (e.g. a new images folder). */
+    private fun withTestaccountPicture(testaccount: User): User {
+        val userId = testaccount.id.toHexString()
+        if (imageManager.hasProfilePic(userId, group = false)) return testaccount
+        return try {
+            val snail = ClassPathResource(TESTACCOUNT_PICTURE).inputStream.use { ImageIO.read(it) }
+            imageManager.writeBundledProfilePic(snail, userId, group = false)
+            val now = Clock.System.now()
+            userLookupService.save(testaccount.copy(profilePicUpdatedAt = now, updatedAt = now))
+        } catch (e: Exception) {
+            // Outside the container there is no /app/images folder; the account works without a picture
+            AppLogger.warn("Test account picture not stored: ${e.message}", tag = "testaccount_picture_failed")
+            testaccount
+        }
     }
 
 
@@ -559,7 +581,6 @@ class UserService(
         tagVisibility: Map<String, ProfileVisibility>?,
         notificationAreas: List<NotificationArea>?,
         publicEventPush: PublicEventPush?,
-        seenOfOldApp: SeenStateRequest,
         seen: SeenStateRequest?,
     ): Unit = synchronized(settingsLock(userId)) {
         val user = userLookupService.findById(userId)
@@ -601,7 +622,7 @@ class UserService(
         val current = user.settings
         val now = Clock.System.now()
 
-        val newSeen = listOfNotNull(seenOfOldApp, seen).fold(current.seen) { stored, sent -> stored.add(sent, now.toEpochMilliseconds()) }
+        val newSeen = seen?.let { current.seen.add(it, now.toEpochMilliseconds()) } ?: current.seen
         newSeen.problem()?.let { problem -> throw IllegalArgumentException(problem) }
 
         // Spelled out instead of the `?:` the other fields use: null is already taken here
@@ -739,6 +760,8 @@ class UserService(
 
         //Partner links of others pointing at this user go away (their rows stop naming the deleted account)
         tagService.removePartnerLinksTo(userId)
+
+        schneaggguessDailyService.forgetPlayer(userId)
 
         //Every message of the user becomes a tombstone (no content, media gone), sent to the chats'
         //online members. Before leaving the groups, so a group deleted on the way purges them for good.

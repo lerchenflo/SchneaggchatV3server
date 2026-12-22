@@ -6,6 +6,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** GeoJSON MultiPolygon coordinates: polygons, their rings (the first is the border, the others are holes), points as [long, lat]. */
+typealias MultiPolygonCoordinates = List<List<List<List<Double>>>>
+
+data class GeoBounds(val south: Double, val west: Double, val north: Double, val east: Double)
+
 /**
  * Geo math shared by anything that needs to measure distance between two coordinates (e.g. the
  * 24h-distance-traveled calculation in `UserLocationService`). There was no existing geo utility in
@@ -33,5 +38,31 @@ object GeoUtils {
         val c = 2 * atan2(sqrt(h), sqrt(1 - h))
 
         return EARTH_RADIUS_METERS * c
+    }
+
+    /** Works on plain degrees, so an outline must not cross the 180° meridian. */
+    fun contains(outline: MultiPolygonCoordinates, point: LatLong): Boolean = outline.any { rings ->
+        isInsideRing(rings.first(), point) && rings.drop(1).none { hole -> isInsideRing(hole, point) }
+    }
+
+    fun boundsOf(outline: MultiPolygonCoordinates): GeoBounds {
+        val borderPoints = outline.flatMap { rings -> rings.first() }
+        return GeoBounds(
+            south = borderPoints.minOf { (_, lat) -> lat },
+            west = borderPoints.minOf { (long, _) -> long },
+            north = borderPoints.maxOf { (_, lat) -> lat },
+            east = borderPoints.maxOf { (long, _) -> long },
+        )
+    }
+
+    /** Ray casting: a point is inside when a line going east from it crosses the ring an odd number of times. */
+    private fun isInsideRing(ring: List<List<Double>>, point: LatLong): Boolean {
+        val crossings = ring.zipWithNext().count { (start, end) ->
+            val (startLong, startLat) = start
+            val (endLong, endLat) = end
+            val spansLatitude = (startLat > point.lat) != (endLat > point.lat)
+            spansLatitude && point.long < startLong + (point.lat - startLat) / (endLat - startLat) * (endLong - startLong)
+        }
+        return crossings % 2 == 1
     }
 }

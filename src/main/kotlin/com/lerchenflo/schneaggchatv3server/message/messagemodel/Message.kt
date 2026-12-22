@@ -92,16 +92,6 @@ data class Message(
      * the sender themselves (see [toMessageResponse]) - every other viewer gets `null`.
      */
     val clientMessageId: String? = null,
-
-    /*
-     * Fields of the old addressing (before chat-based, 2026-12). The migration keeps them on old
-     * documents so a wrong step can be repaired in place; they are mapped only so a save (edit,
-     * reaction, ...) does not drop them. Never set or read by new code. The cleanup release
-     * removes them from the documents and from here.
-     */
-    val receiverId: ObjectId? = null,
-    val groupMessage: Boolean? = null,
-    val legacySenderId: ObjectId? = null,
 )
 
 data class Reader(

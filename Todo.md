@@ -12,36 +12,81 @@ Nothing picked yet besides the release below.
 
 ---
 
-## Release 3.1.2
+## New game JASS_COUNTER
 
-Source: user 2026-12-19: every release gets its own list and goes out only when its features are completely implemented, server and app. App side: "Release 3.1.2" in the app's `todo/Todo.md`. Only the user merges `beta` into `main`.
+Source: client session 2026-12-21, approved by the user (Jass counter, plan `SchneaggchatV3/docs/jass-counter-plan.md`). Release order (user): deploy this before the app version with the Jass counter ships.
 
-Release date: open. The app shows the recap button only until 31 December, and the recap data for events, common hobbies and new users is only on `beta`: released later, nobody sees these pages this year.
-
-**Open on the server:** nothing, everything is built (checked 2026-12-19). Last items: "already seen" follows the account (`docs/already-seen-sync-plan.md`): `seen` block in the settings with a migration, `doneAt` on feedback entries, private settings only reach the own devices. Full events and events with closed sign-up only reach people who are in (`docs/full-event-hiding-plan.md`), no migration.
-
-**At the release** (user)
-
-- [ ] Checks with the new app on the test server: `sync-4` in the app's list, the map sync (`docs/map-version-sync-plan.md`, "Done criteria"), `sync-16` with two devices on one account (nothing shown twice, and a setting changed on one device arrives on the other), full events with two accounts (the last place is taken: the event disappears on the other phone; the place gets free: it comes back without a notification).
-- [ ] `backup.sh` by hand, merge `beta` into `main`, update production before or together with the app. At the merge keep the sitemap of `beta` (start page `2026-12-12`).
-- [ ] First start: the log shows "Map entry version migration: done", "Seen state migration: done" and the two dropped collections "Old push tokens".
-- Going back to the old server after that: it doesn't find the last dismissed announcement any more, so dismissed ones show up once more.
-
-**What breaks for apps up to 3.1.1** (accepted, forced update to 3.1.2)
-
-- `POST /map/sync` gives 405: they keep their spots and the live changes, but no longer sync the map.
-- `/messages/react` needs `add`, without it 400: reactions fail.
-- User and chat changes answer with the changed row: they very likely show an error although the change worked. The new app can not read the old empty answers, so the server goes first.
-- One `MAYBE` answer makes their whole events sync unreadable. Editing an event there removes its sign-up deadline.
-- An answer (seen, no) to an event that is full or closed gets 204 without a body: they try 10 times and then show an error, although the answer is saved. Rare, the event is gone from the device after the next sync.
+- [x] New game id `"JASS_COUNTER"` for the highscore upload, same behaviour as `FOUR_IN_A_ROW`: every member of the winning team (only platform users) submits score `1`, `timeMillis` always `0`, difficulty always `MEDIUM`; the board shows the sum of wins; does not count for the global ranking. One upload carries at most one win per player (a game has one winner team). Older clients never send it. Please check nothing else lists game ids to older clients (they would not know `JASS_COUNTER`), then reply with the contract you built.
 
 ---
 
-## 3.1.0 is live: cleanup
+## Releases: one section per version
 
-Source: user 2026-12-08: 3.1.0 (chat-based, forced update) runs on production.
+Source: user 2026-12-19 and 2026-12-20. Every version gets its own section, newest first, and goes out only when its features are completely implemented, server and app. Only the user merges `beta` into `main`.
 
-- [ ] Cleanup release, after some weeks in production (`docs/E2E_ROADMAP_SERVER_PLAN.md`): remove `ChatBasedMigration`, `ChatExtensionMigration` and `TagSeedService.retireDroppedGroups` together.
+Every section starts with **Breaking**: does the change break the newest released app? Older apps don't count, there is no backwards compatibility (user, 2026-12-20: nobody uses an app before 3.1.2).
+
+- **NO**: the server can be updated alone, before the app.
+- **YES**: don't update production before the new app is out or goes out with it. What breaks is listed with the first app version that works.
+
+Every change that breaks a released app goes into the list in the same commit.
+
+### Release 3.1.3 (in work)
+
+**Breaking: NO** (checked 2026-12-22 against the code of app 3.1.2). The server can be updated without the app.
+
+App side: "Release 3.1.3" in the app's `todo/Todo.md`.
+
+| Change | Breaks app 3.1.2? | What 3.1.2 does |
+|---|---|---|
+| An event without an end date stays until 8 hours after its start | No | Shows it in the list and on the map. Its badge and answer wall still stop at the start |
+| `POST /events/upsert`: 400 "The group's delete timer is already over" | No | Shows its general error, the edit window stays open. Rare |
+| Leaving an event's chat after the start keeps the place | No | Counts the same way already |
+| `POST /events/participation`: "going" on a full event with a group gets 400 "Event is full" | No | Joins such events instead of only answering |
+| Old startup migrations removed | No | Nothing changes for the app |
+| Old message fields `receiverId`, `groupMessage`, `legacySenderId` deleted from the database at the first start | No | Never got them, it uses `chatId` |
+| `POST /users/settings` ignores `lastContributePopupShown` and `lastDismissedAnnouncementId` outside of `seen` | No | Sends both only inside `seen` |
+| New game `SCHNEAGGGUESS` (own routes, optional `regionId` / `dailyDay` on the score routes) | No | Never calls it, its own game scores work as before. The global ranking counts the new game too, so points and places in it can move |
+| New game `JASS_COUNTER` | No | Never calls it, not in the global ranking |
+| `WhatsApp` comparison gone from the website, 300 instead of 200 requests per minute per IP | No | Nothing changes for the app |
+| `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
+| `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
+
+**Open on the server**
+
+- [ ] `event-6` (app's `todo/events.md`; `docs/open-end-event-plan.md`): an event without an end date stays until 8 hours after its start. Built on the server. Open in the app: its own rule, the text for the new 400, no Join after a passed sign-up deadline for someone who left.
+- [ ] `chat-35` (app's `todo/chat.md`; user, 2026-12-20): send documents. New message type for files, plan and interview first, contract with the app session before building.
+- [ ] `chat-29` (app's `todo/chat.md`; user, 2026-12-20): view-once messages and media, the server deletes the content once seen. Interview first, contract with the app session before building.
+- [ ] **Database names: short and movable** (user, 2026-12-21; later, plan and interview first). Two parts:
+  - Every stored type gets a short name, never the full class name, so classes can move to other packages without breaking stored data. Already done for all 26 top-level `@Document` classes (each has `@TypeAlias`, checked 2026-12-21). Still to check: rows stored before an alias existed and nested sub-documents, whose `_class` may hold the full name (read-only `distinct("_class")` per collection on production, only the summary leaves it); give them aliases and rewrite the stored values once at the release.
+  - Collections renamed to short names with a feature prefix (e.g. `games_scores`, `games_schneaggguess_photos`, `chat_messages`), so mongo-express groups them. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
+  - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
+
+**At the release** (user)
+
+- [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess photo pools finished / incomplete / FAILED" checked (which regions stay below 100 photos). Then production.
+- [ ] Set `MAPILLARY_TOKEN` in the `.env` of the production server, else Schneaggguess lists no region.
+- [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
+
+### Release 3.1.2 (shipped 2026-12-20)
+
+**Breaking: YES** for apps up to 3.1.1, done: nobody uses them any more (user, 2026-12-20).
+
+---
+
+## New game SCHNEAGGGUESS (geo guesser)
+
+Source: client session 2026-12-21, approved by the user. Full client plan with every decision: `SchneaggchatV3/docs/geoguesser-plan.md` (read it, decisions are settled there). Release order (user): the server ships before app 3.1.3, which brings the game. Field names below are a proposal; design the server side yourself.
+
+- [x] **Plan first, interview the user** (user, 2026-12-21; done 2026-12-21: `docs/schneaggguess-plan.md` approved, contract sent to the client session): before any code, plan the server side with the `planning` skill and interview the user (AskUserQuestion) on every open server point until the feature is completely planned (e.g. photo picking and caching, Mapillary rate limits, region data script and storage, board key, daily storage, endpoint shapes, limits). Implementation is planned for 2026-12-22. Then reply to the client with the contract you built (live session via `SendMessage`, else `SchneaggchatV3/todo/games.md` item `game-12`).
+- [ ] **What the game is:** single player, 5 rounds: the app shows a street photo, the player guesses on a map where it was taken; points `5000 · e^(−10 · d / D)` (d = guess distance, D = diagonal of the region's bounding box, 5000 within 25 m), max 25,000 per game, time (ms, only while the photo is visible) as tiebreaker. The app computes the score itself and gets the real positions with the photos (accepted by the user: cheatable). Reject scores above 25,000.
+- [ ] **Mapillary:** photos come from the Mapillary API v4 (`graph.mapillary.com`, any photo, not only 360°). The access token lives **only on the server** (config/env, never sent to clients). Photo URLs (`thumb_1024_url` / `thumb_2048_url`) are signed `fbcdn.net` URLs that load without the token (checked 2026-12-21), refuse changed URLs, and expire after about 30 days (`oe` param): hand out fresh URLs on every game start, never store URLs long-term. Phones load the photos directly from `fbcdn.net` (user accepted, privacy note in the app). Credit: photographer name (CC-BY-SA).
+- [ ] **Regions:** fixed regions, outlines generated once by a script from OpenStreetMap admin boundaries (ODbL), simplified, stored on the server. Levels: WORLD, CONTINENT, COUNTRY, STATE, DISTRICT, MUNICIPALITY. First set: World, Europe, Austria, Vorarlberg, its 4 districts (Bregenz, Dornbirn, Feldkirch, Bludenz), about 10 bigger municipalities (Dornbirn, Bregenz, Feldkirch, Lustenau, Hohenems, Bludenz, Hard, Rankweil, Götzis, Mäder). More regions get added later without an app release. Only list regions where Mapillary coverage was checked and photos can be found. Client needs per region: `id`, `parentId`, `level`, names (en / de / it), simplified outline (polygon or multipolygon), `diagonalMeters`.
+- [ ] **Start game:** input region id or daily; output 5 photos, each `imageId`, `url`, `lat`, `long`, `photographer`, `mapillaryUrl`, `urlExpiresAt`. Photo picking: random point inside the outline, Mapillary search around it, retry until the photo's position (`computed_geometry`, else `geometry`) is inside the outline. Unchecked: how often `computed_geometry` is filled.
+- [ ] **Daily challenge:** the same 5 Vorarlberg photos for everyone per day, day starts 00:00 Europe/Vienna. Starting the daily uses it up for that user on every device; a later start returns the same attempt to resume, including which rounds are already done and their guesses. Each daily guess is uploaded right after its round: `round`, `lat`, `long`, `points`, `timeMillis`. Daily total = sum of the rounds, unplayed rounds count 0 (also after midnight). Daily ranking: today's daily results of all players (client highlights friends).
+- [ ] **Pins (daily only):** fetch the guesses of a daily round of every player who already guessed it (friends first, at most 50; user 2026-12-22, before: only accepted friends), and only once the caller has guessed it too (caller id only from the token).
+- [ ] **Leaderboards:** new game id `"SCHNEAGGGUESS"`. One board per region, all time only. A daily result also counts on the Vorarlberg board. Region overview for the selector map: per region the caller's best score (conquest colour: bronze ≥ 10,000, silver ≥ 17,500, gold ≥ 22,500, computed in the app) and the all-time #1 (`userId`, `score`). The shared leaderboard dialog and the global ranking see Schneaggguess as **one** board: each player's best game from any region or the daily, with the usual periods (DAILY / WEEKLY / YEARLY / ALL_TIME), so many region boards can't dominate the global ranking.
+- [ ] **Compatibility:** older clients don't know `SCHNEAGGGUESS` and never send it; leaderboard and global ranking calls of older clients must keep working (new board field optional with a default). Check nothing lists game ids to older clients in a way that breaks them.
 
 ---
 
@@ -57,10 +102,19 @@ Source: client session 2026-11-12, plan written on the user's request.
 
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
-- [ ] `TagSeedService.limitDefaultVisibility` (2026-12-08): gender and "Ich suche" are visible only to friends and group members by default; who already had tags there without an own choice stays visible to everyone (user, 2026-12-08). Runs once (marker `tag_default_visibility_v1` in `migrations`). **Live since the 3.1.1 server (on `main`), remove after 3.1.2** (user, 2026-12-19), with the gender entries and the `old-gender-` users in `run.sh` (`OLD_TAGS_JS`) and their checks in `api_test.py`.
-- [ ] `MapEntryVersionMigration` (2026-12-18, `docs/map-version-sync-plan.md`): numbers the map spots stored before the version sync, so `GET /map/sync` hands them out. Runs once (marker `map_entry_version_v1` in `migrations`). Remove once it ran on production, with the old spots in `run.sh` (`OLD_MAP_JS`) and the "map migration" checks in `api_test.py`.
-- [ ] `OldPushTokenCleanup` (2026-12-18, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, phase 7): drops the old collections `firebasetokens` and `apnstokens` at the first start, no marker. Remove once it ran on production.
-- [ ] `SeenStateMigration` (2026-12-19, `docs/already-seen-sync-plan.md`): moves `lastContributePopupShown` and `lastDismissedAnnouncementId` of every account into `settings.seen` at the first start, no marker. Remove once it ran on production, with the old accounts in `run.sh` (`OLD_SEEN_JS`) and the "seen migration" check in `api_test.py`. The two old fields of the settings request (`seenOfOldApp`) go once no app up to 3.1.1 is in use.
+- [ ] `OldMessageFieldsCleanup` (3.1.3, user 2026-12-20): removes `receiverId`, `groupMessage` and `legacySenderId` from the messages. Remove after 3.1.3 ran on production.
+
+The older ones all ran on production and on the test server and were removed for 3.1.3 (user, 2026-12-20).
+
+A backup from before 3.1.2 has the old data shape. To restore one, start server 3.1.2 (commit `6ef2c8f`) on it once, then the current server.
+
+---
+
+## Recap: rebuild
+
+Source: user 2026-12-20.
+
+- [ ] **Due January 2027**: rebuild the recap. With the end-to-end encryption the server can't read the messages any more, so everything taken from their text has to come from somewhere else or go: longest message, words and characters, top emoji, conversation openers, most reacted message. Interview and plan first, together with the app. The app shows the recap again from 15 December 2027.
 
 ---
 
@@ -74,6 +128,10 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 
 ---
+
+## Feedback seed (from the client changelog)
+- [ ] Seed update "image-messages": pictures (and voice messages, seedKey "voice-messages") stay on the device for good, also after the server deletes them after 60 days and across app updates; on Wi-Fi the whole chat history and the media of the last 60 days load by themselves while the app is open, on mobile data only the last 7 days (older ones with a tap); saving a picture says "Picture saved" or why it failed; on iPhone with full photo access pictures go into the album "Schneaggchat". Outdated now: nothing wrong, but the description does not say pictures are kept *(client changelog 3.1.3, 2026-12-21)*
+- [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
 
 ## GitHub issues
 

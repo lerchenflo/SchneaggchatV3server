@@ -23,7 +23,9 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventSyncResponse
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.endsAt
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasHappened
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isReminderHandled
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.reminderDueAt
@@ -164,6 +166,9 @@ class EventService(
         //Group expiry stays in sync with the event: closeDate (or startDate if there's no closeDate) plus the
         //creator-chosen delay. NEVER means the group must not auto-expire.
         val groupExpiresAt = eventRequest.groupDeleteDelay.toDurationOrNull()?.let { (closeDate ?: startDate) + it }
+        //A chat whose timer is already over would be deleted within a minute, a reconnected one with all its messages
+        val getsGroup = eventRequest.createGroup && existing?.chatId == null
+        require(!getsGroup || groupExpiresAt == null || groupExpiresAt > now) { "The group's delete timer is already over" }
 
         // Parsed before any group is created, so a bad id fails the request without leaving a chat behind
         val invitedUsers = eventRequest.invitedUsers.map { ObjectId(it) }
@@ -300,7 +305,7 @@ class EventService(
                 eventTitle = event.title,
                 changes = changes,
                 startDate = event.startDate,
-                endDate = event.closeDate ?: event.startDate,
+                endDate = event.endsAt(),
                 actorId = upsertingUser,
             )
         }
@@ -639,7 +644,7 @@ class EventService(
             .sortedBy { it.updatedAt }
             .map { it.userId }
         for (userId in maybes) {
-            val gotPlace = if (groupId != null) addToEventGroup(groupId, userId, event.maxUsers) else event.maxUsers?.let { going < it } ?: true
+            val gotPlace = if (groupId != null) addToEventGroup(groupId, userId, event) else event.maxUsers?.let { going < it } ?: true
             val status = if (gotPlace) EventParticipationStatus.ACCEPTED else EventParticipationStatus.DISMISSED
             //Skipped when the answer changed meanwhile (stepped out at the same moment)
             eventsLookupService.changeParticipationIf(event.id, userId, setOf(EventParticipationStatus.MAYBE), status) ?: continue
@@ -669,20 +674,20 @@ class EventService(
                 eventTitle = resolved.title,
                 changes = listOf(kind),
                 startDate = resolved.startDate,
-                endDate = resolved.closeDate ?: resolved.startDate,
+                endDate = resolved.endsAt(),
                 actorId = resolved.creatorId,
             )
         }
     }
 
     /**
-     * Puts [userId] into the event's group [groupId] for the sign-up resolution, like a join.
+     * Puts [userId] into the group [groupId] of [event] for the sign-up resolution, like a join.
      * @return true when they are in it now, false when the group is full.
      */
-    private fun addToEventGroup(groupId: ObjectId, userId: ObjectId, maxUsers: Int?): Boolean {
+    private fun addToEventGroup(groupId: ObjectId, userId: ObjectId, event: Event): Boolean {
         if (chatLookupService.isMember(userId, groupId)) return true
         try {
-            chatService.addMember(chatId = groupId, memberId = userId, maxMembers = maxUsers)
+            chatService.addMember(chatId = groupId, memberId = userId, event = event)
         } catch (e: IllegalArgumentException) {
             //Full, unless an admin added them at the same moment
             return chatLookupService.isMember(userId, groupId)
@@ -723,15 +728,15 @@ class EventService(
                 deleted = true
             )
 
-            // Deleting an event that is over is cleanup, not a cancellation
-            if (!event.hasEnded(now)) {
+            // Deleting an event that happened is cleanup, not a cancellation
+            if (!event.hasHappened(now)) {
                 notificationService.notifyEventChangeAlert(
                     recipients = changeAlertRecipients(event) - requestingUser,
                     eventId = event.id.toHexString(),
                     eventTitle = event.title,
                     changes = listOf(EventChangeKind.CANCELLED),
                     startDate = event.startDate,
-                    endDate = event.closeDate ?: event.startDate,
+                    endDate = event.endsAt(),
                     actorId = requestingUser,
                 )
                 if (groupId != null && !deleteGroup) {
@@ -806,7 +811,7 @@ class EventService(
             chatService.addMember(
                 chatId = groupId,
                 memberId = joiningUser,
-                maxMembers = event.maxUsers,
+                event = event,
             )
         } catch (e: IllegalArgumentException) {
             // The same join from a second device at the same moment went in first: same answer as a retry
@@ -895,11 +900,10 @@ class EventService(
             ?.status == EventParticipationStatus.ACCEPTED
         val status = if (isGroupMember && !alreadyAccepted) EventParticipationStatus.ACCEPTED else request.status
 
-        //Groupless events have no member list, so their cap can only be enforced through the accepts.
-        //A maybe is refused on a full event like a join, on every event: nobody can say maybe to what they
-        //could not join. A maybe that is already stored stays when the event fills up
-        val capped = (status == EventParticipationStatus.ACCEPTED && event.chatId == null) || status == EventParticipationStatus.MAYBE
-        if (capped) {
+        //Going and maybe are refused on a full event like a join, also with a group: an accept without
+        //joining would show the full event to someone without a place. Whoever holds a place keeps it,
+        //and a maybe that is already stored stays when the event fills up
+        if (status == EventParticipationStatus.ACCEPTED || status == EventParticipationStatus.MAYBE) {
             require(!eventsLookupService.isFullFor(event, requestingUser)) { "Event is full" }
         }
 

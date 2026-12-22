@@ -4,6 +4,8 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.Event
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasHappened
 import com.lerchenflo.schneaggchatv3server.recap.FriendTags
 import com.lerchenflo.schneaggchatv3server.recap.buildEventsRecap
 import com.lerchenflo.schneaggchatv3server.recap.growthPercent
@@ -17,9 +19,12 @@ import com.lerchenflo.schneaggchatv3server.recap.recapWindow
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class RecapEventsTest {
@@ -37,6 +42,7 @@ class RecapEventsTest {
         title: String = "Event",
         category: String = "sport",
         deletedAt: Instant? = null,
+        closeDate: Instant? = start + 2.hours,
     ) = Event(
         creatorId = creator,
         categoryId = category,
@@ -45,7 +51,7 @@ class RecapEventsTest {
         chatId = null,
         location = null,
         startDate = start,
-        closeDate = start + 2.hours,
+        closeDate = closeDate,
         invitedUsers = emptyList(),
         participations = accepted.map { EventParticipation(it, EventParticipationStatus.ACCEPTED, start) } +
             dismissed.map { EventParticipation(it, EventParticipationStatus.DISMISSED, start) },
@@ -98,6 +104,34 @@ class RecapEventsTest {
         assertEquals("Over", result.biggestEvent?.title)
         assertEquals(ben.toHexString(), result.topBuddy?.id)
         assertEquals(1, result.guestsThisYear)
+    }
+
+    @Test
+    fun `without an end date an event deleted after its start counts, one deleted before it is cancelled`() {
+        val result = recap(
+            listOf(
+                event(me, t0, accepted = listOf(anna), title = "Cancelled", deletedAt = t0 - 1.hours, closeDate = null),
+                event(me, t0, accepted = listOf(ben), title = "Over", deletedAt = t0 + 1.hours, closeDate = null),
+            )
+        )
+
+        assertEquals(1, result.eventsCreatedThisYear)
+        assertEquals("Over", result.biggestEvent?.title)
+    }
+
+    @Test
+    fun `an event ends at its end date, without one 8 hours after its start`() {
+        val open = event(me, t0, closeDate = null)
+        assertFalse(open.hasEnded(t0 + 8.hours - 1.seconds))
+        assertTrue(open.hasEnded(t0 + 8.hours))
+        assertFalse(open.hasHappened(t0 - 1.seconds))
+        assertTrue(open.hasHappened(t0))
+
+        val closed = event(me, t0)
+        assertFalse(closed.hasEnded(t0 + 2.hours - 1.seconds))
+        assertTrue(closed.hasEnded(t0 + 2.hours))
+        assertFalse(closed.hasHappened(t0 + 2.hours - 1.seconds))
+        assertTrue(closed.hasHappened(t0 + 2.hours))
     }
 
     @Test

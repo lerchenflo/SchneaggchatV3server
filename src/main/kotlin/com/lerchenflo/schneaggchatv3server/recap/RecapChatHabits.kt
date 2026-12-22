@@ -2,7 +2,6 @@
 
 package com.lerchenflo.schneaggchatv3server.recap
 
-import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.recap.model.ChatHabitsRecap
 import com.lerchenflo.schneaggchatv3server.recap.model.ConversationStarterRow
@@ -28,13 +27,13 @@ private const val MAX_OPENER_LENGTH = 40
  * counts inside it.
  */
 internal fun buildChatHabitsRecap(
-    messages: List<Message>,
+    messages: List<RecapMessage>,
     requesterId: ObjectId,
     yearStart: Long,
     yearEnd: Long,
     nameFor: (ObjectId) -> String,
 ): ChatHabitsRecap {
-    fun Message.inYear() = sendDate.epochSeconds in yearStart until yearEnd
+    fun RecapMessage.inYear() = sendDate.epochSeconds in yearStart until yearEnd
 
     val readMillis = mutableListOf<Long>()
     val replyMillis = mutableListOf<Long>()
@@ -45,14 +44,14 @@ internal fun buildChatHabitsRecap(
     var longestMonologue: MonologueRecap? = null
 
     val directChats = messages
-        .filter { !it.recapGroup && it.recapSender != it.recapTarget }
-        .groupBy { if (it.recapSender == requesterId) it.recapTarget else it.recapSender }
+        .filter { !it.recapGroup && it.senderId != it.recapTarget }
+        .groupBy { if (it.senderId == requesterId) it.recapTarget else it.senderId }
 
     for ((partnerId, chat) in directChats) {
-        var previous: Message? = null
-        var unansweredSince: Message? = null
+        var previous: RecapMessage? = null
+        var unansweredSince: RecapMessage? = null
         var runLength = 0
-        var runStart: Message? = null
+        var runStart: RecapMessage? = null
 
         for (message in chat.sortedWith(compareBy({ it.sendDate }, { it.id }))) {
             val fromMe = message.senderId == requesterId

@@ -8,12 +8,13 @@ import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipation
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventParticipationStatus
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.SentReminder
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventVisibility
-import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasAccepted
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.OPEN_END_DURATION
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.hasEnded
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isFull
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isGoing
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.isSignupClosed
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.keepsAccessAfterDeadline
+import com.lerchenflo.schneaggchatv3server.events.eventmodel.placesTaken
 import com.lerchenflo.schneaggchatv3server.repository.EventRepository
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.FindAndModifyOptions
@@ -79,22 +80,20 @@ class EventsLookupService(
         return mongoTemplate.updateFirst(query, update, Event::class.java).modifiedCount > 0
     }
 
-    /**
-     * Every event that has not ended yet - see [hasEnded]: still before its close date, or, when it
-     * has none, before its start. Filtering on the start date alone would report a running event
-     * as deleted to every client the moment it starts (worst for multi-day events), while its
-     * group chat lives on until the close date plus the creator's delete delay.
-     */
-    fun getActiveEvents(): List<Event> {
-        val now = Clock.System.now()
-        val query = Query(
-            Criteria.where("deletedAt").`is`(null).orOperator(
-                Criteria.where("closeDate").gt(now),
-                Criteria.where("closeDate").`is`(null).and("startDate").gt(now),
-            )
+    /** [hasEnded] as a query: the event is live and not over at [now]. */
+    private fun notEnded(now: Instant): Criteria =
+        Criteria.where("deletedAt").`is`(null).orOperator(
+            Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
+            Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt((now - OPEN_END_DURATION).epochSeconds),
         )
-        return mongoTemplate.find(query, Event::class.java)
-    }
+
+    /**
+     * Every event that has not ended yet, see [hasEnded]. Filtering on the start date alone would
+     * report a running event as deleted to every client the moment it starts, while people are
+     * still on their way to it.
+     */
+    fun getActiveEvents(): List<Event> =
+        mongoTemplate.find(Query(notEnded(Clock.System.now())), Event::class.java)
 
     /**
      * Recap only: every event [userId] created or accepted that started by [now], soft-deleted ones
@@ -152,7 +151,7 @@ class EventsLookupService(
     /** The access rule without the visibility. [members] are the members of the event's chat, needed only with a user limit. */
     private fun hasPlaceOrCanJoin(userId: ObjectId, event: Event, members: Set<ObjectId>, now: Instant): Boolean =
         (!event.isSignupClosed(now) || event.keepsAccessAfterDeadline(userId)) &&
-            (!event.isFull(members) || event.isGoing(userId) || userId in members)
+            (!event.isFull(members, now) || event.isGoing(userId) || userId in members)
 
     /** The members of the chats of [events], by chat id, in one query. */
     private fun chatMembersOf(events: List<Event>): Map<ObjectId, Set<ObjectId>> =
@@ -164,7 +163,7 @@ class EventsLookupService(
     fun canBeJoined(event: Event): Boolean = !event.isSignupClosed(Clock.System.now()) && !isFull(event)
 
     fun isFull(event: Event): Boolean =
-        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty())
+        event.maxUsers != null && event.isFull(chatMembersOf(listOf(event))[event.chatId].orEmpty(), Clock.System.now())
 
     /**
      * True when [userId] could not join [event] any more because its places are taken. Someone already
@@ -173,8 +172,8 @@ class EventsLookupService(
     fun isFullFor(event: Event, userId: ObjectId): Boolean {
         if (event.maxUsers == null) return false
         val members = chatMembersOf(listOf(event))[event.chatId].orEmpty()
-        val hasPlace = if (event.chatId != null) userId in members else event.hasAccepted(userId)
-        return !hasPlace && event.isFull(members)
+        val now = Clock.System.now()
+        return userId !in event.placesTaken(members, now) && event.isFull(members, now)
     }
 
     /** The visibility rule alone, whether or not the event can still be joined. */
@@ -378,12 +377,7 @@ class EventsLookupService(
      * for the current deadline is checked by the caller and by [claimSignupResolution].
      */
     fun getEventsDueForSignupResolution(now: Instant): List<Event> {
-        val query = Query(
-            Criteria.where("deletedAt").`is`(null).and("signupDeadline.epochSeconds").lte(now.epochSeconds).orOperator(
-                Criteria.where("closeDate.epochSeconds").gt(now.epochSeconds),
-                Criteria.where("closeDate").`is`(null).and("startDate.epochSeconds").gt(now.epochSeconds),
-            )
-        )
+        val query = Query(notEnded(now).and("signupDeadline.epochSeconds").lte(now.epochSeconds))
         return mongoTemplate.find(query, Event::class.java)
     }
 

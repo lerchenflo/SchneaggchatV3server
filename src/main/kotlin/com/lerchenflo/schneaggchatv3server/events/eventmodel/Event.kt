@@ -6,6 +6,8 @@ import org.bson.types.ObjectId
 import org.springframework.data.annotation.Id
 import org.springframework.data.annotation.TypeAlias
 import org.springframework.data.mongodb.core.mapping.Document
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -116,25 +118,50 @@ fun Event.reminderDueAt(leadMinutes: Int): Instant = startDate - leadMinutes.min
 fun Event.isReminderHandled(leadMinutes: Int): Boolean =
     sentReminders.any { it.leadMinutes == leadMinutes && it.startDate == startDate }
 
+/** How long an event without a close date counts as running after its start (user 2026-12-20). */
+val OPEN_END_DURATION: Duration = 8.hours
+
+/** When the event is over: its close date, or - when it has none - [OPEN_END_DURATION] after its start. */
+fun Event.endsAt(): Instant = closeDate ?: (startDate + OPEN_END_DURATION)
+
 /**
- * True once the event is over: past its close date, or - when it has none - past its start.
- * The server's single definition of "ended", mirrored by the client's `Event.hasEnded`. Keep in
- * sync with the query in [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.getActiveEvents].
+ * True once the event is over, see [endsAt]. The server's single definition of "ended", mirrored by
+ * the client's `Event.hasEnded`. Keep in sync with the query
+ * [com.lerchenflo.schneaggchatv3server.events.EventsLookupService.notEnded].
  */
-fun Event.hasEnded(now: Instant): Boolean = (closeDate ?: startDate) <= now
+fun Event.hasEnded(now: Instant): Boolean = endsAt() <= now
+
+/**
+ * True once the event counts as having happened: past its close date, or - when it has none - past
+ * its start, so earlier than [hasEnded]. From then on deleting it is cleanup and no cancellation,
+ * and whoever leaves its chat was there (user 2026-12-20).
+ */
+fun Event.hasHappened(now: Instant): Boolean = (closeDate ?: startDate) <= now
 
 /** True once sign-up is closed: [Event.signupDeadline] is set and has passed. */
 fun Event.isSignupClosed(now: Instant): Boolean = signupDeadline?.let { it <= now } ?: false
 
 /**
- * True when [Event.maxUsers] is reached, by the same count as joining: an event with a chat counts
- * [chatMembers], one without its accepts.
+ * Who holds a place: the [chatMembers] of an event with a chat, everyone who accepted one without.
+ * Once the event [hasHappened], everyone going keeps their place also without being in the chat
+ * (user 2026-12-20). The app counts the same way.
  */
-fun Event.isFull(chatMembers: Set<ObjectId>): Boolean {
-    val max = maxUsers ?: return false
-    val taken = if (chatId != null) chatMembers.size else participations.count { it.status == EventParticipationStatus.ACCEPTED }
-    return taken >= max
+fun Event.placesTaken(chatMembers: Set<ObjectId>, now: Instant): Set<ObjectId> {
+    val accepted = participations.filter { it.status == EventParticipationStatus.ACCEPTED }.map { it.userId }.toSet()
+    return when {
+        chatId == null -> accepted
+        hasHappened(now) -> chatMembers + accepted + creatorId
+        else -> chatMembers
+    }
 }
+
+/** True when [Event.maxUsers] is reached, see [placesTaken]. */
+fun Event.isFull(chatMembers: Set<ObjectId>, now: Instant): Boolean =
+    maxUsers?.let { placesTaken(chatMembers, now).size >= it } ?: false
+
+/** True when [userId] can enter the chat: the others leave a place free. Also for someone going who comes back. */
+fun Event.hasRoomFor(userId: ObjectId, chatMembers: Set<ObjectId>, now: Instant): Boolean =
+    maxUsers?.let { (placesTaken(chatMembers, now) - userId).size < it } ?: true
 
 fun Event.hasAccepted(userId: ObjectId): Boolean =
     participations.any { it.userId == userId && it.status == EventParticipationStatus.ACCEPTED }
@@ -151,5 +178,5 @@ fun Event.keepsAccessAfterDeadline(userId: ObjectId): Boolean =
     isGoing(userId) || (signupResolvedFor != signupDeadline &&
         participations.any { it.userId == userId && it.status == EventParticipationStatus.MAYBE })
 
-/** False for an event that was deleted before its end: it counts as cancelled. */
-fun Event.tookPlace(): Boolean = deletedAt?.let { hasEnded(it) } ?: true
+/** False for an event that was deleted before it [hasHappened]: it counts as cancelled. */
+fun Event.tookPlace(): Boolean = deletedAt?.let { hasHappened(it) } ?: true

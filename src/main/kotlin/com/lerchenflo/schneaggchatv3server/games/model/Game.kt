@@ -75,6 +75,11 @@ enum class Game(
     // In a 2 vs 2 match every team member gets the team's wins. timeMillis is always 0, difficulty always MEDIUM.
     FOUR_IN_A_ROW(higherScoreWins = true, lowerTimeWins = true, countsForGlobalRanking = false, sumsWins = true, maxScore = 100),
 
+    // Jass counter played on one phone: every member of the winning team (platform users only) gets one
+    // submission with score 1 via /games/upsertbatch; a game has one winner team, so one upload carries at
+    // most one win per player. The board shows the sum of wins. timeMillis is always 0, difficulty always MEDIUM.
+    JASS_COUNTER(higherScoreWins = true, lowerTimeWins = true, countsForGlobalRanking = false, sumsWins = true, maxScore = 1),
+
     // Daily C puzzle without a difficulty (always MEDIUM): 100 / 60 / 30 points for solving on the
     // first / second / third try, failed runs submit nothing. The solve time ranks equal points.
     C_CHALLENGE(higherScoreWins = true, lowerTimeWins = true, maxScore = 100),
@@ -87,7 +92,11 @@ enum class Game(
     // Solo logic puzzle generated on the device; difficulty is the board size (three separate boards).
     // Score is always 0, so only the time ranks: solve time plus 30 s per hint, lower wins. Sent once
     // per solved puzzle. Even the smallest board (19 cells) cannot be solved in under 5 seconds.
-    HONEYCOMB(higherScoreWins = true, lowerTimeWins = true, maxScore = 0, minTimeMillis = 5_000);
+    HONEYCOMB(higherScoreWins = true, lowerTimeWins = true, maxScore = 0, minTimeMillis = 5_000),
+
+    // Photo location guessing without a difficulty (always MEDIUM): 5 rounds of at most 5,000 points.
+    // A score belongs to one region (regionId) or to one daily (dailyDay, counted for Vorarlberg too).
+    SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000);
 
     /** Best result first: score, then time as tiebreaker, earliest submission wins full ties. */
     fun leaderboardSort(): Sort = Sort.by(

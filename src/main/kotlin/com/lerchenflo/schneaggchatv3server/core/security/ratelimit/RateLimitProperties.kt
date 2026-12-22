@@ -9,7 +9,7 @@ data class RateLimitProperties(
 
     // Logs every bucket consumption with the tokens left, not just the requests that get a 429.
     val debugLogging: Boolean = false,
-    val ip: TierConfig = TierConfig(200L, Duration.ofMinutes(1)),
+    val ip: TierConfig = TierConfig(300L, Duration.ofMinutes(1)),
     val user: TierConfig = TierConfig(300L, Duration.ofMinutes(1)),
     val auth: TierConfig = TierConfig(20L, Duration.ofMinutes(1)),
     // Token refresh is metered separately from login: presenting a refresh token is not a
@@ -28,6 +28,8 @@ data class RateLimitProperties(
     val feedbackVote: TierConfig = TierConfig(60L, Duration.ofMinutes(1)),
     // Entry and comment edits share one bucket.
     val feedbackEdit: TierConfig = TierConfig(30L, Duration.ofMinutes(10)),
+    // Region and daily starts share it (docs/schneaggguess-plan.md, S13): a start may cost a Mapillary call.
+    val schneaggguessStart: TierConfig = TierConfig(60L, Duration.ofHours(1)),
     val authPathPrefix: String = "/auth/",
     val refreshPath: String = "/auth/refresh",
 
@@ -59,6 +61,7 @@ data class RateLimitProperties(
         RateLimitTier.FEEDBACK_COMMENT -> feedbackComment
         RateLimitTier.FEEDBACK_VOTE -> feedbackVote
         RateLimitTier.FEEDBACK_EDIT -> feedbackEdit
+        RateLimitTier.SCHNEAGGGUESS_START -> schneaggguessStart
     }
 
     data class TierConfig(

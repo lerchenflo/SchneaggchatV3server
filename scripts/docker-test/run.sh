@@ -30,6 +30,9 @@ HERE="$ROOT/scripts/docker-test"
 
 MONGO_CONTAINER=schneaggchat-test-mongo
 REDIS_CONTAINER=schneaggchat-test-redis
+MAPILLARY_CONTAINER=schneaggchat-test-mapillary
+MAPILLARY_FAKE_PORT=8000
+MAPILLARY_FAKE_TOKEN=fake-test-token
 SERVER_CONTAINER=schneaggchat-test-server
 SERVER_IMAGE=schneaggchat-test-server
 TEST_NETWORK=schneaggchat-test-net
@@ -61,7 +64,7 @@ LOG_FOLLOWER=""
 
 cleanup() {
     [[ -n "$LOG_FOLLOWER" ]] && kill "$LOG_FOLLOWER" 2>/dev/null || true
-    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" "$MAPILLARY_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
     rm -f "$SERVER_LOG"
 }
@@ -102,11 +105,15 @@ wait_for_docker() {
 }
 
 start_containers() {
-    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" "$MAPILLARY_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
     docker network create "$TEST_NETWORK" >/dev/null
     docker run -d --name "$MONGO_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$MONGO_PORT:27017" mongo:latest >/dev/null
     docker run -d --name "$REDIS_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$REDIS_PORT:6379" redis:7-alpine >/dev/null
+    # Schneaggguess photo pools fill from this fake, so the tests never call the real Mapillary API
+    docker run -d --name "$MAPILLARY_CONTAINER" --network "$TEST_NETWORK" \
+        -v "$HERE/fake_mapillary.py:/fake_mapillary.py:ro" python:3-alpine \
+        python3 -I /fake_mapillary.py "$MAPILLARY_FAKE_PORT" "$MAPILLARY_FAKE_TOKEN" >/dev/null
 
     for _ in $(seq 1 60); do
         mongo_eval 'db.runCommand({ping: 1})' >/dev/null 2>&1 && return
@@ -171,6 +178,7 @@ start_server() {
         -e JWT_SECRET -e DEFAULTACCOUNT_PASSWORD -e EMAIL -e EMAIL_PASSWORD \
         -e APNS_TEAM_ID -e APNS_KEY_ID -e APNS_BUNDLE_ID -e APNS_DEBUG \
         -e GITHUB_API_URL=http://127.0.0.1:9 \
+        -e MAPILLARY_TOKEN="$MAPILLARY_FAKE_TOKEN" -e MAPILLARY_API_URL="http://$MAPILLARY_CONTAINER:$MAPILLARY_FAKE_PORT" \
         "$@" "$SERVER_IMAGE" >/dev/null
     docker logs -f "$SERVER_CONTAINER" >>"$SERVER_LOG" 2>&1 &
     LOG_FOLLOWER=$!
@@ -238,8 +246,7 @@ run_e2e_test() {
 
 # Tags stored before the seed had all translations: the startup must fill the missing names of "chess" and
 # "beekeeping" (its own Vori name stays) and leave "aquariums" alone, renamed in German by an admin
-# (checked in api_test.py). The stored group "gender" is still visible to everyone by default: the startup must
-# limit it to friends and group members, and keep it public for "old-gender-kept", who has a gender tag and never chose
+# (checked in api_test.py)
 OLD_TAGS_JS='
 const at = (s) => ({epochSeconds: NumberLong(s), nanosecondsOfSecond: NumberInt(0)});
 const tagCreator = new ObjectId();
@@ -247,48 +254,23 @@ db.tags.insertMany([
     {_id: "chess", parentId: "games", nameEn: "Chess", nameDe: "Schach", nameIt: "Scacchi"},
     {_id: "aquariums", parentId: "animals", nameEn: "Aquariums", nameDe: "Aquarien", nameIt: "Acquariofilia"},
     {_id: "beekeeping", parentId: "animals", nameEn: "Beekeeping", nameDe: "Imkern", nameDeAt: "Bienla"},
-    {_id: "gender", parentId: null, nameEn: "Gender", nameDe: "Geschlecht", nameIt: "Genere", nameDeAt: "Gschleacht",
-        group: {kind: "GENDER", selection: "ONE", levels: false, userCreatable: false, defaultVisibility: "PUBLIC", forProfile: true, forEvents: false}},
-    {_id: "female", parentId: "gender", nameEn: "Female", nameDe: "Weiblich", nameIt: "Femminile", nameDeAt: "Weiblich"},
 ].map((tag, i) => ({...tag, _class: "tag", version: NumberLong(i + 1), deleted: false, createdBy: tagCreator, createdAt: at(1000), updatedAt: at(1000)})));
-db.counters.insertOne({_id: "tags", seq: NumberLong(5)});
-db.users.insertMany([["old-gender-kept", "female", {}], ["old-gender-chosen", "female", {gender: "FRIENDS"}], ["old-gender-none", "chess", {}]].map(([username, tagId, tagVisibility]) => ({
-    _class: "user", username, hashedPassword: "x", email: username + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
-    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER",
-    settings: {tagVisibility}, tags: [{tagId, favourite: false, linkedTagIds: []}],
-})));
+db.counters.insertOne({_id: "tags", seq: NumberLong(3)});
 '
 
-# Map entries stored before the version sync, the last one deleted: the startup must number them and change
-# nothing else (checked in api_test.py). Runs after OLD_TAGS_JS, which defines "at"
-OLD_MAP_JS='
-db.map_entries.insertMany([
-    {name: "Alter Ort 1", locationData: [{_class: "food_greek"}]},
-    {name: "Alter Ort 2", locationData: [{_class: "viewpoint", viewpointLieDownFriendly: {_class: "bool", value: true}}]},
-    {name: "Alter Ort 3", locationData: [{_class: "food_greek"}], deleted: true},
-].map((entry, i) => ({_class: "mapentry", coordinates: {lat: 47.6, long: 9.8 + i / 100}, description: "", createdBy: tagCreator, createdAt: at(1000),
-    updatedBy: tagCreator, updatedAt: at(1000), deleted: false, ...entry})));
-'
-
-# Accounts from before settings.seen: the startup must move the two old fields into it, keep the higher value where
-# both exist, and leave accounts without them alone (checked in api_test.py). Runs after OLD_TAGS_JS, which defines "at"
-OLD_SEEN_JS='
-db.users.insertMany([
-    ["both", {theme: "OLD", lastContributePopupShown: NumberLong(5000), lastDismissedAnnouncementId: NumberLong(7)}],
-    ["one", {lastDismissedAnnouncementId: NumberLong(4)}],
-    ["mixed", {lastContributePopupShown: NumberLong(5000), lastDismissedAnnouncementId: NumberLong(7),
-        seen: {onboardingSeen: true, tourTags: ["chat"], lastContributePopupShown: NumberLong(9000), lastDismissedAnnouncementId: NumberLong(3)}}],
-    ["moved", {seen: {onboardingSeen: true, lastContributePopupShown: NumberLong(9000), lastDismissedAnnouncementId: NumberLong(3)}}],
-    ["none", {theme: "OLD"}],
-].map(([name, settings]) => ({
-    _class: "user", username: "old-seen-" + name, hashedPassword: "x", email: "old-seen-" + name + "@test.local", userDescription: "", userStatus: "", birthDate: "2000-01-01",
-    createdAt: at(1000), updatedAt: at(1000), profilePicUpdatedAt: at(1000), lastSeen: at(1000), allowWakeGlobal: false, role: "USER", settings, tags: [],
-})));
+# A message with the fields of the old addressing: the startup must remove them and keep the message
+# (checked in api_test.py). Deleted and in no chat, so no route and no statistic ever finds it.
+OLD_MESSAGES_JS='
+db.messages.insertOne({_id: ObjectId("0000000000000000000000c1"), _class: "message", chatId: new ObjectId(), senderId: null,
+    createdVersion: NumberLong(1), msgType: "TEXT", answerId: null, content: "alte Felder",
+    sendDate: {epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)}, lastChanged: {epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)},
+    deleted: true, edited: false, version: NumberLong(1), readers: [], reactions: [],
+    receiverId: new ObjectId(), groupMessage: false, legacySenderId: new ObjectId()});
 '
 
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MAP_JS$OLD_SEEN_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MESSAGES_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

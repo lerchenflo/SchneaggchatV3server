@@ -30,6 +30,7 @@ A full event (max users reached) is still handed out to everyone.
 | 8 | Release | 3.1.2 | user | 2026-12-19 |
 | 9 | What "full" counts | Same as joining: group event = chat members, groupless = ACCEPTED. One function for all | a second count could hide an event that can still be joined | 2026-12-19 |
 | 10 | Change, cancel and sign-up reminder pushes | Only to people who have access | follows from 4 | 2026-12-19 |
+| 11 | Accept on a full event with a group, without joining (only by a hand-made request) | Refused: 400 "Event is full", unless the person holds a place. It was saved and brought the hidden event back | user | 2026-12-20 |
 
 ## Reuse
 - `isFullFor` moves from `EventService` to `EventsLookupService`: one "full" for join answers, sync and pushes.
