@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -284,6 +284,27 @@ def play_turn_match(player, think=(0.5, 3)):
         player.game(t='move', round=state['round'], turn=played, **pick_move(state['board'], state['currentSeat']))
 
 
+def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mistakes=0.1):
+    """
+    Plays Odd One Out until the match ends; the matchEnd payload, None when it stopped. [react] gives the
+    seconds until the tap, [line] is how long every tap is on its way, [mistakes] the share of wrong taps.
+    """
+    seen, played = max(len(player.socket.frames) - 1, 0), 0
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
+                                              or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 60, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        start = frame['payload']
+        if start['t'] == 'matchEnd':
+            return start
+        played, grid, reaction = start['round'], start['grid'], react()
+        index = grid['oddIndex'] if random.random() >= mistakes else random.randrange(grid['size'] ** 2)
+        time.sleep(max(0, start['startsAt'] / 1000 + reaction + line - time.time()))
+        player.game(t='tap', round=played, index=index, reactionMillis=int(reaction * 1000))
+
+
 def distance_meters(lat1, long1, lat2, long2):
     a, b = math.radians(lat1), math.radians(lat2)
     h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(long2 - long1) / 2) ** 2
@@ -332,14 +353,18 @@ def main():
     def play(player):
         if player.wait_type('lobby')['gameId'] == 'SCHNEAGGGUESS_LIVE':
             ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
+        elif player.lobby()['gameId'] == 'ODD_ONE_OUT_LIVE':
+            ends[player.name] = play_odd_match(player)
         else:
             ends[player.name] = play_turn_match(player)
     threads = [threading.Thread(target=play, args=(player,)) for player in players]
     [t.start() for t in threads]
     [t.join() for t in threads]
     names = {player.id: player.name for player in players}
-    for standing in (next(iter(ends.values())) or {}).get('standings', []):
+    for standing in (next(iter(ends.values())) or {}).get('standings', []) if o.game == 'SCHNEAGGGUESS_LIVE' else []:
         print(standing['place'], names.get(standing['userId'], standing['userId']), standing['totalPoints'], standing['health'])
+    for standing in (next(iter(ends.values())) or {}).get('standings', []) if o.game == 'ODD_ONE_OUT_LIVE' else []:
+        print(standing['place'], names.get(standing['userId'], standing['userId']), standing['points'], standing['bestReactionMillis'])
     if 'winnerId' in (next(iter(ends.values())) or {}):
         end = next(iter(ends.values()))
         print(end['reason'], 'winner:', names.get(end['winnerId'], end['winnerId']))

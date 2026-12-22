@@ -5,10 +5,10 @@ broken frames, and whole Schneaggguess matches. Started by `run.sh live`, standa
 
 Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 """
-import json, os, re, subprocess, sys, threading, time, traceback
+import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_turn_match
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -100,7 +100,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -182,6 +182,82 @@ def lobby_rights(host, friend, stranger):
     equal(friend.ask(type='joinLobby', lobbyId=lobby_id), 'KICKED', 'a kicked user stays out')
     friend.connect()
     equal(friend.wait_type('welcome')['lobbyId'], None, 'and has no lobby after a reconnect')
+
+
+def odd_lobby(host, *others):
+    """A lobby of Odd One Out with 10 rounds and everybody ready, started; the first roundStart of the host."""
+    make_lobby(host, *others)
+    host.socket.send(type='setGame', gameId='ODD_ONE_OUT_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'ODD_ONE_OUT_LIVE')
+    host.socket.send(type='setSettings', settings={'rounds': '10'})
+    host.wait_lobby(lambda l: l['settings']['rounds'] == '10')
+    return start(host, *others)[0]
+
+
+def play_odd(*plans):
+    """[plans]: (player, keyword arguments for play_odd_match); the matchEnd of everybody."""
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p, how=how: ends.update({p.name: play_odd_match(p, **how)})) for p, how in plans]
+    [t.start() for t in threads]
+    [t.join(120) for t in threads]
+    return [ends.get(p.name) for p, _ in plans]
+
+
+def odd_one_out(host, second, watcher):
+    """Two players, one of them with a slow line; refused taps, a spectator, a reconnect."""
+    for player in (host, second, watcher):
+        player.connect()
+    first = odd_lobby(host, second)
+    check(first and first == second.games('roundStart')[0], 'odd one out: both get the same grid')
+    odd, wrong = first['grid']['oddIndex'], (first['grid']['oddIndex'] + 1) % first['grid']['size'] ** 2
+
+    def tap(player, index, number=1):
+        return player.ask_game(t='tap', round=number, index=index, reactionMillis=300)
+    equal(tap(host, odd), 'WRONG_ROUND', 'a tap before the grid is shown')
+    watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'])
+    snap = watcher.wait_game('snapshot', 5)
+    check(snap and snap['grid'] == first['grid'] and snap['rounds'] == 10 and snap['myTap'] is None, 'a spectator joins the running match', snap)
+    wait_for_round(first)
+    equal(tap(host, 99), 'BAD_TAP', 'a tile that does not exist')
+    equal(host.ask_game(t='tap', round=1, index='1', reactionMillis=300), 'BAD_MESSAGE', 'a text as tile')
+    equal(tap(watcher, odd), 'NOT_PLAYER', 'a spectator can not tap')
+    host.game(t='tap', round=1, index=wrong, reactionMillis=300)
+    check(watcher.wait_game('out', 5, round=1, userId=host.id), 'a wrong tap is out, everybody sees it')
+    equal(tap(host, odd), 'ALREADY_TAPPED', 'no second tap')
+    host.connect()
+    snap = host.wait_game('snapshot', 5)
+    check(snap and snap['round'] == 1 and snap['myTap'] == wrong and snap['outUserIds'] == [host.id], 'a reconnect brings back the round and the own tap', snap)
+
+    # The host sees it earlier, but every tap of theirs is on its way for 0.2 s, longer than the other one is slower
+    ends = play_odd((host, {'react': lambda: .35, 'line': .2, 'mistakes': 0}), (second, {'react': lambda: .45, 'mistakes': 0}))
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and end == ends[0] == ends[1], 'the same matchEnd for players and spectators', (end, ends))
+    rounds = [r for r in watcher.games('roundEnd') if len(r['taps']) == 2 and all(t['isRight'] for t in r['taps'])]
+    late_wins = [r for r in rounds if r['winnerId'] == host.id and r['taps'][0]['userId'] == second.id]
+    check(len(late_wins) >= 5, 'a slow line costs nothing: the faster reaction wins although it arrives later', [r['taps'] for r in rounds])
+    check(all(r['winnerId'] == min(r['taps'], key=lambda t: t['reactionMillis'])['userId'] for r in rounds), 'the smallest reaction always wins')
+    equal([r['round'] for r in watcher.games('roundEnd')], list(range(1, 11)), 'a spectator saw every round')
+    host.wait_lobby(lambda l: l['phase'] == 'ENDED')
+    equal(mongo(f"print(db.gamescores.countDocuments({{userId: ObjectId('{host.id}')}}))"), '0', 'no highscore entry')
+
+
+def odd_one_out_crowd(*players):
+    for player in players:
+        player.connect()
+    host, *others = players
+    check(odd_lobby(host, *others), f'odd one out with {len(players)} players starts')
+    ends = play_odd(*[(p, {'react': lambda: random.uniform(.4, 1.8), 'line': random.uniform(0, .25), 'mistakes': .2}) for p in players])
+    check(ends[0] and all(e == ends[0] for e in ends), 'the same matchEnd for all of them', [e and e['winnerIds'] for e in ends])
+    rounds = host.games('roundEnd')
+    equal(len(rounds), 10, 'ten rounds')
+    check(all(p.games('roundEnd') == rounds for p in others), 'everybody saw the same rounds')
+    for r in rounds:
+        right = [t for t in r['taps'] if t['isRight']]
+        fastest = min((t['reactionMillis'] for t in right), default=None)
+        check((r['winnerId'] is None) if not right else r['winnerId'] in [t['userId'] for t in right if t['reactionMillis'] == fastest],
+              f"round {r['round']}: the fastest right tap wins", r)
+    won = [r['winnerId'] for r in rounds]
+    check(ends[0] and all(s['points'] == won.count(s['userId']) for s in ends[0]['standings']), 'points = rounds won')
 
 
 def invite_as_notification(host, friend):
@@ -562,14 +638,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 30)]
+    names = [f'live{i}' for i in range(1, 53)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (churn, 5)]
 
     def run(part, own):
         try:
