@@ -8,8 +8,6 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.Schneagggue
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
-import com.lerchenflo.schneaggchatv3server.util.GeoBounds
-import com.lerchenflo.schneaggchatv3server.util.GeoUtils
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
@@ -17,18 +15,16 @@ import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
- * Keeps a pool of Mapillary photos per region (docs/schneaggguess-plan.md, S1, S2, S7, S23): games
- * pick from the pool, so a start needs no search. Panoramas come first, normal photos only fill up
- * what is missing; at most [MAX_PHOTOS_PER_CELL] photos per ~200 m, so a street doesn't come back
- * again and again.
+ * Keeps a pool of Mapillary photos per region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27):
+ * games pick from the pool, so a start needs no search. Photos come from towns and villages, spread
+ * evenly over the region. Panoramas come first, normal photos only fill up what is missing; at most
+ * [MAX_PHOTOS_PER_CELL] photos per ~200 m, so a street doesn't come back again and again.
  */
 @Service
 class SchneaggguessPoolService(
@@ -109,18 +105,22 @@ class SchneaggguessPoolService(
         // When Mapillary can't say which photos still exist, the pool stays as it is until next week
         val published = if (stored.isEmpty()) stored else keepPublished(stored, now) ?: return null
         val target = targetPoolSize(region)
-        val search = searchNewImages(region, published, target)
-        val change = planPool(published, search.found.shuffled(random), target)
+        val ground = SchneaggguessPhotoGround(region, regionService.settlementsOf(region))
+        // A new seed file can move the outlines
+        val [usable, outside] = published.partition { ground.accepts(it.position()) }
+        val search = searchNewImages(ground, usable, target)
+        val change = planPool(usable, search.found.shuffled(random), target, ground.areaMeters)
 
-        if (change.removed.isNotEmpty()) photoRepository.deleteAll(change.removed)
+        val removed = outside + change.removed
+        if (removed.isNotEmpty()) photoRepository.deleteAll(removed)
         if (change.added.isNotEmpty()) photoRepository.saveAll(newPhotos(change.added, region.id, now))
 
         return PoolRefresh(
             regionId = region.id,
-            size = published.size - change.removed.size + change.added.size,
+            size = published.size - removed.size + change.added.size,
             target = target,
             added = change.added.size,
-            removed = change.removed.size,
+            removed = removed.size,
             searches = search.searches,
         )
     }
@@ -140,57 +140,68 @@ class SchneaggguessPoolService(
         return images.map { it.toPhoto(regionId, now, urls[it.imageId]) }
     }
 
+    private class SearchArea(val cell: GridCell, val spots: ArrayDeque<LatLong>) {
+        var searches = 0
+    }
+
     /**
-     * Searches random spots of the region until it holds [target] panoramas, or until it is full and
-     * searches that found photos stopped bringing new panoramas, or until searches stop bringing anything
-     * usable, or the run's budget is used up. A photo is usable while its ~200 m cell is not full.
+     * Searches every area of the region once, then goes on with the emptiest ones until the region holds
+     * [target] panoramas, or until it is full and searches that found photos stopped bringing new
+     * panoramas, or until every spot was searched or the run's budget is used up. A photo is usable while
+     * its ~200 m cell is not full.
      */
-    private fun searchNewImages(region: SchneaggguessRegion, pool: List<SchneaggguessPhoto>, target: Int): SearchResult {
+    private fun searchNewImages(ground: SchneaggguessPhotoGround, pool: List<SchneaggguessPhoto>, target: Int): SearchResult {
         val known = pool.mapTo(HashSet()) { it.imageId }
         val found = LinkedHashMap<String, MapillaryImage>()
         val panoramas = CellCounter()
         val photos = CellCounter()
-        pool.forEach { photo ->
-            val cell = cellOf(LatLong(photo.lat, photo.long))
-            if (photo.panorama) panoramas.tryAdd(cell)
-            photos.tryAdd(cell)
+        val photosPerArea = HashMap<GridCell, Int>()
+
+        /** True when the photo is a usable new panorama. */
+        fun addToCounts(position: LatLong, panorama: Boolean): Boolean {
+            val cell = gridCellOf(position, CELL_METERS)
+            if (photos.tryAdd(cell)) photosPerArea.merge(ground.areaOf(position), 1, Int::plus)
+            return panorama && panoramas.tryAdd(cell)
         }
+        pool.forEach { addToCounts(it.position(), it.panorama) }
 
+        val areas = ground.searchSpots().map { (cell, spots) -> SearchArea(cell, ArrayDeque(spots.shuffled(random))) }.shuffled(random)
         var searches = 0
+        var failedInARow = 0
         var searchesWithoutPanorama = 0
-        var searchesWithoutAnything = 0
-        fun done() = panoramas.usable >= target ||
-            (photos.usable >= target && searchesWithoutPanorama >= MAX_SEARCHES_WITHOUT_PANORAMA) ||
-            searchesWithoutAnything >= MAX_FRUITLESS_SEARCHES ||
-            searches >= SEARCHES_PER_RUN
+        fun enough() = panoramas.usable >= target ||
+            (photos.usable >= target && searchesWithoutPanorama >= MAX_SEARCHES_WITHOUT_PANORAMA)
 
-        while (!done()) {
-            val box = randomSearchBox(region) ?: break
-            val images = mapillaryClient.searchImages(box, SEARCH_LIMIT) ?: break
+        while (searches < SEARCHES_PER_RUN && failedInARow < MAX_FAILED_SEARCHES_IN_A_ROW) {
+            val area = areas.filter { it.spots.isNotEmpty() }
+                .minWithOrNull(compareBy({ it.searches }, { photosPerArea[it.cell] ?: 0 })) ?: break
+            if (area.searches > 0 && enough()) break
+
+            val images = mapillaryClient.searchImages(ground.searchBoxAround(area.spots.removeFirst()), SEARCH_LIMIT)
+            area.searches++
             searches++
-
-            var newPanorama = false
-            var newPhoto = false
-            images.filter { it.imageId !in known && it.imageId !in found && region.accepts(it.position) }.forEach { image ->
-                found[image.imageId] = image
-                val cell = cellOf(image.position)
-                if (image.panorama && panoramas.tryAdd(cell)) newPanorama = true
-                if (photos.tryAdd(cell)) newPhoto = true
+            if (images == null) {
+                failedInARow++
+                continue
             }
-            // An empty spot (mountains, lakes) says nothing about how many panoramas the region still has
-            if (images.isNotEmpty()) searchesWithoutPanorama = if (newPanorama) 0 else searchesWithoutPanorama + 1
-            searchesWithoutAnything = if (newPanorama || newPhoto) 0 else searchesWithoutAnything + 1
+            failedInARow = 0
+
+            val new = images.filter { it.imageId !in known && it.imageId !in found && ground.accepts(it.position) }
+            found += new.associateBy { it.imageId }
+            val newPanoramas = new.count { addToCounts(it.position, it.panorama) }
+            // An empty spot says nothing about how many panoramas the region still has
+            if (images.isNotEmpty()) searchesWithoutPanorama = if (newPanoramas > 0) 0 else searchesWithoutPanorama + 1
         }
         return SearchResult(found.values.toList(), searches)
     }
 
     /** Photos per ~200 m cell, counting up to the cell's limit. */
     private class CellCounter {
-        private val perCell = HashMap<PhotoCell, Int>()
+        private val perCell = HashMap<GridCell, Int>()
         var usable = 0
             private set
 
-        fun tryAdd(cell: PhotoCell): Boolean {
+        fun tryAdd(cell: GridCell): Boolean {
             val count = perCell[cell] ?: 0
             if (count >= MAX_PHOTOS_PER_CELL) return false
             perCell[cell] = count + 1
@@ -198,29 +209,6 @@ class SchneaggguessPoolService(
             return true
         }
     }
-
-    /** Around a populated place for the huge regions (most random points there are sea or wilderness). */
-    private fun randomSearchBox(region: SchneaggguessRegion): GeoBounds? {
-        val [long, lat] = region.samplePoints.randomOrNull(random)
-            ?: region.outline?.let { randomPointIn(it) }?.let { listOf(it.long, it.lat) }
-            ?: return null
-        return GeoBounds(
-            south = (lat - SEARCH_BOX_HALF_DEGREES).coerceAtLeast(-90.0),
-            west = (long - SEARCH_BOX_HALF_DEGREES).coerceAtLeast(-180.0),
-            north = (lat + SEARCH_BOX_HALF_DEGREES).coerceAtMost(90.0),
-            east = (long + SEARCH_BOX_HALF_DEGREES).coerceAtMost(180.0),
-        )
-    }
-
-    private fun randomPointIn(outline: List<List<List<List<Double>>>>): LatLong? {
-        (val south, val west, val north, val east) = GeoUtils.boundsOf(outline)
-        return generateSequence {
-            LatLong(lat = random.nextDouble(south, north), long = random.nextDouble(west, east))
-        }.take(MAX_RANDOM_POINT_TRIES).firstOrNull { GeoUtils.contains(outline, it) }
-    }
-
-    private fun SchneaggguessRegion.accepts(position: LatLong): Boolean =
-        outline?.let { GeoUtils.contains(it, position) } ?: true
 
     private fun MapillaryImage.toPhoto(regionId: String, now: Instant, url: MapillaryClient.PhotoUrl?) = SchneaggguessPhoto(
         regionId = regionId,
@@ -244,15 +232,14 @@ class SchneaggguessPoolService(
         val LARGE_POOL_REGIONS = setOf("world", "europe", DAILY_REGION_ID)
 
         const val MAX_PHOTOS_PER_CELL = 3
-        const val SEARCHES_PER_RUN = 150
-        const val MAX_FRUITLESS_SEARCHES = 15
+        const val CELL_METERS = 200.0
+
+        // Enough for every area of the World (about 400) and some second tries
+        const val SEARCHES_PER_RUN = 500
         const val MAX_SEARCHES_WITHOUT_PANORAMA = 10
+        const val MAX_FAILED_SEARCHES_IN_A_ROW = 3
         const val PARALLEL_REGIONS = 4
         const val SEARCH_LIMIT = 1000
-
-        // 0.02° x 0.02°: about 2 x 1.5 km in Vorarlberg, far below Mapillary's 0.01 square degrees
-        const val SEARCH_BOX_HALF_DEGREES = 0.01
-        const val MAX_RANDOM_POINT_TRIES = 1000
 
         fun targetPoolSize(region: SchneaggguessRegion): Int =
             if (region.id in LARGE_POOL_REGIONS) LARGE_POOL_SIZE else DEFAULT_POOL_SIZE
@@ -262,39 +249,38 @@ class SchneaggguessPoolService(
 internal class PoolChange(val removed: List<SchneaggguessPhoto>, val added: List<MapillaryImage>)
 
 /**
- * The pool after a search: panoramas before normal photos, stored photos before found ones of the same
- * kind, at most [SchneaggguessPoolService.MAX_PHOTOS_PER_CELL] per cell, [target] in total. A stored
- * normal photo makes room for a new panorama.
+ * The pool after a search, [target] photos in total: panoramas before normal photos, and of each kind
+ * one per area, then a second one per area and so on, stored photos before found ones. At most
+ * [SchneaggguessPoolService.MAX_PHOTOS_PER_CELL] per ~200 m. Stored photos make room for a new
+ * panorama and for areas with fewer photos.
  */
-internal fun planPool(stored: List<SchneaggguessPhoto>, found: List<MapillaryImage>, target: Int): PoolChange {
+internal fun planPool(stored: List<SchneaggguessPhoto>, found: List<MapillaryImage>, target: Int, areaMeters: Double): PoolChange {
     class Candidate(val position: LatLong, val panorama: Boolean, val stored: SchneaggguessPhoto?, val found: MapillaryImage?)
 
-    val candidates = stored.map { Candidate(LatLong(it.lat, it.long), it.panorama, it, null) } +
+    val candidates = stored.map { Candidate(it.position(), it.panorama, it, null) } +
         found.map { Candidate(it.position, it.panorama, null, it) }
-    val photosPerCell = HashMap<PhotoCell, Int>()
+    val photosPerCell = HashMap<GridCell, Int>()
+    val photosPerArea = HashMap<GridCell, Int>()
     val chosen = candidates
         .sortedWith(compareByDescending<Candidate> { it.panorama }.thenBy { it.stored == null })
         .filter { candidate ->
-            val cell = cellOf(candidate.position)
+            val cell = gridCellOf(candidate.position, SchneaggguessPoolService.CELL_METERS)
             val fits = (photosPerCell[cell] ?: 0) < SchneaggguessPoolService.MAX_PHOTOS_PER_CELL
             if (fits) photosPerCell.merge(cell, 1, Int::plus)
             fits
         }
+        .map { candidate ->
+            val area = gridCellOf(candidate.position, areaMeters)
+            val placeInArea = photosPerArea[area] ?: 0
+            photosPerArea[area] = placeInArea + 1
+            candidate to placeInArea
+        }
+        .sortedWith(compareByDescending<Pair<Candidate, Int>> { it.first.panorama }.thenBy { it.second })
+        .map { it.first }
         .take(target)
 
     val keptIds = chosen.mapNotNullTo(HashSet()) { it.stored?.id }
     return PoolChange(removed = stored.filter { it.id !in keptIds }, added = chosen.mapNotNull { it.found })
 }
 
-private data class PhotoCell(val row: Long, val column: Long)
-
-// 200 m north-south; east-west the cells get as wide in degrees as needed to stay about 200 m
-private const val CELL_HEIGHT_DEGREES = 200.0 / 111_320.0
-private const val MIN_COSINE = 0.01
-
-private fun cellOf(position: LatLong): PhotoCell {
-    val row = floor(position.lat / CELL_HEIGHT_DEGREES).toLong()
-    val rowLatitude = Math.toRadians((row + 0.5) * CELL_HEIGHT_DEGREES)
-    val cellWidthDegrees = CELL_HEIGHT_DEGREES / cos(rowLatitude).coerceAtLeast(MIN_COSINE)
-    return PhotoCell(row, floor(position.long / cellWidthDegrees).toLong())
-}
+private fun SchneaggguessPhoto.position() = LatLong(lat, long)
