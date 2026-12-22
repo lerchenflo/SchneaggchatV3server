@@ -5436,6 +5436,8 @@ code, overview = call('GET', f'{SG}/overview', tg1, ok=200)
 ov = {o.get('regionId'): o for o in overview} if isinstance(overview, list) else {}
 check(ov.get('AT-8-803', {}).get('myBestScore') == 12_000 and ov.get('AT-8-803', {}).get('topUserId') == ug2 and ov.get('AT-8', {}).get('myBestScore') == 20_000,
       'schneaggguess: overview with my best and the leader')
+check([(ov.get(r, {}).get('myRank'), ov.get(r, {}).get('playerCount')) for r in ('AT-8-803', 'AT-8')] == [(2, 2), (1, 1)],
+      'schneaggguess: overview with my place and the player count')
 
 # Refusals. The start limit (429, SCHNEAGGGUESS_START) can't be reached here: run.sh starts this server with rate limits off.
 deny('Unknown region', 'POST', f'{SG}/start', tg1, 'schneaggguess start: unknown region', ok=404, body={'regionId': 'AT-9'})

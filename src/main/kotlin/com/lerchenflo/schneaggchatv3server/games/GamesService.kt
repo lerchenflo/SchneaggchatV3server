@@ -306,7 +306,7 @@ class GamesService(
         val achievedAt: Instant,
     )
 
-    /** Per region of [regionIds]: the requester's best SCHNEAGGGUESS result and the leader (a daily counts for Vorarlberg). */
+    /** Per region of [regionIds]: the requester's best SCHNEAGGGUESS result and place and the leader (a daily counts for Vorarlberg). */
     fun getSchneaggguessOverview(requesterId: ObjectId, regionIds: List<String>): List<SchneaggguessRegionOverviewResponse> {
         val game = Game.SCHNEAGGGUESS
         val aggregation = Aggregation.newAggregation(
@@ -325,12 +325,15 @@ class GamesService(
 
         return regionIds.map { regionId ->
             val ranked = bestsByRegion[regionId].orEmpty().sortedWith(game.leaderboardComparator())
-            val mine = ranked.find { it.userId == requesterId }
+            val myIndex = ranked.indexOfFirst { it.userId == requesterId }
+            val mine = ranked.getOrNull(myIndex)
             val top = ranked.firstOrNull()
             SchneaggguessRegionOverviewResponse(
                 regionId = regionId,
                 myBestScore = mine?.score,
                 myBestTimeMillis = mine?.timeMillis,
+                myRank = mine?.let { myIndex + 1 },
+                playerCount = ranked.size,
                 topUserId = top?.userId?.toHexString(),
                 topScore = top?.score,
             )

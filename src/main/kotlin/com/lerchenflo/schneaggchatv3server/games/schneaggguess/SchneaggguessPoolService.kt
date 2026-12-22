@@ -22,7 +22,7 @@ import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
- * Keeps a pool of Mapillary photos per region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27):
+ * Keeps a pool of Mapillary photos per region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27, S32):
  * games pick from the pool, so a start needs no search. Photos come from towns and villages, spread
  * evenly over the region. Panoramas come first, normal photos only fill up what is missing; at most
  * [MAX_PHOTOS_PER_CELL] photos per ~200 m, so a street doesn't come back again and again.
@@ -112,11 +112,11 @@ class SchneaggguessPoolService(
         val target = targetPoolSize(region)
         val ground = SchneaggguessPhotoGround(region, regionService.settlementsOf(region))
         // A new seed file can move the outlines
-        val [usable, outside] = published.partition { ground.accepts(it.position()) }
+        val [usable, unwanted] = published.partition { ground.accepts(it.position()) && it.photographer !in HIDDEN_PHOTOGRAPHERS }
         val search = searchNewImages(ground, usable, target)
-        val change = planPool(usable, search.found.shuffled(random), target, ground.areaMeters)
+        val change = planWithoutSkiSlopes(usable, search.found.shuffled(random), target, ground.areaMeters)
 
-        val removed = outside + change.removed
+        val removed = unwanted + change.removed
         if (removed.isNotEmpty()) photoRepository.deleteAll(removed)
         if (change.added.isNotEmpty()) photoRepository.saveAll(newPhotos(change.added, region.id, now))
 
@@ -128,6 +128,21 @@ class SchneaggguessPoolService(
             removed = removed.size,
             searches = search.searches,
         )
+    }
+
+    /**
+     * [planPool] without ski slopes. Asking what a photo shows is slow, so only the chosen ones are asked;
+     * others take the place of the dropped ones and are asked in turn.
+     */
+    private fun planWithoutSkiSlopes(stored: List<SchneaggguessPhoto>, found: List<MapillaryImage>, target: Int, areaMeters: Double): PoolChange {
+        val asked = HashSet<String>()
+        var candidates = found
+        while (true) {
+            val change = planPool(stored, candidates, target, areaMeters)
+            val slopes = mapillaryClient.skiSlopes(change.added.map { it.imageId }.filter(asked::add))
+            if (slopes.isEmpty()) return change
+            candidates = candidates.filter { it.imageId !in slopes }
+        }
     }
 
     /** URLs live about 30 days and this runs every 7, so a game start normally needs no Mapillary call (S3). */
@@ -191,7 +206,9 @@ class SchneaggguessPoolService(
             }
             failedInARow = 0
 
-            val new = images.filter { it.imageId !in known && it.imageId !in found && ground.accepts(it.position) }
+            val new = images.filter {
+                it.imageId !in known && it.imageId !in found && it.photographer !in HIDDEN_PHOTOGRAPHERS && ground.accepts(it.position)
+            }
             found += new.associateBy { it.imageId }
             val newPanoramas = new.count { addToCounts(it.position, it.panorama) }
             // An empty spot says nothing about how many panoramas the region still has
@@ -235,6 +252,9 @@ class SchneaggguessPoolService(
 
         // World and continents need a big pool for variety
         val LARGE_POOL_LEVELS = setOf(RegionLevel.WORLD, RegionLevel.CONTINENT)
+
+        // A big advertising banner covers the lower part of their panoramas
+        val HIDDEN_PHOTOGRAPHERS = setOf("trekviewed")
 
         const val MAX_PHOTOS_PER_CELL = 3
         const val CELL_METERS = 200.0

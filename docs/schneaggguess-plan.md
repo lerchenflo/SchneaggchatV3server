@@ -7,7 +7,7 @@ Release order: the server ships before app 3.1.3.
 ## Handover 2026-12-22 (delete once done)
 Steps 8a to 8e and the daily pins of everyone (S29) are compiled and tested (2026-12-22: unit tests, e2e and API test green).
 
-Open: start the debug server with the real Mapillary token and read the pool log line ("Schneaggguess photo pools finished / incomplete / FAILED: ..."): which regions stay below 100 photos and so are not listed (Mäder and the small towns most likely).
+Open: start the debug server with the real Mapillary token and read the pool log line ("Schneaggguess photo pools finished / incomplete / FAILED: ..."): which regions stay below 50 photos and so are not listed (Mäder and the small towns most likely).
 
 Test server, once at the update: drop the collection `games_schneaggguess_photos`. The startup only fills empty pools, else the old forest photos stay until Monday 03:30. No user data in it. The old index `user_day_idx` of `games_schneaggguess_daily_attempts` can go too.
 
@@ -41,7 +41,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | S4 | Region data | Python script turns OSM boundaries into `resources/seed/schneaggguess_regions.json`; loaded at startup; new region = script + server release (no app release) | versioned in git, server single source of truth | 2026-12-21 |
 | S5 | Europe outline | Natural Earth country polygons (public domain) of the European countries, merged, simplified; Russia only west of the Urals, no overseas territories | OSM has no continent boundary | 2026-12-21 |
 | S6 | Region ids | Official codes: `world`, `europe`, ISO 3166 (`AT`, `AT-8`), Austrian district / municipality codes (`AT-8-803`, `AT-8-80301`) | unique, stable, work for any country | 2026-12-21 |
-| S7 | Coverage | A region is listed only with >= 100 pool photos, at most 3 per ~200 m cell | variety, no street shown 5 times | 2026-12-21 |
+| S7 | Coverage | A region is listed only with >= 50 pool photos (100 until 2026-12-22), at most 3 per ~200 m cell | variety, no street shown 5 times; 50 are about 10 games before a photo repeats. Counted 2026-12-22 with the real Mapillary: Götzis 95, Bregenz 85, Hard 77, Bludenz town 48, Mäder 27 (user lowered the limit for the first three) | 2026-12-21 |
 | S8 | Daily score | Client uploads the daily total once after round 5 through `/games/upsert`; a second daily upload of the same user for the same day is refused | "simple, like every other game" (user) | 2026-12-21 |
 | S9 | Abandoned daily | Never on the boards; only finished dailies count | simple; client rule "unplayed rounds count 0" is device-only | 2026-12-21 |
 | S10 | Daily ranking | Built from the final daily uploads of that day, all players listed | few users, simple | 2026-12-21 |
@@ -66,6 +66,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | S29 | Pins of everyone | `GET /daily/guesses` returns the guesses of every player of the round, not of friends only: all friends, then the others with the best points until there are 50; replaces `/daily/friends` | the result map gets a switch "Friends / All", the ranking shows everyone anyway (client request, user approved) | 2026-12-22 |
 | S30 | Towns as regions | New level `TOWN` below `MUNICIPALITY`: the main town of each of the 10 municipalities, id `<municipality>-TOWN`, outline = its biggest settlement (S26) without gaps, own board. The municipalities stay | user: guess in Dornbirn city only, without Ebnit and the mountains; points get stricter (diagonal 8 instead of 22 km) | 2026-12-22 |
 | S31 | Big areas | Whole countries and continents, nothing smaller inside; fine detail only in Vorarlberg. Neighbours (Italy, Germany, Switzerland, Liechtenstein, Slovenia, Hungary, Slovakia, Czechia), more of Europe (France, Spain, Portugal, United Kingdom, Ireland, Netherlands, Belgium, Poland, Croatia, Greece, Denmark, Sweden, Norway, Finland), Asia, Africa, North America, South America, Oceania, and USA, Canada, Brazil, Japan, Australia. Photos around towns, no villages (user): GeoNames places from 5,000 people, in areas without one from 1,000; at most 10 per area in the seed. GeoNames instead of OSM because Overpass was overloaded for hours (user 2026-12-22); CC BY 4.0, credited in the app and in the seed. Austria and Liechtenstein stay on OSM. Liechtenstein uses settlement outlines like Vorarlberg. Cuts (session, told the user): European countries without overseas areas, USA = the 48 mainland states, no Greenland, nothing north of 72 degrees but the mainland, nothing beyond the 180° meridian. No further countries and no states for now (user 2026-12-22) | user | 2026-12-22 |
+| S32 | Photos left out | Everything by the Mapillary user `trekviewed` (orange banner over their panoramas), and photos in which Mapillary recognised snow (`nature--snow`) but no road (`construction--flat--road`), mostly ski slopes. Hiking trails, cycle paths and slopes in summer stay. New pool photos are checked before they are stored; stored `trekviewed` photos leave at the next refresh, stored slopes only when the pool is dropped. A photo without recognition data stays. Rejected: "no road recognised" alone, it would drop 9 to 52 % of normal photos in the bigger regions, many of them streets | user 2026-12-22; tested on 1,172 real photos: `trekviewed` made 20 of about 28 snowy slope photos, the snow rule caught 6 of the other 8 and cost 1 of 1,082 normal photos; no Vorarlberg region drops below 100 photos through `trekviewed` | 2026-12-22 |
 
 ## Reuse
 - `games/model/Game.kt:5` `Game`: new `SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000)`; `requireValidScore` (`games/GamesService.kt:181`) then refuses > 25,000.
@@ -97,7 +98,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 ### Pool job (`games/schneaggguess/SchneaggguessPoolService.kt`)
 - At startup (in the background, not blocking it) for regions below their target, and weekly (Monday 03:30 Europe/Vienna).
 - Per region: re-check existing photos (batch fetch, drop ids Mapillary no longer returns and photos outside of the settlements), then search every area of the region once (S27; boxes of at most 2 x 2 km over the settlements, or around `samplePoints`), then the emptiest areas again until the target is reached, every spot was searched, or 500 searches are used up. A failed search is skipped, three in a row end the run. At most 3 photos per ~200 m cell.
-- Pool >= 100: region listed. Logs per region: calls, hits, pool size.
+- Pool >= 50: region listed. Logs per region: calls, hits, pool size.
 
 ### Endpoints (all need a token; caller id only from the token)
 | Method + path | Request | Answer | Refusals |
@@ -108,7 +109,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | `POST /games/schneaggguess/daily/guess` | `{day, round 1-5, lat, long, points 0-5000, timeMillis >= 0}` | the saved guess; the same guess sent again answers 200 (retry-safe) | 400 values out of range, 404 no attempt for that day, 409 day is over, 409 round out of order (must be next), 409 round already guessed with other values |
 | `GET /games/schneaggguess/daily/guesses?day=&round=` | | `[{userId, lat, long, points, timeMillis}]`: the other players who guessed that round, friends first, at most 50 or all friends (S29) | 400 round not 1 to 5, 403 caller has not guessed that round |
 | `GET /games/schneaggguess/daily/ranking?day=` | `day` optional, default today | `{day, entries: [{rank, userId, username, score, timeMillis, achievedAt}]}`: all final daily scores of that day | 400 bad day |
-| `GET /games/schneaggguess/overview` | | `[{regionId, myBestScore?, myBestTimeMillis?, topUserId?, topScore?}]` for every listed region (daily scores count for `AT-8`) | - |
+| `GET /games/schneaggguess/overview` | | `[{regionId, myBestScore?, myBestTimeMillis?, myRank?, playerCount, topUserId?, topScore?}]` for every listed region (daily scores count for `AT-8`; `myRank` = own place on the region's all-time board, 1 = best, null without an own score; `playerCount` = players on that board; added 2026-12-22 for the map colours) | - |
 | `POST /games/upsert` (existing) | new optional `regionId`, `dailyDay` | unchanged | SCHNEAGGGUESS: 400 unless exactly one of `regionId` / `dailyDay`, 400 unknown region, 400 no daily for that day or day in the future, 400 difficulty other than MEDIUM, 400 score > 25,000, 409 daily already submitted for that day. Other games: 400 when either field is set |
 | `GET /games/highscores` (existing) | new optional `regionId` | unchanged shape | 400 `regionId` for another game or unknown |
 
@@ -148,7 +149,7 @@ Every step: max 5 files, compile (not on the laptop), stop for review.
 
 ## Done criteria + verification
 - `run.sh` green: every new route answers 2XX once, every refusal of the table is in the refusal matrix, the wrong-value pass gets no 5XX.
-- Local run with the real token: every first-set region either listed (>= 100 photos) or logged as not covered; a region game and the daily start return 5 loadable photos.
+- Local run with the real token: every first-set region either listed (>= 50 photos) or logged as not covered; a region game and the daily start return 5 loadable photos.
 - Older client calls (`/games/upsert` without the new fields, `/games/highscores`, `/games/globalranking`) answer as before.
 - Daily: second daily start returns the same attempt; second daily score upload 409; everyone's pins only after the own guess.
 
@@ -160,5 +161,5 @@ Every step: max 5 files, compile (not on the laptop), stop for review.
   - Photo URLs load without the token and expire after about 30 days.
   - Panoramas exist (`camera_type` `spherical`, 7680 × 3840, equirectangular); the pool takes them like any photo, nothing in the answer tells them apart (open: client's 3D view, 2026-12-21).
   - Limits per app (docs): 10,000 searches and 60,000 entity requests per minute; over the limit: code 4.
-- Which first-set regions pass 100 photos (small municipalities like Mäder): known after the first pool run.
+- Which first-set regions pass 50 photos (small municipalities like Mäder): known after the first pool run.
 - How the API test reaches a fake Mapillary from the server container (`run.sh` networking): settled in step 7.

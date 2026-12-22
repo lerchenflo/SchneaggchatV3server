@@ -59,8 +59,8 @@ class SchneaggguessServiceTest {
     }
 
     @Test
-    fun `only regions with at least 100 photos are listed`() {
-        poolSizes("world" to 150, "europe" to 99, "AT-8" to 100)
+    fun `only regions with at least 50 photos are listed`() {
+        poolSizes("world" to 150, "europe" to 49, "AT-8" to 50)
 
         val regions = assertNotNull(service.regions(knownVersion = null).regions)
 
