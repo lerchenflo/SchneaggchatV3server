@@ -33,7 +33,7 @@ Every change that breaks a released app goes into the list in the same commit.
 
 ### Release 3.1.3 (in work)
 
-**Breaking: NO** (checked 2026-12-20 against the code of app 3.1.2). The server can be updated without the app.
+**Breaking: NO** (checked 2026-12-22 against the code of app 3.1.2). The server can be updated without the app.
 
 App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
@@ -46,6 +46,9 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | Old startup migrations removed | No | Nothing changes for the app |
 | Old message fields `receiverId`, `groupMessage`, `legacySenderId` deleted from the database at the first start | No | Never got them, it uses `chatId` |
 | `POST /users/settings` ignores `lastContributePopupShown` and `lastDismissedAnnouncementId` outside of `seen` | No | Sends both only inside `seen` |
+| New game `SCHNEAGGGUESS` (own routes, optional `regionId` / `dailyDay` on the score routes) | No | Never calls it, its own game scores work as before. The global ranking counts the new game too, so points and places in it can move |
+| New game `JASS_COUNTER` | No | Never calls it, not in the global ranking |
+| `WhatsApp` comparison gone from the website, 300 instead of 200 requests per minute per IP | No | Nothing changes for the app |
 | `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
 | `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
 
@@ -61,7 +64,8 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 **At the release** (user)
 
-- [ ] Not before January 2027 (user, 2026-12-20): the app shows the recap until 31 December.
+- [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess pools refreshed" checked (which regions stay below 100 photos). Then production.
+- [ ] Set `MAPILLARY_TOKEN` in the `.env` of the production server, else Schneaggguess lists no region.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
 ### Release 3.1.2 (shipped 2026-12-20)
@@ -126,7 +130,7 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 ---
 
 ## Feedback seed (from the client changelog)
-
+- [ ] Seed update "image-messages": pictures (and voice messages, seedKey "voice-messages") stay on the device for good, also after the server deletes them after 60 days and across app updates; on Wi-Fi the whole chat history and the media of the last 60 days load by themselves while the app is open, on mobile data only the last 7 days (older ones with a tap); saving a picture says "Picture saved" or why it failed; on iPhone with full photo access pictures go into the album "Schneaggchat". Outdated now: nothing wrong, but the description does not say pictures are kept *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
 
 ## GitHub issues
