@@ -75,6 +75,6 @@ class SchneaggguessService(
     )
 
     internal companion object {
-        const val MIN_LISTED_POOL_SIZE = 100
+        const val MIN_LISTED_POOL_SIZE = 50
     }
 }
