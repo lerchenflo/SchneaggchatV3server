@@ -102,6 +102,8 @@ class YatziMatch(
         context.send(userId, state())
     }
 
+    override fun isOut(userId: ObjectId): Boolean = playerOf(userId)?.isSkipped == true
+
     // ── Turns ──
 
     override fun tick(nowMillis: Long) {

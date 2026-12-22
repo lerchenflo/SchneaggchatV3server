@@ -35,6 +35,11 @@ class RunningMatch(
     private var ticks: ScheduledFuture<*>? = null
     private var currentRef: String? = null
 
+    /** Players who can only watch until the end. Read without the lock. */
+    @Volatile
+    var outPlayers: Set<ObjectId> = emptySet()
+        private set
+
     /** Connections that have the current state. Others get no broadcasts: they could not make sense of them. */
     private val receivers = HashMap<ObjectId, LiveConnection>()
 
@@ -97,6 +102,7 @@ class RunningMatch(
             currentRef = ref
             try {
                 action()
+                game?.let { running -> outPlayers = players.map { it.userId }.filter(running::isOut).toSet() }
             } catch (e: LiveRefusal) {
                 sender?.send(ServerFrame.Error(e.code.name, e.message.orEmpty(), ref))
             } catch (e: Exception) {

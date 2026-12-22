@@ -2,7 +2,6 @@ package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.JoinAs
-import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.Visibility
 import org.bson.types.ObjectId
 
@@ -33,7 +32,7 @@ object LobbyRules {
 
     fun joinAs(lobby: Lobby, userId: ObjectId, friends: Set<ObjectId>, now: Long): JoinAs = when {
         joinRefusal(lobby, userId, friends, now) != null -> JoinAs.NONE
-        lobby.phase == LobbyPhase.LOBBY && lobby.hasFreeSeat -> JoinAs.PLAYER
+        lobby.wouldPlay(userId) -> JoinAs.PLAYER
         else -> JoinAs.SPECTATOR
     }
 }

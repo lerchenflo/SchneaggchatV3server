@@ -367,8 +367,11 @@ class LobbyManager(
                     .filter { member -> member.disconnectedAt?.let { time - it >= LiveLimits.DISCONNECT_GRACE_MS } ?: false }
                     .forEach { leave(lobby, it.userId, LeaveReason.LEFT) }
                 LobbyPhase.STARTING -> if (time >= (lobby.startsAt ?: time)) launch(lobby)
-                LobbyPhase.RUNNING -> if (lobby.isAbandoned(time)) {
-                    lobby.match?.let { afterwards += { it.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more") } }
+                LobbyPhase.RUNNING -> {
+                    if (lobby.refreshOutPlayers()) listChanged = true
+                    if (lobby.isAbandoned(time)) {
+                        lobby.match?.let { afterwards += { it.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more") } }
+                    }
                 }
                 LobbyPhase.ENDED -> when {
                     lobby.isRematchAgreed(time) && hasRoomForMatch() -> startRematch(lobby, time)

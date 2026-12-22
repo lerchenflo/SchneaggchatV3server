@@ -24,6 +24,9 @@ interface LiveGame {
 
     /** A player or spectator is new or back: send what they need to draw the current state. */
     fun onArrive(userId: ObjectId)
+
+    /** A player who can only watch until the end. */
+    fun isOut(userId: ObjectId): Boolean = false
 }
 
 interface LiveGameContext {
