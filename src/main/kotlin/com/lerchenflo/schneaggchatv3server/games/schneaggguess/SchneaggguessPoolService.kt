@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.schneaggguess
 
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.MapillaryImage
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.RegionLevel
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegion
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessSeen
@@ -228,8 +229,8 @@ class SchneaggguessPoolService(
         const val DEFAULT_POOL_SIZE = 300
         const val LARGE_POOL_SIZE = 1000
 
-        // The daily uses up 5 photos a day, World and Europe need a big pool for variety
-        val LARGE_POOL_REGIONS = setOf("world", "europe", DAILY_REGION_ID)
+        // World and continents need a big pool for variety
+        val LARGE_POOL_LEVELS = setOf(RegionLevel.WORLD, RegionLevel.CONTINENT)
 
         const val MAX_PHOTOS_PER_CELL = 3
         const val CELL_METERS = 200.0
@@ -242,7 +243,8 @@ class SchneaggguessPoolService(
         const val SEARCH_LIMIT = 1000
 
         fun targetPoolSize(region: SchneaggguessRegion): Int =
-            if (region.id in LARGE_POOL_REGIONS) LARGE_POOL_SIZE else DEFAULT_POOL_SIZE
+            // The daily uses up 5 photos a day
+            if (region.level in LARGE_POOL_LEVELS || region.id == DAILY_REGION_ID) LARGE_POOL_SIZE else DEFAULT_POOL_SIZE
     }
 }
 

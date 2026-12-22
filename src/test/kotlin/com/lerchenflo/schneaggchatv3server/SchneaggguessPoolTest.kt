@@ -6,7 +6,6 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.P
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoGround
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPoolService
-import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.planPool
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
@@ -30,7 +29,7 @@ import kotlin.time.Instant
 /** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27) with a fake Mapillary and database. */
 class SchneaggguessPoolTest {
 
-    private val regionService = SchneaggguessRegionService()
+    private val regionService = schneaggguessTestRegions
     private val mader = regionService.find("AT-8-80412")!!
     private val mapillary = mockk<MapillaryClient>()
     private val repository = mockk<SchneaggguessPhotoRepository>()
@@ -121,6 +120,15 @@ class SchneaggguessPoolTest {
             )
         }
     }
+
+    @Test
+    fun `the World, every continent and Vorarlberg get a big pool`() {
+        val large = regionService.regions.filter { SchneaggguessPoolService.targetPoolSize(it) == 1000 }.map { it.id }
+
+        assertEquals(setOf("world", "europe", "asia", "africa", "north-america", "south-america", "oceania", "AT-8"), large.toSet())
+        assertEquals(300, SchneaggguessPoolService.targetPoolSize(regionService.find("IT")!!))
+    }
+
     @Test
     fun `panoramas come first and push stored normal photos out`() {
         val storedFlat = stored("1", inMader(0), panorama = false)

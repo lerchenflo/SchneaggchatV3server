@@ -5,26 +5,20 @@ Client plan with all game decisions: `SchneaggchatV3/docs/geoguesser-plan.md` (3
 Release order: the server ships before app 3.1.3.
 
 ## Handover 2026-12-22 (delete once done)
-Steps 8a to 8d, the daily pins of everyone (S29) and the merge of beta were written on a laptop: **never compiled, no test ever ran**, only simulated in Python.
+Steps 8a to 8e and the daily pins of everyone (S29) are compiled and tested (2026-12-22: unit tests, e2e and API test green).
 
-For the session on the stronger device (user, 2026-12-22):
-1. Pull beta, run `scripts/docker-test/run.sh` (`unit` first, compile errors are likely). Fix what fails, small steps, review before every commit.
-2. New tests that never ran: `SchneaggguessPhotoGroundTest`, `SchneaggguessPhotoPickerTest`, the new ones in `SchneaggguessPoolTest`, `SchneaggguessRegionTest`, `SchneaggguessServiceTest`, `SchneaggguessDailyTest`, and the pins part of `api_test.py`. When a number in a test is off, check the code before changing the number.
-3. Start with the real Mapillary token and read the pool log line ("Schneaggguess pools refreshed ..."): which regions stay below 100 photos and so are not listed (Mäder and the small towns most likely).
+Open: start the debug server with the real Mapillary token and read the pool log line ("Schneaggguess pools refreshed ..."): which regions stay below 100 photos and so are not listed (Mäder and the small towns most likely).
 
 Test server, once at the update: drop the collection `games_schneaggguess_photos`. The startup only fills empty pools, else the old forest photos stay until Monday 03:30. No user data in it. The old index `user_day_idx` of `games_schneaggguess_daily_attempts` can go too.
 
-### Big areas (S31): take over, about half done
-The laptop session stopped here; nobody works on it there any more. `scripts/schneaggguess_regions.py` is written completely, but **never ran to the end** (OpenStreetMap's Overpass kept answering 502). The seed files in the repo are still the old ones and match the server, so nothing is broken meanwhile.
+### Big areas (S31): seed built 2026-12-22
+Built with `python3 scripts/schneaggguess_regions.py --cache DIR --osm-files DIR` (Python >= 3.10, usage in the script). Checked: the old regions and the settlements of `AT-8` are unchanged, all outlines valid, test cities in the right country and continent. The outlines are 926 KB of JSON (all regions), the region list compressed about 300 KB.
 
-1. `python3 -m venv venv && venv/bin/pip install shapely` outside of the repo, then `venv/bin/python scripts/schneaggguess_regions.py --cache <folder outside of the repo>`. With `--cache` every finished download is kept, so after a 502 just start it again. The towns of Europe are the biggest query; when it times out again and again, split its box in `TOWN_BOXES`.
-2. Check the result against the seed of the last commit: the outlines of the old regions and the settlements of `AT-8` must be the same (only Austria's may move a little next to Liechtenstein, both are simplified together). Expected: 5 continents, 27 countries, Liechtenstein's settlements in the second seed file.
-3. Look at: outlines valid (the script stops when not), size of the region list (the app loads all outlines; before 484 KB for the whole seed file), Liechtenstein's outline (simplified like Austria, maybe too coarse for 25 km), French Guiana and Asian Russia inside their continents, small Greek and Croatian islands (dropped below 0.02 % of the country's area).
-4. `SchneaggguessRegionTest`: Vaduz is now in `europe` and `LI`, Yekaterinburg in `asia`; settlements also belong to `LI`; add Rome, Paris, London, New York, Tokyo, Rio, Sydney, Nairobi, Buenos Aires, Auckland (all in the right country or continent), Honolulu (only `north-america`), Las Palmas stays in none. Review, commit.
-5. Then `SchneaggguessPoolService.targetPoolSize`: 1,000 photos for every continent, not only Europe, with a test. `SchneaggguessPoolTest` expects 40 to 450 areas per region, Liechtenstein may have fewer. Expect several thousand more searches at the first start. Review, commit.
-6. Send the client session the final list: the new regions and their levels (no new level besides `TOWN`), the real size of the region list, cuts of S31.
+Every continent has a pool of 1,000 photos (`SchneaggguessPoolService.targetPoolSize`), so expect several thousand more searches at the first start.
 
-The client session has the contract for `/daily/guesses` (confirmed) and for the level `TOWN` (S30); it already knows that the big areas are coming and waits for the final list (step 6 above).
+Open: send the client session the final list once the pools are filled: the new regions and their levels (no new level besides `TOWN`), the real size of the region list, cuts of S31. The GeoNames credit was sent 2026-12-22.
+
+The client session has the contract for `/daily/guesses` (confirmed) and for the level `TOWN` (S30); it already knows that the big areas are coming and waits for the final list (see above).
 
 ## Goal
 Serve the new game `SCHNEAGGGUESS`: region list with outlines, 5 Mapillary photos per game (token only on the
@@ -71,7 +65,7 @@ ranking), region boards, a region overview and one overall board for the shared 
 | S28 | Distance in a game | The 5 photos of a game and of the daily lie at least 1/25 of the region's diagonal apart (at least 200 m); halved step by step when the pool has no 5 that far apart, and before a normal photo replaces a panorama (S23) or an already used photo comes back (S15, S16) | a World game could show one city twice | 2026-12-22 |
 | S29 | Pins of everyone | `GET /daily/guesses` returns the guesses of every player of the round, not of friends only: all friends, then the others with the best points until there are 50; replaces `/daily/friends` | the result map gets a switch "Friends / All", the ranking shows everyone anyway (client request, user approved) | 2026-12-22 |
 | S30 | Towns as regions | New level `TOWN` below `MUNICIPALITY`: the main town of each of the 10 municipalities, id `<municipality>-TOWN`, outline = its biggest settlement (S26) without gaps, own board. The municipalities stay | user: guess in Dornbirn city only, without Ebnit and the mountains; points get stricter (diagonal 8 instead of 22 km) | 2026-12-22 |
-| S31 | Big areas | Whole countries and continents, nothing smaller inside; fine detail only in Vorarlberg. Neighbours (Italy, Germany, Switzerland, Liechtenstein, Slovenia, Hungary, Slovakia, Czechia), more of Europe (France, Spain, Portugal, United Kingdom, Ireland, Netherlands, Belgium, Poland, Croatia, Greece, Denmark, Sweden, Norway, Finland), Asia, Africa, North America, South America, Oceania, and USA, Canada, Brazil, Japan, Australia. Photos around OSM cities and towns, no villages (user); at most 10 places per area in the seed. Liechtenstein uses settlement outlines like Vorarlberg. Cuts (session, told the user): European countries without overseas areas, USA = the 48 mainland states, no Greenland, nothing north of 72 degrees but the mainland, nothing beyond the 180° meridian | user | 2026-12-22 |
+| S31 | Big areas | Whole countries and continents, nothing smaller inside; fine detail only in Vorarlberg. Neighbours (Italy, Germany, Switzerland, Liechtenstein, Slovenia, Hungary, Slovakia, Czechia), more of Europe (France, Spain, Portugal, United Kingdom, Ireland, Netherlands, Belgium, Poland, Croatia, Greece, Denmark, Sweden, Norway, Finland), Asia, Africa, North America, South America, Oceania, and USA, Canada, Brazil, Japan, Australia. Photos around towns, no villages (user): GeoNames places from 5,000 people, in areas without one from 1,000; at most 10 per area in the seed. GeoNames instead of OSM because Overpass was overloaded for hours (user 2026-12-22); CC BY 4.0, credited in the app and in the seed. Austria and Liechtenstein stay on OSM. Liechtenstein uses settlement outlines like Vorarlberg. Cuts (session, told the user): European countries without overseas areas, USA = the 48 mainland states, no Greenland, nothing north of 72 degrees but the mainland, nothing beyond the 180° meridian. No further countries and no states for now (user 2026-12-22) | user | 2026-12-22 |
 
 ## Reuse
 - `games/model/Game.kt:5` `Game`: new `SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000)`; `requireValidScore` (`games/GamesService.kt:181`) then refuses > 25,000.
