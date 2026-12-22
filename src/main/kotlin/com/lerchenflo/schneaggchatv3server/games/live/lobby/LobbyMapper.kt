@@ -1,0 +1,58 @@
+package com.lerchenflo.schneaggchatv3server.games.live.lobby
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.GameInfo
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.InviteState
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyListItem
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.Member
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.Suggestion
+import org.bson.types.ObjectId
+
+fun LiveGameDefinition.toGameInfo() = GameInfo(
+    gameId = gameId,
+    minPlayers = minPlayers,
+    maxPlayers = maxPlayers,
+    supportsTeams = supportsTeams,
+    settings = settings(),
+)
+
+fun Lobby.toState() = ServerFrame.LobbyState(
+    lobbyId = id.toHexString(),
+    version = version,
+    gameId = definition.gameId,
+    visibility = visibility,
+    hostId = hostId.toHexString(),
+    phase = phase,
+    startsAt = startsAt,
+    settings = settings,
+    members = members.values.map {
+        Member(
+            userId = it.userId.toHexString(),
+            role = it.role,
+            ready = it.ready,
+            team = it.team,
+            connected = it.connected,
+            joinedAt = it.joinedAt,
+        )
+    },
+    botCount = definition.botCount(lobbyPlayers(), settings),
+    invites = invites.values.map {
+        InviteState(it.userId.toHexString(), it.invitedBy.toHexString(), it.expiresAt, it.declined)
+    },
+    suggestions = suggestions.map { (userId, gameId) -> Suggestion(userId.toHexString(), gameId) },
+    results = results,
+)
+
+fun Lobby.toListItem(viewerId: ObjectId, friends: Set<ObjectId>, now: Long) = LobbyListItem(
+    lobbyId = id.toHexString(),
+    gameId = definition.gameId,
+    hostId = hostId.toHexString(),
+    visibility = visibility,
+    phase = phase,
+    players = players.size,
+    maxPlayers = definition.maxPlayers,
+    spectators = members.size - players.size,
+    joinAs = LobbyRules.joinAs(this, viewerId, friends, now),
+    invited = validInvite(viewerId, now) != null,
+)

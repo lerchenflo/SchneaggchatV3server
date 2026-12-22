@@ -29,23 +29,24 @@ class SchneaggguessPhotoPicker(
 
     /**
      * [pool]: the photos of one region. [lastUsed]: when a photo was last used, null when never; uses up to
-     * [usedLatelyBefore] no longer count. Null when fewer than [ROUNDS] photos can be loaded.
+     * [usedLatelyBefore] no longer count. Null when fewer than [count] photos can be loaded.
      */
     fun pick(
         pool: List<SchneaggguessPhoto>,
         now: Instant,
         usedLatelyBefore: Instant,
         lastUsed: (SchneaggguessPhoto) -> Instant?,
+        count: Int = ROUNDS,
     ): List<PickedPhoto>? {
         val [usedLately, unused] = pool.shuffled(random).partition { photo -> lastUsed(photo)?.let { it > usedLatelyBefore } ?: false }
         val fresh = unused.sortedByDescending { it.panorama }
         val urls = UrlLookup(now)
 
-        val mostPanoramas = spread(fresh, MIN_DISTANCE_METERS).take(ROUNDS).count { it.panorama }
+        val mostPanoramas = spread(fresh, MIN_DISTANCE_METERS).take(count).count { it.panorama }
         return distances(pool)
-            .filter { distance -> spread(fresh, distance).take(ROUNDS).count { it.panorama } == mostPanoramas }
-            .firstNotNullOfOrNull { distance -> gameOf(spread(fresh, distance), urls) }
-            ?: gameOf(spread(fresh + usedLately.sortedBy(lastUsed), MIN_DISTANCE_METERS), urls)
+            .filter { distance -> spread(fresh, distance).take(count).count { it.panorama } == mostPanoramas }
+            .firstNotNullOfOrNull { distance -> gameOf(spread(fresh, distance), urls, count) }
+            ?: gameOf(spread(fresh + usedLately.sortedBy(lastUsed), MIN_DISTANCE_METERS), urls, count)
     }
 
     /** From the size of the region's areas (about 800 km for the World, 4 km for Vorarlberg) down to [MIN_DISTANCE_METERS]. */
@@ -65,15 +66,15 @@ class SchneaggguessPhotoPicker(
         }
     }
 
-    /** The first [ROUNDS] photos that can be loaded, null when there are fewer. */
-    private fun gameOf(candidates: Sequence<SchneaggguessPhoto>, urls: UrlLookup): List<PickedPhoto>? {
+    /** The first [count] photos that can be loaded, null when there are fewer. */
+    private fun gameOf(candidates: Sequence<SchneaggguessPhoto>, urls: UrlLookup, count: Int): List<PickedPhoto>? {
         val chosen = mutableListOf<PickedPhoto>()
         val untried = candidates.iterator()
-        while (chosen.size < ROUNDS && untried.hasNext()) {
-            val batch = buildList { while (size < ROUNDS - chosen.size && untried.hasNext()) add(untried.next()) }
+        while (chosen.size < count && untried.hasNext()) {
+            val batch = buildList { while (size < count - chosen.size && untried.hasNext()) add(untried.next()) }
             chosen += urls.loadable(batch)
         }
-        return chosen.takeIf { it.size == ROUNDS }
+        return chosen.takeIf { it.size == count }
     }
 
     /**

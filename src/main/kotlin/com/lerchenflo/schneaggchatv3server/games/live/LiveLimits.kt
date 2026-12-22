@@ -1,0 +1,36 @@
+package com.lerchenflo.schneaggchatv3server.games.live
+
+/** Every limit and timing of the live games (docs/LIVE_GAMES_SERVER_PLAN.md, sections 3 and 5). */
+object LiveLimits {
+    const val PROTOCOL = 1
+
+    const val MAX_CONNECTIONS = 500
+    const val MAX_LOBBIES = 100
+    const val MAX_RUNNING_GAMES = 30
+    const val MAX_MEMBERS = 50
+    const val MAX_PENDING_INVITES = 10
+    const val MAX_LISTED_LOBBIES = 50
+
+    const val HELLO_TIMEOUT_MS = 10_000L
+    const val PING_INTERVAL_MS = 15_000L
+    const val PONG_TIMEOUT_MS = 40_000L
+    const val MAX_CONNECTION_AGE_MS = 60 * 60_000L
+
+    const val MAX_FRAME_CHARS = 4 * 1024
+    const val FRAMES_PER_SECOND = 30
+    const val FRAME_BURST = 60
+    const val MAX_FLOOD_MS = 5_000L
+
+    /** Outbound characters that may wait for a slow client before it is cut off. */
+    const val MAX_WAITING_CHARS = 256 * 1024
+    const val SEND_TIMEOUT_MS = 5_000L
+
+    const val COUNTDOWN_MS = 3_000L
+    const val INVITE_MS = 60_000L
+    const val DISCONNECT_GRACE_MS = 30_000L
+    const val ENDED_MS = 60_000L
+    const val ABANDONED_MATCH_MS = 60_000L
+
+    const val LOBBY_LIST_INTERVAL_MS = 500L
+    const val ONLINE_INTERVAL_MS = 2_000L
+}

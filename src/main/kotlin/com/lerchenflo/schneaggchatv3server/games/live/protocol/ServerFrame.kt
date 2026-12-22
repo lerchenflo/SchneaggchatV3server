@@ -1,0 +1,87 @@
+package com.lerchenflo.schneaggchatv3server.games.live.protocol
+
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+
+/** Everything the server sends on `/gamews` (plan section 4.2). Ids are hex strings, times epoch millis. */
+sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
+
+    /** [lobbyId]: the lobby the user is still a member of, null when there is none (any more). */
+    data class Welcome(
+        val protocol: Int,
+        val userId: String,
+        val serverTime: Long,
+        val games: List<GameInfo>,
+        val lobbyId: String?,
+    ) : ServerFrame("welcome")
+
+    data class Online(val friendIds: List<String>, val total: Int) : ServerFrame("online")
+
+    data class Lobbies(val items: List<LobbyListItem>) : ServerFrame("lobbies")
+
+    data class LobbyState(
+        val lobbyId: String,
+        val version: Long,
+        val gameId: String,
+        val visibility: Visibility,
+        val hostId: String,
+        val phase: LobbyPhase,
+        val startsAt: Long?,
+        val settings: Map<String, Any>,
+        val members: List<Member>,
+        val botCount: Int,
+        val invites: List<InviteState>,
+        val suggestions: List<Suggestion>,
+        val results: Any?,
+    ) : ServerFrame("lobby")
+
+    data class LobbyLeft(val lobbyId: String, val reason: LeaveReason) : ServerFrame("lobbyLeft")
+
+    data class Invite(val lobbyId: String, val gameId: String, val fromUserId: String, val expiresAt: Long) : ServerFrame("invite")
+
+    data class InviteGone(val lobbyId: String) : ServerFrame("inviteGone")
+
+    data class Game(val lobbyId: String, val payload: Any) : ServerFrame("game")
+
+    /** [code]: an [ErrorCode] or a code of the running game. */
+    data class Error(val code: String, val message: String, val ref: String?) : ServerFrame("error")
+}
+
+data class GameInfo(
+    val gameId: String,
+    val minPlayers: Int,
+    val maxPlayers: Int,
+    val supportsTeams: Boolean,
+    val settings: List<SettingSpec>,
+)
+
+enum class JoinAs { PLAYER, SPECTATOR, NONE }
+
+data class LobbyListItem(
+    val lobbyId: String,
+    val gameId: String,
+    val hostId: String,
+    val visibility: Visibility,
+    val phase: LobbyPhase,
+    val players: Int,
+    val maxPlayers: Int,
+    val spectators: Int,
+    val joinAs: JoinAs,
+    val invited: Boolean,
+)
+
+data class Member(
+    val userId: String,
+    val role: MemberRole,
+    val ready: Boolean,
+    val team: Int?,
+    val connected: Boolean,
+    val joinedAt: Long,
+)
+
+data class InviteState(val userId: String, val invitedBy: String, val expiresAt: Long, val declined: Boolean)
+
+data class Suggestion(val userId: String, val gameId: String)
+
+/** [REPLACED]: the user created or joined another lobby. */
+enum class LeaveReason { LEFT, KICKED, CLOSED, REPLACED }

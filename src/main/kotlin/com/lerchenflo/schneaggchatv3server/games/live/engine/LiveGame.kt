@@ -1,0 +1,47 @@
+package com.lerchenflo.schneaggchatv3server.games.live.engine
+
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
+import org.bson.types.ObjectId
+import tools.jackson.databind.JsonNode
+
+/**
+ * One running match. The engine calls every function under the match's own lock, one at a time, so a
+ * game needs no locking. An exception ends the match without results.
+ */
+interface LiveGame {
+    /** Time between two [tick] calls. */
+    val tickMillis: Long
+
+    fun start() {}
+
+    /** [userId] is a member of the lobby, but not always a player. The payload is unchecked. */
+    fun onInput(userId: ObjectId, payload: JsonNode)
+
+    fun tick(nowMillis: Long)
+
+    /** A player lost the connection or left the lobby. */
+    fun onDisconnect(userId: ObjectId)
+
+    /** A player or spectator is new or back: send what they need to draw the current state. */
+    fun onArrive(userId: ObjectId)
+}
+
+interface LiveGameContext {
+    /** To every member who already got the current state ([LiveGame.onArrive]) or was there from the start. */
+    fun broadcast(payload: Any)
+
+    fun send(userId: ObjectId, payload: Any)
+
+    fun sendError(userId: ObjectId, code: String, message: String)
+
+    /** [work] runs without the match lock, [then] under it, unless the match is over by then. */
+    fun <T> runInBackground(work: () -> T, then: (T) -> Unit)
+
+    fun finish(results: GameResults)
+
+    /** Ends the match without results; every member gets [code]. */
+    fun abort(code: String, message: String)
+}
+
+/** [summary] is shown in the lobby as `results`, [scores] go to the highscore boards. */
+class GameResults(val summary: Any, val scores: List<ServerScore>)

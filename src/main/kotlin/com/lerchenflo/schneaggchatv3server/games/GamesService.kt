@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.games
 
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.model.Difficulty
 import com.lerchenflo.schneaggchatv3server.games.model.Game
 import com.lerchenflo.schneaggchatv3server.games.model.GameScore
@@ -108,6 +109,7 @@ class GamesService(
         regionId: String? = null,
         dailyDay: Long? = null,
     ): GameScore {
+        requireClientScores(game)
         requireValidScore(game, score, timeMillis)
         val place = requireValidPlace(game, difficulty, regionId, dailyDay)
         val saved = try {
@@ -143,6 +145,7 @@ class GamesService(
      * accepted friends. Validation happens before anything is saved.
      */
     fun submitBatchScores(game: Game, difficulty: Difficulty, scores: List<BatchScore>, requesterId: ObjectId): List<GameScore> {
+        requireClientScores(game)
         if (game.countsForGlobalRanking && !game.allowsFriendScores) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Batch submission is not allowed for ${game.name}")
         }
@@ -172,6 +175,20 @@ class GamesService(
             message = "${game.name} (${difficulty.name}), batch of ${scores.size}",
         )
         return saved
+    }
+
+    private fun requireClientScores(game: Game) {
+        require(!game.serverOnly) { "Results of ${game.name} are recorded by the server" }
+    }
+
+    /** Results of one live match, computed by the server itself, so nothing about them is checked. */
+    fun recordServerScores(scores: List<ServerScore>) {
+        gameScoreRepository.saveAll(
+            scores.map {
+                GameScore(userId = it.userId, game = it.game, score = it.score, timeMillis = it.timeMillis, regionId = it.regionId)
+            }
+        )
+        scores.forEach { loggingService.log(userId = it.userId, logType = LogType.GAME_SCORE_SUBMITTED, message = "${it.game.name} (live)") }
     }
 
     /**
