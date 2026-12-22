@@ -159,6 +159,29 @@ class MapillaryClientTest {
     }
 
     @Test
+    fun `snow without a road is a ski slope`() {
+        fun image(id: String, vararg seen: String) =
+            """{"id":"$id","detections":{"data":[${seen.joinToString(",") { """{"value":"$it","id":"9"}""" }}]}}"""
+        published = mapOf(
+            "1" to image("1", "nature--snow", "nature--sky"),
+            "2" to image("2", "nature--snow", "construction--flat--road"),
+            "3" to image("3", "nature--sky"),
+            "4" to """{"id":"4"}""",
+        )
+
+        assertEquals(setOf("1"), client.skiSlopes(listOf("1", "2", "3", "4", "5")))
+        assertEquals(listOf("/images?image_ids=1,2,3,4,5&fields=id,detections.value"), received.map { it.pathAndQuery })
+    }
+
+    @Test
+    fun `photos are asked for ski slopes 50 at a time, a failed call hides none`() {
+        published = null
+
+        assertEquals(emptySet(), client.skiSlopes((1..120).map { "$it" }))
+        assertEquals(3, received.size)
+    }
+
+    @Test
     fun `ids that are no Mapillary ids never reach the query`() {
         published = mapOf("111" to """{"id":"111","thumb_2048_url":"https://scontent.example/t.jpg"}""")
 

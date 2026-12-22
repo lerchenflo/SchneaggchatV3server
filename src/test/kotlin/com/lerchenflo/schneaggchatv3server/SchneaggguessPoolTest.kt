@@ -30,7 +30,7 @@ import kotlin.time.Instant
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27) with a fake Mapillary and database. */
+/** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27, S32) with a fake Mapillary and database. */
 class SchneaggguessPoolTest {
 
     private val regionService = schneaggguessTestRegions
@@ -86,6 +86,7 @@ class SchneaggguessPoolTest {
     fun fakes() {
         every { mapillary.isConfigured } returns true
         every { mapillary.photoUrls(any()) } answers { firstArg<List<String>>().associateWith(::urlOf) }
+        every { mapillary.skiSlopes(any()) } returns emptySet()
         val savedPhotos = slot<Iterable<SchneaggguessPhoto>>()
         every { repository.saveAll(capture(savedPhotos)) } answers { savedPhotos.captured.toList().also { saved += it } }
         val deletedPhotos = slot<Iterable<SchneaggguessPhoto>>()
@@ -202,6 +203,40 @@ class SchneaggguessPoolTest {
         assertEquals(urlOf("in"), PhotoUrl(saved.single().url!!, saved.single().urlExpiresAt!!))
         // Far from full: every spot is searched, each one once
         verify(exactly = spotCount(mader.id)) { mapillary.searchImages(any(), any()) }
+    }
+
+    @Test
+    fun `trekviewed photos stay out and leave the pool`() {
+        val storedLogo = stored("1", inMader(0), panorama = true).copy(photographer = "trekviewed")
+        every { repository.findByRegionId(mader.id) } returns listOf(storedLogo, stored("2", inMader(200), panorama = true))
+        every { mapillary.searchImages(any(), any()) } returns
+            listOf(image("3", inMader(400), true).copy(photographer = "trekviewed"), image("4", inMader(600), true))
+
+        val refresh = pool.refreshRegion(mader, onlyEmpty = false)!!
+
+        assertEquals(listOf(storedLogo), deleted)
+        assertEquals(listOf("4"), saved.map { it.imageId })
+        assertEquals(2, refresh.size)
+    }
+
+    @Test
+    fun `other photos take the place of ski slopes and are checked too`() {
+        every { repository.findByRegionId(bludenzDistrict.id) } returns emptyList()
+        // 4 panoramas per spot, one more than fits; of the spots 0 to 9 all but the last one are slopes
+        every { mapillary.searchImages(any(), any()) } returns
+            bludenzSpots.flatMapIndexed { spot, position -> (0..3).map { image("$spot-$it", position, true) } }
+        val asked = mutableListOf<String>()
+        every { mapillary.skiSlopes(any()) } answers {
+            firstArg<Collection<String>>().also { asked += it }.filterTo(HashSet()) { it.length == 3 && !it.endsWith("-3") }
+        }
+
+        pool.refreshRegion(bludenzDistrict, onlyEmpty = true)
+
+        val perSpot = saved.groupBy({ it.imageId.substringBefore("-").toInt() }, { it.imageId })
+        assertTrue((0..9).all { perSpot[it] == listOf("$it-3") }, "$perSpot")
+        assertEquals(10 + 90 * 3, saved.size)
+        assertTrue(asked.containsAll(saved.map { it.imageId }))
+        assertEquals(asked.size, asked.toSet().size, "each photo is asked once")
     }
 
     @Test

@@ -58,7 +58,13 @@ class MapillaryClient(
         @JsonProperty("computed_compass_angle") val computedCompassAngle: Double? = null,
         @JsonProperty("compass_angle") val compassAngle: Double? = null,
         @JsonProperty("thumb_2048_url") val thumb2048Url: String? = null,
+        val detections: DetectionList? = null,
     )
+
+    internal data class DetectionList(val data: List<Detection> = emptyList())
+
+    /** One thing Mapillary's image recognition found in the photo. */
+    internal data class Detection(val value: String? = null)
 
     /** GeoJSON point: [long, lat]. */
     internal data class PointGeometry(val coordinates: List<Double> = emptyList())
@@ -99,18 +105,31 @@ class MapillaryClient(
 
     /** Fresh photo URLs; an image Mapillary no longer publishes is missing from the answer. */
     fun photoUrls(imageIds: Collection<String>): Map<String, PhotoUrl>? =
-        fetchImages(imageIds)?.mapNotNull { (imageId, entity) ->
+        fetchImages(imageIds, PHOTO_FIELDS)?.mapNotNull { (imageId, entity) ->
             entity.thumb2048Url?.let { url -> imageId to PhotoUrl(url, expiryOf(url)) }
         }?.toMap()
 
+    /**
+     * The images that show snow but no road, mostly ski slopes (docs/schneaggguess-plan.md, S32). An image
+     * Mapillary recognised nothing in, or could not be asked about, is not among them.
+     */
+    fun skiSlopes(imageIds: Collection<String>): Set<String> =
+        imageIds.chunked(MAX_IDS_PER_DETECTION_CALL)
+            .flatMap { batch -> fetchImages(batch, DETECTION_FIELDS).orEmpty().values }
+            .filter { image ->
+                val seen = image.detections?.data.orEmpty().mapNotNull { it.value }
+                SNOW in seen && ROAD !in seen
+            }
+            .mapTo(HashSet()) { it.id }
+
     /** Mapillary leaves the images it no longer publishes out of the list. */
-    private fun fetchImages(imageIds: Collection<String>): Map<String, ImageEntity>? {
+    private fun fetchImages(imageIds: Collection<String>, fields: String): Map<String, ImageEntity>? {
         if (!isConfigured) return null
 
         // Ids come from Mapillary or the pool, never from a client; anything else must not reach the query
         val validIds = imageIds.filter { IMAGE_ID.matches(it) }.distinct()
         return validIds.chunked(MAX_IDS_PER_CALL).fold(mapOf()) { found, batch ->
-            val response = send("/images?image_ids=${batch.joinToString(",")}&fields=$PHOTO_FIELDS") ?: return null
+            val response = send("/images?image_ids=${batch.joinToString(",")}&fields=$fields") ?: return null
             if (response.statusCode() != 200) {
                 logFailure("images", response)
                 return null
@@ -190,11 +209,17 @@ class MapillaryClient(
     private companion object {
         const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator,is_pano,computed_compass_angle,compass_angle"
         const val PHOTO_FIELDS = "id,thumb_2048_url"
+        const val DETECTION_FIELDS = "id,detections.value"
+        const val SNOW = "nature--snow"
+        const val ROAD = "construction--flat--road"
         const val MAX_SEARCH_AREA_SQUARE_DEGREES = 0.01
         const val MAX_SEARCH_LIMIT = 5000
         const val FULL_CIRCLE_DEGREES = 360.0
         // Tried with 100 on 2026-12-21, Mapillary documents no maximum
         const val MAX_IDS_PER_CALL = 100
+
+        // Detections are slow: 50 images took about 3 s on 2026-12-22, a call ends after 10 s
+        const val MAX_IDS_PER_DETECTION_CALL = 50
 
         // Also answered for a box that is too large, which is refused before asking
         const val ERROR_CODE_SEARCH_GAVE_UP = 100
