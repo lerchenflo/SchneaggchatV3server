@@ -85,7 +85,7 @@ class SchneaggguessPoolTest {
     @BeforeEach
     fun fakes() {
         every { mapillary.isConfigured } returns true
-        every { mapillary.photoUrls(any()) } answers { firstArg<List<String>>().associateWith(::urlOf) }
+        every { mapillary.photoUrls(any(), retry = true) } answers { firstArg<List<String>>().associateWith(::urlOf) }
         every { mapillary.skiSlopes(any()) } returns emptySet()
         val savedPhotos = slot<Iterable<SchneaggguessPhoto>>()
         every { repository.saveAll(capture(savedPhotos)) } answers { savedPhotos.captured.toList().also { saved += it } }
@@ -401,7 +401,7 @@ class SchneaggguessPoolTest {
         pool.refreshRegion(mader, onlyEmpty = true)
 
         verify(exactly = 0) { mapillary.searchImages(any(), any()) }
-        verify(exactly = 0) { mapillary.photoUrls(any()) }
+        verify(exactly = 0) { mapillary.photoUrls(any(), any()) }
     }
 
     @Test
@@ -409,7 +409,7 @@ class SchneaggguessPoolTest {
         val kept = stored("1", inMader(0), true)
         val gone = stored("2", inMader(200), true)
         every { repository.findByRegionId(mader.id) } returns listOf(kept, gone)
-        every { mapillary.photoUrls(listOf("1", "2")) } returns mapOf("1" to urlOf("1"))
+        every { mapillary.photoUrls(listOf("1", "2"), retry = true) } returns mapOf("1" to urlOf("1"))
         every { mapillary.searchImages(any(), any()) } returns emptyList()
 
         pool.refreshRegion(mader, onlyEmpty = false)
@@ -434,7 +434,7 @@ class SchneaggguessPoolTest {
     fun `a new photo Mapillary gives no URL for yet is still added`() {
         every { repository.findByRegionId(mader.id) } returns emptyList()
         every { mapillary.searchImages(any(), any()) } returns listOf(image("in", inMader(0), true))
-        every { mapillary.photoUrls(any()) } returns null
+        every { mapillary.photoUrls(any(), retry = true) } returns null
 
         pool.refreshRegion(mader, onlyEmpty = true)
 
@@ -444,7 +444,7 @@ class SchneaggguessPoolTest {
     @Test
     fun `when Mapillary can't tell which photos still exist, the pool stays as it is`() {
         every { repository.findByRegionId(mader.id) } returns listOf(stored("1", inMader(0), true))
-        every { mapillary.photoUrls(any()) } returns null
+        every { mapillary.photoUrls(any(), retry = true) } returns null
 
         pool.refreshRegion(mader, onlyEmpty = false)
 

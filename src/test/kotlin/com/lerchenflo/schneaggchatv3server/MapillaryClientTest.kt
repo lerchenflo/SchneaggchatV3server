@@ -8,12 +8,16 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /** [MapillaryClient] against a fake Mapillary on localhost (answers shaped like the API v4 documentation). */
@@ -30,9 +34,18 @@ class MapillaryClientTest {
     @Volatile
     private var published: Map<String, String>? = emptyMap()
 
+    /** That many calls get no answer in time. */
+    private val unanswered = AtomicInteger(0)
+
+    /** That many calls answer 503. */
+    private val unavailable = AtomicInteger(0)
+
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        // A call left unanswered must not hold up the next one
+        executor = Executors.newVirtualThreadPerTaskExecutor()
         createContext("/") { exchange ->
             received += Received(exchange.requestURI.toString(), exchange.requestHeaders.getFirst("Authorization"))
+            if (unanswered.getAndDecrement() > 0) Thread.sleep(UNANSWERED_MILLIS)
             val (status, body) = answer(exchange.requestURI.path, exchange.requestURI.query.orEmpty())
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
@@ -44,6 +57,7 @@ class MapillaryClientTest {
     }
 
     private fun answer(path: String, query: String): Pair<Int, String> {
+        if (unavailable.getAndDecrement() > 0) return 503 to "Service Unavailable"
         val failure = 500 to """{"error":{"message":"boom","code":1}}"""
         val requestedIds = Regex("image_ids=([^&]*)").find(query)?.groupValues?.get(1)?.split(",")
         if (path != "/images" || requestedIds == null) return answers[path] ?: failure
@@ -52,7 +66,7 @@ class MapillaryClientTest {
     }
 
     private val apiUrl = "http://127.0.0.1:${server.address.port}"
-    private val client = MapillaryClient(accessToken = TOKEN, apiUrl = apiUrl)
+    private val client = MapillaryClient(accessToken = TOKEN, apiUrl = apiUrl).apply { retryPause = Duration.ZERO }
 
     private val dornbirn = GeoBounds(south = 47.40, west = 9.70, north = 47.45, east = 9.75)
 
@@ -100,6 +114,7 @@ class MapillaryClientTest {
     fun `a search that gave up is empty, a failed one is unknown`() {
         answers["/images"] = 500 to """{"error":{"message":"Please reduce the amount of data you're asking for","code":100}}"""
         assertEquals(emptyList(), client.searchImages(dornbirn, limit = 50))
+        assertEquals(1, received.size)
 
         answers["/images"] = 400 to """{"error":{"message":"Application request limit reached","type":"OAuthException","is_transient":true,"code":4}}"""
         assertNull(client.searchImages(dornbirn, limit = 50))
@@ -159,6 +174,44 @@ class MapillaryClientTest {
     }
 
     @Test
+    fun `a search without an answer in time is tried once more`() {
+        client.requestTimeout = 200.milliseconds
+        answers["/images"] = 200 to """{"data":[]}"""
+
+        unanswered.set(1)
+        assertEquals(emptyList(), client.searchImages(dornbirn, limit = 50))
+        assertEquals(2, received.size)
+
+        received.clear()
+        unanswered.set(2)
+        assertNull(client.searchImages(dornbirn, limit = 50))
+        assertEquals(2, received.size)
+    }
+
+    @Test
+    fun `photo URLs are only asked again when no player waits`() {
+        published = mapOf("111" to """{"id":"111","thumb_2048_url":"https://scontent.example/t.jpg"}""")
+
+        unavailable.set(1)
+        assertNull(client.photoUrls(listOf("111")))
+        assertEquals(1, received.size)
+
+        received.clear()
+        unavailable.set(1)
+        assertEquals(setOf("111"), client.photoUrls(listOf("111"), retry = true)?.keys)
+        assertEquals(2, received.size)
+    }
+
+    @Test
+    fun `a ski slope check Mapillary refused for a moment is tried once more`() {
+        published = mapOf("1" to """{"id":"1","detections":{"data":[{"value":"nature--snow","id":"9"}]}}""")
+        unavailable.set(1)
+
+        assertEquals(setOf("1"), client.skiSlopes(listOf("1")))
+        assertEquals(2, received.size)
+    }
+
+    @Test
     fun `snow without a road is a ski slope`() {
         fun image(id: String, vararg seen: String) =
             """{"id":"$id","detections":{"data":[${seen.joinToString(",") { """{"value":"$it","id":"9"}""" }}]}}"""
@@ -178,7 +231,8 @@ class MapillaryClientTest {
         published = null
 
         assertEquals(emptySet(), client.skiSlopes((1..120).map { "$it" }))
-        assertEquals(3, received.size)
+        // Each of the 3 calls is tried twice
+        assertEquals(6, received.size)
     }
 
     @Test
@@ -208,5 +262,6 @@ class MapillaryClientTest {
 
     private companion object {
         const val TOKEN = "MLY|test-token"
+        const val UNANSWERED_MILLIS = 1_000L
     }
 }

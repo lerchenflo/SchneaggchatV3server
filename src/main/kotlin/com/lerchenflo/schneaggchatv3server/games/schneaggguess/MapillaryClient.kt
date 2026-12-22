@@ -11,7 +11,9 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -22,7 +24,8 @@ import kotlin.time.toJavaDuration
  *
  * The token travels only in the Authorization header: never in a URL, a log line or an answer.
  * Every call answers null when Mapillary could not be asked (no token, down, refused), so callers can
- * tell "nothing there" (empty) from "unknown" (null).
+ * tell "nothing there" (empty) from "unknown" (null). Calls of the pool fill are tried once more when
+ * Mapillary times out or answers 5XX; a game start is not, a player waits for it.
  *
  * @param apiUrl Mapillary's API, the tests point it to a fake
  */
@@ -77,6 +80,8 @@ class MapillaryClient(
 
     /** Replaced in tests. */
     internal var clock: Clock = Clock.System
+    internal var requestTimeout: Duration = REQUEST_TIMEOUT
+    internal var retryPause: Duration = RETRY_PAUSE
 
     private val http: HttpClient = HttpClient.newBuilder()
         .connectTimeout(CONNECT_TIMEOUT.toJavaDuration())
@@ -92,20 +97,24 @@ class MapillaryClient(
         if (!isConfigured) return null
 
         val box = listOf(bounds.west, bounds.south, bounds.east, bounds.north).joinToString(",")
-        val response = send("/images?bbox=$box&fields=$SEARCH_FIELDS&limit=$limit") ?: return null
+        val response = send(SEARCH, "/images?bbox=$box&fields=$SEARCH_FIELDS&limit=$limit", requestTimeout, retry = true) ?: return null
         return when {
             response.statusCode() == 200 -> parse(response.body(), ImageList::class.java)?.data?.mapNotNull { it.toImage() }
             errorCode(response.body()) == ERROR_CODE_SEARCH_GAVE_UP -> emptyList()
             else -> {
-                logFailure("search", response)
+                logFailure(SEARCH, response)
                 null
             }
         }
     }
 
-    /** Fresh photo URLs; an image Mapillary no longer publishes is missing from the answer. */
-    fun photoUrls(imageIds: Collection<String>): Map<String, PhotoUrl>? =
-        fetchImages(imageIds, PHOTO_FIELDS)?.mapNotNull { (imageId, entity) ->
+    /**
+     * Fresh photo URLs; an image Mapillary no longer publishes is missing from the answer.
+     *
+     * @param retry only where no player waits for the answer
+     */
+    fun photoUrls(imageIds: Collection<String>, retry: Boolean = false): Map<String, PhotoUrl>? =
+        fetchImages("photo URLs", imageIds, PHOTO_FIELDS, requestTimeout, retry)?.mapNotNull { (imageId, entity) ->
             entity.thumb2048Url?.let { url -> imageId to PhotoUrl(url, expiryOf(url)) }
         }?.toMap()
 
@@ -115,7 +124,7 @@ class MapillaryClient(
      */
     fun skiSlopes(imageIds: Collection<String>): Set<String> =
         imageIds.chunked(MAX_IDS_PER_DETECTION_CALL)
-            .flatMap { batch -> fetchImages(batch, DETECTION_FIELDS).orEmpty().values }
+            .flatMap { batch -> fetchImages("ski slope check", batch, DETECTION_FIELDS, DETECTION_TIMEOUT, retry = true).orEmpty().values }
             .filter { image ->
                 val seen = image.detections?.data.orEmpty().mapNotNull { it.value }
                 SNOW in seen && ROAD !in seen
@@ -123,15 +132,21 @@ class MapillaryClient(
             .mapTo(HashSet()) { it.id }
 
     /** Mapillary leaves the images it no longer publishes out of the list. */
-    private fun fetchImages(imageIds: Collection<String>, fields: String): Map<String, ImageEntity>? {
+    private fun fetchImages(
+        what: String,
+        imageIds: Collection<String>,
+        fields: String,
+        timeout: Duration,
+        retry: Boolean,
+    ): Map<String, ImageEntity>? {
         if (!isConfigured) return null
 
         // Ids come from Mapillary or the pool, never from a client; anything else must not reach the query
         val validIds = imageIds.filter { IMAGE_ID.matches(it) }.distinct()
         return validIds.chunked(MAX_IDS_PER_CALL).fold(mapOf()) { found, batch ->
-            val response = send("/images?image_ids=${batch.joinToString(",")}&fields=$fields") ?: return null
+            val response = send(what, "/images?image_ids=${batch.joinToString(",")}&fields=$fields", timeout, retry) ?: return null
             if (response.statusCode() != 200) {
-                logFailure("images", response)
+                logFailure(what, response)
                 return null
             }
             val images = parse(response.body(), ImageList::class.java)?.data ?: return null
@@ -139,16 +154,28 @@ class MapillaryClient(
         }
     }
 
-    private fun send(pathAndQuery: String): HttpResponse<ByteArray>? = try {
-        http.send(request(pathAndQuery), HttpResponse.BodyHandlers.ofByteArray())
-    } catch (e: Exception) {
-        AppLogger.warn("Mapillary not reached: ${e.message}", tag = "mapillary_call_failed")
-        null
+    /** @param what names the call in the log */
+    private fun send(what: String, pathAndQuery: String, timeout: Duration, retry: Boolean): HttpResponse<ByteArray>? {
+        try {
+            val response = http.send(request(pathAndQuery, timeout), HttpResponse.BodyHandlers.ofByteArray())
+            if (!retry || !isTemporaryFailure(response)) return response
+            logFailure(what, response, TRYING_AGAIN)
+        } catch (e: Exception) {
+            val tryAgain = retry && e is HttpTimeoutException
+            AppLogger.warn("Mapillary $what not reached: ${e.message}${if (tryAgain) TRYING_AGAIN else ""}", tag = "mapillary_call_failed")
+            if (!tryAgain) return null
+        }
+        Thread.sleep(retryPause.toJavaDuration())
+        return send(what, pathAndQuery, timeout, retry = false)
     }
 
-    private fun request(pathAndQuery: String): HttpRequest =
+    /** A search that gave up also comes as a 500, but asking again gives the same answer. */
+    private fun isTemporaryFailure(response: HttpResponse<ByteArray>): Boolean =
+        response.statusCode() >= 500 && errorCode(response.body()) != ERROR_CODE_SEARCH_GAVE_UP
+
+    private fun request(pathAndQuery: String, timeout: Duration): HttpRequest =
         HttpRequest.newBuilder(URI.create(apiUrl + pathAndQuery))
-            .timeout(REQUEST_TIMEOUT.toJavaDuration())
+            .timeout(timeout.toJavaDuration())
             .header("Authorization", "OAuth $accessToken")
             .GET()
             .build()
@@ -166,14 +193,14 @@ class MapillaryClient(
         null
     }
 
-    private fun logFailure(what: String, response: HttpResponse<ByteArray>) {
+    private fun logFailure(what: String, response: HttpResponse<ByteArray>, suffix: String = "") {
         val error = try {
             Json.mapper.readValue(response.body(), ErrorAnswer::class.java).error
         } catch (e: Exception) {
             null
         }
         AppLogger.warn(
-            "Mapillary $what: status ${response.statusCode()}, code ${error?.code}: ${error?.message}",
+            "Mapillary $what: status ${response.statusCode()}, code ${error?.code}: ${error?.message}$suffix",
             tag = "mapillary_call_failed",
         )
     }
@@ -207,6 +234,8 @@ class MapillaryClient(
     private fun GeoBounds.areaSquareDegrees(): Double = (north - south) * (east - west)
 
     private companion object {
+        const val SEARCH = "search"
+        const val TRYING_AGAIN = ", trying once more"
         const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator,is_pano,computed_compass_angle,compass_angle"
         const val PHOTO_FIELDS = "id,thumb_2048_url"
         const val DETECTION_FIELDS = "id,detections.value"
@@ -218,7 +247,7 @@ class MapillaryClient(
         // Tried with 100 on 2026-12-21, Mapillary documents no maximum
         const val MAX_IDS_PER_CALL = 100
 
-        // Detections are slow: 50 images took about 3 s on 2026-12-22, a call ends after 10 s
+        // Detections are slow: 50 images took about 3 s on 2026-12-22
         const val MAX_IDS_PER_DETECTION_CALL = 50
 
         // Also answered for a box that is too large, which is refused before asking
@@ -231,5 +260,9 @@ class MapillaryClient(
 
         val CONNECT_TIMEOUT = 5.seconds
         val REQUEST_TIMEOUT = 10.seconds
+
+        // Longer: photos of a check that failed stay in the pool unchecked
+        val DETECTION_TIMEOUT = 30.seconds
+        val RETRY_PAUSE = 2.seconds
     }
 }
