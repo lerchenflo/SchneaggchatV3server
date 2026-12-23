@@ -60,8 +60,8 @@ Before `startsAt` the bar waits at its side. The first bar of a tower comes from
 - At most 3 units beside: perfect, the block keeps the full width and lies exactly on top. Three perfect ones in a row, no matter by whom: 5% wider, up to 80.
 - Every 5 blocks the bar gets 10% faster, up to 500.
 - The first bar starts after 3 s, every other one 0.8 s after the last block. After a fall 4 s, then the next tower (0.8 s).
-- Fair with different connections: the server takes `slideMillis`, but at least the arrival time minus 300 ms and at most the arrival time.
-- Not dropped until `endsAt` (+ 300 ms for the way): the bar comes down where it is at `endsAt`.
+- Fair with different connections: the server takes `slideMillis`, but at least the arrival time minus 800 ms and at most the arrival time.
+- Not dropped until `endsAt` (+ 800 ms for the way): the bar comes down where it is at `endsAt`.
 - Whoever lost the connection has 10 s to come back, but not longer than their turn; then the next one gets a `bar` without any blame. Whoever left is passed over at once. The order stays, whoever is back builds again.
 - Best place: fewest falls, then most perfect blocks, then most blocks. Equal in everything: a shared place. `winnerIds` are all with place 1.
 

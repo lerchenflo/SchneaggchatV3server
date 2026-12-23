@@ -198,7 +198,7 @@ class TowerMatch(
 
         /** Time to look at the fallen tower and at whose fault it was. */
         const val FALLEN_MS = 4_000L
-        const val LINE_CREDIT_MS = 300L
+        const val LINE_CREDIT_MS = 800L
 
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
 
