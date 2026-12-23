@@ -483,8 +483,21 @@ Each step: `./gradlew compileKotlin`, then `scripts/docker-test/run.sh` (or the 
 
 - For the user: Undercover shows clues written by players to strangers in public lobbies, and there is no report function. Allow it only for friends and private lobbies until there is one? (now: public allowed)
 
-- Deploy: same app and container as today; the proxy in front must allow WebSocket on `/gamews` like `/ws` (check the proxy config on the server before release).
 - Tuning numbers (`IoTuning`, map size, zone timing) come from playtests via telemetry.
+
+---
+
+### 12.1 Deploy list
+
+Same app, container and database as today. Nothing has to be done in a certain order between server and app: the released app never opens
+`/gamews`, the new one needs the new server.
+
+1. **Proxy:** it must let WebSocket through on `/gamews` like on `/ws`, with an idle timeout above 15 s (the server pings that often). Check the config on the server, it is not in this repository.
+2. **Env:** nothing new. Schneaggguess needs `MAPILLARY_TOKEN`, which is there already; without it the game lists no regions, the others still run.
+3. **Database:** no migration, no new collection, no new index. Lobbies and matches are only in memory, so a restart ends running matches: update when nobody plays.
+4. **New values old apps can meet:** `gameinvite` on the chat socket and the push `game_invite`. The released app shows nothing for them. `Game.SCHNEAGG_IO` is a new name in the scores, no result is written for it yet.
+5. **Rollback:** the old server just has no `/gamews`. Only rows with `SCHNEAGG_IO` in `gamescores` would be a problem for it, and none are written.
+6. **After the start:** no `live_` ERROR in the log. A `live_too_slow` WARN means that a client could not keep up and was disconnected.
 
 ---
 
