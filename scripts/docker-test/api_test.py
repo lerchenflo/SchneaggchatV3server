@@ -2933,6 +2933,8 @@ for game in games:
         call('GET', '/games/highscores', ta, params={'gameid': game, 'difficulty': difficulties[0], 'period': period}, ok=200)
 for period in periods:
     call('GET', '/games/globalranking', ta, params={'period': period}, ok=200)
+_, live = call('GET', '/games/live/overview', ta, ok=200)
+check(live == {'playersOnline': 0, 'openLobbies': 0, 'runningMatches': 0}, f'live games overview: nobody plays yet ({live})')
 # Edge cases: unknown ids, every score bound, batch rules, ascending boards, summed wins
 def score(tok, game, value, millis=60_000, difficulty='LOW', ok=200):
     return call('POST', '/games/upsert', tok, body={'gameId': game, 'difficulty': difficulty, 'score': value, 'timeMillis': millis}, ok=ok)[1]

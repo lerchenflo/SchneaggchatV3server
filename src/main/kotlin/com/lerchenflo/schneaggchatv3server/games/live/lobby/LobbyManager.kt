@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
+import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.games.live.LiveInviteNotifier
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
@@ -141,6 +142,15 @@ class LobbyManager(
     /** Is the user in a match that runs or is about to start? */
     fun isPlaying(userId: ObjectId): Boolean = lock.withLock {
         lobbyByUser[userId]?.let { it.isBusy && it.members.getValue(userId).isPlayer } ?: false
+    }
+
+    fun overview(userId: ObjectId, contacts: LiveContacts): LiveOverview = lock.withLock {
+        val (running, open) = lobbies.values.partition { it.isBusy }
+        LiveOverview(
+            playersOnline = lobbies.values.sumOf { lobby -> lobby.members.values.count { it.connected } },
+            openLobbies = open.count { LobbyRules.canSee(it, userId, contacts, now()) },
+            runningMatches = running.size,
+        )
     }
 
     // ── Frames ──

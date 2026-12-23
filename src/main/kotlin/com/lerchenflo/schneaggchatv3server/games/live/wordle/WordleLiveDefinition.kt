@@ -24,18 +24,20 @@ class WordleLiveDefinition : LiveGameDefinition {
     private val specs = listOf(
         SettingSpec.choice("language", WordleLanguage.entries.map { it.name }, WordleLanguage.DE.name, resetsReady = true),
         SettingSpec.choice("rounds", listOf("1", "3", "5"), "3", resetsReady = true),
-        SettingSpec.choice("roundSeconds", listOf("120", "180", "300"), "180", resetsReady = true),
+        SettingSpec.choice("roundSeconds", listOf("60", "120", "180", "300"), "120", resetsReady = true),
     )
 
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame {
         fun text(key: String) = settings.getValue(key) as String
+        val random = Random(seed)
         return WordleMatch(
             context = context,
             playerIds = players.map { it.userId },
-            solutions = WordleWords.pick(WordleLanguage.valueOf(text("language")), text("rounds").toInt(), Random(seed)),
+            solutions = WordleWords.pick(WordleLanguage.valueOf(text("language")), text("rounds").toInt(), random),
             roundMillis = text("roundSeconds").toLong() * 1000,
+            random = random,
             now = now,
         )
     }

@@ -9,6 +9,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.lobby.LiveOverview
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
@@ -677,5 +678,23 @@ class LiveLobbyTest {
         listOf("", "x", "[]", "5", "null", "{", """{"type":5}""", """{"a":1}""", "[".repeat(3000)).forEach {
             assertEquals("BAD_MESSAGE", assertFailsWith<LiveRefusal>(it.take(20)) { ClientFrameParser.parse(ClientFrameParser.open(it).node) }.code.name)
         }
+    }
+
+    @Test
+    fun `the overview counts everybody and all matches, but only lobbies the user may see`() {
+        val (anna, ben, cleo) = listOf("anna", "ben", "cleo").map(world::player)
+        val nobody = LiveContacts()
+        fun overview(contacts: LiveContacts = nobody) = world.manager.overview(ObjectId.get(), contacts)
+        assertEquals(LiveOverview(0, 0, 0), overview(), "in no lobby yet")
+
+        world.lobby("TEST", anna, ben)
+        cleo.send("""{"type":"createLobby","gameId":"TEST","visibility":"FRIENDS"}""")
+        assertEquals(LiveOverview(playersOnline = 3, openLobbies = 1, runningMatches = 0), overview())
+        assertEquals(2, overview(LiveContacts(friends = setOf(cleo.id))).openLobbies)
+        assertEquals(0, overview(LiveContacts(blocked = setOf(anna.id))).openLobbies)
+
+        world.start(anna, ben)
+        ben.disconnect()
+        assertEquals(LiveOverview(playersOnline = 2, openLobbies = 0, runningMatches = 1), overview())
     }
 }

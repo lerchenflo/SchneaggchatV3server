@@ -36,6 +36,9 @@ interface LiveGameContext {
     /** To every member who already got the current state ([LiveGame.onArrive]) or was there from the start. */
     fun broadcast(payload: Any)
 
+    /** Like [broadcast], but only to the members [isFor] picks. */
+    fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean)
+
     fun send(userId: ObjectId, payload: Any)
 
     fun sendError(userId: ObjectId, code: String, message: String)
