@@ -1,0 +1,43 @@
+package com.lerchenflo.schneaggchatv3server.games.live.engine
+
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import org.bson.types.ObjectId
+
+data class LobbyPlayer(val userId: ObjectId, val team: Int?)
+
+/** One game of the catalog. Every Spring bean of this type is offered in the lobbies. */
+interface LiveGameDefinition {
+    val gameId: String
+
+    /** Humans. */
+    val minPlayers: Int
+    val maxPlayers: Int
+    val supportsTeams: Boolean get() = false
+
+    /** Called often and under the lobby lock, so it must not wait for anything. */
+    fun settings(): List<SettingSpec>
+
+    /** May read the database; called without a lock before the settings are used for a new connection or lobby. */
+    fun refreshSettings() {}
+
+    fun defaults(): Map<String, Any> = settings().associate { it.key to it.default }
+
+    fun patch(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> = settings().applyPatch(current, patch)
+
+    /** At most [maxPlayers]; whoever finds no seat watches. */
+    fun seatLimit(settings: Map<String, Any>): Int = maxPlayers
+
+    /** How many teams a player can choose from; 0 when these settings have no teams. */
+    fun teamCount(settings: Map<String, Any>): Int = 0
+
+    fun playersPickTeams(settings: Map<String, Any>): Boolean = false
+
+    /** Bots the game would add for these players, shown in the lobby. */
+    fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int = 0
+
+    /** Null when the match can start. The number of players is already checked. */
+    fun startCheck(players: List<LobbyPlayer>, settings: Map<String, Any>): ErrorCode? = null
+
+    /** Must not wait: slow preparation runs through [LiveGameContext.runInBackground]. */
+    fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame
+}

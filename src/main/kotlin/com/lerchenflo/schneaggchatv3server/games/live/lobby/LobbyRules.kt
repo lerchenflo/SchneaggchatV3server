@@ -1,0 +1,41 @@
+package com.lerchenflo.schneaggchatv3server.games.live.lobby
+
+import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.JoinAs
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.Visibility
+import org.bson.types.ObjectId
+
+/** Who may see and join a lobby (plan section 5.2). */
+object LobbyRules {
+
+    private fun isOpenFor(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, now: Long): Boolean =
+        lobby.validInvite(userId, now) != null || when (lobby.visibility) {
+            Visibility.PUBLIC -> true
+            Visibility.FRIENDS -> lobby.hostId in contacts.friends
+            Visibility.PRIVATE -> false
+        }
+
+    fun canSee(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, now: Long): Boolean = when {
+        userId in lobby.members -> true
+        lobby.hostId in contacts.blocked || lobby.isKicked(userId) -> false
+        else -> isOpenFor(lobby, userId, contacts, now)
+    }
+
+    /** Null when the user may join. */
+    fun joinRefusal(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, now: Long): ErrorCode? = when {
+        userId in lobby.members -> ErrorCode.ALREADY_MEMBER
+        // Same answer as for an unknown lobby: nobody learns about the block
+        lobby.hostId in contacts.blocked -> ErrorCode.LOBBY_NOT_FOUND
+        lobby.isKicked(userId) -> ErrorCode.KICKED
+        !isOpenFor(lobby, userId, contacts, now) -> ErrorCode.NOT_ALLOWED
+        lobby.isFull -> ErrorCode.LOBBY_FULL
+        else -> null
+    }
+
+    fun joinAs(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, now: Long): JoinAs = when {
+        joinRefusal(lobby, userId, contacts, now) != null -> JoinAs.NONE
+        lobby.wouldPlay(userId) -> JoinAs.PLAYER
+        else -> JoinAs.SPECTATOR
+    }
+}

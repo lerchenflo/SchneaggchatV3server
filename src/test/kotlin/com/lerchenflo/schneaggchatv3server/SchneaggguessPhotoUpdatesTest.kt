@@ -73,6 +73,16 @@ class SchneaggguessPhotoUpdatesTest {
     }
 
     @Test
+    fun `a live match marks its photo for every player at once`() {
+        val cleo = ObjectId()
+        val photo = photo("AT-8", SchneaggguessSeen(cleo, now - 9.days), SchneaggguessSeen(anna, now - 20.days))
+
+        updates.markSeenByAll(listOf(photo.id), listOf(anna, bob), now)
+
+        assertEquals(listOf(SchneaggguessSeen(cleo, now - 9.days), SchneaggguessSeen(anna, now), SchneaggguessSeen(bob, now)), reload(photo).seenBy)
+    }
+
+    @Test
     fun `old entries are forgotten in the given region only`() {
         val old = SchneaggguessSeen(anna, now - 40.days)
         val recent = SchneaggguessSeen(bob, now - 3.days)

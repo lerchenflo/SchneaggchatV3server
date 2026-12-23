@@ -30,4 +30,5 @@ private fun NotificationResponse.pushTypeName(): String = when (this) {
     is NotificationResponse.EventUpdateNotificationResponse -> "event_update"
     is NotificationResponse.MapSightingNotificationResponse -> "map_sighting"
     is NotificationResponse.PublicEventNotificationResponse -> "public_event"
+    is NotificationResponse.GameInviteNotificationResponse -> "game_invite"
 }

@@ -1,0 +1,195 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomChoice
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomGrid
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.distanceOf
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.resolveMoves
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.ringOf
+import org.junit.jupiter.api.Test
+import kotlin.random.Random
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The rules of Boom Grid, without a match around them. Tiles are row * 6 + column. */
+class BoomGridRulesTest {
+
+    /** Where everybody is after the moves. */
+    private fun moved(from: Map<String, Int>, vararg targets: Pair<String, Int>): Map<String, Int> =
+        resolveMoves(from, targets.toMap()).associate { it.userId to it.to }
+
+    private fun grid(vararg tiles: Pair<String, Int>, round: Int = 1, rings: Int = 0) =
+        BoomGrid(tiles.map { (userId, tile) -> BoomPlayer(userId, tile) }, round, rings)
+
+    private fun move(tile: Int, bomb: Int? = null) = BoomChoice(tile, bomb)
+    private fun bomb(tile: Int) = BoomChoice(null, tile)
+
+    // ── Bounces ──
+
+    @Test
+    fun `free tiles are free, also right behind somebody who goes on`() {
+        assertEquals(mapOf("a" to 1, "b" to 2), moved(mapOf("a" to 0, "b" to 1), "a" to 1, "b" to 2))
+        val circle = mapOf("a" to 0, "b" to 1, "c" to 7, "d" to 6)
+        assertEquals(mapOf("a" to 1, "b" to 7, "c" to 6, "d" to 0), moved(circle, "a" to 1, "b" to 7, "c" to 6, "d" to 0))
+    }
+
+    @Test
+    fun `two or more to the same tile all go back`() {
+        assertEquals(mapOf("a" to 0, "b" to 2), moved(mapOf("a" to 0, "b" to 2), "a" to 1, "b" to 1))
+        val around = mapOf("a" to 1, "b" to 6, "c" to 8, "d" to 13)
+        assertEquals(around, moved(around, "a" to 7, "b" to 7, "c" to 7, "d" to 7))
+    }
+
+    @Test
+    fun `nobody swaps tiles`() {
+        val both = mapOf("a" to 0, "b" to 1)
+        assertEquals(both, moved(both, "a" to 1, "b" to 0))
+    }
+
+    @Test
+    fun `not onto somebody who stays`() {
+        assertEquals(mapOf("a" to 0, "b" to 1), moved(mapOf("a" to 0, "b" to 1), "a" to 1))
+    }
+
+    @Test
+    fun `who bounced back stops everybody behind, one after the other`() {
+        val row = mapOf("a" to 0, "b" to 1, "c" to 2, "d" to 3, "e" to 5)
+        assertEquals(row, moved(row, "a" to 1, "b" to 2, "c" to 3, "d" to 4, "e" to 4))
+    }
+
+    @Test
+    fun `random moves - nobody shares or swaps a tile, and nobody goes back without a reason`() {
+        val random = Random(1)
+        repeat(20_000) {
+            val from = (0 until 36).shuffled(random).take(random.nextInt(2, 9)).mapIndexed { index, tile -> "p$index" to tile }.toMap()
+            val targets = from.filterValues { random.nextInt(4) > 0 }.mapValues { (_, tile) -> (0 until 36).filter { distanceOf(it, tile) == 1 }.random(random) }
+            val moves = resolveMoves(from, targets)
+            val to = moves.associate { it.userId to it.to }
+            assertEquals(from.size, to.values.toSet().size, "$from $targets")
+            assertTrue(moves.all { it.to == it.from || it.to == it.target })
+            for (a in moves) for (b in moves) if (a != b) assertTrue(a.to != b.from || b.to != a.from || a.to == a.from, "$a swaps with $b")
+            moves.filter { it.to != it.target }.forEach { back ->
+                assertTrue(moves.any { it != back && (it.to == back.target || it.target == back.target || it.from == back.target && it.target == back.from) }, "$back in $moves")
+            }
+        }
+    }
+
+    // ── What may be chosen ──
+
+    @Test
+    fun `one tile up, down, left or right`() {
+        val grid = grid("a" to 14, "b" to 35)
+        assertEquals(setOf(8, 20, 13, 15), (-2..40).filter { grid.isAllowed("a", move(it)) }.toSet())
+        assertEquals(setOf(29, 34), (-2..40).filter { grid.isAllowed("b", move(it)) }.toSet())
+        val edge = grid("a" to 5, "b" to 6)
+        assertTrue(!edge.isAllowed("a", move(6)) && !edge.isAllowed("b", move(5)), "not around the edge")
+        assertTrue(grid.isAllowed("a", BoomChoice(null, null)))
+    }
+
+    @Test
+    fun `nothing goes to a ring that is gone, ghosts don't move`() {
+        val grid = grid("a" to 7, "b" to 28, rings = 1)
+        assertEquals(setOf(8, 13), (0..35).filter { grid.isAllowed("a", move(it)) }.toSet())
+        assertEquals((0..35).filter { ringOf(it) >= 1 }, (-5..50).filter { grid.isAllowed("a", bomb(it)) })
+        val ghost = BoomGrid(listOf(BoomPlayer("a", 14, outIn = 1), BoomPlayer("b", 0)))
+        assertTrue(ghost.isAllowed("a", bomb(0)) && !ghost.isAllowed("a", move(15)))
+    }
+
+    @Test
+    fun `the rings`() {
+        assertEquals(listOf(20, 12, 4), (0..2).map { ring -> (0 until 36).count { ringOf(it) == ring } })
+        assertEquals(setOf(14, 15, 20, 21), (0 until 36).filter { ringOf(it) == 2 }.toSet())
+    }
+
+    // ── A round ──
+
+    @Test
+    fun `bombs hit where somebody is after the moves, only that tile`() {
+        val outcome = grid("a" to 14, "b" to 0, "c" to 30, "d" to 35).reveal(mapOf("a" to move(15, bomb = 14), "b" to bomb(15), "c" to bomb(34), "d" to bomb(6)), emptySet())
+        assertEquals(listOf("a"), outcome.hitIds)
+        assertEquals(listOf(14, 15, 34, 6), outcome.bombs.map { it.tile })
+        val ghost = outcome.next.players.first()
+        assertEquals(listOf(15, 1, false), listOf(ghost.tile, ghost.outIn, ghost.isAlive))
+        assertTrue(!outcome.isOver && outcome.next.round == 2)
+    }
+
+    @Test
+    fun `who bounced back is hit on the old tile`() {
+        val outcome = grid("a" to 0, "b" to 2, "c" to 30).reveal(mapOf("a" to move(1), "b" to move(1), "c" to bomb(0)), emptySet())
+        assertEquals(listOf("a"), outcome.hitIds)
+    }
+
+    @Test
+    fun `the own bomb hits too, and ghosts still throw one`() {
+        val ghost = BoomGrid(listOf(BoomPlayer("ghost", 3, outIn = 1), BoomPlayer("a", 14), BoomPlayer("b", 0), BoomPlayer("c", 35)), round = 2)
+        val outcome = ghost.reveal(mapOf("ghost" to bomb(0), "a" to bomb(14)), emptySet())
+        assertEquals(listOf("a", "b"), outcome.hitIds)
+        assertEquals("c", outcome.next.winnerId)
+        assertEquals(listOf("a", "b", "c"), outcome.moves.map { it.userId }, "a ghost has no move")
+    }
+
+    @Test
+    fun `the outer ring falls after rounds 3 and 6, then never again`() {
+        val inside = arrayOf("a" to 14, "b" to 21)
+        assertEquals(listOf(3, 6), (1..20).filter { grid(*inside, round = it).fallsAfter })
+        val third = grid(*inside, "c" to 0, "d" to 7, round = 3).reveal(mapOf("d" to move(1)), emptySet())
+        assertEquals(listOf("c", "d"), third.fallenIds, "also who has just moved there")
+        assertEquals(1, third.next.rings)
+        val sixth = grid(*inside, "c" to 7, round = 6, rings = 1).reveal(emptyMap(), emptySet())
+        assertEquals(listOf(listOf("c"), 2), listOf(sixth.fallenIds, sixth.next.rings))
+        val late = grid(*inside, round = 9, rings = 2).reveal(emptyMap(), emptySet())
+        assertTrue(!late.ringFalls && late.next.rings == 2)
+    }
+
+    @Test
+    fun `the last one after the bombs wins, before the ring could fall`() {
+        val outcome = grid("a" to 0, "b" to 14, round = 3).reveal(mapOf("a" to bomb(14)), emptySet())
+        assertTrue(outcome.isOver && !outcome.ringFalls && outcome.fallenIds.isEmpty())
+        assertEquals("a", outcome.next.winnerId)
+    }
+
+    @Test
+    fun `the falling ring can decide it too`() {
+        val won = grid("a" to 0, "b" to 14, round = 3).reveal(emptyMap(), emptySet())
+        assertTrue(won.isOver && won.ringFalls)
+        assertEquals("b", won.next.winnerId)
+        val draw = grid("a" to 0, "b" to 5, round = 3).reveal(emptyMap(), emptySet())
+        assertTrue(draw.isOver)
+        assertNull(draw.next.winnerId)
+    }
+
+    @Test
+    fun `nobody left or twenty rounds is a draw`() {
+        val both = grid("a" to 0, "b" to 35).reveal(mapOf("a" to bomb(35), "b" to bomb(0)), emptySet())
+        assertTrue(both.isOver)
+        assertNull(both.next.winnerId)
+        val inside = arrayOf("a" to 14, "b" to 21)
+        assertTrue(!grid(*inside, round = 19, rings = 2).reveal(emptyMap(), emptySet()).isOver)
+        val last = grid(*inside, round = 20, rings = 2).reveal(emptyMap(), emptySet())
+        assertTrue(last.isOver)
+        assertNull(last.next.winnerId)
+    }
+
+    @Test
+    fun `who left stands still, throws nothing and is out`() {
+        val outcome = grid("a" to 0, "b" to 14, "c" to 1).reveal(mapOf("a" to move(6, bomb = 14), "c" to move(0, bomb = 0)), setOf("a"))
+        assertEquals(listOf("a"), outcome.leftIds)
+        assertEquals(mapOf("a" to 0, "b" to 14, "c" to 1), outcome.moves.associate { it.userId to it.to }, "still in the way")
+        assertEquals(listOf("c"), outcome.bombs.map { it.userId })
+        assertTrue(outcome.hitIds.isEmpty() && !outcome.isOver)
+    }
+
+    @Test
+    fun `everybody starts on another tile, spread out`() {
+        repeat(500) { seed ->
+            for (count in 2..8) {
+                val tiles = BoomGrid.start(Random(seed), List(count) { "p$it" }).players.map { it.tile }
+                assertEquals(count, tiles.toSet().size)
+                val nearest = tiles.flatMapIndexed { index, tile -> tiles.drop(index + 1).map { distanceOf(tile, it) } }.min()
+                assertTrue(nearest >= if (count <= 3) 4 else 2, "$count players: $tiles")
+            }
+        }
+        assertTrue((1..50).map { BoomGrid.start(Random(it), listOf("a", "b")) }.toSet().size > 40)
+    }
+}

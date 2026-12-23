@@ -1,0 +1,365 @@
+package com.lerchenflo.schneaggchatv3server.games.live.lobby
+
+import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.MemberRole
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.Visibility
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import org.bson.types.ObjectId
+
+class LobbyMember(val userId: ObjectId, var role: MemberRole, var choseToWatch: Boolean, val joinedAt: Long) {
+    var ready = false
+    var team: Int? = null
+
+    /** Null while connected. */
+    var disconnectedAt: Long? = null
+
+    val connected: Boolean get() = disconnectedAt == null
+    val isPlayer: Boolean get() = role == MemberRole.PLAYER
+}
+
+class LobbyInvite(val userId: ObjectId, val invitedBy: ObjectId, val message: String, val expiresAt: Long) {
+    var declined = false
+}
+
+/**
+ * State and rules of one lobby (plan section 5). Not thread-safe: [LobbyManager] guards every lobby
+ * with its lock. The functions refuse with a LiveRefusal before they change anything.
+ */
+class Lobby(
+    val id: ObjectId,
+    definition: LiveGameDefinition,
+    var visibility: Visibility,
+    creatorId: ObjectId,
+) {
+    var definition: LiveGameDefinition = definition
+        private set
+    var hostId: ObjectId = creatorId
+        private set
+    var settings: Map<String, Any> = definition.defaults()
+        private set
+    var phase = LobbyPhase.LOBBY
+        private set
+    var startsAt: Long? = null
+        private set
+    var endedAt: Long? = null
+        private set
+    var results: Any? = null
+        private set
+    var match: RunningMatch? = null
+        private set
+
+    /** Players of the running match: whoever of them comes back gets the seat again. */
+    private var seatHolders: Set<ObjectId> = emptySet()
+
+    /** Those of them who can only watch until the end, as of the last [refreshOutPlayers]. */
+    private var outPlayers: Set<ObjectId> = emptySet()
+
+    /** Since when no player of the running match is connected. */
+    private var abandonedSince: Long? = null
+
+    var version = 0L
+
+    /** In join order. */
+    val members = LinkedHashMap<ObjectId, LobbyMember>()
+    val invites = LinkedHashMap<ObjectId, LobbyInvite>()
+    val suggestions = LinkedHashMap<ObjectId, String>()
+    private val kicked = HashSet<ObjectId>()
+
+    /** Players who want to play again after a match. */
+    val rematch = LinkedHashSet<ObjectId>()
+
+    val players: List<LobbyMember> get() = members.values.filter { it.isPlayer }
+    val seatLimit: Int get() = definition.seatLimit(settings)
+    val hasFreeSeat: Boolean get() = players.size < seatLimit
+    val isFull: Boolean get() = members.size >= LiveLimits.MAX_MEMBERS
+    val isBusy: Boolean get() = phase == LobbyPhase.STARTING || phase == LobbyPhase.RUNNING
+
+    fun isKicked(userId: ObjectId): Boolean = userId in kicked
+
+    fun validInvite(userId: ObjectId, now: Long): LobbyInvite? =
+        invites[userId]?.takeIf { !it.declined && it.expiresAt > now }
+
+    fun lobbyPlayers(): List<LobbyPlayer> = players.map { LobbyPlayer(it.userId, it.team) }
+
+    fun requireHost(userId: ObjectId) {
+        if (userId != hostId) refuse(ErrorCode.NOT_HOST, "Only the host can do that")
+    }
+
+    fun requirePhase(expected: LobbyPhase) {
+        if (phase != expected) refuse(ErrorCode.WRONG_PHASE, "Not possible in phase $phase")
+    }
+
+    private fun member(userId: ObjectId): LobbyMember =
+        members[userId] ?: refuse(ErrorCode.NOT_MEMBER, "Not a member of this lobby")
+
+    // ── Members ──
+
+    fun add(userId: ObjectId, asSpectator: Boolean, now: Long) {
+        val takesSeat = when {
+            phase == LobbyPhase.RUNNING -> userId in seatHolders
+            else -> phase == LobbyPhase.LOBBY && hasFreeSeat && !asSpectator
+        }
+        members[userId] = LobbyMember(
+            userId = userId,
+            role = if (takesSeat) MemberRole.PLAYER else MemberRole.SPECTATOR,
+            choseToWatch = asSpectator && !takesSeat,
+            joinedAt = now,
+        )
+        invites.remove(userId)
+    }
+
+    /** What joining now would mean. Whoever is out gets the seat back as well, but only for the next match. */
+    fun wouldPlay(userId: ObjectId): Boolean = when (phase) {
+        LobbyPhase.LOBBY -> hasFreeSeat
+        LobbyPhase.RUNNING -> userId in seatHolders && userId !in outPlayers
+        else -> false
+    }
+
+    /** True when it changed. */
+    fun refreshOutPlayers(): Boolean {
+        val newest = match?.outPlayers.orEmpty()
+        return (newest != outPlayers).also { outPlayers = newest }
+    }
+
+    fun remove(userId: ObjectId) {
+        val gone = members.remove(userId) ?: return
+        suggestions.remove(userId)
+        rematch.remove(userId)
+        if (gone.isPlayer) cancelCountdown()
+        if (hostId == userId) {
+            // The longest member, connected ones first
+            (members.values.find { it.connected } ?: members.values.firstOrNull())?.let { hostId = it.userId }
+        }
+    }
+
+    fun kick(userId: ObjectId, by: ObjectId) {
+        requireHost(by)
+        if (userId == by) refuse(ErrorCode.NOT_ALLOWED, "The host can't kick themselves")
+        // Else the host could win by kicking the opponent
+        if (member(userId).isPlayer && phase == LobbyPhase.RUNNING) refuse(ErrorCode.WRONG_PHASE, "Players can't be kicked during a match")
+        kicked += userId
+        remove(userId)
+    }
+
+    fun connectionLost(userId: ObjectId, now: Long) {
+        val member = members[userId] ?: return
+        member.disconnectedAt = now
+        if (member.isPlayer) cancelCountdown()
+    }
+
+    fun connectionBack(userId: ObjectId) {
+        members[userId]?.disconnectedAt = null
+    }
+
+    fun setRole(userId: ObjectId, role: MemberRole) {
+        requirePhase(LobbyPhase.LOBBY)
+        val member = member(userId)
+        if (role == member.role) return
+        if (role == MemberRole.PLAYER && !hasFreeSeat) refuse(ErrorCode.NO_FREE_SEAT, "No free seat")
+        member.role = role
+        member.choseToWatch = role == MemberRole.SPECTATOR
+        member.ready = false
+        member.team = null
+    }
+
+    fun setReady(userId: ObjectId, ready: Boolean) {
+        val member = member(userId)
+        if (phase != LobbyPhase.LOBBY && phase != LobbyPhase.STARTING) refuse(ErrorCode.WRONG_PHASE, "Not possible in phase $phase")
+        if (!member.isPlayer) refuse(ErrorCode.NOT_ALLOWED, "Spectators can't be ready")
+        member.ready = ready
+        if (!ready) cancelCountdown()
+    }
+
+    private fun resetReady() = members.values.forEach { it.ready = false }
+
+    // ── Game and settings ──
+
+    fun setGame(userId: ObjectId, game: LiveGameDefinition) {
+        requireHost(userId)
+        requirePhase(LobbyPhase.LOBBY)
+        definition = game
+        settings = game.defaults()
+        suggestions.clear()
+        resetReady()
+        members.values.forEach { it.team = null }
+        fillSeats()
+    }
+
+    fun setSettings(userId: ObjectId, patch: Map<String, Any>) {
+        requireHost(userId)
+        requirePhase(LobbyPhase.LOBBY)
+        val before = settings
+        val seatsBefore = seatLimit
+        settings = definition.patch(before, patch)
+        if (seatLimit != seatsBefore) fillSeats()
+        val changed = settings.filter { (key, value) -> before[key] != value }.keys
+        if (definition.settings().any { it.resetsReady && it.key in changed }) resetReady()
+        val teams = definition.teamCount(settings)
+        members.values.forEach { member -> if (member.team?.let { it >= teams } == true) member.team = null }
+    }
+
+    fun suggest(userId: ObjectId, gameId: String?) {
+        member(userId)
+        if (gameId == null) suggestions.remove(userId) else suggestions[userId] = gameId
+    }
+
+    // ── Teams ──
+
+    fun setTeam(userId: ObjectId, team: Int?) {
+        requirePhase(LobbyPhase.LOBBY)
+        if (!definition.playersPickTeams(settings)) refuse(ErrorCode.NOT_ALLOWED, "Teams are not chosen by the players here")
+        moveToTeam(player(userId), team)
+    }
+
+    fun assignTeam(by: ObjectId, userId: ObjectId, team: Int?) {
+        requireHost(by)
+        requirePhase(LobbyPhase.LOBBY)
+        moveToTeam(player(userId), team)
+    }
+
+    fun shuffleTeams(by: ObjectId) {
+        requireHost(by)
+        requirePhase(LobbyPhase.LOBBY)
+        val teams = definition.teamCount(settings)
+        if (teams == 0) refuse(ErrorCode.NOT_ALLOWED, "This game has no teams")
+        players.shuffled().forEachIndexed { index, player -> moveToTeam(player, index % teams) }
+    }
+
+    private fun player(userId: ObjectId): LobbyMember =
+        member(userId).also { if (!it.isPlayer) refuse(ErrorCode.NOT_ALLOWED, "Spectators have no team") }
+
+    private fun moveToTeam(member: LobbyMember, team: Int?) {
+        val teams = definition.teamCount(settings)
+        if (teams == 0) refuse(ErrorCode.NOT_ALLOWED, "This game has no teams")
+        if (team != null && team !in 0 until teams) refuse(ErrorCode.BAD_MESSAGE, "Team must be 0 to ${teams - 1}")
+        if (member.team == team) return
+        member.team = team
+        member.ready = false
+    }
+
+    // ── Match ──
+
+    fun startCountdown(userId: ObjectId, now: Long) {
+        requireHost(userId)
+        requirePhase(LobbyPhase.LOBBY)
+        val current = players
+        if (current.size < definition.minPlayers) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least ${definition.minPlayers} players needed")
+        if (current.size > seatLimit) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most $seatLimit players allowed")
+        if (current.any { !it.ready || !it.connected }) refuse(ErrorCode.NOT_ALL_READY, "Not every player is ready")
+        requireStartable()
+        beginCountdown(now)
+    }
+
+    private fun requireStartable() {
+        definition.startCheck(lobbyPlayers(), settings)?.let { refuse(it, "The match can't start like this") }
+    }
+
+    private fun beginCountdown(now: Long) {
+        phase = LobbyPhase.STARTING
+        startsAt = now + LiveLimits.COUNTDOWN_MS
+    }
+
+    fun wantRematch(userId: ObjectId) {
+        val member = member(userId)
+        requirePhase(LobbyPhase.ENDED)
+        if (!member.isPlayer) refuse(ErrorCode.NOT_ALLOWED, "Only players can ask for a rematch")
+        requireStartable()
+        rematch += userId
+    }
+
+    /** Every player who is there wants it. A short connection loss doesn't cost anybody the seat. */
+    fun isRematchAgreed(now: Long): Boolean {
+        if (phase != LobbyPhase.ENDED) return false
+        val awaited = players.filter { player -> player.disconnectedAt.let { it == null || now - it < LiveLimits.REMATCH_GRACE_MS } }
+        return awaited.size >= definition.minPlayers && awaited.all { it.connected && it.userId in rematch }
+    }
+
+    /** Same settings, seats and teams. The caller removes members who are not connected first. */
+    fun startRematch(now: Long) {
+        clearResults()
+        players.forEach { it.ready = true }
+        beginCountdown(now)
+    }
+
+    private fun clearResults() {
+        results = null
+        endedAt = null
+        rematch.clear()
+    }
+
+    fun cancelStart(userId: ObjectId) {
+        requireHost(userId)
+        requirePhase(LobbyPhase.STARTING)
+        cancelCountdown()
+    }
+
+    private fun cancelCountdown() {
+        if (phase != LobbyPhase.STARTING) return
+        phase = LobbyPhase.LOBBY
+        startsAt = null
+    }
+
+    fun run(newMatch: RunningMatch) {
+        phase = LobbyPhase.RUNNING
+        startsAt = null
+        match = newMatch
+        seatHolders = players.map { it.userId }.toSet()
+        abandonedSince = null
+    }
+
+    /** True when nobody who plays has been connected for too long. */
+    fun isAbandoned(now: Long): Boolean {
+        if (phase != LobbyPhase.RUNNING) return false
+        if (players.any { it.connected }) {
+            abandonedSince = null
+            return false
+        }
+        val since = abandonedSince ?: now.also { abandonedSince = it }
+        return now - since >= LiveLimits.ABANDONED_MATCH_MS
+    }
+
+    fun showResults(summary: Any, now: Long) {
+        leaveMatch()
+        phase = LobbyPhase.ENDED
+        results = summary
+        endedAt = now
+    }
+
+    private fun leaveMatch() {
+        match = null
+        seatHolders = emptySet()
+        outPlayers = emptySet()
+        abandonedSince = null
+    }
+
+    /** Everybody confirms again. The caller removes members who are not connected first. */
+    fun openAgain() {
+        leaveMatch()
+        phase = LobbyPhase.LOBBY
+        clearResults()
+        resetReady()
+        seatWaitingSpectators()
+    }
+
+    /** With fewer seats than before whoever joined last watches, with more the waiting ones play. */
+    private fun fillSeats() {
+        players.drop(seatLimit).forEach {
+            it.role = MemberRole.SPECTATOR
+            it.team = null
+            it.ready = false
+        }
+        seatWaitingSpectators()
+    }
+
+    /** Free seats go to spectators who found none, in join order; whoever chose to watch keeps watching. */
+    private fun seatWaitingSpectators() {
+        members.values.filter { !it.isPlayer && !it.choseToWatch }
+            .take(seatLimit - players.size)
+            .forEach { it.role = MemberRole.PLAYER }
+    }
+}

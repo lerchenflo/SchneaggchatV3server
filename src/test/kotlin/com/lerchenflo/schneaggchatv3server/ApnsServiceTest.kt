@@ -54,6 +54,16 @@ class ApnsServiceTest {
     }
 
     @Test
+    fun `a game invite shows the inviter's text, or a plain line`() {
+        fun body(message: String) = Json.mapper.readTree(
+            service.buildPayload(NotificationResponse.GameInviteNotificationResponse("l", "TIC_TAC_TOE_LIVE", "a", "Anna", message, expiresAt = 42L))
+        ).get("aps").get("alert").let { it.get("title").stringValue() to it.get("body").stringValue() }
+
+        assertEquals("Anna" to "one round?", body("one round?"))
+        assertEquals("Anna" to "invites you to a game", body(""))
+    }
+
+    @Test
     fun `token goes when APNs says it is dead`() {
         listOf("Unregistered", "ExpiredToken", "BadDeviceToken", "DeviceTokenNotForTopic").forEach {
             service.onRejected(target, it)

@@ -33,12 +33,15 @@ class SchneaggguessPhotoUpdates(private val mongoTemplate: MongoTemplate) {
         bulk.execute()
     }
 
+    fun markSeen(photoIds: Collection<ObjectId>, userId: ObjectId, at: Instant) = markSeenByAll(photoIds, listOf(userId), at)
+
     /** Keeps one entry per player and photo, the latest. */
-    fun markSeen(photoIds: Collection<ObjectId>, userId: ObjectId, at: Instant) {
+    fun markSeenByAll(photoIds: Collection<ObjectId>, userIds: Collection<ObjectId>, at: Instant) {
         val photos = Query(Criteria.where("_id").`in`(photoIds))
         // MongoDB refuses $pull and $push on the same array in one update
-        mongoTemplate.updateMulti(photos, Update().pull("seenBy", Document("userId", userId)), SchneaggguessPhoto::class.java)
-        mongoTemplate.updateMulti(photos, Update().push("seenBy", SchneaggguessSeen(userId, at)), SchneaggguessPhoto::class.java)
+        mongoTemplate.updateMulti(photos, Update().pull("seenBy", Document("userId", Document("\$in", userIds))), SchneaggguessPhoto::class.java)
+        val seen = userIds.map { SchneaggguessSeen(it, at) }.toTypedArray()
+        mongoTemplate.updateMulti(photos, Update().push("seenBy").each(*seen), SchneaggguessPhoto::class.java)
     }
 
     fun forgetSeenBefore(regionId: String, cutoff: Instant) {

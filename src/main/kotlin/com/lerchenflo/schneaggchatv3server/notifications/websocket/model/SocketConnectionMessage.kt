@@ -38,6 +38,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserResponse
     JsonSubTypes.Type(value = SocketConnectionMessage.FriendOnlineStatusSnapshot::class, name = "friendonlinestatussnapshot"),
     JsonSubTypes.Type(value = SocketConnectionMessage.TagCatalogChange::class, name = "tagcatalogchange"),
     JsonSubTypes.Type(value = SocketConnectionMessage.PublicEvent::class, name = "publicevent"),
+    JsonSubTypes.Type(value = SocketConnectionMessage.GameInvite::class, name = "gameinvite"),
 )
 sealed interface SocketConnectionMessage {
 
@@ -158,4 +159,14 @@ sealed interface SocketConnectionMessage {
 
     /** OUTBOUND: which friends are currently online, pushed once when a client connects. */
     data class FriendOnlineStatusSnapshot(val onlineFriendIds: List<String>) : SocketConnectionMessage
+
+    /** OUTBOUND: socket twin of the `game_invite` push, same fields. */
+    data class GameInvite(
+        val lobbyId: String,
+        val gameId: String,
+        val inviterId: String,
+        val inviterName: String,
+        val message: String,
+        val expiresAt: Long,
+    ) : SocketConnectionMessage
 }

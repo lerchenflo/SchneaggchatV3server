@@ -27,6 +27,8 @@ enum class Game(
     // /games/upsertbatch (Schneagg Rodeo: a lassoed friend rides along and gets the run's score),
     // even though the game counts for the global ranking.
     val allowsFriendScores: Boolean = false,
+    // The server plays the game itself (games/live) and writes the results; clients can't submit any.
+    val serverOnly: Boolean = false,
 ) {
     TETRIS(higherScoreWins = true, lowerTimeWins = true),
     TOWERSTACK(higherScoreWins = true, lowerTimeWins = true),
@@ -96,7 +98,11 @@ enum class Game(
 
     // Photo location guessing without a difficulty (always MEDIUM): 5 rounds of at most 5,000 points.
     // A score belongs to one region (regionId) or to one daily (dailyDay, counted for Vorarlberg too).
-    SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000);
+    SCHNEAGGGUESS(higherScoreWins = true, lowerTimeWins = true, maxScore = 25_000),
+
+    // Live game over /gamews: one win per match for every human of the winning team, summed on the board.
+    // timeMillis is always 0, difficulty always MEDIUM.
+    SCHNEAGG_IO(higherScoreWins = true, lowerTimeWins = true, sumsWins = true, maxScore = 1, serverOnly = true);
 
     /** Best result first: score, then time as tiebreaker, earliest submission wins full ties. */
     fun leaderboardSort(): Sort = Sort.by(

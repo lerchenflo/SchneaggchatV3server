@@ -25,6 +25,7 @@ class NotificationResponseMapperTest {
             "wake" to NotificationResponse.WakeNotificationResponse("a", "name", "reason"),
             "event" to NotificationResponse.EventNotificationResponse("e", "title", "a", "name"),
             "event_reminder" to NotificationResponse.EventReminderNotificationResponse("e", "title", startDate = 42L, leadMinutes = 60),
+            "game_invite" to NotificationResponse.GameInviteNotificationResponse("l", "TIC_TAC_TOE_LIVE", "a", "name", message = "", expiresAt = 42L),
             "event_update" to NotificationResponse.EventUpdateNotificationResponse(
                 "e", "title", changes = listOf(EventChangeKind.START), startDate = 42L, actorName = "name",
             ),

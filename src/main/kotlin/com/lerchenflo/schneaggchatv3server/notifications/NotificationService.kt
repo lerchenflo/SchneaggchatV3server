@@ -462,6 +462,25 @@ class NotificationService(
         }
     }
 
+    /**
+     * [inviterId] invites [inviteeId], who is not in the live games area, to a game lobby. Useless
+     * after [expiresAt], so the push is not kept any longer.
+     */
+    fun notifyGameInvite(inviteeId: ObjectId, inviterId: ObjectId, lobbyId: String, gameId: String, message: String, expiresAt: Instant) {
+        val inviterName = userLookupService.getUsername(inviterId)
+        val expiresAtMillis = expiresAt.toEpochMilliseconds()
+        deliveryService.send(
+            inviteeId,
+            Delivery.Alert(
+                socket = SocketConnectionMessage.GameInvite(lobbyId, gameId, inviterId.toHexString(), inviterName, message, expiresAtMillis),
+                push = NotificationResponse.GameInviteNotificationResponse(
+                    lobbyId, gameId, inviterId.toHexString(), inviterName, message, expiresAtMillis,
+                ),
+                options = PushOptions(ttlSeconds = (expiresAt - Clock.System.now()).inWholeSeconds.coerceAtLeast(0)),
+            ),
+        )
+    }
+
     private fun eventAudience(event: Event, also: Collection<ObjectId> = emptyList()): EventAudience =
         eventsLookupService.audienceOf(event, creatorFriends = friendsLookupService.getFriends(event.creatorId).toSet(), also = also)
 

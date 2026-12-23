@@ -31,6 +31,9 @@ class FriendsLookupService(
             .map { if (it.userId1 == userId) it.userId2 else it.userId1 }
     }
 
+    /** Every friendship row of [userId], whatever its status. */
+    fun getFriendships(userId: ObjectId): List<Friendship> = friendshipRepository.findByUserId1OrUserId2(userId, userId)
+
     data class FriendWithNickname(
         val friendId: ObjectId,
         val requesterId: ObjectId,

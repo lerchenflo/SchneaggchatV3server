@@ -34,8 +34,9 @@ class SchneaggguessPhotoPickerTest {
     private fun row(prefix: String, count: Int, lat: Double, long: Double, regionId: String, hasUrl: Boolean = true) =
         (0 until count).map { photo("$prefix$it", lat, long + it * 0.004, regionId, hasUrl) }
 
-    private fun pick(pool: List<SchneaggguessPhoto>, usedIds: Set<String> = emptySet()) = picker.pick(
+    private fun pick(pool: List<SchneaggguessPhoto>, usedIds: Set<String> = emptySet(), count: Int = 5) = picker.pick(
         pool = pool, now = now, usedLatelyBefore = now - 30.days, lastUsed = { if (it.imageId in usedIds) now - 1.days else null },
+        count = count,
     )?.map { it.photo.imageId }
 
     @Test
@@ -86,6 +87,12 @@ class SchneaggguessPhotoPickerTest {
         }
 
         assertEquals(setOf("a0", "a1", "a2", "a4", "a5"), pick(pool)?.toSet())
+    }
+
+    @Test
+    fun `a duel gets ten photos or none`() {
+        assertEquals(10, pick(row("a", 12, lat = 47.4130, long = 9.7300, regionId = "AT-8"), count = 10)?.toSet()?.size)
+        assertNull(pick(row("a", 9, lat = 47.4130, long = 9.7300, regionId = "AT-8"), count = 10))
     }
 
     @Test

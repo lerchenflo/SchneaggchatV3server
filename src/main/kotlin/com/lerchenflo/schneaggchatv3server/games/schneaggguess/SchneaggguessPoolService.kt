@@ -66,6 +66,7 @@ class SchneaggguessPoolService(
         val results = ConcurrentLinkedQueue<PoolRefresh>()
         val failedRegionIds = ConcurrentLinkedQueue<String>()
         try {
+            logStart()
             // A busy search takes seconds; a few regions side by side stay far below Mapillary's limit
             Executors.newFixedThreadPool(PARALLEL_REGIONS, Thread.ofVirtual().name("schneaggguess-pool-", 0).factory()).use { executor ->
                 regionService.regions.forEach { region ->
@@ -89,6 +90,12 @@ class SchneaggguessPoolService(
     }
 
     internal data class PoolRefresh(val regionId: String, val size: Int, val target: Int, val added: Int, val removed: Int, val searches: Int)
+
+    /** The fill runs either way: the check can also fail because of a short outage. */
+    private fun logStart() {
+        if (mapillaryClient.tokenWorks()) AppLogger.info("Mapillary token works, Schneaggguess photo fill started")
+        else AppLogger.warn("Mapillary token is set but its check failed, Schneaggguess photo fill started anyway", tag = "schneaggguess_pool_token_check_failed")
+    }
 
     /** Exactly one line per run: finished, incomplete or FAILED. */
     private fun logOutcome(results: List<PoolRefresh>, failedRegionIds: List<String>, took: Duration) {
