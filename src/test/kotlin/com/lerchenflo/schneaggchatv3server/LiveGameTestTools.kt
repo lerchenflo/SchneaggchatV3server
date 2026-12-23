@@ -15,6 +15,7 @@ import io.mockk.mockk
 import org.bson.types.ObjectId
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.TextMessage
+import org.springframework.web.socket.WebSocketMessage
 import org.springframework.web.socket.WebSocketSession
 import tools.jackson.databind.JsonNode
 import java.util.concurrent.AbstractExecutorService
@@ -39,9 +40,16 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
     lateinit var connection: LiveConnection
 
     fun connect(friends: Set<ObjectId> = emptySet()): LivePlayer {
-        val session = mockk<WebSocketSession>()
-        every { session.sendMessage(any()) } answers { (firstArg<Any>() as? TextMessage)?.let { received.add(Json.mapper.readTree(it.payload)) } }
-        every { session.close(any()) } answers { closedWith = firstArg() }
+        // Only the rest is a mock: it would keep every frame together with a stack trace, too much for whole matches
+        val session = object : WebSocketSession by mockk() {
+            override fun sendMessage(message: WebSocketMessage<*>) {
+                if (message is TextMessage) received.add(Json.mapper.readTree(message.payload))
+            }
+
+            override fun close(status: CloseStatus) {
+                closedWith = status
+            }
+        }
         closedWith = null
         connection = LiveConnection(id, null, session, DirectExecutor()) { world.time }
         connection.friends = friends
