@@ -503,18 +503,24 @@ Same app, container and database as today. Nothing has to be done in a certain o
 
 ### 12.2 Load test (2026-12-23, `scripts/docker-test/run.sh load`)
 
-30 matches at once, as many as the server allows, with 161 players: 10 Schneagg.io lobbies with 8 snails (5 with 8 players, 5 with 2 players and bots),
-one Schneaggguess lobby with 50 players, 19 lobbies of the other games without Jass. 3 minutes, on a container with 2 CPUs and 2 GB. That size is an
-assumption: the compose files set no limit, and the size of the production machine is written down nowhere.
+30 matches at once, as many as the server allows, for 3 minutes, on a container with 2 CPUs and 2 GB. That size is an assumption: the compose
+files set no limit, and the size of the production machine is written down nowhere. Both runs have 10 Schneagg.io lobbies with 8 snails (5 with
+8 players, 5 with 2 players and bots) and one Schneaggguess lobby with 50 players.
 
-| | Result |
-|---|---|
-| Processor | 15% of one core on average, 94% at most (idle: 6 to 13%) |
-| Memory | 715 MB before, 734 MB at the end; Java heap 138 MB after a collection |
-| Schneagg.io ticks (every 66 ms) | median on time, 99% at most 7 ms late, 99.9% 20 ms, worst 50 ms |
-| Garbage collection | longest pause 99 ms |
-| Data per player and second | Schneagg.io 6.7 KB, Schneaggguess with 50 players 8.2 KB, Blockfall 4.3 KB, the others 2.3 to 2.9 KB |
+- **Run 1**, 161 players: also 19 lobbies of the other games, without Jass. Schneagg.io had no extras yet.
+- **Run 2**, 155 players: also 10 Jass tables (5 with 4 players, 5 with one player and bots) and 9 lobbies of the other games. Schneagg.io with extras.
 
+| | Run 1 | Run 2 |
+|---|---|---|
+| Processor (100% = one core) | 15% on average, 94% at most | 16% on average, 136% at most |
+| Memory before and at the end | 715 and 734 MB | 748 and 763 MB |
+| Java heap after a collection | 138 MB | 135 MB |
+| Schneagg.io ticks (every 66 ms), lateness | median 0, 99% 7 ms, 99.9% 20 ms, worst 50 ms | median 0, 99% 9 ms, 99.9% 28 ms, worst 89 ms |
+| Longest garbage collection pause | 99 ms | 89 ms |
+| Data per player and second | Schneagg.io 6.7 KB, Schneaggguess 8.2 KB, Blockfall 4.3 KB, the others 2.3 to 2.9 KB | Schneagg.io 5.9 KB, Schneaggguess 6.8 KB, Blockfall 3.1 KB, Jass 2.2 KB, the others 1.1 to 1.9 KB |
+
+- No connection was lost and the server logged no error in either run.
+- No Jass and no Yatzi match reached its end in the 3 minutes, so the end of those matches was not part of the load.
 - **Found and fixed:** after a match 50 players who tapped "again" at once got 50 whole lobby states each, more than may wait for one client, and 49 of them were disconnected. A waiting state is now replaced by a newer one.
 - **Left as it is:** of the 2.3 to 2.9 KB in the quiet games most should be the lobby list, which also goes to people in a match (not measured on its own).
 - Clients and server ran on the same machine, so the network plays no part in these numbers.
