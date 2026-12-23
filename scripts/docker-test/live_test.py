@@ -384,7 +384,7 @@ def wordle(host, second, third, watcher):
     for r in rounds:
         fastest = sorted((x['solvedMillis'], x['userId']) for x in r['results'] if x['tries'])
         bonus = {user: points for (_, user), points in zip(fastest, (3, 2, 1))}
-        check(all(x['points'] == (7 - x['tries'] + bonus[x['userId']] if x['tries'] else 0) for x in r['results']), f"round {r['round']}: points", r)
+        check(all(x['points'] == x['foundLetters'] + (7 - x['tries'] + bonus[x['userId']] if x['tries'] else 0) for x in r['results']), f"round {r['round']}: points", r)
     check(all(s['points'] == sum(x['points'] for r in rounds for x in r['results'] if x['userId'] == s['userId']) for s in end['standings']), 'the points add up')
     for player in (*players, watcher):
         frames, known = player.socket.frames, set()
