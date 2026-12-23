@@ -24,6 +24,9 @@ interface LiveGameDefinition {
 
     fun patch(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> = settings().applyPatch(current, patch)
 
+    /** At most [maxPlayers]; whoever finds no seat watches. */
+    fun seatLimit(settings: Map<String, Any>): Int = maxPlayers
+
     /** How many teams a player can choose from; 0 when these settings have no teams. */
     fun teamCount(settings: Map<String, Any>): Int = 0
 

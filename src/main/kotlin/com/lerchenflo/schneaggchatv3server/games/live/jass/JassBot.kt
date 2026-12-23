@@ -17,7 +17,7 @@ object JassBot {
     }
 
     /** Long and high trumps, plus the Säu of the other suits. */
-    private fun trumpValue(hand: List<JassCard>, call: JassCall): Int {
+    fun trumpValue(hand: List<JassCard>, call: JassCall): Int {
         val (trumps, others) = hand.partition { call.isTrump(it) }
         return trumps.sumOf { call.pointsOf(it) } + trumps.size * 8 + others.count { it.rank == Rank.SAU } * 8
     }
@@ -42,9 +42,9 @@ object JassBot {
     private fun follow(round: JassRound, call: JassCall, playable: List<JassCard>): JassCard {
         val trickIndex = round.tricks.size
         val best = round.table[call.winningIndex(round.table, trickIndex)]
-        val bestSeat = (round.leader + round.table.indexOf(best)) % JASS_SEATS
-        val isLast = round.table.size == JASS_SEATS - 1
-        if (bestSeat == partnerOf(round.currentSeat)) {
+        val bestSeat = (round.leader + round.table.indexOf(best)) % round.hands.size
+        val isLast = round.table.size == round.hands.size - 1
+        if (round.teams[bestSeat] == round.teams[round.currentSeat]) {
             // The partner has the trick: give it points when nobody can take it any more
             return if (isLast) playable.filter { !call.isTrump(it) }.maxByOrNull { call.pointsOf(it) } ?: cheapest(call, playable) else cheapest(call, playable)
         }

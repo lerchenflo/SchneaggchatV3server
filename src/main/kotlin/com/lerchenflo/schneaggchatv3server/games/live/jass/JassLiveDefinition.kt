@@ -25,6 +25,8 @@ class JassLiveDefinition : LiveGameDefinition {
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 
     private val specs = listOf(
+        SettingSpec.choice("variant", JassVariant.entries.map { it.name }, JassVariant.KREUZJASS.name, resetsReady = true),
+        SettingSpec.choice("minBid", MIN_BIDS.map { it.toString() }, "850", resetsReady = true),
         SettingSpec.choice("target", TARGETS.map { it.toString() }, "1000", resetsReady = true),
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
@@ -33,32 +35,38 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override fun settings(): List<SettingSpec> = specs
 
-    override fun teamCount(settings: Map<String, Any>): Int = JassMatch.TEAMS
+    override fun seatLimit(settings: Map<String, Any>): Int = variantOf(settings).seats
 
-    override fun playersPickTeams(settings: Map<String, Any>): Boolean = true
+    /** In Steigern the bidding makes the teams. */
+    override fun teamCount(settings: Map<String, Any>): Int = if (variantOf(settings) == JassVariant.KREUZJASS) JassMatch.TEAMS else 0
+
+    override fun playersPickTeams(settings: Map<String, Any>): Boolean = teamCount(settings) > 0
 
     override fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int =
-        if (hasBots(settings)) (JASS_SEATS - players.size).coerceAtLeast(0) else 0
+        if (hasBots(settings)) (seatLimit(settings) - players.size).coerceAtLeast(0) else 0
 
     override fun startCheck(players: List<LobbyPlayer>, settings: Map<String, Any>): ErrorCode? = when {
-        players.size < JASS_SEATS && !hasBots(settings) -> ErrorCode.TOO_FEW_PLAYERS
+        players.size < seatLimit(settings) && !hasBots(settings) -> ErrorCode.TOO_FEW_PLAYERS
         players.groupBy { it.team }.any { (team, partners) -> team != null && partners.size > SEATS_PER_TEAM } -> ErrorCode.TOO_MANY_PLAYERS
         else -> null
     }
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = JassMatch(
         context = context,
-        seatedPlayers = seatPlayers(players),
-        target = (settings.getValue("target") as String).toInt(),
-        isNoTrumpAllowed = settings.getValue("noTrump") as Boolean,
-        moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
+        seatedPlayers = seatPlayers(players, seatLimit(settings)),
+        rules = JassRules(
+            target = (settings.getValue("target") as String).toInt(),
+            isNoTrumpAllowed = settings.getValue("noTrump") as Boolean,
+            moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
+            minBid = (settings.getValue("minBid") as String).toInt().takeIf { variantOf(settings) == JassVariant.STEIGERN },
+        ),
         random = Random(seed),
         now = now,
     )
 
     /** Whoever picked a team sits in it, the others take the free seats clockwise. Null is a computer player. */
-    internal fun seatPlayers(players: List<LobbyPlayer>): List<ObjectId?> {
-        val seats = arrayOfNulls<ObjectId>(JASS_SEATS)
+    internal fun seatPlayers(players: List<LobbyPlayer>, seatCount: Int = JASS_SEATS): List<ObjectId?> {
+        val seats = arrayOfNulls<ObjectId>(seatCount)
         players.sortedBy { it.team == null }.forEach { player ->
             val seat = seats.indices.first { seats[it] == null && (player.team == null || teamOf(it) == player.team) }
             seats[seat] = player.userId
@@ -66,11 +74,17 @@ class JassLiveDefinition : LiveGameDefinition {
         return seats.toList()
     }
 
+    private fun variantOf(settings: Map<String, Any>) = JassVariant.valueOf(settings.getValue("variant") as String)
+
     private fun hasBots(settings: Map<String, Any>): Boolean = settings.getValue("bots") as Boolean
 
     private companion object {
         /** In steps of 50, the app shows a list this long with a minus and a plus button. */
         val TARGETS = 500..2000 step 50
+        val MIN_BIDS = TARGETS
         const val SEATS_PER_TEAM = JASS_SEATS / JassMatch.TEAMS
     }
 }
+
+/** The names are values of a lobby setting. */
+enum class JassVariant(val seats: Int) { KREUZJASS(JASS_SEATS), STEIGERN(STEIGERN_SEATS) }

@@ -2,18 +2,22 @@
 
 Built 2026-12-23 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/jass/`. Rules and sources: [LIVE_JASS_PLAN.md](LIVE_JASS_PLAN.md).
 
-Game id `JASS_LIVE`, 1 to 4 people, two teams (0 and 1), no highscores. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
+Game id `JASS_LIVE`, 1 to 4 people, two teams (0 and 1), no highscores. Two variants: Kreuzjass (4 seats) and Steigern (3 seats, one against two). Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
 
 ## Lobby
 
 | key | kind | values | default |
 |---|---|---|---|
-| `target` | CHOICE | `"500"` to `"2000"` in steps of 50 | `"1000"` |
-| `noTrump` | BOOL | Bock, Geiss and Slalom may be called | `true` |
+| `variant` | CHOICE | `"KREUZJASS"`, `"STEIGERN"` | `"KREUZJASS"` |
+| `target` | CHOICE | `"500"` to `"2000"` in steps of 50; in Steigern the goal of the two | `"1000"` |
+| `minBid` | CHOICE | `"500"` to `"2000"` in steps of 50; only Steigern | `"850"` |
+| `noTrump` | BOOL | Bock, Geiss and Slalom may be called; only Kreuzjass | `true` |
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"` | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
 
-All reset ready. Partners are the lobby teams: `setTeam`, `assignTeam`, `shuffleTeams`. Whoever has no team gets a free seat clockwise in join order. `start` is refused with `TOO_FEW_PLAYERS` (fewer than 4 people without `bots`) and `TOO_MANY_PLAYERS` (more than 2 in a team).
+All reset ready. Steigern has 3 seats: `lobby.members` beyond that become spectators when the variant changes, and get their seat back with Kreuzjass; `maxPlayers` in the lobby list follows. It has no lobby teams (`setTeam` = `NOT_ALLOWED`), the seats go clockwise in join order.
+
+Kreuzjass: partners are the lobby teams: `setTeam`, `assignTeam`, `shuffleTeams`. Whoever has no team gets a free seat clockwise in join order. `start` is refused with `TOO_FEW_PLAYERS` (an empty seat without `bots`) and `TOO_MANY_PLAYERS` (more than 2 in a team).
 
 ## Cards
 
@@ -25,6 +29,9 @@ All reset ready. Partners are the lobby teams: `setTeam`, `assignTeam`, `shuffle
 
 | t | fields | notes |
 |---|---|---|
+| `bid` | `step`, `points` | Steigern: at least `steigern.nextBid`, a multiple of 10, at most 3000 |
+| `pass` | `step` | Steigern: out of the bidding for good |
+| `layAway` | `step`, `cards: [{suit, rank}]` | Steigern, solo player: exactly 6 different ones of the 16 in the own `hand` |
 | `call` | `step`, `call` | one of `possibleCalls` |
 | `push` | `step` | only with `canPush` |
 | `play` | `step`, `suit`, `rank`, `weis: Boolean` | one of `playable`; `weis`: say the own Weis, only matters in the first trick |
@@ -37,29 +44,45 @@ All reset ready. Partners are the lobby teams: `setTeam`, `assignTeam`, `shuffle
 `state` is the whole match without any hand: after every change, and to everybody who joins or reconnects. Players get their `hand` right after every `state`, with the same `step`. Spectators never get one.
 
 ```
-state    { t, step, round, phase, phaseEndsAt, seats: [Seat], currentSeat?, starterSeat, isPushed, canPush, possibleCalls, call?,
+state    { t, step, round, phase, phaseEndsAt, seats: [Seat], currentSeat?, starterSeat?, isPushed, canPush, possibleCalls, call?,
            table: [{seat, card}], lastTrick?: {cards: [{seat, card}], winnerSeat}, tricksOfTeams: [Int, Int],
-           weis: [{seat, points, cards?: [[card]]}], roundScores: [{team, points, reason}], totals: [Int, Int], target }
-Seat     { seat, team, userId?, cardCount, goneSince: Long?, isAway }
-hand     { t, step, cards, playable, weis: [{cards, points}] }
-matchEnd { t, winnerTeam, winnerIds, totals, rounds, seats: [Seat] }
+           weis: [{seat, points, cards?: [[card]]}], roundScores: [{team, points, reason}], multiplier, totals: [Int, Int], target,
+           goals?: [Int, Int], steigern?: Steigern }
+Steigern { dealerSeat, nextBid?, highestBid?, highestSeat?, passedSeats: [Int], middle: [card], hiddenCards, houseSuit? }
+Seat     { seat, team?, userId?, cardCount, goneSince: Long?, isAway }
+hand     { t, step, cards, playable, weis: [{cards, points}], laidAway: [card] }
+matchEnd { t, winnerTeam, winnerIds, totals, goals, rounds, seats: [Seat] }
 ```
 
-- Seats 0 to 3 clockwise, team = seat % 2. `userId` null = a computer player.
-- `phase`: `CALLING`, `PLAYING`, `TRICK_DONE` (1.5 s, the finished trick is still in `table`), `ROUND_DONE` (6 s, `roundScores` has the whole round), `MATCH_DONE` (1.5 s, then `matchEnd`). `currentSeat` is null in the last three.
+- Seats count clockwise from 0; always read `team`, only in Kreuzjass it is seat % 2. `userId` null = a computer player.
+- `goals`: what team 0 and team 1 have to reach; in Kreuzjass both `target`.
+- `phase`: (`BIDDING`, `PASSED_OUT`, `LAYING_AWAY` only in Steigern, see below), `CALLING`, `PLAYING`, `TRICK_DONE` (1.5 s, the finished trick is still in `table`), `ROUND_DONE` (6 s, `roundScores` has the whole round), `MATCH_DONE` (1.5 s, then `matchEnd`). `currentSeat` is null in the last three.
 - `starterSeat` had to call first and leads the first trick, also after pushing.
 - `hand.playable` and `hand.weis` are only filled when it is the owner's turn; `hand.weis` only in the first trick.
 - `weis`: what was said, first only with the points. After the first trick the team that writes its Weis shows the `cards`; for the other team they stay null.
-- `roundScores.reason`: `TRICK`, `STOECK`, `WEIS`, `MATSCH`, `WEIS_LOST` (negative), in the order they count.
+- `roundScores.reason`: `TRICK`, `STOECK`, `WEIS`, `MATSCH`, `WEIS_LOST` (negative), `LAID_AWAY` (Steigern: the cards laid away, with the last trick), in the order they count. The points already have the `multiplier`.
 - `matchEnd` is also the lobby's `results`. `winnerIds` only has people.
 
 ## Rules of the match
 
-- Points count one by one in the order of `roundScores`. The match ends as soon as a team has `target`, also in the middle of a round or trick.
+- Points count one by one in the order of `roundScores`. The match ends as soon as a team has its goal (`goals`), also in the middle of a round or trick.
 - A move may arrive up to 1 s late. Then the computer plays this one move, and says the Weis. After two missed moves in a row `isAway`: the computer plays at its own pace until the person moves, sends `back` or reconnects.
 - Connection lost: after 10 s the computer plays. Lobby left: it plays at once. The person can come back at any time.
 - Computer players think for 0.8 s. They only know their own hand and what everybody has seen.
 
+## Steigern (3 seats)
+
+Team 0 is the solo player, team 1 the other two. All of this is null, empty or 1 in Kreuzjass, and `steigern` itself is null there.
+
+1. `BIDDING`: everybody has 10 cards; `steigern.middle` has the 3 open cards, `hiddenCards` = 3. The seat left of `dealerSeat` starts, clockwise, `currentSeat` bids or passes. `nextBid` is the lowest allowed bid. `team` of the seats and `goals` are null, `starterSeat` too. Out of time = pass.
+2. `PASSED_OUT` (2 s): all three passed. Then new cards from the same dealer, `BIDDING` again, still round 1. The hidden cards of the old deal are never shown.
+3. `LAYING_AWAY` (twice `moveSeconds`): the bidding is over. `highestSeat` is the solo player, `goals` = [bid, `target`]. `middle` has all 6 cards for everybody, and they are in the solo player's `hand.cards` already (16, `cardCount` too). `layAway` picks 6.
+4. `CALLING`: the solo player names one of the four suits (`possibleCalls`, no pushing, no Bock). It becomes `houseSuit`. `middle` is empty from here on; only the solo player finds the 6 cards in `hand.laidAway`, for this round.
+5. `PLAYING`: the solo player leads. 12 tricks. Round 1 counts double (`multiplier` = 2).
+6. From round 2 on there is no bidding and no calling: 12 cards each, `call` is already set (the last card, turned over, is trump), the round starts with `PLAYING`, the seat left of the dealer leads. `multiplier` = 2 when trump is the `houseSuit`, else 1. The solo player deals rounds 2 and 3, then clockwise.
+
+First to the own goal wins, also in the middle of a round. A pass before anybody bid is the "Hübsch" of the rules.
+
 ## Error codes
 
-`NOT_PLAYER` (spectator), `NOT_YOUR_TURN` (also an old `step` or a pause), `BAD_MOVE` (against the rules, or a card that is not in the hand), and from the lobby layer `NOT_RUNNING`, `BAD_MESSAGE`.
+`NOT_PLAYER` (spectator), `NOT_YOUR_TURN` (also an old `step` or a pause), `BAD_MOVE` (against the rules, a card that is not in the hand, or a move of another phase), and from the lobby layer `NOT_RUNNING`, `BAD_MESSAGE`.

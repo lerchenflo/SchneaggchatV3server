@@ -53,7 +53,7 @@ fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, now: Long) = Lo
     visibility = visibility,
     phase = phase,
     players = players.size,
-    maxPlayers = definition.maxPlayers,
+    maxPlayers = seatLimit,
     spectators = members.size - players.size,
     joinAs = LobbyRules.joinAs(this, viewerId, contacts, now),
     invited = validInvite(viewerId, now) != null,

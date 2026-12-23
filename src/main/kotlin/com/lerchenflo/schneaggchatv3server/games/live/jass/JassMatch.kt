@@ -12,17 +12,18 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
+/** What the host chose. [minBid] is null in Kreuzjass. */
+data class JassRules(val target: Int, val isNoTrumpAllowed: Boolean, val moveMillis: Long, val minBid: Int?)
+
 /**
- * Rounds of Kreuzjass until a team has [target] points. The rules are in [JassRound]; this adds the
- * clock, the computer players and what everybody gets to see.
+ * Rounds of Kreuzjass or Steigern until a team has its goal. The rules are in [JassRound] and
+ * [SteigerAuction]; this adds the clock, the computer players and what everybody gets to see.
  */
 class JassMatch(
     private val context: LiveGameContext,
     /** Clockwise; null is a computer player. */
     seatedPlayers: List<ObjectId?>,
-    private val target: Int,
-    private val isNoTrumpAllowed: Boolean,
-    private val moveMillis: Long,
+    private val rules: JassRules,
     private val random: Random,
     private val now: () -> Long,
 ) : LiveGame {
@@ -40,7 +41,12 @@ class JassMatch(
 
     private val seats = seatedPlayers.mapIndexed(::Seat)
     private val totals = IntArray(TEAMS)
-    private lateinit var round: JassRound
+
+    /** Null in Kreuzjass. */
+    private val steigern = rules.minBid?.let { SteigerCourse(it, random) }
+
+    /** Null while it is still open who plays alone. */
+    private var round: JassRound? = null
     private var roundNumber = 0
     private val roundScores = mutableListOf<JassScore>()
 
@@ -52,8 +58,13 @@ class JassMatch(
     override val tickMillis = 100L
 
     init {
-        require(seats.size == JASS_SEATS) { "Jass needs four seats" }
+        require(seats.size == if (steigern == null) JASS_SEATS else STEIGERN_SEATS) { "Wrong number of seats" }
     }
+
+    private val teams: List<Int>? get() = if (steigern == null) KREUZJASS_TEAMS else steigern.teams
+
+    /** What each team has to reach, null until the bidding is over. */
+    private val goals: List<Int>? get() = if (steigern == null) List(TEAMS) { rules.target } else steigern.bid?.let { listOf(it, rules.target) }
 
     override fun start() = startRound()
 
@@ -64,24 +75,35 @@ class JassMatch(
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "back" -> comeBack(seat)
-            "push" -> move(seat, userId, fields) { round.push() }
-            "call" -> fields.enum<JassCall>("call").let { call -> move(seat, userId, fields) { round.name(call) } }
+            "bid" -> fields.int("points").let { points -> move(seat, userId, fields, { auction()?.bid(points) }, ::auctionMoved) }
+            "pass" -> move(seat, userId, fields, { auction()?.pass() }, ::auctionMoved)
+            "layAway" -> {
+                val cards = fields.objects("cards", MIDDLE_CARDS).map(::cardIn).toSet()
+                move(seat, userId, fields, { auction()?.layAway(cards) }, ::beginRound)
+            }
+            "push" -> move(seat, userId, fields, { round?.push() }, ::roundMoved)
+            "call" -> fields.enum<JassCall>("call").let { call -> move(seat, userId, fields, { round?.name(call) }, ::roundMoved) }
             "play" -> {
-                val card = JassCard(fields.enum<Suit>("suit"), fields.enum<Rank>("rank"))
+                val card = cardIn(fields)
                 val announcesWeis = fields.boolean("weis")
-                move(seat, userId, fields) { round.play(card, announcesWeis) }
+                move(seat, userId, fields, { round?.play(card, announcesWeis) }, ::roundMoved)
             }
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
     }
 
+    private fun cardIn(fields: FrameFields) = JassCard(fields.enum<Suit>("suit"), fields.enum<Rank>("rank"))
+
+    /** Null once the first round has its cards. */
+    private fun auction(): SteigerAuction? = steigern?.auction?.takeIf { round == null }
+
     /** [change] is null when the rules don't allow it. */
-    private fun move(seat: Seat, userId: ObjectId, fields: FrameFields, change: () -> JassRound?) {
+    private fun <T : Any> move(seat: Seat, userId: ObjectId, fields: FrameFields, change: () -> T?, onMoved: (T) -> Unit) {
         if (fields.int("step") != step || seat !== currentSeat()) return context.sendError(userId, NOT_YOUR_TURN, "Not your turn")
         val next = change() ?: return context.sendError(userId, BAD_MOVE, "This is not allowed")
         seat.missedMoves = 0
         seat.isAway = false
-        moved(next)
+        onMoved(next)
     }
 
     private fun comeBack(seat: Seat) {
@@ -130,50 +152,83 @@ class JassMatch(
     }
 
     private fun moveForSeat() {
-        val next = if (round.call == null) {
-            JassBot.chooseCall(round)?.let(round::name) ?: round.push()
-        } else {
-            round.play(JassBot.chooseCard(round))
+        val auction = auction()
+        when {
+            auction == null -> roundMoved(checkNotNull(round?.let(::botMove)) { BROKE_RULES })
+            auction.isDecided -> beginRound(checkNotNull(auction.layAway(SteigerBot.chooseAway(auction))) { BROKE_RULES })
+            else -> auctionMoved(checkNotNull(botBid(auction)) { BROKE_RULES })
         }
-        moved(checkNotNull(next) { "The computer broke the rules" })
     }
 
+    private fun botMove(round: JassRound): JassRound? =
+        if (round.call == null) JassBot.chooseCall(round)?.let(round::name) ?: round.push() else round.play(JassBot.chooseCard(round))
+
+    private fun botBid(auction: SteigerAuction): SteigerAuction? =
+        SteigerBot.chooseBid(auction, rules.target, steigern?.passedOutDeals ?: 0)?.let(auction::bid) ?: auction.pass()
+
     private fun endPause() = when (phase) {
-        JassPhase.TRICK_DONE -> if (round.isOver) enter(JassPhase.ROUND_DONE, ROUND_DONE_MS) else enter(JassPhase.PLAYING, moveMillis)
+        JassPhase.PASSED_OUT -> {
+            steigern?.dealAgain()
+            enter(JassPhase.BIDDING, rules.moveMillis)
+        }
+        JassPhase.TRICK_DONE -> if (round?.isOver == true) enter(JassPhase.ROUND_DONE, ROUND_DONE_MS) else enter(JassPhase.PLAYING, rules.moveMillis)
         JassPhase.ROUND_DONE -> startRound()
         JassPhase.MATCH_DONE -> finish()
-        JassPhase.CALLING, JassPhase.PLAYING -> Unit
+        JassPhase.BIDDING, JassPhase.LAYING_AWAY, JassPhase.CALLING, JassPhase.PLAYING -> Unit
     }
 
     // ── Rounds ──
 
     private fun startRound() {
-        round = JassRound.deal(random, previousStarter = if (roundNumber == 0) null else round.starter, isNoTrumpAllowed)
         roundNumber++
         roundScores.clear()
-        enter(JassPhase.CALLING, moveMillis)
+        when {
+            steigern == null -> beginRound(JassRound.deal(random, previousStarter = round?.starter, rules.isNoTrumpAllowed))
+            roundNumber == 1 -> enter(JassPhase.BIDDING, rules.moveMillis)
+            else -> beginRound(steigern.dealRound(roundNumber))
+        }
     }
 
-    private fun moved(next: JassRound) {
-        val hasFinishedTrick = next.tricks.size > round.tricks.size
+    private fun auctionMoved(next: SteigerAuction) {
+        steigern?.auction = next
+        when {
+            next.isPassedOut -> enter(JassPhase.PASSED_OUT, PASSED_OUT_MS)
+            next.isDecided -> enter(JassPhase.LAYING_AWAY, rules.moveMillis * LAYING_AWAY_FACTOR)
+            else -> enter(JassPhase.BIDDING, rules.moveMillis)
+        }
+    }
+
+    private fun beginRound(dealt: JassRound) {
+        round = dealt
+        enterMove(dealt)
+    }
+
+    /** In the later rounds of Steigern the trump is known from the start. */
+    private fun enterMove(current: JassRound) = enter(if (current.call == null) JassPhase.CALLING else JassPhase.PLAYING, rules.moveMillis)
+
+    private fun roundMoved(next: JassRound) {
+        val hasFinishedTrick = next.tricks.size > (round?.tricks?.size ?: 0)
         round = next
+        next.call?.let { steigern?.named(it) }
         val hasWinner = write(next.scores)
         when {
             hasWinner -> enter(JassPhase.MATCH_DONE, TRICK_DONE_MS)
             hasFinishedTrick -> enter(JassPhase.TRICK_DONE, TRICK_DONE_MS)
-            else -> enter(if (next.call == null) JassPhase.CALLING else JassPhase.PLAYING, moveMillis)
+            else -> enterMove(next)
         }
     }
 
-    /** One by one: whoever gets to the target first has won, the rest doesn't count any more. True when somebody has. */
+    /** One by one: whoever gets to the own goal first has won, the rest doesn't count any more. True when somebody has. */
     private fun write(scores: List<JassScore>): Boolean {
         scores.forEach { score ->
             roundScores += score
             totals[score.team] += score.points
-            if (totals[score.team] >= target) return true
+            if (hasWon(score.team)) return true
         }
         return false
     }
+
+    private fun hasWon(team: Int): Boolean = goals?.let { totals[team] >= it[team] } == true
 
     private fun enter(next: JassPhase, millis: Long) {
         phase = next
@@ -184,11 +239,12 @@ class JassMatch(
     }
 
     private fun finish() {
-        val winnerTeam = totals.indexOfFirst { it >= target }
+        val winnerTeam = totals.indices.first(::hasWon)
         val matchEnd = JassFrame.MatchEnd(
             winnerTeam = winnerTeam,
-            winnerIds = seats.filter { teamOf(it.index) == winnerTeam }.mapNotNull { it.userId?.toHexString() },
+            winnerIds = seats.filter { teams?.get(it.index) == winnerTeam }.mapNotNull { it.userId?.toHexString() },
             totals = totals.toList(),
+            goals = goals.orEmpty(),
             rounds = roundNumber,
             seats = seats.map(::seatFrame),
         )
@@ -200,28 +256,37 @@ class JassMatch(
     private fun seatOf(userId: ObjectId): Seat? = seats.find { it.userId == userId }
 
     /** Null during a pause. */
-    private fun currentSeat(): Seat? = if (phase == JassPhase.CALLING || phase == JassPhase.PLAYING) seats[round.currentSeat] else null
+    private fun currentSeat(): Seat? = when (phase) {
+        JassPhase.BIDDING -> auction()?.currentSeat
+        JassPhase.LAYING_AWAY -> auction()?.highestSeat
+        JassPhase.CALLING, JassPhase.PLAYING -> round?.currentSeat
+        JassPhase.PASSED_OUT, JassPhase.TRICK_DONE, JassPhase.ROUND_DONE, JassPhase.MATCH_DONE -> null
+    }?.let(seats::get)
 
     private fun broadcastState() {
         context.broadcast(state())
         seats.forEach { seat -> if (seat.userId != null && seat.presence.goneSince == null) context.send(seat.userId, handOf(seat)) }
     }
 
+    private fun cardsOf(seat: Seat): List<JassCard> = (round?.hands ?: auction()?.cardsInHand)?.get(seat.index).orEmpty()
+
     private fun handOf(seat: Seat): JassFrame.Hand {
-        val cards = round.hands[seat.index]
-        val canPlay = phase == JassPhase.PLAYING && seat === currentSeat()
+        val cards = cardsOf(seat)
+        val ownTurn = round?.takeIf { phase == JassPhase.PLAYING && seat === currentSeat() }
         return JassFrame.Hand(
             step = step,
             cards = cards,
-            playable = if (canPlay) round.playableCards else emptyList(),
-            weis = if (canPlay && round.tricks.isEmpty()) findWeis(cards).map { JassFrame.OwnWeis(it.cards, it.points) } else emptyList(),
+            playable = ownTurn?.playableCards.orEmpty(),
+            weis = if (ownTurn?.tricks?.isEmpty() == true) findWeis(cards).map { JassFrame.OwnWeis(it.cards, it.points) } else emptyList(),
+            laidAway = round?.takeIf { it.starter == seat.index }?.laidAway.orEmpty(),
         )
     }
 
     private fun state(): JassFrame.State {
-        val lastTrick = round.tricks.lastOrNull()?.let { JassFrame.Trick(playedCards(it.cards, it.leader), it.winner) }
+        val current = round
+        val lastTrick = current?.lastTrickFrame()
         // The finished trick stays on the table during the pause after it
-        val table = playedCards(round.table, round.leader).ifEmpty { lastTrick?.cards?.takeIf { currentSeat() == null }.orEmpty() }
+        val table = current?.tableFrame().orEmpty().ifEmpty { lastTrick?.cards?.takeIf { currentSeat() == null }.orEmpty() }
         return JassFrame.State(
             step = step,
             round = roundNumber,
@@ -229,34 +294,29 @@ class JassMatch(
             phaseEndsAt = phaseEndsAt,
             seats = seats.map(::seatFrame),
             currentSeat = currentSeat()?.index,
-            starterSeat = round.starter,
-            isPushed = round.isPushed,
-            canPush = round.canPush,
-            possibleCalls = round.possibleCalls,
-            call = round.call,
+            starterSeat = current?.starter,
+            isPushed = current?.isPushed == true,
+            canPush = current?.canPush == true,
+            possibleCalls = current?.possibleCalls.orEmpty(),
+            call = current?.call,
             table = table,
             lastTrick = lastTrick,
-            tricksOfTeams = List(TEAMS) { team -> round.tricks.count { teamOf(it.winner) == team } },
-            weis = round.announced.map(::weisFrame),
+            tricksOfTeams = List(TEAMS) { team -> current?.tricks.orEmpty().count { teams?.get(it.winner) == team } },
+            weis = current?.weisFrames().orEmpty(),
             roundScores = roundScores.toList(),
+            multiplier = current?.multiplier ?: 1,
             totals = totals.toList(),
-            target = target,
+            target = rules.target,
+            goals = goals,
+            steigern = steigern?.toFrame(isRoundDealt = current != null),
         )
     }
 
-    private fun playedCards(cards: List<JassCard>, leader: Int) = cards.mapIndexed { index, card -> JassFrame.PlayedCard((leader + index) % JASS_SEATS, card) }
-
-    private fun weisFrame(said: AnnouncedWeis) = JassFrame.Weis(
-        seat = said.seat,
-        points = said.weis.sumOf { it.points },
-        cards = said.weis.map { it.cards }.takeIf { teamOf(said.seat) == round.weisTeam },
-    )
-
     private fun seatFrame(seat: Seat) = JassFrame.Seat(
         seat = seat.index,
-        team = teamOf(seat.index),
+        team = teams?.get(seat.index),
         userId = seat.userId?.toHexString(),
-        cardCount = round.hands[seat.index].size,
+        cardCount = cardsOf(seat).size,
         goneSince = seat.presence.goneSince,
         isAway = seat.isAway,
     )
@@ -266,11 +326,17 @@ class JassMatch(
         const val BOT_THINKS_MS = 800L
         const val TRICK_DONE_MS = 1_500L
         const val ROUND_DONE_MS = 6_000L
+        const val PASSED_OUT_MS = 2_000L
+
+        /** Choosing six cards takes longer than one move. */
+        const val LAYING_AWAY_FACTOR = 2
 
         /** In a row. After that nobody waits for this person any more. */
         const val MAX_MISSED_MOVES = 2
 
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"
+
+        private const val BROKE_RULES = "The computer broke the rules"
     }
 }

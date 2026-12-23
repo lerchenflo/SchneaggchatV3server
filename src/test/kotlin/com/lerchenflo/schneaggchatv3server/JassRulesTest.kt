@@ -142,7 +142,7 @@ class JassRulesTest {
 
     @Test
     fun `Matsch - 257, own Weis and Stöck, the others lose their Weis`() {
-        val round = checkNotNull(JassRound(suitHands(), starter = 0, isFirst = true).name(JassCall.SCHELLEN))
+        val round = checkNotNull(JassRound(suitHands(), starter = 0).name(JassCall.SCHELLEN))
         val scores = round.scoresToTheEnd()
         assertEquals(257, scores.filter { it.reason == ScoreReason.TRICK || it.reason == ScoreReason.MATSCH }.sumOf { it.points })
         assertEquals(listOf(JassScore(0, 20, ScoreReason.STOECK)), scores.filter { it.reason == ScoreReason.STOECK })
@@ -158,7 +158,7 @@ class JassRulesTest {
             "S-6 S-7 S-9 S-10 S-U S-K S-A E-A L-A", "E-6 E-7 E-8 E-9 E-10 E-U L-6 L-7 H-6",
             "S-8 S-O H-A H-K H-O H-10 H-8 E-K E-O", "L-8 L-9 L-10 L-U L-O L-K H-7 H-9 H-U",
         ).map(::cards)
-        val round = checkNotNull(JassRound(hands, starter = 0, isFirst = true).name(JassCall.SCHELLEN))
+        val round = checkNotNull(JassRound(hands, starter = 0).name(JassCall.SCHELLEN))
         var current = round
         val scores = mutableListOf<JassScore>()
         val leads = ArrayDeque(cards("S-U S-9 S-A S-K S-10 S-7 S-6 E-A L-A"))
@@ -174,7 +174,7 @@ class JassRulesTest {
 
     @Test
     fun `Stöck count when the second card is played`() {
-        val round = checkNotNull(JassRound(suitHands(), starter = 0, isFirst = true).name(JassCall.SCHELLEN))
+        val round = checkNotNull(JassRound(suitHands(), starter = 0).name(JassCall.SCHELLEN))
         val afterKoenig = checkNotNull(round.play(card("S-K")))
         assertTrue(afterKoenig.scores.isEmpty())
         var current = afterKoenig
@@ -204,7 +204,7 @@ class JassRulesTest {
 
     @Test
     fun `nothing against the rules`() {
-        val round = JassRound(suitHands(), starter = 0, isFirst = true)
+        val round = JassRound(suitHands(), starter = 0)
         assertNull(round.play(card("S-6")))
         val named = checkNotNull(round.name(JassCall.SCHELLEN))
         assertNull(named.name(JassCall.HERZ))

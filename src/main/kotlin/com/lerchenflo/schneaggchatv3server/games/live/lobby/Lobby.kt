@@ -74,7 +74,8 @@ class Lobby(
     val rematch = LinkedHashSet<ObjectId>()
 
     val players: List<LobbyMember> get() = members.values.filter { it.isPlayer }
-    val hasFreeSeat: Boolean get() = players.size < definition.maxPlayers
+    val seatLimit: Int get() = definition.seatLimit(settings)
+    val hasFreeSeat: Boolean get() = players.size < seatLimit
     val isFull: Boolean get() = members.size >= LiveLimits.MAX_MEMBERS
     val isBusy: Boolean get() = phase == LobbyPhase.STARTING || phase == LobbyPhase.RUNNING
 
@@ -186,16 +187,16 @@ class Lobby(
         suggestions.clear()
         resetReady()
         members.values.forEach { it.team = null }
-        // The new game may have fewer seats: whoever joined last watches
-        players.drop(game.maxPlayers).forEach { it.role = MemberRole.SPECTATOR }
-        seatWaitingSpectators()
+        fillSeats()
     }
 
     fun setSettings(userId: ObjectId, patch: Map<String, Any>) {
         requireHost(userId)
         requirePhase(LobbyPhase.LOBBY)
         val before = settings
+        val seatsBefore = seatLimit
         settings = definition.patch(before, patch)
+        if (seatLimit != seatsBefore) fillSeats()
         val changed = settings.filter { (key, value) -> before[key] != value }.keys
         if (definition.settings().any { it.resetsReady && it.key in changed }) resetReady()
         val teams = definition.teamCount(settings)
@@ -248,7 +249,7 @@ class Lobby(
         requirePhase(LobbyPhase.LOBBY)
         val current = players
         if (current.size < definition.minPlayers) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least ${definition.minPlayers} players needed")
-        if (current.size > definition.maxPlayers) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most ${definition.maxPlayers} players allowed")
+        if (current.size > seatLimit) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most $seatLimit players allowed")
         if (current.any { !it.ready || !it.connected }) refuse(ErrorCode.NOT_ALL_READY, "Not every player is ready")
         requireStartable()
         beginCountdown(now)
@@ -345,10 +346,20 @@ class Lobby(
         seatWaitingSpectators()
     }
 
+    /** With fewer seats than before whoever joined last watches, with more the waiting ones play. */
+    private fun fillSeats() {
+        players.drop(seatLimit).forEach {
+            it.role = MemberRole.SPECTATOR
+            it.team = null
+            it.ready = false
+        }
+        seatWaitingSpectators()
+    }
+
     /** Free seats go to spectators who found none, in join order; whoever chose to watch keeps watching. */
     private fun seatWaitingSpectators() {
         members.values.filter { !it.isPlayer && !it.choseToWatch }
-            .take(definition.maxPlayers - players.size)
+            .take(seatLimit - players.size)
             .forEach { it.role = MemberRole.PLAYER }
     }
 }

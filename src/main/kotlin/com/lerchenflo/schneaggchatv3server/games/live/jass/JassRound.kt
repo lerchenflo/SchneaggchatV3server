@@ -30,9 +30,9 @@ data class JassRound(
     val hands: List<List<JassCard>>,
     /** Names the trump or pushes, and leads the first trick either way. */
     val starter: Int,
-    /** The first round of a match: the starter has to name a suit. */
-    val isFirst: Boolean,
-    val isNoTrumpAllowed: Boolean = false,
+    /** What may be named. */
+    val allowedCalls: List<JassCall> = JassCall.WITH_TRUMP,
+    val mayPush: Boolean = false,
     /** The team of every seat. */
     val teams: List<Int> = KREUZJASS_TEAMS,
     /** Every point counts this many times. */
@@ -61,14 +61,9 @@ data class JassRound(
             else -> starter
         }
 
-    val canPush: Boolean get() = call == null && !isFirst && !isPushed
+    val canPush: Boolean get() = call == null && mayPush && !isPushed
 
-    val possibleCalls: List<JassCall>
-        get() = when {
-            call != null -> emptyList()
-            isFirst || !isNoTrumpAllowed -> JassCall.WITH_TRUMP
-            else -> JassCall.entries
-        }
+    val possibleCalls: List<JassCall> get() = if (call == null) allowedCalls else emptyList()
 
     /** The cards the current seat may play. */
     val playableCards: List<JassCard> get() = if (isOver) emptyList() else call?.playableCards(hands[currentSeat], table).orEmpty()
@@ -146,8 +141,8 @@ data class JassRound(
             return JassRound(
                 hands = hands,
                 starter = previousStarter?.let { (it + 1) % JASS_SEATS } ?: hands.indexOfFirst { WELI in it },
-                isFirst = previousStarter == null,
-                isNoTrumpAllowed = isNoTrumpAllowed,
+                allowedCalls = if (previousStarter == null || !isNoTrumpAllowed) JassCall.WITH_TRUMP else JassCall.entries,
+                mayPush = previousStarter != null,
             )
         }
     }

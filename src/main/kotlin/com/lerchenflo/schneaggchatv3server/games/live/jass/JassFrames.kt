@@ -15,8 +15,8 @@ sealed class JassFrame(val t: String) {
         val seats: List<Seat>,
         /** Whose turn it is, null while nobody can play. */
         val currentSeat: Int?,
-        /** Names the trump or pushes, and leads the first trick. */
-        val starterSeat: Int,
+        /** Names the trump or pushes, and leads the first trick. Null before the cards of the round are fixed. */
+        val starterSeat: Int?,
         val isPushed: Boolean,
         val canPush: Boolean,
         val possibleCalls: List<JassCall>,
@@ -26,18 +26,54 @@ sealed class JassFrame(val t: String) {
         val tricksOfTeams: List<Int>,
         val weis: List<Weis>,
         val roundScores: List<JassScore>,
+        /** Every point of this round counts this many times. */
+        val multiplier: Int,
         val totals: List<Int>,
         val target: Int,
+        /** What each team has to reach. Null until the bidding is over. */
+        val goals: List<Int>?,
+        /** Null in Kreuzjass. */
+        val steigern: Steigern?,
     ) : JassFrame("state")
 
-    /** [playable] and [weis] are what the owner can play and say now, empty when it is not their turn. */
-    data class Hand(val step: Int, val cards: List<JassCard>, val playable: List<JassCard>, val weis: List<OwnWeis>) : JassFrame("hand")
+    /**
+     * [playable] and [weis] are what the owner can play and say now, empty when it is not their turn.
+     * [laidAway]: what the solo player of Steigern laid away in this round.
+     */
+    data class Hand(
+        val step: Int,
+        val cards: List<JassCard>,
+        val playable: List<JassCard>,
+        val weis: List<OwnWeis>,
+        val laidAway: List<JassCard>,
+    ) : JassFrame("hand")
 
-    data class MatchEnd(val winnerTeam: Int, val winnerIds: List<String>, val totals: List<Int>, val rounds: Int, val seats: List<Seat>) :
-        JassFrame("matchEnd")
+    data class MatchEnd(
+        val winnerTeam: Int,
+        val winnerIds: List<String>,
+        val totals: List<Int>,
+        val goals: List<Int>,
+        val rounds: Int,
+        val seats: List<Seat>,
+    ) : JassFrame("matchEnd")
 
-    /** [userId] is null for a computer player. [isAway]: the computer plays for this person until they are back. */
-    data class Seat(val seat: Int, val team: Int, val userId: String?, val cardCount: Int, val goneSince: Long?, val isAway: Boolean)
+    /** [team] is null until the bidding of Steigern is over. [userId] is null for a computer player. [isAway]: the computer plays for this person until they are back. */
+    data class Seat(val seat: Int, val team: Int?, val userId: String?, val cardCount: Int, val goneSince: Long?, val isAway: Boolean)
+
+    /**
+     * The bidding. [nextBid] is the lowest bid allowed now, null when it is over. [middle] are the open cards in the
+     * middle, all of them once the bidding is over and none after the solo player laid cards away; [hiddenCards] lie face down.
+     */
+    data class Steigern(
+        val dealerSeat: Int,
+        val nextBid: Int?,
+        val highestBid: Int?,
+        val highestSeat: Int?,
+        val passedSeats: List<Int>,
+        val middle: List<JassCard>,
+        val hiddenCards: Int,
+        val houseSuit: Suit?,
+    )
 
     data class PlayedCard(val seat: Int, val card: JassCard)
 
@@ -49,5 +85,5 @@ sealed class JassFrame(val t: String) {
     data class Weis(val seat: Int, val points: Int, val cards: List<List<JassCard>>?)
 }
 
-/** TRICK_DONE, ROUND_DONE and MATCH_DONE are pauses to look at the table. */
-enum class JassPhase { CALLING, PLAYING, TRICK_DONE, ROUND_DONE, MATCH_DONE }
+/** PASSED_OUT (nobody bid), TRICK_DONE, ROUND_DONE and MATCH_DONE are pauses to look at the table. */
+enum class JassPhase { BIDDING, PASSED_OUT, LAYING_AWAY, CALLING, PLAYING, TRICK_DONE, ROUND_DONE, MATCH_DONE }

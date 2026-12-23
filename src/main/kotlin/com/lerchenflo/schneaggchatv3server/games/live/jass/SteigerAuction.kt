@@ -3,6 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.jass
 import kotlin.random.Random
 
 const val STEIGERN_SEATS = 3
+
+/** Whoever wins the bidding; the others play against them together. */
 const val SOLO_TEAM = 0
 const val MIDDLE_CARDS = 6
 const val BID_STEP = 10
@@ -25,7 +27,7 @@ data class SteigerAuction(
     val middle: List<JassCard>,
     val dealer: Int,
     val minBid: Int,
-    val currentSeat: Int = (dealer + 1) % STEIGERN_SEATS,
+    val currentSeat: Int = (dealer + 1) % hands.size,
     val highestBid: Int? = null,
     val highestSeat: Int? = null,
     /** Out for good. */
@@ -36,9 +38,9 @@ data class SteigerAuction(
     val nextBid: Int get() = highestBid?.plus(BID_STEP) ?: minBid
 
     /** Nobody wanted to play: new cards. */
-    val isPassedOut: Boolean get() = passed.size == STEIGERN_SEATS
+    val isPassedOut: Boolean get() = passed.size == hands.size
 
-    val isDecided: Boolean get() = highestSeat != null && passed.size == STEIGERN_SEATS - 1
+    val isDecided: Boolean get() = highestSeat != null && passed.size == hands.size - 1
 
     fun bid(points: Int): SteigerAuction? {
         if (isDecided || isPassedOut || points !in nextBid..MAX_BID || points % BID_STEP != 0) return null
@@ -48,9 +50,12 @@ data class SteigerAuction(
     fun pass(): SteigerAuction? = if (isDecided || isPassedOut) null else copy(passed = passed + currentSeat).toNextSeat()
 
     private fun toNextSeat(): SteigerAuction {
-        val next = (1..STEIGERN_SEATS).map { (currentSeat + it) % STEIGERN_SEATS }.firstOrNull { it !in passed }
+        val next = (1..hands.size).map { (currentSeat + it) % hands.size }.firstOrNull { it !in passed }
         return copy(currentSeat = next ?: currentSeat)
     }
+
+    /** What everybody holds right now: the solo player takes the middle when the bidding is over. */
+    val cardsInHand: List<List<JassCard>> get() = hands.mapIndexed { seat, hand -> if (isDecided && seat == highestSeat) soloCards else hand }
 
     /** The cards the solo player chooses from. */
     val soloCards: List<JassCard> get() = highestSeat?.takeIf { isDecided }?.let { (hands[it] + middle).inHandOrder() }.orEmpty()
@@ -62,7 +67,6 @@ data class SteigerAuction(
         return JassRound(
             hands = hands.mapIndexed { seat, hand -> if (seat == solo) soloCards - cards else hand },
             starter = solo,
-            isFirst = true,
             teams = steigernTeams(solo),
             multiplier = HOUSE_SUIT_MULTIPLIER,
             laidAway = cards.toList(),
@@ -83,17 +87,3 @@ data class SteigerAuction(
 }
 
 fun steigernTeams(solo: Int): List<Int> = List(STEIGERN_SEATS) { seat -> if (seat == solo) SOLO_TEAM else 1 - SOLO_TEAM }
-
-/** From the second round on: all cards are dealt and the last one, turned over, says what is trump. */
-fun dealSteigernRound(random: Random, dealer: Int, solo: Int, houseSuit: Suit): JassRound {
-    val cards = JASS_DECK.shuffled(random)
-    val trump = cards.last().suit
-    val round = JassRound(
-        hands = cards.chunked(JASS_DECK.size / STEIGERN_SEATS) { it.inHandOrder() },
-        starter = (dealer + 1) % STEIGERN_SEATS,
-        isFirst = false,
-        teams = steigernTeams(solo),
-        multiplier = if (trump == houseSuit) HOUSE_SUIT_MULTIPLIER else 1,
-    )
-    return checkNotNull(round.name(JassCall.WITH_TRUMP.first { it.trump == trump })) { "A turned suit is always allowed" }
-}

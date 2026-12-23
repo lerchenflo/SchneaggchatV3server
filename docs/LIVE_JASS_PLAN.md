@@ -44,6 +44,12 @@ End: at the target, also in the middle of a round. Points count trick by trick; 
 - No highscores at first (like the other online board games).
 - One pure rules class on the server with unit tests for every rule above, above all: undertrumping, Buur, Weis comparison, Stöck, Matsch, end in the middle of a round, sum 157 / 257 over random games.
 
+## 3b. Steigern for three (user, 2026-12-23)
+Rules: https://jassa.at/dreier-steigern/ (read again 2026-12-23). Frames and course: [live-jass-frames.md](live-jass-frames.md), "Steigern".
+- "Hübsch" is a normal pass: whoever said it can't bid any more in this deal. The page leaves that open. All three: new cards from the same dealer.
+- The dealer of round 1 is drawn. Not built: the variants of the page (Bock in round 1, middle stays secret, calling instead of the middle), playing for money.
+- Computer players bid what a hand brought at the median over 6000 measured matches (5 points per value of the hand + 44% of the others' goal - 185) plus 100, and 100 more after every deal nobody wanted. Between computer players the solo player wins about a third of the matches.
+
 ## 4. Cards
 Free pictures: only one 19th century deck (Fuchs, Salzburg) on Commons, about 100 x 190 px, too small. Modern cards belong to their makers. So OWN drawings in the style of single German cards: four suit signs as vectors, number cards laid out from them, own figures for Unter (sign low), Ober (sign high), König (crown, sign high), Sau (two big signs), Schellen 6 with "WELI". Small corner sign for reading on a phone.
 
