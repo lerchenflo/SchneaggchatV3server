@@ -351,6 +351,11 @@ def blockfall_rows(cells):
     return ['.' * 10] * (20 - len(rows)) + rows
 
 
+def blockfall_cells(rows):
+    empty = next((i for i, row in enumerate(rows) if row != '.' * 10), 20)
+    return ''.join(rows[empty:])
+
+
 def blockfall_best(rows, piece):
     """Straight down to the place with few holes and a low field, better two rows at once than one: (rotation, row, col)."""
     def free(rotation, row, col):
@@ -371,46 +376,70 @@ def blockfall_best(rows, piece):
     return min(places)[1:] if places else None
 
 
-def play_blockfall_match(player, think=(.3, .6)):
-    """
-    Plays on an own field like the app until the match ends: (matchEnd payload, corrections). A correction is
-    a board of the server that was not what the own field said.
-    """
-    seen, corrections = match_frames(player), []
-    start = player.wait_game('start', 30, seen)
-    order, rows, pending, number, own = start['pieces'], ['.' * 10] * 20, [], 0, {}
-    time.sleep(max(0, start['startsAt'] / 1000 - time.time()))
-    while True:
-        frames, seen = player.socket.frames[seen:], len(player.socket.frames)
-        for p in (f['payload'] for f in frames if f['type'] == 'game'):
-            if p['t'] == 'matchEnd':
-                return p, corrections
-            if p['t'] == 'pieces':
-                order = order[:p['from']] + p['pieces']
-            elif p['t'] == 'garbage' and p['userId'] == player.id:
-                pending = pending + [p['garbage']]
-            elif p['t'] == 'board' and p['player']['userId'] == player.id:
-                board = p['player']
-                if own.get(board['next']) != board['cells']:
-                    corrections.append((board['next'], own.get(board['next']), board['cells']))
-                    rows, number = blockfall_rows(board['cells']), board['next']
-                    own[number] = board['cells']
-                if board['next'] == number:
-                    pending = board.get('pending', [])
-        place = blockfall_best(rows, order[number]) if number < len(order) else None
-        if place is None:  # out, or waiting for pieces
-            time.sleep(.1)
-            continue
-        time.sleep(random.uniform(*think))
-        rotation, row, col = place
-        player.game(t='lock', number=number, rotation=rotation, row=row, col=col)
-        rows, cleared = blockfall_landed(rows, order[number], rotation, row, col)
-        if cleared == 0:
-            rows, pending = blockfall_risen(rows, pending, number)
+class BlockfallGame:
+    """The own field of a player, kept like in the app: moves count at once, the server's board corrects them."""
+
+    def __init__(self, player, seen):
+        self.player, self.seen = player, seen
+        self.rows, self.number, self.pending = ['.' * 10] * 20, 0, []
+        self.start = player.wait_game('start', 30, seen)
+        self.order = self.start['pieces']
+        self.own = {}  # what the field looked like before every piece
+        self.corrections = []  # boards of the server that were not what the own field said
+        self.end = None
+
+    def read_news(self):
+        until = len(self.player.socket.frames)
+        for frame in self.player.socket.frames[self.seen:until]:
+            if frame['type'] == 'game':
+                self._handle(frame['payload'])
+        self.seen = until
+
+    def _handle(self, payload):
+        kind = payload['t']
+        if kind == 'matchEnd':
+            self.end = payload
+        elif kind == 'pieces':
+            self.order = self.order[:payload['from']] + payload['pieces']
+        elif kind == 'garbage' and payload['userId'] == self.player.id:
+            self.pending = self.pending + [payload['garbage']]
+        elif kind == 'board' and payload['player']['userId'] == self.player.id:
+            self._compare(payload['player'])
+
+    def _compare(self, board):
+        number, cells = board['next'], board['cells']
+        if self.own.get(number) != cells:
+            self.corrections.append((number, self.own.get(number), cells))
+            self.rows, self.number, self.own[number] = blockfall_rows(cells), number, cells
+        if number == self.number:
+            self.pending = board.get('pending', [])
+
+    def best_place(self):
+        """None when out, or while waiting for pieces."""
+        return blockfall_best(self.rows, self.order[self.number]) if self.number < len(self.order) else None
+
+    def lock(self, rotation, row, col):
+        self.player.game(t='lock', number=self.number, rotation=rotation, row=row, col=col)
+        self.rows, cleared = blockfall_landed(self.rows, self.order[self.number], rotation, row, col)
+        if cleared:
+            self.pending = blockfall_weakened(self.pending, cleared)
         else:
-            pending = blockfall_weakened(pending, cleared)
-        number += 1
-        own[number] = ''.join(rows[next((i for i, r in enumerate(rows) if r != '.' * 10), 20):])
+            self.rows, self.pending = blockfall_risen(self.rows, self.pending, self.number)
+        self.number += 1
+        self.own[self.number] = blockfall_cells(self.rows)
+
+
+def play_blockfall_match(player, think=(.3, .6)):
+    """Plays until the match ends: (matchEnd payload, corrections of the own field)."""
+    game = BlockfallGame(player, match_frames(player))
+    time.sleep(max(0, game.start['startsAt'] / 1000 - time.time()))
+    while game.end is None:
+        time.sleep(random.uniform(*think))
+        game.read_news()
+        place = game.best_place()
+        if game.end is None and place:
+            game.lock(*place)
+    return game.end, game.corrections
 
 
 def wordle_colors(guess, solution):
