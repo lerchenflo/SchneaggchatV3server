@@ -345,6 +345,7 @@ class LobbyManager(
             scheduler = scheduler,
             now = now,
             present = { presentMembers(lobby) },
+            isHost = { userId -> lock.withLock { lobby.hostId == userId } },
             onEnd = { match, results, error -> matchEnded(lobby, match, results, error) },
         )
         lobby.run(match)

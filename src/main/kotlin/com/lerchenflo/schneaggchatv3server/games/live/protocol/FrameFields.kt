@@ -20,13 +20,14 @@ class FrameFields(private val node: JsonNode) {
         return value.stringValue().also { if (it.isEmpty() || it.length > maxLength) bad("$name must have 1 to $maxLength characters") }
     }
 
-    /** A user's own text on one line: line breaks and other control characters become spaces. "" when it is missing. */
+    /** A user's own text on one line: line breaks and other control characters become spaces. "" when it is missing or has nothing to see. */
     fun optionalLine(name: String, maxLength: Int): String {
         if (!has(name)) return ""
         val value = required(name)
         if (!value.isString) bad("$name must be a text")
         val line = value.stringValue().replace(NOT_ON_ONE_LINE, " ").trim()
-        return line.also { if (it.length > maxLength) bad("$name must have at most $maxLength characters") }
+        if (line.length > maxLength) bad("$name must have at most $maxLength characters")
+        return if (line.all { it.category == CharCategory.FORMAT }) "" else line
     }
 
     fun boolean(name: String): Boolean {
@@ -51,6 +52,13 @@ class FrameFields(private val node: JsonNode) {
         val value = required(name)
         if (!value.isArray || value.size() > maxSize) bad("$name must be a list of at most $maxSize objects")
         return value.toList().map { if (it.isObject) FrameFields(it) else bad("$name must only have objects") }
+    }
+
+    /** An object that only has texts, like {"a": "b"}. */
+    fun texts(name: String, maxSize: Int): Map<String, String> {
+        val value = obj(name)
+        if (value.size() > maxSize) bad("$name must have at most $maxSize entries")
+        return value.properties().associate { (key, text) -> key to if (text.isString) text.stringValue() else bad("$name must only have texts") }
     }
 
     fun double(name: String): Double {

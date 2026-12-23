@@ -43,6 +43,9 @@ interface LiveGameContext {
 
     fun sendError(userId: ObjectId, code: String, message: String)
 
+    /** The host of the lobby right now, who may also be a spectator. */
+    fun isHost(userId: ObjectId): Boolean
+
     /** [work] runs without the match lock, [then] under it, unless the match is over by then. */
     fun <T> runInBackground(work: () -> T, then: (T) -> Unit)
 
