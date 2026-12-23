@@ -50,7 +50,8 @@ class FrameFields(private val node: JsonNode) {
     fun double(name: String): Double {
         val value = required(name)
         if (!value.isNumber) bad("$name must be a number")
-        return value.asDouble().also { if (!it.isFinite()) bad("$name is out of range") }
+        // Without a default Jackson throws for a number with hundreds of digits, which would end the match for everybody
+        return value.asDouble(Double.NaN).also { if (!it.isFinite()) bad("$name is out of range") }
     }
 
     fun id(name: String): ObjectId {
