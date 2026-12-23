@@ -2,7 +2,6 @@
 
 package com.lerchenflo.schneaggchatv3server.games
 
-import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.model.Difficulty
 import com.lerchenflo.schneaggchatv3server.games.model.Game
 import com.lerchenflo.schneaggchatv3server.games.model.GameScore
@@ -11,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.games.model.GlobalRankingResponse
 import com.lerchenflo.schneaggchatv3server.games.model.HighscoreEntryResponse
 import com.lerchenflo.schneaggchatv3server.games.model.HighscoresResponse
 import com.lerchenflo.schneaggchatv3server.games.model.LeaderboardPeriod
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegionOverviewResponse
