@@ -33,6 +33,7 @@ class JassLiveDefinition : LiveGameDefinition {
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
+        SettingSpec.choice("botLevel", JassBotLevel.entries.map { it.name }, JassBotLevel.MEDIUM.name, resetsReady = true),
     )
 
     override fun settings(): List<SettingSpec> = specs
@@ -70,6 +71,7 @@ class JassLiveDefinition : LiveGameDefinition {
             target = (settings.getValue("target") as String).toInt(),
             isNoTrumpAllowed = settings.getValue("noTrump") as Boolean,
             moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
+            botLevel = JassBotLevel.valueOf(settings.getValue("botLevel") as String),
             minBid = (settings.getValue("minBid") as String).toInt().takeIf { variantOf(settings) == JassVariant.STEIGERN },
         ),
         random = Random(seed),
