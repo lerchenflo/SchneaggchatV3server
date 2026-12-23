@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ZoneMode
+import kotlin.math.roundToLong
 
 /** One shrink of the zone. [number] counts from 1. */
 data class ZonePhase(val number: Int, val startAt: Long, val endAt: Long, val fromRadius: Double, val toRadius: Double)
@@ -35,8 +36,8 @@ class ZonePlan(val phases: List<ZonePhase>) {
             return ZonePlan(shrinks.mapIndexed { index, shrink ->
                 ZonePhase(
                     number = index + 1,
-                    startAt = startsAt + (shrink.from * roundMillis).toLong(),
-                    endAt = startsAt + (shrink.to * roundMillis).toLong(),
+                    startAt = startsAt + (shrink.from * roundMillis).roundToLong(),
+                    endAt = startsAt + (shrink.to * roundMillis).roundToLong(),
                     fromRadius = mapRadius * (shrinks.getOrNull(index - 1)?.radius ?: 1.0),
                     toRadius = mapRadius * shrink.radius,
                 )

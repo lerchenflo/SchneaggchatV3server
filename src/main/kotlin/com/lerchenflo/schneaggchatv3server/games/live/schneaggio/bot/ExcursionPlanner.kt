@@ -17,12 +17,19 @@ class ExcursionPlanner(
     private val map = senses.map
     private val geometry = senses.map.geometry
 
-    /** Tiles to visit one after the other, starting on own land; empty when there is nothing to do. */
+    /** Tiles to visit one after the other, starting on own land; empty when it is better to stay at home. */
     fun plan(now: Long): List<Int> {
         val border = borderTiles(senses.safeRadius(now))
         if (border.isEmpty()) return emptyList()
-        val best = List(skill.ideas) { imagineLoop(border.random(random), now) }.filterNotNull().maxByOrNull { valueOf(it, now) }
-        return best?.tiles?.map(geometry::indexAt).orEmpty()
+        val isBold = random.nextDouble() < skill.boldness
+        val loops = List(skill.ideas) { imagineLoop(border.random(random), now) }.filterNotNull().filter { isBold || !isRisky(it) }
+        return loops.maxByOrNull { valueOf(it, now) }?.corners?.map(geometry::indexAt).orEmpty()
+    }
+
+    /** Somewhere on own land, to wait for a better moment. */
+    fun waitingTile(now: Long): Int? {
+        val safeRadius = senses.safeRadius(now)
+        return (0 until map.tileCount).filter { world.teamAt(it) == snail.team && map.centerDistance(it) < safeRadius }.randomOrNull(random)
     }
 
     /** One more corner somewhere ahead, for bots that can't get enough. */
@@ -33,7 +40,7 @@ class ExcursionPlanner(
 
     /** From the [exit] on own land over two corners. */
     private class Loop(val exit: MapPoint, val first: MapPoint, val second: MapPoint) {
-        val tiles = listOf(exit, first, second)
+        val corners = listOf(exit, first, second)
         val depth = exit.distanceTo(first)
         val width = first.distanceTo(second)
 
@@ -61,7 +68,7 @@ class ExcursionPlanner(
     /** A point the bot can drive to, at most its reach away; null when there is none far enough. */
     private fun cornerFrom(from: MapPoint, angle: Double, now: Long): MapPoint? {
         val safeRadius = minOf(senses.safeRadius(now), map.radius)
-        val length = skill.reach.random(random)
+        val length = random.nextInt(MIN_SIDE, skill.reach + 1)
         return (length downTo MIN_SIDE).map { from.moved(angle, it.toDouble()) }
             .firstOrNull { it.distanceTo(geometry.middle) < safeRadius && !map.isBlocking(geometry.indexAt(it)) }
     }
@@ -73,14 +80,16 @@ class ExcursionPlanner(
     private fun foreignNeighbours(index: Int): List<Int> =
         listOf(index - 1, index + 1, index - map.size, index + map.size).filter { !map.isBlocking(it) && world.teamAt(it) != snail.team }
 
-    /** Worth of the land inside per tile driven, less when an enemy is near. */
+    /** An enemy could be at the far side before the bot is back home. */
+    private fun isRisky(loop: Loop): Boolean =
+        loop.corners.any { senses.nearestEnemyTo(it, snail) < loop.depth + senses.cautionOf(skill) }
+
+    /** Worth of the land inside per tile driven. */
     private fun valueOf(loop: Loop, now: Long): Double {
         val nextZoneRadius = senses.nextZoneRadius(now)
-        val landValue = loop.samples.filter(geometry::isOnGrid).sumOf { tileValue(it, nextZoneRadius) } / loop.samples.size * loop.depth * loop.width
+        val valuePerTile = loop.samples.filter(geometry::isOnGrid).sumOf { tileValue(it, nextZoneRadius) } / loop.samples.size
         val driven = snail.pose.point.distanceTo(loop.exit) + 2 * (loop.depth + loop.width)
-        val enemyDistance = minOf(senses.nearestEnemyTo(loop.first, snail), senses.nearestEnemyTo(loop.second, snail))
-        val danger = if (enemyDistance < loop.depth + skill.caution) DANGER_DISCOUNT else 1.0
-        return landValue / (driven + LOOP_OVERHEAD) * danger
+        return valuePerTile * loop.depth * loop.width / (driven + LOOP_OVERHEAD)
     }
 
     private fun tileValue(point: MapPoint, nextZoneRadius: Double): Double {
@@ -95,7 +104,6 @@ class ExcursionPlanner(
         const val MIN_SIDE = 3
         const val SAMPLES = 6
         const val OUTWARD_SPREAD = 0.4
-        const val DANGER_DISCOUNT = 0.4
         const val LOOP_OVERHEAD = 6.0
         const val STOLEN_LAND_VALUE = 1.4
         const val SOON_FROZEN_VALUE = 0.5

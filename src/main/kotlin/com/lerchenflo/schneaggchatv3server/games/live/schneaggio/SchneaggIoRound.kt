@@ -179,7 +179,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     }
 
     private fun createBrains(): List<BotBrain> {
-        val senses = BotSenses(world, zonePlan)
+        val senses = BotSenses(world, zonePlan, settings.respawn)
         return world.snails.map { BotBrain(senses, it, botSkills[it.slot], Random(random.nextLong())) }
     }
 }

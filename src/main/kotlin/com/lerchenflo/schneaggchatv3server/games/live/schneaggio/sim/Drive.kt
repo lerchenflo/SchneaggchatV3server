@@ -34,7 +34,8 @@ class Drive(private val world: World, private val lives: Lives, private val zone
             }
         }
         entered.forEach { (snail, tiles) ->
-            if (tiles.any { world.isOwnTrailDeadly(snail, it) }) deaths.putIfAbsent(snail, FeedEvent(FeedType.SELF_CRASH, slot = snail.slot))
+            val hasSelfCrashed = tiles.any { world.isOwnTrailDeadly(snail, it) }
+            if (hasSelfCrashed) deaths.putIfAbsent(snail, FeedEvent(FeedType.SELF_CRASH, slot = snail.slot))
             if (zone.isOutside(snail)) deaths.putIfAbsent(snail, FeedEvent(FeedType.ZONE_DEATH, slot = snail.slot))
         }
         return deaths.filterKeys { !it.isProtected(now) }

@@ -11,6 +11,7 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     private val world = senses.world
     private val map = senses.map
     private val planner = ExcursionPlanner(senses, snail, skill, random)
+    private val caution = senses.cautionOf(skill)
     private val guard = SteeringGuard(world, snail)
 
     /** Corners of the excursion that are still ahead. */
@@ -33,7 +34,13 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     /** What to do next, most urgent first. */
     private fun choosePath(now: Long): List<Int> {
         if (snail.trail.isEmpty()) isGoingHome = false
-        return fleeFromZone(now) ?: hunt(now) ?: goHome(now) ?: followExcursion(now) ?: escape(now)
+        dropReachedCorners(now)
+        return fleeFromZone(now)
+            ?: hunt(STRIKE_RANGE, now)
+            ?: goHome(now)
+            ?: hunt(skill.huntRange, now)
+            ?: followExcursion(now)
+            ?: escape(now)
     }
 
     private fun fleeFromZone(now: Long): List<Int>? {
@@ -43,16 +50,17 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
         corners.clear()
         return senses.paths.findPath(
             start = position(),
+            heading = snail.pose.angle,
             isOpen = { map.centerDistance(it) <= here + 1 && !world.isOwnTrailDeadly(snail, it) },
             isGoal = { map.centerDistance(it) < safeRadius - ZONE_REFUGE },
         )
     }
 
     /** Only when the bot gets there before somebody gets to its own trail. */
-    private fun hunt(now: Long): List<Int>? {
+    private fun hunt(range: Double, now: Long): List<Int>? {
         if (isCareless) return null
-        val prey = senses.findPrey(snail, skill.huntRange, skill.huntPatience, now) ?: return null
-        if (snail.trail.isNotEmpty() && prey.distance > senses.nearestThreat(snail) - skill.caution) return null
+        val prey = senses.findPrey(snail, range, now) ?: return null
+        if (snail.trail.isNotEmpty() && prey.distance > senses.nearestThreat(snail) - caution) return null
         return pathTo(now) { it == prey.tile }
     }
 
@@ -60,38 +68,52 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     private fun goHome(now: Long): List<Int>? {
         if (snail.trail.isEmpty()) return null
         val wayHome = pathTo(now) { world.teamAt(it) == snail.team } ?: return null
-        val isThreatened = !isCareless && senses.nearestThreat(snail) < wayHome.size + skill.caution
+        val isThreatened = !isCareless && senses.nearestThreat(snail) < wayHome.size + caution
         if (isThreatened || corners.isEmpty()) isGoingHome = true
         if (!isGoingHome) return null
         corners.clear()
         return wayHome
     }
 
+    private fun dropReachedCorners(now: Long) {
+        while (corners.isNotEmpty() && isReached(corners.first())) {
+            corners.removeFirst()
+            val wantsMore = corners.isEmpty() && snail.trail.isNotEmpty() && random.nextDouble() < skill.greed
+            if (wantsMore) planner.extraCorner(now)?.let(corners::add)
+        }
+    }
+
+    private fun isReached(corner: Int): Boolean =
+        map.geometry.tileMiddle(corner).distanceTo(snail.pose.point) < CORNER_REACHED
+
+    /** To the next corner that can be reached; starts a new excursion when none is left. */
     private fun followExcursion(now: Long): List<Int>? {
         if (corners.isEmpty()) startExcursion(now)
         while (corners.isNotEmpty()) {
-            val way = pathTo(now) { it == corners.first() }
-            if (way != null && way.size > CORNER_REACHED) return way
+            pathTo(now) { it == corners.first() }?.let { return it }
             corners.removeFirst()
-            if (corners.isEmpty() && random.nextDouble() < skill.greed) planner.extraCorner(now)?.let(corners::add)
         }
         return null
     }
 
     private fun startExcursion(now: Long) {
-        corners.addAll(planner.plan(now))
+        corners.addAll(planner.plan(now).ifEmpty { listOfNotNull(planner.waitingTile(now)) })
         isCareless = random.nextDouble() < skill.carelessness
     }
 
     /** Without a goal: toward the most space, so the bot doesn't lock itself in. */
-    private fun escape(now: Long): List<Int> = senses.paths.findLongestPath(position()) { isOpen(it, senses.safeRadius(now)) }
+    private fun escape(now: Long): List<Int> {
+        val safeRadius = senses.safeRadius(now)
+        return senses.paths.findLongestPath(position(), snail.pose.angle) { isOpen(it, safeRadius) }
+    }
 
     private fun pathTo(now: Long, isGoal: (Int) -> Boolean): List<Int>? {
         val safeRadius = senses.safeRadius(now)
-        return senses.paths.findPath(position(), isOpen = { isOpen(it, safeRadius) }, isGoal)
+        return senses.paths.findPath(position(), snail.pose.angle, isOpen = { isOpen(it, safeRadius) }, isGoal)
     }
 
-    private fun isOpen(index: Int, safeRadius: Double): Boolean = map.centerDistance(index) < safeRadius && !world.isOwnTrailDeadly(snail, index)
+    private fun isOpen(index: Int, safeRadius: Double): Boolean =
+        map.centerDistance(index) < safeRadius && !world.isOwnTrailDeadly(snail, index)
 
     /** Toward the farthest tile of the path that lies in a straight line ahead. */
     private fun aim(now: Long): Double {
@@ -116,7 +138,9 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     private companion object {
         const val LOOK_AHEAD = 7
         const val SIGHT_STEP = 0.2
-        const val CORNER_REACHED = 1
+        const val CORNER_REACHED = 1.6
+        /** An enemy trail this near is cut even when the bot should go home. */
+        const val STRIKE_RANGE = 4.0
         const val ZONE_REFUGE = 1.5
     }
 }

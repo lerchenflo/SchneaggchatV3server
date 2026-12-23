@@ -52,8 +52,12 @@ private class MapDraft(private val geometry: SliceGeometry, private val template
     }
 
     /** Between two obstacles; the edge of the map doesn't count, or its corners would grow together. */
-    private fun isNarrowGap(index: Int): Boolean =
-        !tiles[index].blocks && (isObstacle(index - 1) && isObstacle(index + 1) || isObstacle(index - geometry.size) && isObstacle(index + geometry.size))
+    private fun isNarrowGap(index: Int): Boolean {
+        if (tiles[index].blocks) return false
+        val isBetweenColumns = isObstacle(index - 1) && isObstacle(index + 1)
+        val isBetweenRows = isObstacle(index - geometry.size) && isObstacle(index + geometry.size)
+        return isBetweenColumns || isBetweenRows
+    }
 
     private fun isObstacle(index: Int): Boolean = tiles[index].blocks && tiles[index] != TileType.VOID
 

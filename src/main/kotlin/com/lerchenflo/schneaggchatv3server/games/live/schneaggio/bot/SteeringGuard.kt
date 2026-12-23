@@ -12,7 +12,8 @@ class SteeringGuard(private val world: World, private val snail: Snail) {
 
     /** The heading nearest to [wanted] that stays safe, or the one that gets the farthest. */
     fun correct(wanted: Double): Double {
-        val headings = DETOURS.map { wanted + it }
+        val nearSide = if (Movement.angleBetween(wanted, snail.pose.angle) >= 0) 1 else -1
+        val headings = listOf(wanted) + DETOURS.flatMap { listOf(wanted + nearSide * it, wanted - nearSide * it) }
         return headings.firstOrNull { openSteps(it) == FORESIGHT_STEPS } ?: headings.maxBy(::openSteps)
     }
 
@@ -34,7 +35,7 @@ class SteeringGuard(private val world: World, private val snail: Snail) {
 
     private companion object {
         const val FORESIGHT_STEPS = 9
-        /** Nearest first. */
-        val DETOURS = listOf(0.0) + (1..8).flatMap { listOf(it * PI / 8, -it * PI / 8) }
+        /** To both sides, nearest first. */
+        val DETOURS = (1..8).map { it * PI / 8 }
     }
 }
