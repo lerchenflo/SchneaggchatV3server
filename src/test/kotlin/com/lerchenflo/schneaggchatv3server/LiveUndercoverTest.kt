@@ -263,7 +263,7 @@ class LiveUndercoverTest {
     // ── Lost players ──
 
     @Test
-    fun `gone for 30 seconds is out, coming back in time brings the own word`() = match(6) {
+    fun `gone for 30 seconds is out, coming back in time brings the own word`() = match(6, """"undercovers":"2"""") {
         readWords()
         val gone = current!!
         val word = gone.word
