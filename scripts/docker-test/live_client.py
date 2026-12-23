@@ -842,6 +842,76 @@ def play_jass_match(player, think=(.5, 2)):
             player.game(t='call', step=played, call=random.choice(states[played]['possibleCalls']))
 
 
+def play_tarock_match(player, think=(.5, 2)):
+    """Does something allowed at random in every step until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+
+    def next_event(frame):
+        if frame['type'] == 'lobby':
+            return frame['phase'] == 'LOBBY' and played > 0
+        payload = frame.get('payload', {}) if frame['type'] == 'game' else {}
+        if payload.get('t') != 'hand' or payload['step'] <= played:
+            return payload.get('t') == 'matchEnd'
+        return any(payload[key] for key in ('playable', 'bids', 'canPass', 'callable', 'canChooseHalf', 'layAwayCount')) or is_announcing(payload['step'])
+
+    def is_announcing(step):
+        return any(s['step'] == step and s['phase'] == 'ANNOUNCING' and s['seats'][s['currentSeat']]['userId'] == player.id for s in player.games('state')[-3:])
+    while True:
+        frame = player.socket.wait(next_event, 150, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        hand = frame['payload']
+        if hand['t'] == 'matchEnd':
+            return hand
+        played = hand['step']
+        time.sleep(random.uniform(*think))
+        if hand['playable']:
+            player.game(t='play', step=played, card=random.choice(hand['playable']))
+        elif hand['canPass'] and (not hand['bids'] or random.random() < .8):
+            player.game(t='pass', step=played)
+        elif hand['bids']:
+            player.game(t='bid', step=played, contract=random.choice(hand['bids']))
+        elif hand['callable']:
+            player.game(t='call', step=played, card=random.choice(hand['callable']))
+        elif hand['canChooseHalf']:
+            player.game(t='half', step=played, index=random.randrange(2))
+        elif hand['layAwayCount']:
+            must = hand['mustLayAway']
+            free = [card for card in hand['canLayAway'] if card not in must]
+            player.game(t='layAway', step=played, cards=must + random.sample(free, hand['layAwayCount'] - len(must)))
+        else:
+            player.game(t='announce', step=played, bonuses=[], doubles=[target for target in hand['canDouble'] if random.random() < .2])
+
+
+SWIPE_OPPOSITES = {'UP': 'DOWN', 'DOWN': 'UP', 'LEFT': 'RIGHT', 'RIGHT': 'LEFT'}
+
+
+def wanted_swipes(arrows):
+    return [arrow['points'] if arrow['rule'] == 'ALONG' else SWIPE_OPPOSITES[arrow['points']] for arrow in arrows if arrow['rule'] != 'DONT']
+
+
+def play_swipe_match(player, react=lambda: random.uniform(.3, .6), last_right_round=1000):
+    """Swipes right up to [last_right_round] and wrong after it, until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
+                                              or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 60, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        start = frame['payload']
+        if start['t'] == 'matchEnd':
+            return start
+        played, reaction, swipes = start['round'], react(), wanted_swipes(start['arrows'])
+        if player.id not in start['aliveIds']:
+            continue
+        if played > last_right_round:
+            swipes = [SWIPE_OPPOSITES[swipe] for swipe in swipes] or ['UP']
+        if swipes:
+            time.sleep(max(0, start['startsAt'] / 1000 + reaction - time.time()))
+            player.game(t='swipe', round=played, directions=swipes, reactionMillis=int(reaction * 1000))
+
+
 def play_io_match(player, think=(.3, 1.2), extra_chance=0):
     """Drives around in Schneagg.io until the match ends: small loops, so some land is won; the matchEnd payload, None when it stopped.
     With [extra_chance] it tries to use an extra after a turn, whether it holds one or not."""
@@ -953,6 +1023,10 @@ def main():
             ends[player.name] = play_undercover_match(player)
         elif player.lobby()['gameId'] == 'JASS_LIVE':
             ends[player.name] = play_jass_match(player)
+        elif player.lobby()['gameId'] == 'TAROCK_LIVE':
+            ends[player.name] = play_tarock_match(player)
+        elif player.lobby()['gameId'] == 'SWIPE_LIVE':
+            ends[player.name] = play_swipe_match(player)
         elif player.lobby()['gameId'] == 'SCHNEAGG_IO':
             ends[player.name] = play_io_match(player)
         else:
