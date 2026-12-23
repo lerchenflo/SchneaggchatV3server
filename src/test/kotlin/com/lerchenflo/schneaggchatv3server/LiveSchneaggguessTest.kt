@@ -123,6 +123,15 @@ class LiveSchneaggguessTest {
     }
 
     @Test
+    fun `no guess of a client ends the match of the others`() {
+        world.surviveHostileInput(
+            "SCHNEAGGGUESS_LIVE", listOf(anna, ben), cleo, "roundStart", settings = null,
+            HostileFrame("guess", "round" to { listOf(it.get("round")) }, "lat" to { listOf(47.2, -90, 90) }, "long" to { listOf(9.7, 180) }),
+            HostileFrame("continue", "round" to { listOf(it.get("round")) }),
+        )
+    }
+
+    @Test
     fun `wrong guesses are refused`() {
         world.lobby("SCHNEAGGGUESS_LIVE", anna, ben, cleo)
         cleo.send("""{"type":"setRole","role":"SPECTATOR"}""")
