@@ -245,6 +245,21 @@ class LiveSaltTest {
     }
 
     @Test
+    fun `salted in the middle of a task - it stops`() {
+        startMatch(5)
+        val victim = snails.first()
+        val station = victim.stations.first()
+        walkTo(victim to station(station))
+        assertNull(victim.act("taskStart", ""","station":$station"""))
+        saltNow(victim)
+        for (player in listOf(victim, watcher)) assertNull(player.games("busy").last { it.int("id") == victim.number }.int("station"))
+        world.pass(4_000)
+        assertEquals("BAD_TASK", victim.act("taskDone", ""","station":$station"""))
+        victim.doTask(station)
+        assertEquals(1, victim.games("taskDone").size, "a ghost can start again")
+    }
+
+    @Test
     fun `as many impostors as snails - the impostors win`() {
         startMatch(4)
         val (first, second) = snails

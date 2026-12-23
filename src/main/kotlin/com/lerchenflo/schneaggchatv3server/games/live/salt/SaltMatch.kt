@@ -300,7 +300,7 @@ class SaltMatch(
 
     private fun lose(actor: SaltActor, reason: SaltEndReason) {
         actor.isOut = true
-        actor.work = null
+        setWork(actor, null)
         lastLoss = reason
     }
 

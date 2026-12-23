@@ -75,7 +75,7 @@ Piece     { id, tile, to, at }                      snail id has left tile towar
 - **Walking:** 210 ms for a tile. It starts 4 s after `start` and after every `back`.
 - **Sight**, straight distance, also through walls: 6 tiles, 2.5 during DARK, impostors always 7. Ghosts and spectators see everybody. The living never see ghosts.
 - **Slime:** every living player, impostors too, leaves a piece on each tile they leave. Ghosts leave none.
-- **Tasks:** those of impostors look the same for the others but never count and send no `progress`. Ghosts go on with theirs.
+- **Tasks:** those of impostors look the same for the others but never count and send no `progress`. Ghosts go on with theirs. Being salted stops the running task (`busy` with `station` null), and so does a meeting, without a frame of its own.
 - **Salting:** up to 1.5 tiles away, first 20 s after the start, then every 25 s, and again 20 s after a meeting has ended. It leaves a puddle.
 - **Sabotage:** 12 s, one every 40 s, the first after 20 s; all impostors share it. A meeting ends it. Only DARK changes what the server sends, MIRROR and SAME are up to the app.
 - **Meeting:** `report` up to 2 tiles from a puddle; `bell` once for each player and match, not in the first 15 s after the start or a meeting. It ends when all living have voted or 300 ms after `endsAt`. Most votes are out; a tie, or most votes for nobody: nobody is out. `voteEnd` stays for 5 s, then everybody is back at the start, puddles and slime are gone.
