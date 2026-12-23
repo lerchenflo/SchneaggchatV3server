@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.FrameRateLimit
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
@@ -122,6 +123,29 @@ class LiveLobbyTest {
         assertTrue(!friend.sees() && anna.sees())
         assertEquals("NOT_ALLOWED", friend.join(lobbyId))
         assertEquals("LOBBY_NOT_FOUND", friend.join(ObjectId.get().toHexString()))
+    }
+
+    @Test
+    fun `a blocked person neither sees nor joins the lobby, whoever blocked whom`() {
+        val dora = LivePlayer("dora", world).connect(blocked = setOf(anna.id))
+        val lobbyId = world.lobby("BIG", anna)
+        world.pass(600)
+
+        assertTrue(dora.all("lobbies").all { it.get("items").isEmpty })
+        assertEquals("LOBBY_NOT_FOUND", dora.join(lobbyId))
+        assertEquals("LOBBY_NOT_FOUND", dora.join(lobbyId, asSpectator = true))
+    }
+
+    @Test
+    fun `a block changes nothing for who is inside, and nothing in the lobby of somebody else`() {
+        val lobbyId = world.lobby("BIG", anna, ben)
+        ben.connection.contacts = LiveContacts(blocked = setOf(anna.id, cleo.id))
+        assertNull(cleo.join(lobbyId))
+        assertNull(ben.send("""{"type":"setReady","ready":true}"""))
+        assertEquals(3, anna.last("lobby").get("members").size())
+
+        ben.send("""{"type":"leaveLobby"}""")
+        assertEquals("LOBBY_NOT_FOUND", ben.join(lobbyId))
     }
 
     @Test

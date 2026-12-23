@@ -43,6 +43,7 @@ class LiveGameSocketHandler(
         scheduler.every(CHECK_INTERVAL_MS) { closeOverdue() }
         scheduler.every(LiveLimits.PING_INTERVAL_MS) { pingAll() }
         scheduler.every(LiveLimits.SESSION_CHECK_INTERVAL_MS) { scheduler.background.execute { closeEndedSessions() } }
+        scheduler.every(LiveLimits.CONTACTS_INTERVAL_MS) { scheduler.background.execute { refreshContacts() } }
     }
 
     override fun afterConnectionEstablished(session: WebSocketSession) {
@@ -85,7 +86,7 @@ class LiveGameSocketHandler(
     }
 
     private fun handle(connection: LiveConnection, frame: ClientFrame, ref: String?) {
-        if (frame is ClientFrame.JoinLobby || frame is ClientFrame.Invite) connection.friends = friends.of(connection.userId)
+        if (frame is ClientFrame.JoinLobby || frame is ClientFrame.Invite) connection.contacts = friends.of(connection.userId)
         lobbyManager.handle(connection, frame, ref)
     }
 
@@ -105,7 +106,7 @@ class LiveGameSocketHandler(
 
     private fun hello(connection: LiveConnection, frame: ClientFrame.Hello) {
         if (frame.protocol != LiveLimits.PROTOCOL) return connection.close(LiveConnections.WRONG_PROTOCOL)
-        connection.friends = friends.of(connection.userId)
+        connection.contacts = friends.of(connection.userId)
         lobbyManager.refreshCatalog()
         lobbyManager.connected(connection)
     }
@@ -151,6 +152,20 @@ class LiveGameSocketHandler(
             return
         }
         ended.forEach { drop(it, LiveConnections.LOG_IN_AGAIN) }
+    }
+
+    /** Joining and inviting read them fresh, this keeps the lobby list right. */
+    internal fun refreshContacts() {
+        try {
+            connections.online().forEach { connection ->
+                val contacts = friends.of(connection.userId)
+                if (contacts == connection.contacts) return@forEach
+                connection.contacts = contacts
+                lobbyManager.contactsChanged(connection)
+            }
+        } catch (e: DataAccessException) {
+            AppLogger.warn("Could not read the friends of the players", tag = "live_contacts_failed", error = e)
+        }
     }
 
     /** The close callback may never come from a dead connection, so it is unregistered here as well. */

@@ -16,6 +16,7 @@ object LiveLimits {
     const val PONG_TIMEOUT_MS = 40_000L
     const val MAX_CONNECTION_AGE_MS = 60 * 60_000L
     const val SESSION_CHECK_INTERVAL_MS = 60_000L
+    const val CONTACTS_INTERVAL_MS = 60_000L
 
     const val MAX_FRAME_CHARS = 4 * 1024
     const val FRAMES_PER_SECOND = 30

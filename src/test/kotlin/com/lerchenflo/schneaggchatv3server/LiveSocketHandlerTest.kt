@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
+import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.LiveFriends
 import com.lerchenflo.schneaggchatv3server.games.live.LiveGameSocketHandler
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
@@ -11,6 +12,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.Schneagggues
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import com.lerchenflo.schneaggchatv3server.repository.UserRepository
+import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
+import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -35,12 +39,12 @@ class LiveSocketHandlerTest {
     private val world = LiveWorld(SchneaggguessLiveDefinition(service, schneaggguessTestRegions, photos, testRoundSeconds = 0))
     private val refreshTokens = mockk<RefreshTokenRepository>()
     private val users = mockk<UserRepository>()
-    private var friendsNow = emptySet<ObjectId>()
-    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } answers { friendsNow } }, LiveSessions(refreshTokens, users), world.manager, world.scheduler)
+    private var contactsNow = LiveContacts()
+    private val handler = LiveGameSocketHandler(world.connections, mockk<LiveFriends> { every { of(any()) } answers { contactsNow } }, LiveSessions(refreshTokens, users), world.manager, world.scheduler)
         .also { it.now = { world.time } }
 
     /** A socket as the container hands it over; closing it reports back like the container does. */
-    private inner class Socket(userId: ObjectId? = ObjectId.get(), hello: Boolean = true, sessionId: ObjectId? = ObjectId.get()) {
+    private inner class Socket(val userId: ObjectId? = ObjectId.get(), hello: Boolean = true, sessionId: ObjectId? = ObjectId.get()) {
         val sent = mutableListOf<String>()
         var closedWith: CloseStatus? = null
         val session = mockk<WebSocketSession>(relaxed = true) {
@@ -131,17 +135,42 @@ class LiveSocketHandlerTest {
     fun `a friendship that ended while connected gives no rights any more`() {
         val hostId = ObjectId.get()
         val guestId = ObjectId.get()
-        friendsNow = setOf(hostId, guestId)
+        contactsNow = LiveContacts(friends = setOf(hostId, guestId))
         val host = Socket(hostId)
         val guest = Socket(guestId)
         host.send("""{"type":"createLobby","gameId":"SCHNEAGGGUESS_LIVE","visibility":"FRIENDS"}""")
         val lobbyId = Regex("\"lobbyId\":\"(\\w+)\"").find(host.sent.last { "\"type\":\"lobby\"" in it })!!.groupValues[1]
 
-        friendsNow = emptySet()
+        contactsNow = LiveContacts()
         guest.send("""{"type":"joinLobby","lobbyId":"$lobbyId"}""")
         assertTrue("NOT_ALLOWED" in guest.sent.last())
         host.send("""{"type":"invite","userId":"${guestId.toHexString()}"}""")
         assertTrue("NOT_FRIENDS" in host.sent.last())
+    }
+
+    @Test
+    fun `friends and blocks are found in both directions`() {
+        val (low, middle, high) = List(3) { ObjectId.get() }.sorted()
+        val lookup = mockk<FriendsLookupService> {
+            every { getFriendships(middle) } returns listOf(
+                Friendship(userId1 = low, userId2 = middle, requesterId = low, status = FriendshipStatus.BLOCKED),
+                Friendship(userId1 = middle, userId2 = high, requesterId = middle, status = FriendshipStatus.BLOCKED),
+                Friendship(userId1 = middle, userId2 = ObjectId.get(), requesterId = middle, status = FriendshipStatus.PENDING),
+            )
+        }
+        assertEquals(LiveContacts(blocked = setOf(low, high)), LiveFriends(lookup).of(middle))
+    }
+
+    @Test
+    fun `a block hides the lobby from the list within a minute`() {
+        val host = Socket()
+        host.send("""{"type":"createLobby","gameId":"SCHNEAGGGUESS_LIVE","visibility":"PUBLIC"}""")
+        val guest = Socket()
+        assertTrue("\"lobbyId\"" in guest.sent.last { "\"type\":\"lobbies\"" in it })
+
+        contactsNow = LiveContacts(blocked = setOf(host.userId!!))
+        handler.refreshContacts()
+        assertTrue("\"items\":[]" in guest.sent.last())
     }
 
     @Test

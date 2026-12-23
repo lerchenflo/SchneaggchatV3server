@@ -29,7 +29,7 @@ class LiveConnection(
     val rateLimit = FrameRateLimit(connectedAt)
 
     /** Read again before every join and invite; the lobby list follows with that. */
-    @Volatile var friends: Set<ObjectId> = emptySet()
+    @Volatile var contacts: LiveContacts = LiveContacts()
     @Volatile var greeted = false
     @Volatile var lastPongAt: Long = connectedAt
 

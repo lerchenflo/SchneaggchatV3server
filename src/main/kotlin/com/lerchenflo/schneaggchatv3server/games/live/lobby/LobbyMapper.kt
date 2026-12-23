@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
+import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.GameInfo
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.InviteState
@@ -45,7 +46,7 @@ fun Lobby.toState() = ServerFrame.LobbyState(
     rematch = rematch.map { it.toHexString() },
 )
 
-fun Lobby.toListItem(viewerId: ObjectId, friends: Set<ObjectId>, now: Long) = LobbyListItem(
+fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, now: Long) = LobbyListItem(
     lobbyId = id.toHexString(),
     gameId = definition.gameId,
     hostId = hostId.toHexString(),
@@ -54,6 +55,6 @@ fun Lobby.toListItem(viewerId: ObjectId, friends: Set<ObjectId>, now: Long) = Lo
     players = players.size,
     maxPlayers = definition.maxPlayers,
     spectators = members.size - players.size,
-    joinAs = LobbyRules.joinAs(this, viewerId, friends, now),
+    joinAs = LobbyRules.joinAs(this, viewerId, contacts, now),
     invited = validInvite(viewerId, now) != null,
 )
