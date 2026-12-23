@@ -77,16 +77,19 @@ class SaltActor(val id: Int, val userId: ObjectId, val isImpostor: Boolean, val 
         return next
     }
 
+    /** Row and column, also on the way between two tiles. */
+    fun positionAt(time: Long): Pair<Double, Double> = step.positionAt(time, SaltMap.COLUMNS)
+
     /** In tiles, straight. */
     fun distanceTo(other: SaltActor, time: Long): Double {
-        val (row, column) = other.step.positionAt(time, SaltMap.COLUMNS)
+        val (row, column) = other.positionAt(time)
         return distanceTo(row, column, time)
     }
 
     fun distanceTo(tile: Int, time: Long): Double = distanceTo((tile / SaltMap.COLUMNS).toDouble(), (tile % SaltMap.COLUMNS).toDouble(), time)
 
     private fun distanceTo(otherRow: Double, otherColumn: Double, time: Long): Double {
-        val (row, column) = step.positionAt(time, SaltMap.COLUMNS)
+        val (row, column) = positionAt(time)
         return hypot(row - otherRow, column - otherColumn)
     }
 

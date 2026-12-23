@@ -1,15 +1,19 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeDirection
+import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltActor
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltFrame
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltMap
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltMeeting
+import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltSight
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import kotlin.math.hypot
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -375,6 +379,21 @@ class LiveSaltTest {
     // ── Secrets ──
 
     @Test
+    fun `walls block the sight, doors and corners don't`() {
+        fun tile(row: Int, column: Int) = row * 27 + column
+        fun sees(from: Int, to: Int): Boolean {
+            fun actorAt(tile: Int) = SaltActor(0, ObjectId.get(), isImpostor = false, tasks = emptyList(), home = tile, startsAt = 0)
+            return SaltSight.canSee(actorAt(from), to) && SaltSight.canSee(actorAt(from), actorAt(to), time = 0)
+        }
+        assertFalse(sees(tile(1, 6), tile(1, 10)), "the next room")
+        assertFalse(sees(tile(7, 7), tile(9, 7)), "right behind a wall, near enough to report")
+        assertTrue(sees(tile(7, 4), tile(9, 4)), "through a door")
+        assertTrue(sees(tile(9, 1), tile(9, 9)), "along the garden")
+        assertTrue(sees(tile(5, 1), tile(4, 2)), "around a corner")
+        assertFalse(sees(tile(6, 1), tile(5, 5)), "a block in the room")
+    }
+
+    @Test
     fun `nobody hears of anything out of sight`() {
         for (seed in 1..8) LiveSaltTest().checkSight(Random(seed))
     }
@@ -420,10 +439,14 @@ class LiveSaltTest {
                 fun distanceOf(id: Int) = places.getValue(id).let { hypot(it.first - row, it.second - column) }
                 val sight = if (player.isImpostor) 7 else 6
                 assertTrue(known.getValue(player).none { it in out }, "nobody alive sees a ghost")
-                assertEquals(places.keys.filter { it !in out && distanceOf(it) <= sight }.toSet(), known.getValue(player).toSet())
+                val near = places.keys.filter { it !in out && distanceOf(it) <= sight }.toSet()
+                assertTrue(known.getValue(player).all { it in near }, "nobody far away")
+                assertEquals(emptyList(), near.filter { SaltSight.isAnySideInSight(row to column, places.getValue(it)) && it !in known.getValue(player) }, "everybody the app can show")
                 fun distanceOf(piece: List<Long>) = hypot(piece[1] / 27 - row, piece[1] % 27 - column)
-                val young = slime.filter { it[3] in world.time - 14_900..world.time }
-                assertEquals(emptyList(), young.filter { distanceOf(it) <= sight && it !in pieces.getValue(player) }, "all slime in sight")
+                // Between two tiles a gap may open for less than a tick
+                val isOnTile = row % 1 == 0.0 && column % 1 == 0.0
+                val young = slime.filter { isOnTile && it[3] in world.time - 14_900..world.time }
+                assertEquals(emptyList(), young.filter { it !in pieces.getValue(player) && distanceOf(it) <= sight && SaltSight.isAnySideInSight(row to column, (it[1] / 27).toDouble() to (it[1] % 27).toDouble()) }, "all slime in sight")
                 // In the 50 ms between two looks nobody gets further than a quarter of a tile
                 assertTrue(found.all { distanceOf(it) <= sight + .25 }, "none far away")
             }
