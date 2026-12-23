@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_yatzi_match, yatzi_points
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, io_state, play_yatzi_match, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -100,7 +100,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'SCHNEAGG_IO'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -366,6 +366,62 @@ def undercover(*everybody):
         check(not leaks, f'{player.name} never got a secret of somebody else', leaks)
     check(not watcher.games('secret'), 'a spectator gets no secret')
     check(all((p['role'] is None) == p['isAlive'] for s in watcher.games('state') for p in s['players']), 'roles only of players who are out')
+
+
+def schneagg_io(host, second, watcher):
+    """A round of two minutes: two people and two bots, a lost connection in between, a spectator in the middle of it."""
+    for player in (host, second, watcher):
+        player.connect()
+    lobby_id = make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='SCHNEAGG_IO')
+    host.wait_lobby(lambda l: l['gameId'] == 'SCHNEAGG_IO')
+    host.socket.send(type='setSettings', settings={'zone': 'OFF', 'roundLength': '120'})
+    lobby = host.wait_lobby(lambda l: l['settings']['roundLength'] == '120')
+    check(lobby and lobby['settings']['respawn'] == 'FREE' and lobby['botCount'] == 2, 'schneagg.io: no zone means respawn, bots fill the teams', lobby)
+    for player in (host, second):
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: all(m['ready'] for m in l['members']))
+    host.socket.send(type='start')
+    first = host.wait_game('roundStart', 10)
+    check(first and len(first['map']['tiles']) == first['map']['size'] ** 2 and len(first['slots']) == 4, 'the round starts with a map')
+    check(host.wait_game('snapshot', 5) and len(set(io_state(host)['land'].values())) == 4, 'everybody has a home before the first move')
+    equal(host.ask_game(t='steer', angle='north'), 'BAD_MESSAGE', 'a text as angle')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_io_match(p)}), daemon=True) for p in (host, second)]
+    [t.start() for t in threads]
+    time.sleep(max(0, first['startsAt'] / 1000 - time.time()) + 15)
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id)
+    joined = watcher.wait_game('snapshot', 5)
+    check(joined and watcher.wait_game('roundStart', 1), 'a spectator joins the running round')
+    equal(watcher.ask_game(t='steer', angle=1.0), 'NOT_PLAYER', 'a spectator can not steer')
+
+    slot = next(s['slot'] for s in first['slots'] if s['userId'] == second.id)
+
+    def stand_in(expected):
+        return host.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == 'tick' and any(s['slot'] == slot and s['standIn'] is expected
+                                for s in f['payload'].get('slots', [])), 8)
+    second.socket.close()
+    check(stand_in(True), 'a bot steers for the lost player')
+    second.connect()
+    check(second.wait_game('snapshot', 5) and stand_in(False), 'the player is back')
+    threading.Thread(target=play_io_match, args=(second,), daemon=True).start()
+
+    end = watcher.wait_game('matchEnd', 130)
+    threads[0].join(10)
+    check(end and ends.get(host.name) == end, 'the same matchEnd for players and spectators', end)
+    check(end and not end['countsForHighscore'] and len(end['results']) == 4, 'all four are in the result, no highscore')
+    last = watcher.wait_game('roundEnd', 1)
+    equal(last and last['reason'], 'TIMER', 'the round ends with the time')
+    states = [io_state(p) for p in (host, second, watcher)]
+    check(states[0] == states[1] == states[2], 'whoever came later knows the same land, trails and scores')
+    per_slot = {row['slot']: row['landTiles'] for row in end['results']}
+    equal({s: list(states[0]['land'].values()).count(s) for s in per_slot}, per_slot, 'the land in the frames is the land in the result')
+    ticks = host.games('tick')
+    check(ticks == sorted(ticks, key=lambda t: t['tick']) and len(ticks) == ticks[-1]['tick'] - ticks[0]['tick'] + 1, 'no tick is missing')
+    size = sum(len(json.dumps(t, separators=(',', ':'))) for t in ticks) / len(ticks)
+    print(f'     {len(ticks)} ticks in 120 s, {size:.0f} bytes each')
+    check(len(ticks) > 120 * 13 and size < 1000, 'about 15 small ticks per second', (len(ticks), size))
 
 
 def invite_as_notification(host, friend):
@@ -748,14 +804,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 63)]
+    names = [f'live{i}' for i in range(1, 66)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (undercover, 6), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
 
     def run(part, own):
         try:

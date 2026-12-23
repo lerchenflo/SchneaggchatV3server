@@ -137,7 +137,7 @@ class LiveUndercoverTest {
 
     @Test
     fun `which clue gives a word away`() {
-        listOf("Käse" to "kase", "Käse" to "Ich mag K Ä S E", "Hund" to "Hundehütte", "U-Boot" to "uboot", "Sun" to "the sun!", "MIT" to "mit Freude", "Tür" to "TÜR", "Sun" to "s u n", "H&M" to "bei h & m!")
+        listOf("Käse" to "kase", "Käse" to "Ich mag K Ä S E", "Hund" to "Hundehütte", "U-Boot" to "uboot", "Sun" to "the sun!", "MIT" to "mit Freude", "Tür" to "TÜR", "Sun" to "s u n", "H&M" to "bei h & m!", "Fuß" to "FUSS")
             .forEach { (word, clue) -> assertTrue(givesAway(clue, word), "$word in $clue") }
         listOf("Hund" to "bellt", "MIT" to "Mittag", "Rom" to "Kompromiss", "Tür" to "türkis").forEach { (word, clue) -> assertFalse(givesAway(clue, word), "$word in $clue") }
     }
