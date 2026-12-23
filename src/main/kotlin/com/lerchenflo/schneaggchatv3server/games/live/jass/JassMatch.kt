@@ -104,7 +104,7 @@ class JassMatch(
 
     /** [change] is null when the rules don't allow it. */
     private fun <T : Any> move(seat: Seat, userId: ObjectId, fields: FrameFields, change: () -> T?, onMoved: (T) -> Unit) {
-        if (fields.int("step") != step || seat !== currentSeat()) return context.sendError(userId, NOT_YOUR_TURN, "Not your turn")
+        if (fields.int("step") != step || seat !== (currentSeat() ?: earlyLeader())) return context.sendError(userId, NOT_YOUR_TURN, "Not your turn")
         val next = change() ?: return context.sendError(userId, BAD_MOVE, "This is not allowed")
         seat.missedMoves = 0
         seat.isAway = false
@@ -285,6 +285,9 @@ class JassMatch(
         JassPhase.PASSED_OUT, JassPhase.TRICK_DONE, JassPhase.ROUND_DONE, JassPhase.MATCH_DONE -> null
     }?.let(seats::get)
 
+    /** Whoever won the trick may lead the next one before the pause is over. The clock and the computer don't. */
+    private fun earlyLeader(): Seat? = round?.takeIf { phase == JassPhase.TRICK_DONE && !it.isOver }?.let { seats[it.currentSeat] }
+
     private fun broadcastState() {
         context.broadcast(state())
         seats.forEach { seat -> if (seat.userId != null && seat.presence.goneSince == null) context.send(seat.userId, handOf(seat)) }
@@ -294,7 +297,7 @@ class JassMatch(
 
     private fun handOf(seat: Seat): JassFrame.Hand {
         val cards = cardsOf(seat)
-        val ownTurn = round?.takeIf { phase == JassPhase.PLAYING && seat === currentSeat() }
+        val ownTurn = round?.takeIf { (phase == JassPhase.PLAYING && seat === currentSeat()) || seat === earlyLeader() }
         return JassFrame.Hand(
             step = step,
             cards = cards,

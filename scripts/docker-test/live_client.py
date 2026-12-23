@@ -811,8 +811,11 @@ def play_jass_match(player, think=(.5, 2)):
         payload = frame.get('payload', {}) if frame['type'] == 'game' else {}
         if payload.get('t') == 'state':
             states[payload['step']] = payload
-        # The hand comes after the state of the same step
-        return payload.get('t') == 'matchEnd' or (payload.get('t') == 'hand' and payload['step'] > played and is_mine(states.get(payload['step'], {'currentSeat': None})))
+        if payload.get('t') != 'hand' or payload['step'] <= played:
+            return payload.get('t') == 'matchEnd'
+        # The hand comes after the state of the same step. Half of the tricks are led early, while the last one still lies there
+        state = states.get(payload['step'], {'currentSeat': None, 'phase': None})
+        return is_mine(state) or (state['phase'] == 'TRICK_DONE' and payload['playable'] and random.random() < .5)
     while True:
         frame = player.socket.wait(next_event, 150, seen)
         if frame is None or frame['type'] == 'lobby':

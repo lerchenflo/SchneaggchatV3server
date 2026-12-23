@@ -30,6 +30,7 @@ class LiveJassTest {
     private val matchEnd: JsonNode? get() = watcher.games("matchEnd").singleOrNull()
     private val totals: List<Int> get() = state.get("totals").toList().map { it.intValue() }
     private val current: LivePlayer? get() = state.get("currentSeat").takeUnless { it.isNull }?.let { seat -> players.find { it.hex == seatAt(seat.intValue()).text("userId") } }
+    private val trickWinner: LivePlayer get() = players.single { it.hex == seatAt(state.get("lastTrick").get("winnerSeat").intValue()).text("userId") }
     private fun seatAt(seat: Int): JsonNode = state.get("seats").get(seat)
     private fun seatOf(player: LivePlayer): JsonNode = state.get("seats").toList().single { it.text("userId") == player.hex }
     private val LivePlayer.hand: JsonNode get() = games("hand").last()
@@ -93,6 +94,7 @@ class LiveJassTest {
             assertEquals(157, points)
         }
         checkEnd(states.last())
+        assertTrue(players.all { it.hand.get("step") == states.last().get("step") && it.hand.get("playable").isEmpty }, "nobody may lead after the end")
     }
 
     private fun cardsDealt(player: LivePlayer, ofRound: List<JsonNode>): Set<JsonNode> {
@@ -165,7 +167,7 @@ class LiveJassTest {
         assertTrue(state.get("currentSeat").isNull)
         assertEquals(4, state.get("table").size())
         assertEquals(0, state.get("weis").size())
-        assertTrue(players.all { it.play(it.hand.get("cards").get(0)) == "NOT_YOUR_TURN" })
+        assertTrue(players.filter { it !== trickWinner }.all { it.play(it.hand.get("cards").get(0)) == "NOT_YOUR_TURN" })
         world.pass(1_900)
         assertEquals("TRICK_DONE", phase)
         world.pass(100)
@@ -174,6 +176,40 @@ class LiveJassTest {
         assertEquals(state.get("lastTrick").get("winnerSeat"), state.get("currentSeat"))
         assertEquals(4, state.get("lastTrick").get("cards").size())
         assertTrue(players.all { it.hand.get("weis").size() == 0 })
+    }
+
+    @Test
+    fun `the winner of a trick may lead the next one while it still lies there`() {
+        startMatch(humans = 4)
+        current!!.call("EICHEL")
+        repeat(4) { moveOn(Random(1)) }
+        val winner = trickWinner
+        val pause = step
+        assertEquals("TRICK_DONE", phase)
+        assertTrue(state.get("currentSeat").isNull)
+        assertEquals(pause, winner.hand.get("step").intValue())
+        assertEquals(winner.hand.get("cards"), winner.hand.get("playable"))
+        assertTrue(players.filter { it !== winner }.all { it.hand.get("playable").isEmpty })
+        assertEquals("BAD_MOVE", winner.call("HERZ"))
+        world.pass(500)
+        val (card, other) = winner.hand.get("playable").toList()
+        assertNull(winner.play(card))
+        assertEquals("PLAYING", phase)
+        assertEquals(listOf(card), state.get("table").toList().map { it.get("card") })
+        assertEquals((state.get("lastTrick").get("winnerSeat").intValue() + 1) % 4, state.get("currentSeat").intValue())
+        assertEquals(world.time + 30_000, state.get("phaseEndsAt").longValue())
+        assertEquals("NOT_YOUR_TURN", winner.play(other, at = pause))
+    }
+
+    @Test
+    fun `after the last trick of a round nobody may lead`() {
+        startMatch(humans = 4)
+        while (phase != "TRICK_DONE" || state.get("tricksOfTeams").sumOf { it.intValue() } < 9) moveOn(Random(1))
+        val lastCard = state.get("table").get(0).get("card")
+        assertTrue(players.all { it.hand.get("playable").isEmpty })
+        assertEquals("NOT_YOUR_TURN", trickWinner.play(lastCard))
+        world.pass(2_000)
+        assertEquals("ROUND_DONE", phase)
     }
 
     @Test
