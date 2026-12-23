@@ -9,6 +9,7 @@ import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -225,6 +226,16 @@ class LiveJassTest {
         assertEquals(8, lost.hand.get("cards").size())
         assertEquals(step, lost.hand.get("step").intValue())
         assertEquals(state, lost.games("state").last())
+    }
+
+    @Test
+    fun `nobody waits for a player who left the lobby`() {
+        startMatch(humans = 4)
+        val left = current!!
+        assertNull(left.send("""{"type":"leaveLobby"}"""))
+        assertFalse(seatOf(left).get("goneSince").isNull)
+        world.pass(1_000)
+        assertEquals("PLAYING", phase)
     }
 
     @Test

@@ -4,12 +4,13 @@ import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
-import org.bson.types.ObjectId
-import tools.jackson.databind.JsonNode
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.locks.ReentrantLock
+import org.bson.types.ObjectId
+import tools.jackson.databind.JsonNode
 import kotlin.concurrent.withLock
 
 /**
@@ -68,11 +69,11 @@ class RunningMatch(
         if (!ended) receivers[userId] = connection
     }
 
-    /** The member left the lobby or lost the connection. */
-    fun disconnect(userId: ObjectId) = guarded {
+    /** The member lost the connection, or [hasLeft] the lobby. */
+    fun disconnect(userId: ObjectId, hasLeft: Boolean) = guarded {
         if (userId in present()) return@guarded
         receivers.remove(userId)
-        game?.onDisconnect(userId)
+        if (hasLeft) game?.onLeave(userId) else game?.onDisconnect(userId)
     }
 
     /** Ends the match without telling anybody: its lobby is gone. */
@@ -136,7 +137,10 @@ class RunningMatch(
             }
         }
 
-        override fun finish(results: GameResults) = end(results, error = null)
+        override fun finish(matchEnd: Any, scores: List<ServerScore>) {
+            broadcast(matchEnd)
+            end(GameResults(matchEnd, scores), error = null)
+        }
 
         override fun abort(code: String, message: String) = this@RunningMatch.abort(code, message)
     }

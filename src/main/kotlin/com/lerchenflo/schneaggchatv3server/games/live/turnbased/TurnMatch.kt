@@ -1,8 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.turnbased
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -28,8 +30,7 @@ class TurnMatch<Position : Any>(
         var missedTurns = 0
         var wantsNext = false
 
-        /** Null while connected. */
-        var goneSince: Long? = null
+        val presence = Presence()
     }
 
     private val seats = playerIds.mapIndexed(::Seat)
@@ -52,7 +53,7 @@ class TurnMatch<Position : Any>(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val seat = seatOf(userId) ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val seat = seatOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "move" -> move(seat, fields)
@@ -82,15 +83,14 @@ class TurnMatch<Position : Any>(
 
     override fun onDisconnect(userId: ObjectId) {
         val seat = seatOf(userId) ?: return
-        if (seat.goneSince != null) return
-        seat.goneSince = now()
+        seat.presence.lost(now())
         context.broadcast(state())
     }
 
     override fun onArrive(userId: ObjectId) {
         val seat = seatOf(userId)
-        if (seat?.goneSince != null) {
-            seat.goneSince = null
+        if (seat?.presence?.goneSince != null) {
+            seat.presence.back()
             context.broadcast(state())
         }
         context.send(userId, state())
@@ -102,20 +102,19 @@ class TurnMatch<Position : Any>(
         if (endWhenGoneForTooLong(nowMillis)) return
         val over = roundOver
         when {
-            // A move the app sends in the last moment still has to arrive
-            over == null -> if (nowMillis >= turnEndsAt + LATE_MOVE_MS) missTurn()
+            over == null -> if (nowMillis >= turnEndsAt + LATE_INPUT_MS) missTurn()
             over.nextAt != null && nowMillis >= over.nextAt -> startNextRound()
         }
     }
 
     /** With both players gone, the first one back in time wins or plays on; with nobody back there is no winner. */
     private fun endWhenGoneForTooLong(nowMillis: Long): Boolean {
-        val late = seats.filter { seat -> seat.goneSince?.let { nowMillis - it >= COME_BACK_MS } ?: false }
+        val late = seats.filter { it.presence.isGoneForGood(nowMillis) }
         when (late.size) {
             0 -> return false
             1 -> {
                 val winner = other(late.single())
-                if (winner.goneSince != null) return false
+                if (winner.presence.goneSince != null) return false
                 finish(winner, EndReason.FORFEIT)
             }
             else -> context.abort(ErrorCode.MATCH_ABORTED.name, "Both players are gone")
@@ -169,8 +168,7 @@ class TurnMatch<Position : Any>(
 
     private fun finish(winner: Seat?, reason: EndReason) {
         val matchEnd = TurnFrame.MatchEnd(winner?.userId?.toHexString(), reason, seatStates())
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     // ── State ──
@@ -179,7 +177,7 @@ class TurnMatch<Position : Any>(
 
     private fun other(seat: Seat): Seat = seats[1 - seat.index]
 
-    private fun seatStates() = seats.map { SeatState(it.userId.toHexString(), it.index, it.wins, it.goneSince?.plus(COME_BACK_MS)) }
+    private fun seatStates() = seats.map { SeatState(it.userId.toHexString(), it.index, it.wins, it.presence.goneSince?.plus(Presence.COME_BACK_MS)) }
 
     private fun state(): TurnFrame.State {
         val isRunning = roundOver == null
@@ -196,15 +194,12 @@ class TurnMatch<Position : Any>(
     }
 
     companion object {
-        const val COME_BACK_MS = 30_000L
-        const val LATE_MOVE_MS = 1_000L
         const val BREAK_MS = 6_000L
         const val MAX_MISSED_TURNS = 3
 
         /** Draws count for nobody, so a match may take this many rounds more. */
         const val EXTRA_ROUNDS = 2
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val WRONG_ROUND = "WRONG_ROUND"
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"

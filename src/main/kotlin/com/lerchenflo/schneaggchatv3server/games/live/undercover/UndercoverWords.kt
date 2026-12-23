@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.undercover
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.gameList
 import java.text.Normalizer
 import kotlin.random.Random
 
@@ -21,13 +22,8 @@ object UndercoverWords {
         return if (random.nextBoolean()) pair else pair.copy(civilianWord = pair.undercoverWord, undercoverWord = pair.civilianWord)
     }
 
-    private fun load(language: UndercoverLanguage): List<WordPair> {
-        val path = "/games/undercover/${language.name.lowercase()}.tsv"
-        val file = checkNotNull(UndercoverWords::class.java.getResourceAsStream(path)) { "$path is missing" }
-        return file.bufferedReader().useLines { lines ->
-            lines.filter { it.isNotBlank() }.map { it.split('\t') }.map { (first, second, tip) -> WordPair(first, second, tip) }.toList()
-        }
-    }
+    private fun load(language: UndercoverLanguage): List<WordPair> =
+        gameList("undercover/${language.name.lowercase()}.tsv").map { it.split('\t') }.map { (first, second, tip) -> WordPair(first, second, tip) }
 }
 
 /**

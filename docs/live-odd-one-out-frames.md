@@ -39,7 +39,7 @@ standings  [{ userId, place, points, bestReactionMillis: Long? }]
 ## Rules
 
 - Grid, round time and strength of the difference are the app's formulas (`games/domain/oddoneout`); the round number makes them harder. A change on one side has to be made on the other. Everything random comes from the server.
-- The fastest right tap gets 1 point. A wrong tap is out for this round. When all connected players have tapped, the round ends at once. Nobody waits for a lost connection.
+- The fastest right tap gets 1 point. A wrong tap is out for this round. When all players have tapped, the round ends at once. It still waits for somebody who lost the connection less than 10 s ago, but never longer than the round time; not for somebody who left.
 - Fair with different connections: the reaction counts, not the arrival. The server takes `reactionMillis`, but at least the arrival time minus 300 ms, at most the arrival time, and never less than 150 ms. After the first right tap the round stays open for 300 ms; a later tap could not be faster any more. Equal reactions: whoever arrived first. With more than 300 ms round trip a player is at a disadvantage.
 - Time up: only taps with a counted reaction within the round time count; they may arrive up to 300 ms late.
 - 1.2 s result, then the next `roundStart`.

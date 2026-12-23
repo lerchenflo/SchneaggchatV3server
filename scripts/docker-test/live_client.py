@@ -309,6 +309,150 @@ def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mist
         player.game(t='tap', round=played, index=index, reactionMillis=int(reaction * 1000))
 
 
+BLOCKFALL_SHAPES = {  # one text per rotation, # = square, the pivot is at row 1, column 1
+    'I': ('..../####', '..#./..#./..#./..#.'), 'O': ('.../.##/.##',),
+    'J': ('#../###', '.##/.#./.#.', '.../###/..#', '.#./.#./##.'), 'L': ('..#/###', '.#./.#./.##', '.../###/#..', '##./.#./.#.'),
+    'S': ('.##/##.', '.#./.##/..#'), 'T': ('.#./###', '.#./.##/.#.', '.../###/.#.', '.#./##./.#.'), 'Z': ('##./.##', '..#/.##/.#.')}
+
+
+def blockfall_squares(piece, rotation, row, col):
+    shape = BLOCKFALL_SHAPES[piece][rotation % len(BLOCKFALL_SHAPES[piece])]
+    return [(row + r - 1, col + c - 1) for r, line in enumerate(shape.split('/')) for c, x in enumerate(line) if x == '#']
+
+
+def blockfall_landed(rows, piece, rotation, row, col):
+    """The field (20 texts) after the piece, and how many rows it cleared; written independently of the server."""
+    field = [list(r) for r in rows]
+    for r, c in blockfall_squares(piece, rotation, row, col):
+        field[r][c] = piece
+    left = [''.join(r) for r in field if '.' in r]
+    return ['.' * 10] * (20 - len(left)) + left, 20 - len(left)
+
+
+def blockfall_risen(rows, pending, number):
+    due = [g for g in pending if g['number'] <= number]
+    for g in due:
+        rows = rows[g['rows']:] + ['X' * g['hole'] + '.' + 'X' * (9 - g['hole'])] * g['rows']
+    return rows, [g for g in pending if g not in due]
+
+
+def blockfall_weakened(pending, cleared):
+    left, rest = max(0, cleared - 1 if cleared < 4 else 4), []
+    for g in pending:
+        taken = min(left, g['rows'])
+        left -= taken
+        if g['rows'] > taken:
+            rest.append({**g, 'rows': g['rows'] - taken})
+    return rest
+
+
+def blockfall_rows(cells):
+    rows = [cells[i:i + 10] for i in range(0, len(cells), 10)]
+    return ['.' * 10] * (20 - len(rows)) + rows
+
+
+def blockfall_best(rows, piece):
+    """Straight down to the place that leaves the fewest holes and the lowest field: (rotation, row, col)."""
+    def free(rotation, row, col):
+        return all(0 <= r < 20 and 0 <= c < 10 and rows[r][c] == '.' for r, c in blockfall_squares(piece, rotation, row, col))
+    places = []
+    for rotation in range(len(BLOCKFALL_SHAPES[piece])):
+        for col in range(-1, 11):
+            if not free(rotation, 1, col):
+                continue
+            row = 1
+            while free(rotation, row + 1, col):
+                row += 1
+            after, cleared = blockfall_landed(rows, piece, rotation, row, col)
+            heights = [next((20 - r for r in range(20) if after[r][c] != '.'), 0) for c in range(10)]
+            holes = sum(heights[c] - sum(after[r][c] != '.' for r in range(20)) for c in range(10))
+            bumps = sum(abs(a - b) for a, b in zip(heights, heights[1:]))
+            places.append((.5 * sum(heights) + 3.6 * holes + 1.8 * bumps - 7.6 * cleared, rotation, row, col))
+    return min(places)[1:] if places else None
+
+
+def play_blockfall_match(player, think=(.3, .6)):
+    """
+    Plays on an own field like the app until the match ends: (matchEnd payload, corrections). A correction is
+    a board of the server that was not what the own field said.
+    """
+    seen, corrections = match_frames(player), []
+    start = player.wait_game('start', 30, seen)
+    order, rows, pending, number, own = start['pieces'], ['.' * 10] * 20, [], 0, {}
+    time.sleep(max(0, start['startsAt'] / 1000 - time.time()))
+    while True:
+        frames, seen = player.socket.frames[seen:], len(player.socket.frames)
+        for p in (f['payload'] for f in frames if f['type'] == 'game'):
+            if p['t'] == 'matchEnd':
+                return p, corrections
+            if p['t'] == 'pieces':
+                order = order[:p['from']] + p['pieces']
+            elif p['t'] == 'garbage' and p['userId'] == player.id:
+                pending = pending + [p['garbage']]
+            elif p['t'] == 'board' and p['player']['userId'] == player.id:
+                board = p['player']
+                if own.get(board['next']) != board['cells']:
+                    corrections.append((board['next'], own.get(board['next']), board['cells']))
+                    rows, number = blockfall_rows(board['cells']), board['next']
+                    own[number] = board['cells']
+                if board['next'] == number:
+                    pending = board.get('pending', [])
+        place = blockfall_best(rows, order[number]) if number < len(order) else None
+        if place is None:  # out, or waiting for pieces
+            time.sleep(.1)
+            continue
+        time.sleep(random.uniform(*think))
+        rotation, row, col = place
+        player.game(t='lock', number=number, rotation=rotation, row=row, col=col)
+        rows, cleared = blockfall_landed(rows, order[number], rotation, row, col)
+        if cleared == 0:
+            rows, pending = blockfall_risen(rows, pending, number)
+        else:
+            pending = blockfall_weakened(pending, cleared)
+        number += 1
+        own[number] = ''.join(rows[next((i for i, r in enumerate(rows) if r != '.' * 10), 20):])
+
+
+def wordle_colors(guess, solution):
+    """The colors of a guess, written independently of the server."""
+    colors, left = ['ABSENT'] * 5, list(solution)
+    for i in range(5):
+        if guess[i] == solution[i]:
+            colors[i] = 'CORRECT'
+            left.remove(guess[i])
+    for i in range(5):
+        if colors[i] == 'ABSENT' and guess[i] in left:
+            colors[i] = 'PRESENT'
+            left.remove(guess[i])
+    return colors
+
+
+def play_wordle_match(player, words, think=(.3, 1.2)):
+    """Finds the words from the own colors until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
+                                              or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 320, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        start = frame['payload']
+        if start['t'] == 'matchEnd':
+            return start
+        played = start['round']
+        time.sleep(max(0, start['startsAt'] / 1000 - time.time()))
+        rows = next((r['rows'] for r in reversed(player.games('myRows')) if r['round'] == played), [])
+        while len(rows) < 6 and not (rows and set(rows[-1]['states']) == {'CORRECT'}):
+            time.sleep(random.uniform(*think))
+            possible = [w for w in words if all(wordle_colors(r['word'], w) == r['states'] for r in rows)]
+            player.game(t='guess', round=played, row=len(rows), word=random.choice(possible))
+            mine = player.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == 'myRows'
+                                      and f['payload']['round'] == played and len(f['payload']['rows']) > len(rows), 5, seen)
+            if mine is None:
+                break  # the round ended before
+            rows = mine['payload']['rows']
+
+
 YATZI_UPPER = ('ONES', 'TWOS', 'THREES', 'FOURS', 'FIVES', 'SIXES')
 
 

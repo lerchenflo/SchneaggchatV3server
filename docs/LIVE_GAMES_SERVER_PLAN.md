@@ -1,6 +1,6 @@
 # Live games: game socket, lobbies and Schneagg.io (server)
 
-Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)), Undercover online ([live-undercover-frames.md](live-undercover-frames.md)) and Jass ([LIVE_JASS_PLAN.md](LIVE_JASS_PLAN.md), [live-jass-frames.md](live-jass-frames.md)). Schneagg.io with everything of night 1 (section 7 and 8, steps 4 to 6). **Open:** its night 2 (step 7). Where the code differs from this plan, the list below counts.
+Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)), Undercover online ([live-undercover-frames.md](live-undercover-frames.md)), the Wordle race ([live-wordle-frames.md](live-wordle-frames.md)), the Blockfall battle ([live-blockfall-frames.md](live-blockfall-frames.md)) and Jass ([LIVE_JASS_PLAN.md](LIVE_JASS_PLAN.md), [live-jass-frames.md](live-jass-frames.md)). Schneagg.io with everything of night 1 (section 7 and 8, steps 4 to 6). **Open:** its night 2 (step 7). Where the code differs from this plan, the list below counts.
 
 Changes while building:
 
@@ -17,6 +17,7 @@ Changes while building:
 - Notifications: one per inviter and friend in 2 minutes (`ALREADY_INVITED`), 20 per inviter and hour (`TOO_MANY_INVITES`), across lobbies.
 - Tests: `scripts/docker-test/run.sh live` (`live_test.py`, `live_client.py`) instead of sections in `api_test.py` and `e2e.py`.
 - **Ended devices and logouts** (decided by the night run's organizer 2026-12-23, for the user to confirm): every 60 s one read checks whether the device sessions of all game sockets still exist (`LiveSessions`; without a session id: the user). Gone: close 4004, also during a match. On a database error nobody is closed. This adds `RefreshTokenRepository` and `UserRepository` (read only) to the dependencies of D4; still nothing outside `games/live` imports from it. The 60 minutes of section 3 stay as well.
+- A round that ends early because everybody is done (Schneaggguess, Odd One Out, Wordle, the vote in Undercover) waits up to 10 s for a player who just lost the connection, never longer than its normal time. Nobody waits for a player who left the lobby.
 - `lobbies.joinAs` is `PLAYER` for somebody who left the running match and still plays in it, `SPECTATOR` once they are out for good (duel: eliminated, Yatzi: skipped, Undercover: out). They get their seat back in both cases, for the next match.
 - **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. Not sent before night 2: `pickups`, `held`, `effects`; flag bit1; `boostFactor` and `hillFactor` are 1. `roundsToWin` is 1.
 - `steer` of a dead or stood-in snail does nothing and is no error. A round starts 3 s after `roundStart`.
@@ -270,7 +271,7 @@ interface LiveGameContext {
     fun send(userId: ObjectId, payload: Any)
     fun sendError(userId: ObjectId, code: String, ref: String?)
     fun promoteToPlayer(userId: ObjectId)               // drop-in: SPECTATOR -> PLAYER
-    fun finish(results: GameResults)                    // -> ENDED; LiveResults writes wins
+    fun finish(matchEnd, scores = emptyList())          // sends matchEnd -> ENDED; LiveResults writes the scores
 }
 
 data class GameResults(val summary: Any, val winners: List<ObjectId>, val countsForHighscore: Boolean)
@@ -323,7 +324,7 @@ roundStart {
   map: { size: Int, radius: Double, sizeModifier: Double, theme: String,
          tiles: String,          // size*size chars, row-major, index = y*size + x (legend 8.1)
          regionIds: String,      // base64, one byte per tile, 255 = none
-         regions: [{ id, type, ring: OUTER|MIDDLE|CENTER, slice: Int? }] },
+         regions: [{ id, type, ring: OUTER|MIDDLE|CENTER, slice: Int?, points }] },
   slots: [Slot], teams: Int,
   zone: [{ startAt, endAt, fromRadius, toRadius }],   // empty when zone OFF
   tuning: { tickMillis, speed, turnRate, boostFactor, hillFactor, protectionMs, respawnMs }

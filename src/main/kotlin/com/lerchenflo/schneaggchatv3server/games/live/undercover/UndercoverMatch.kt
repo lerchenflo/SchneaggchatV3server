@@ -1,8 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.undercover
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -37,11 +39,7 @@ class UndercoverMatch(
     private class Player(val userId: ObjectId, val role: UndercoverRole) {
         val hex: String = userId.toHexString()
         var isAlive = true
-
-        /** Null while connected. */
-        var goneSince: Long? = null
-
-        fun isGone(now: Long): Boolean = goneSince.let { it != null && now - it >= COME_BACK_MS }
+        val presence = Presence()
     }
 
     private val words = UndercoverWords.pick(setup.language, random)
@@ -85,7 +83,7 @@ class UndercoverMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = playerOf(userId) ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = playerOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "clue" -> clue(player, fields.int("step"), fields.optionalLine("text", MAX_TEXT))
@@ -132,19 +130,19 @@ class UndercoverMatch(
 
     // ── Connections ──
 
-    override fun onDisconnect(userId: ObjectId) {
+    override fun onDisconnect(userId: ObjectId) = changePresence(userId) { it.lost(now()) }
+
+    override fun onLeave(userId: ObjectId) = changePresence(userId) { it.left(now()) }
+
+    private fun changePresence(userId: ObjectId, change: (Presence) -> Unit) {
         val player = playerOf(userId) ?: return
-        if (player.goneSince != null) return
-        player.goneSince = now()
+        change(player.presence)
         context.broadcast(state())
     }
 
     override fun onArrive(userId: ObjectId) {
         val player = playerOf(userId)
-        if (player?.goneSince != null) {
-            player.goneSince = null
-            context.broadcast(state())
-        }
+        if (player?.presence?.goneSince != null) changePresence(userId) { it.back() }
         context.send(userId, state())
         if (player != null) context.send(userId, secretOf(player))
     }
@@ -155,10 +153,9 @@ class UndercoverMatch(
 
     override fun tick(nowMillis: Long) {
         val isTimeUp = nowMillis >= phaseEndsAt
-        // What the app sends in the last moment still has to arrive
-        val isTooLate = nowMillis >= phaseEndsAt + LATE_MS
+        val isTooLate = nowMillis >= phaseEndsAt + LATE_INPUT_MS
         val acting = current
-        val isActingGone = acting?.isGone(nowMillis) == true
+        val isActingGone = acting?.presence?.isGoneForGood(nowMillis) == true
         when (phase) {
             UndercoverPhase.READ_WORD -> if (isTimeUp) startRound()
             UndercoverPhase.CLUES -> if (acting != null && (isTooLate || isActingGone)) endClue(acting, text = null)
@@ -200,8 +197,8 @@ class UndercoverMatch(
 
     /** With nobody connected the vote runs until its time is up. */
     private fun hasEverybodyVoted(): Boolean {
-        val connected = alive.filter { it.goneSince == null }
-        return connected.isNotEmpty() && connected.all { it in votes }
+        val awaited = alive.filter { it.presence.isAwaited(now()) }
+        return awaited.isNotEmpty() && awaited.all { it in votes }
     }
 
     private fun endVote() {
@@ -241,7 +238,7 @@ class UndercoverMatch(
 
     /** Whoever is gone for too long is out, so nobody waits for them in every round. True when that ended the match. */
     private fun endedByGonePlayers(): Boolean {
-        val gone = alive.filter { it.isGone(now()) }
+        val gone = alive.filter { it.presence.isGoneForGood(now()) }
         if (gone.isEmpty()) return false
         if (gone.size == alive.size) {
             abort()
@@ -273,8 +270,7 @@ class UndercoverMatch(
             players = players.map { UndercoverFrame.RevealedPlayer(it.hex, it.role, it.isAlive) },
             guesses = guesses.toList(),
         )
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     // ── State ──
@@ -299,7 +295,7 @@ class UndercoverMatch(
         phaseEndsAt = phaseEndsAt,
         currentPlayerId = current?.hex,
         players = players.map { player ->
-            UndercoverFrame.Player(player.hex, player.isAlive, role = player.role.takeUnless { player.isAlive }, player.goneSince)
+            UndercoverFrame.Player(player.hex, player.isAlive, role = player.role.takeUnless { player.isAlive }, player.presence.goneSince)
         },
         clues = clues.toList(),
         votedUserIds = votes.keys.map { it.hex },
@@ -311,12 +307,9 @@ class UndercoverMatch(
         const val READ_WORD_MS = 8_000L
         const val VOTE_RESULT_MS = 6_000L
         const val GUESS_MS = 30_000L
-        const val COME_BACK_MS = 30_000L
-        const val LATE_MS = 1_000L
         const val MAX_ROUNDS_WITHOUT_VOTE = 2
         const val MAX_TEXT = 40
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val OUT = "OUT"
         const val ALREADY_VOTED = "ALREADY_VOTED"

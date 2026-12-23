@@ -57,7 +57,7 @@ matchEnd { t, winnerTeam, winnerIds, totals, rounds, seats: [Seat] }
 
 - Points count one by one in the order of `roundScores`. The match ends as soon as a team has `target`, also in the middle of a round or trick.
 - A move may arrive up to 1 s late. Then the computer plays this one move, and says the Weis. After two missed moves in a row `isAway`: the computer plays at its own pace until the person moves, sends `back` or reconnects.
-- Connection lost or lobby left: after 10 s the computer plays. The person can come back at any time.
+- Connection lost: after 10 s the computer plays. Lobby left: it plays at once. The person can come back at any time.
 - Computer players think for 0.8 s. They only know their own hand and what everybody has seen.
 
 ## Error codes

@@ -285,12 +285,15 @@ class LiveUndercoverTest {
     }
 
     @Test
-    fun `the vote doesn't wait for a lost player`() = match(5) {
+    fun `the vote waits ten seconds for a lost player, but not for one who left`() = match(5) {
         readWords()
         giveClues()
-        val lost = civilians.first()
+        val (lost, left) = civilians
         lost.disconnect()
-        (alive - lost).forEach { it.vote(if (it === undercovers.single()) lost else undercovers.single()) }
+        (alive - lost - left).forEach { it.vote(if (it === undercovers.single()) lost else undercovers.single()) }
+        left.send("""{"type":"leaveLobby"}""")
+        world.pass(9_900)
+        assertEquals("VOTING", phase)
         world.pass(100)
         assertEquals("VOTE_RESULT", phase)
     }

@@ -75,7 +75,8 @@ sealed class IoFrame(val t: String) {
         val regions: List<Region>,
     )
 
-    data class Region(val id: Int, val type: RegionType, val ring: Ring, val slice: Int?)
+    /** [points] is what the region pays its owner every payout. */
+    data class Region(val id: Int, val type: RegionType, val ring: Ring, val slice: Int?, val points: Int)
 
     data class Slot(val slot: Int, val userId: String?, val bot: Boolean, val standIn: Boolean, val team: Int, val shade: Int, val slice: Int)
 

@@ -185,7 +185,7 @@ class LiveSchneaggguessTest {
         ben.disconnect()
         assertEquals(0, anna.games("roundEnd").size)
         cleo.send("""{"type":"leaveLobby"}""")
-        world.pass(4_900)
+        world.pass(9_900)
         assertEquals(0, anna.games("roundEnd").size, "a short connection loss does not cost the round")
         world.pass(200)
         assertEquals(0, anna.ended(1).get("guesses").of(ben).get("points").intValue())
@@ -239,7 +239,7 @@ class LiveSchneaggguessTest {
         }
         ben.disconnect() // never guesses: 5000 damage per round
         round(1, anna, cleo)
-        world.pass(1_100)
+        world.pass(6_100)
         assertEquals(1_000, anna.ended(1).get("standings").of(ben).get("health").intValue())
         assertEquals(5_000, anna.ended(1).get("guesses").of(ben).get("damage").intValue())
         ben.connect()

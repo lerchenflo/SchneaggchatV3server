@@ -18,6 +18,7 @@ import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.web.socket.BinaryMessage
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
 import org.springframework.web.socket.TextMessage
@@ -76,6 +77,14 @@ class LiveSocketHandlerTest {
     @Test
     fun `a socket without a user is closed`() {
         assertEquals(CloseStatus.POLICY_VIOLATION.code, Socket(userId = null).closedWith?.code)
+    }
+
+    @Test
+    fun `a binary frame closes with 1003`() {
+        val socket = Socket()
+        handler.handleMessage(socket.session, BinaryMessage(byteArrayOf(0, 1)))
+        assertEquals(CloseStatus.NOT_ACCEPTABLE, socket.closedWith)
+        assertTrue(world.connections.online().isEmpty())
     }
 
     @Test

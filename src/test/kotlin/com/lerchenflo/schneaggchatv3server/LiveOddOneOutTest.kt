@@ -156,7 +156,7 @@ class LiveOddOneOutTest {
     }
 
     @Test
-    fun `the round doesn't wait for a lost connection, a snapshot brings back the round`() {
+    fun `a snapshot brings back the round`() {
         startMatch(cleoPlays = true)
         after(400)
         cleo.tap(wrong, 400)
@@ -169,11 +169,31 @@ class LiveOddOneOutTest {
         assertEquals(listOf(cleo.hex), snapshot.get("outUserIds").toList().map { it.stringValue() })
         assertTrue(snapshot.get("lastRoundEnd").isNull)
         anna.tap(odd, 400)
-        world.pass(100)
+        world.pass(300)
         assertEquals(anna.hex, anna.end.winner)
         ben.connect()
         assertEquals(anna.end, ben.games("snapshot").single().get("lastRoundEnd"))
         assertTrue(ben.games("snapshot").single().get("myTap").isNull)
+    }
+
+    @Test
+    fun `a round waits for a lost player until its time is up, but not for one who left`() {
+        startMatch()
+        after(300)
+        ben.disconnect()
+        anna.tap(wrong, 300)
+        world.pass(5_900)
+        assertTrue(cleo.games("roundEnd").isEmpty())
+        world.pass(100)
+        assertEquals(1, cleo.games("roundEnd").size)
+
+        nextRound()
+        ben.connect()
+        ben.send("""{"type":"leaveLobby"}""")
+        after(300)
+        anna.tap(wrong, 300)
+        world.pass(100)
+        assertEquals(2, cleo.games("roundEnd").size)
     }
 
     @Test

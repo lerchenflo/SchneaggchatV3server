@@ -62,7 +62,7 @@ matchEnd { t, winner: CIVILIANS | UNDERCOVERS | MR_WHITE, winnerIds, civilianWor
 
 1. `READ_WORD`, 8 s.
 2. `CLUES`: one clue each, in a random order that never starts with a Mr. White. Every round starts one player later.
-3. `VOTING`: ends when every connected living player has voted, or with the time. The one with the most votes is out; a tie or no vote at all: nobody.
+3. `VOTING`: ends when every living player has voted, or with the time. Somebody who lost the connection is waited for up to 10 s, somebody who left is not. The one with the most votes is out; a tie or no vote at all: nobody.
 4. `VOTE_RESULT`, 6 s.
 5. `MR_WHITE_GUESS`, 30 s, when a Mr. White was voted out: one guess, compared like in the app (trimmed, upper and lower case the same). Right: this Mr. White wins alone.
 6. Win rules of the app: no undercover and no Mr. White alive: civilians. At most one civilian alive: undercovers together with the Mr. Whites. The whole side wins, also those who are out. Otherwise the next round.

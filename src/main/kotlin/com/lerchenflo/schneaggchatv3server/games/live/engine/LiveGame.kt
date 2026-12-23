@@ -19,8 +19,11 @@ interface LiveGame {
 
     fun tick(nowMillis: Long)
 
-    /** A player lost the connection or left the lobby. */
+    /** A player lost the connection. */
     fun onDisconnect(userId: ObjectId)
+
+    /** A player left the lobby on purpose, but can still come back. */
+    fun onLeave(userId: ObjectId) = onDisconnect(userId)
 
     /** A player or spectator is new or back: send what they need to draw the current state. */
     fun onArrive(userId: ObjectId)
@@ -40,11 +43,16 @@ interface LiveGameContext {
     /** [work] runs without the match lock, [then] under it, unless the match is over by then. */
     fun <T> runInBackground(work: () -> T, then: (T) -> Unit)
 
-    fun finish(results: GameResults)
+    /** Sends [matchEnd] to everybody and ends the match. The lobby keeps it as `results`, [scores] go to the highscore boards. */
+    fun finish(matchEnd: Any, scores: List<ServerScore> = emptyList())
 
     /** Ends the match without results; every member gets [code]. */
     fun abort(code: String, message: String)
 }
 
-/** [summary] is shown in the lobby as `results`, [scores] go to the highscore boards. */
+fun LiveGameContext.refuseSpectator(userId: ObjectId) = sendError(userId, "NOT_PLAYER", "Only players can do that")
+
+/** What the app sends in the last moment of a turn or round still has to arrive. */
+const val LATE_INPUT_MS = 1_000L
+
 class GameResults(val summary: Any, val scores: List<ServerScore>)

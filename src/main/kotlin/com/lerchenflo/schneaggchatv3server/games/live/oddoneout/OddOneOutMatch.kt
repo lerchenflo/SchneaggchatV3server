@@ -1,8 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.oddoneout
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutFrame.Standing
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -31,7 +33,7 @@ class OddOneOutMatch(
 
     private class Player(val id: ObjectId) {
         val hex: String = id.toHexString()
-        var isConnected = true
+        val presence = Presence()
         var points = 0
 
         /** Of all right taps, to break ties. */
@@ -58,7 +60,7 @@ class OddOneOutMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = players[userId] ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = players[userId] ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "tap" -> tap(player, fields.int("round"), fields.int("index"), fields.int("reactionMillis").toLong())
@@ -88,14 +90,18 @@ class OddOneOutMatch(
     private fun countedReaction(claimed: Long, arrivedAfter: Long): Long =
         claimed.coerceIn(arrivedAfter - LINE_CREDIT_MS, arrivedAfter).coerceAtLeast(FASTEST_REACTION_MS)
 
-    // ── Connections: nobody waits for a lost one ──
+    // ── Connections ──
 
     override fun onDisconnect(userId: ObjectId) {
-        players[userId]?.isConnected = false
+        players[userId]?.presence?.lost(now())
+    }
+
+    override fun onLeave(userId: ObjectId) {
+        players[userId]?.presence?.left(now())
     }
 
     override fun onArrive(userId: ObjectId) {
-        players[userId]?.isConnected = true
+        players[userId]?.presence?.back()
         val current = round
         context.send(
             userId,
@@ -126,8 +132,8 @@ class OddOneOutMatch(
 
     /** With nobody connected the round runs until its time is up. */
     private fun hasEverybodyTapped(current: Round): Boolean {
-        val connected = players.values.filter { it.isConnected }
-        return connected.isNotEmpty() && connected.all { it.id in current.taps }
+        val awaited = players.values.filter { it.presence.isAwaited(now()) }
+        return awaited.isNotEmpty() && awaited.all { it.id in current.taps }
     }
 
     private fun startRound(number: Int, leadMillis: Long) {
@@ -162,19 +168,12 @@ class OddOneOutMatch(
         val standings = standings()
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val matchEnd = OddOneOutFrame.MatchEnd(winners, standings)
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     /** Best first; players who are equal in everything share a place. */
-    private fun standings(): List<Standing> {
-        val sorted = players.values.sortedWith(ORDER)
-        var place = 1
-        return sorted.mapIndexed { index, player ->
-            if (index > 0 && ORDER.compare(sorted[index - 1], player) != 0) place = index + 1
-            Standing(player.hex, place, player.points, player.bestReaction)
-        }
-    }
+    private fun standings(): List<Standing> =
+        players.values.ranked(ORDER) { player, place -> Standing(player.hex, place, player.points, player.bestReaction) }
 
     companion object {
         const val FIRST_ROUND_MS = 3_000L
@@ -187,7 +186,6 @@ class OddOneOutMatch(
         /** Nobody sees and taps faster. */
         const val FASTEST_REACTION_MS = 150L
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_TAPPED = "ALREADY_TAPPED"
         const val BAD_TAP = "BAD_TAP"

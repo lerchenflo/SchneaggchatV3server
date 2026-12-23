@@ -1,8 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -46,7 +46,7 @@ class SchneaggIoMatch(
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
         val player = userId.toHexString()
-        if (player !in playerIds) return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        if (player !in playerIds) return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             // Nothing happens when the snail is dead: the app may not know yet
@@ -99,8 +99,7 @@ class SchneaggIoMatch(
 
     private fun finish(result: RoundResult, slots: List<IoSlot>) {
         val matchEnd = result.toMatchEnd(slots)
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     private fun rememberLiving(snapshot: RoundSnapshot) {
@@ -119,7 +118,5 @@ class SchneaggIoMatch(
         // Best of three comes later
         private const val ROUND = 1
         private const val ROUNDS_TO_WIN = 1
-
-        const val NOT_PLAYER = "NOT_PLAYER"
     }
 }

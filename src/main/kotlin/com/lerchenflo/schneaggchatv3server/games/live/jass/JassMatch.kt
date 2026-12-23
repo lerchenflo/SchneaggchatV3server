@@ -1,8 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.jass
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -31,10 +33,9 @@ class JassMatch(
         /** Missed too many moves: the computer plays until the person is back. */
         var isAway = false
 
-        /** Null while connected. */
-        var goneSince: Long? = null
+        val presence = Presence()
 
-        fun isPlayedByBot(now: Long): Boolean = userId == null || isAway || goneSince.let { it != null && now - it >= GONE_GRACE_MS }
+        fun isPlayedByBot(now: Long): Boolean = userId == null || isAway || !presence.isAwaited(now)
     }
 
     private val seats = seatedPlayers.mapIndexed(::Seat)
@@ -59,7 +60,7 @@ class JassMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val seat = seatOf(userId) ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val seat = seatOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "back" -> comeBack(seat)
@@ -92,17 +93,20 @@ class JassMatch(
 
     // ── Connections ──
 
-    override fun onDisconnect(userId: ObjectId) {
+    override fun onDisconnect(userId: ObjectId) = loseSeat(userId) { it.lost(now()) }
+
+    override fun onLeave(userId: ObjectId) = loseSeat(userId) { it.left(now()) }
+
+    private fun loseSeat(userId: ObjectId, change: (Presence) -> Unit) {
         val seat = seatOf(userId) ?: return
-        if (seat.goneSince != null) return
-        seat.goneSince = now()
+        change(seat.presence)
         broadcastState()
     }
 
     override fun onArrive(userId: ObjectId) {
         val seat = seatOf(userId) ?: return context.send(userId, state())
-        if (seat.goneSince != null) {
-            seat.goneSince = null
+        if (seat.presence.goneSince != null) {
+            seat.presence.back()
             seat.missedMoves = 0
             seat.isAway = false
             broadcastState()
@@ -117,8 +121,7 @@ class JassMatch(
         val seat = currentSeat() ?: return if (nowMillis >= phaseEndsAt) endPause() else Unit
         when {
             seat.isPlayedByBot(nowMillis) -> if (nowMillis >= phaseStartedAt + BOT_THINKS_MS) moveForSeat()
-            // A move the app sends in the last moment still has to arrive
-            nowMillis >= phaseEndsAt + LATE_MOVE_MS -> {
+            nowMillis >= phaseEndsAt + LATE_INPUT_MS -> {
                 seat.missedMoves++
                 if (seat.missedMoves >= MAX_MISSED_MOVES) seat.isAway = true
                 moveForSeat()
@@ -189,8 +192,7 @@ class JassMatch(
             rounds = roundNumber,
             seats = seats.map(::seatFrame),
         )
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     // ── State ──
@@ -202,7 +204,7 @@ class JassMatch(
 
     private fun broadcastState() {
         context.broadcast(state())
-        seats.forEach { seat -> if (seat.userId != null && seat.goneSince == null) context.send(seat.userId, handOf(seat)) }
+        seats.forEach { seat -> if (seat.userId != null && seat.presence.goneSince == null) context.send(seat.userId, handOf(seat)) }
     }
 
     private fun handOf(seat: Seat): JassFrame.Hand {
@@ -255,7 +257,7 @@ class JassMatch(
         team = teamOf(seat.index),
         userId = seat.userId?.toHexString(),
         cardCount = round.hands[seat.index].size,
-        goneSince = seat.goneSince,
+        goneSince = seat.presence.goneSince,
         isAway = seat.isAway,
     )
 
@@ -264,15 +266,10 @@ class JassMatch(
         const val BOT_THINKS_MS = 800L
         const val TRICK_DONE_MS = 1_500L
         const val ROUND_DONE_MS = 6_000L
-        const val LATE_MOVE_MS = 1_000L
-
-        /** A short connection loss doesn't cost anybody a move. */
-        const val GONE_GRACE_MS = 10_000L
 
         /** In a row. After that nobody waits for this person any more. */
         const val MAX_MISSED_MOVES = 2
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"
     }
