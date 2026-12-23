@@ -18,6 +18,9 @@ sealed class GuessFrame(val t: String) {
     /** [endsAt] changes with rush. */
     data class Guessed(val round: Int, val userId: String, val endsAt: Long) : GuessFrame("guessed")
 
+    /** Where a player thinks about guessing. Only for those who watch. */
+    data class Pin(val round: Int, val userId: String, val lat: Double, val long: Double) : GuessFrame("pin")
+
     /** [nextAt] is null after the last round. */
     data class RoundEnd(
         val round: Int,
@@ -43,6 +46,8 @@ sealed class GuessFrame(val t: String) {
         val guessedUserIds: List<String>,
         val myGuess: Position?,
         val lastRoundEnd: RoundEnd?,
+        /** Empty for everybody who still plays. */
+        val pins: List<PlayerPin>,
     ) : GuessFrame("snapshot")
 
     data class MatchEnd(
@@ -54,6 +59,8 @@ sealed class GuessFrame(val t: String) {
     ) : GuessFrame("matchEnd")
 
     data class Photo(val url: String, val urlExpiresAt: Long, val photographer: String, val panorama: Boolean, val compassAngle: Double?)
+
+    data class PlayerPin(val userId: String, val lat: Double, val long: Double)
 
     data class Position(val lat: Double, val long: Double)
 

@@ -50,6 +50,7 @@ class SchneaggguessLiveDefinition(
             SettingSpec.choice("region", regionIds, DAILY_REGION_ID.takeIf { it in regionIds } ?: regionIds.firstOrNull().orEmpty(), resetsReady = true),
             SettingSpec.choice("roundSeconds", listOf("30", "60", "90", "120"), "60", resetsReady = false),
             SettingSpec.bool("rush", default = false, resetsReady = false),
+            SettingSpec.bool("livePins", default = true, resetsReady = false),
         )
     }
 
@@ -66,6 +67,7 @@ class SchneaggguessLiveDefinition(
                 region = checkNotNull(regionService.find(settings.getValue("region") as String)),
                 roundMillis = seconds * 1000,
                 rush = settings.getValue("rush") as Boolean,
+                livePins = settings.getValue("livePins") as Boolean,
             ),
             photos = photos,
             now = now,

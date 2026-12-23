@@ -127,8 +127,93 @@ class LiveSchneaggguessTest {
         world.surviveHostileInput(
             "SCHNEAGGGUESS_LIVE", listOf(anna, ben), cleo, "roundStart", settings = null,
             HostileFrame("guess", "round" to { listOf(it.get("round")) }, "lat" to { listOf(47.2, -90, 90) }, "long" to { listOf(9.7, 180) }),
+            HostileFrame("pin", "round" to { listOf(it.get("round")) }, "lat" to { listOf(47.2, -90) }, "long" to { listOf(9.7, 180) }),
             HostileFrame("continue", "round" to { listOf(it.get("round")) }),
         )
+    }
+
+    private fun LivePlayer.pin(round: Int, long: Double) = game("""{"t":"pin","round":$round,"lat":47.0,"long":$long}""")
+    private fun LivePlayer.snapshotPins() = games("snapshot").last().get("pins").toList().map { it.get("userId").stringValue() to it.get("long").doubleValue() }
+    private fun LivePlayer.pins() = games("pin").map { it.get("userId").stringValue() to it.get("long").doubleValue() }
+
+    @Test
+    fun `a watcher sees the pins, a player never does`() {
+        world.lobby("SCHNEAGGGUESS_LIVE", anna, ben, cleo)
+        cleo.send("""{"type":"setRole","role":"SPECTATOR"}""")
+        world.start(anna, ben)
+        world.pass(3_000)
+        assertNull(anna.pin(1, 9.0))
+        assertNull(ben.pin(1, 8.0))
+        world.pass(100)
+        assertEquals(listOf(anna.hex to 9.0, ben.hex to 8.0), cleo.pins())
+        assertEquals(1, cleo.games("pin").first().get("round").intValue())
+
+        val late = world.player("late")
+        late.send("""{"type":"joinLobby","lobbyId":"${anna.lobby.get("lobbyId").stringValue()}","asSpectator":true}""")
+        assertEquals(cleo.pins(), late.snapshotPins(), "who comes later gets the current pins")
+        ben.disconnect(); ben.connect()
+        assertTrue(ben.snapshotPins().isEmpty(), "a player who comes back gets none")
+
+        anna.guess(1)
+        anna.pin(1, 7.0)
+        anna.pin(2, 7.0)
+        assertEquals("NOT_PLAYER", cleo.pin(1, 7.0))
+        assertEquals("BAD_GUESS", ben.game("""{"t":"pin","round":1,"lat":91,"long":0}"""))
+        assertEquals("BAD_MESSAGE", ben.game("""{"t":"pin","round":1,"lat":47}"""))
+        world.pass(1_000)
+        ben.guess(1)
+        ben.pin(1, 7.0)
+        world.pass(1_000)
+        assertEquals(2, cleo.pins().size, "nothing after the guess or the round")
+        assertTrue(anna.pins().isEmpty() && ben.pins().isEmpty())
+    }
+
+    @Test
+    fun `of a fast moving pin only the newest place is sent, five times a second`() {
+        world.lobby("SCHNEAGGGUESS_LIVE", anna, ben, cleo)
+        cleo.send("""{"type":"setRole","role":"SPECTATOR"}""")
+        world.start(anna, ben)
+        world.pass(3_000)
+        for (step in 1..100) {
+            anna.pin(1, step / 10.0)
+            if (step % 10 == 0) world.pass(100)
+        }
+        world.pass(200)
+        assertEquals(listOf(1.0, 3.0, 5.0, 7.0, 9.0, 10.0), cleo.pins().map { it.second })
+    }
+
+    @Test
+    fun `who is out of a duel sees the pins of the others`() {
+        world.lobby("SCHNEAGGGUESS_LIVE", anna, ben, cleo)
+        anna.set("""{"mode":"DUEL"}""")
+        world.start(anna, ben, cleo)
+        var round = 1
+        while (true) {
+            world.pass(3_000)
+            listOf(anna, ben).forEach { it.pin(round, 9.0) }
+            world.pass(200)
+            if (cleo.games("roundEnd").lastOrNull()?.get("standings")?.of(cleo)?.get("eliminated")?.booleanValue() == true) break
+            assertTrue(cleo.pins().isEmpty(), "still playing")
+            listOf(anna, ben).forEach { it.guess(round) }
+            cleo.guess(round, metersNorth = 2_000_000.0)
+            listOf(anna, ben, cleo).forEach { it.next(round) }
+            round++
+        }
+        assertEquals(listOf(anna.hex to 9.0, ben.hex to 9.0), cleo.pins())
+        assertTrue(anna.pins().isEmpty() && ben.pins().isEmpty())
+    }
+
+    @Test
+    fun `without live pins nobody gets one`() {
+        world.lobby("SCHNEAGGGUESS_LIVE", anna, ben, cleo)
+        cleo.send("""{"type":"setRole","role":"SPECTATOR"}""")
+        anna.set("""{"livePins":false}""")
+        world.start(anna, ben)
+        world.pass(3_000)
+        assertNull(anna.pin(1, 9.0))
+        world.pass(500)
+        cleo.disconnect(); cleo.connect()
+        assertTrue(listOf(anna, ben, cleo).all { it.pins().isEmpty() } && cleo.snapshotPins().isEmpty())
     }
 
     @Test
