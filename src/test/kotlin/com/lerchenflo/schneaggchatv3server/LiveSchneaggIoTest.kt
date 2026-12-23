@@ -88,7 +88,7 @@ class LiveSchneaggIoTest {
         assertTrue(ticks.size >= 4)
         assertEquals(ticks.indices.toList(), ticks.map { it.get("tick").intValue() }.let { numbers -> numbers.map { it - numbers.first() } })
         assertNotEquals(ticks.first().get("snails"), ticks.last().get("snails"))
-        assertEquals(setOf("t", "tick", "snails", "trailAdd", "trailClear", "own", "feed"), ticks[1].propertyNames().toSet() - setOf("scores", "regionOwners", "slots"))
+        assertEquals(setOf("t", "tick", "snails", "trailAdd", "trailClear", "own", "feed"), ticks[1].propertyNames().toSet() - setOf("scores", "regionOwners", "slots", "pickups", "held", "effects"))
     }
 
     @Test
@@ -184,6 +184,57 @@ class LiveSchneaggIoTest {
         assertEquals("ENDED", anna.phase)
         assertEquals(0, world.runningTimers)
         verify { world.results.write(emptyList()) }
+    }
+
+    @Test
+    fun `best of three - a new map after every break, the wins add up`() {
+        startMatch("""{"bestOf":"3","roundLength":"120","zone":"CLOSE_COMPLETELY"}""")
+        var seconds = 0
+        while (anna.games("roundEnd").isEmpty()) { check(seconds++ < 130); world.pass(1_000) }
+        val firstEnd = anna.games("roundEnd").single()
+        ben.disconnect()
+        ben.received.clear()
+        ben.connect()
+        val returned = ben.all("game").map { it.get("payload") }
+        assertEquals(listOf("roundStart", "snapshot", "roundEnd"), returned.map { it.get("t").stringValue() })
+        assertEquals(firstEnd, returned.last())
+        while (anna.games("matchEnd").isEmpty()) { check(seconds++ < 700); world.pass(1_000) }
+
+        val (starts, ends) = anna.games("roundStart") to anna.games("roundEnd")
+        assertTrue(starts.size in 2..5)
+        assertEquals(starts.size, ends.size)
+        assertEquals(starts.indices.map { it + 1 }, starts.map { it.get("round").intValue() })
+        assertEquals(starts.size, starts.map { it.get("map").get("tiles") }.distinct().size)
+        assertEquals(1, starts.map { it.get("slots").toList().map { slot -> slot.get("userId") to slot.get("team") } }.distinct().size)
+        assertTrue(starts.all { it.get("roundsToWin").intValue() == 2 })
+        starts.forEachIndexed { index, start ->
+            val winners = ends.take(index).mapNotNull { it.get("winnerTeam").takeUnless { team -> team.isNull }?.intValue() }
+            assertEquals(listOf(0, 1).map { team -> listOf(team, winners.count { it == team }) }, start.rows("roundsWon"))
+        }
+        ends.zip(starts.drop(1)).forEach { (end, next) -> assertTrue(next.get("startsAt").longValue() >= end.get("nextAt").longValue()) }
+        assertTrue(ends.last().get("nextAt").isNull)
+
+        val matchEnd = anna.games("matchEnd").single()
+        fun points(frame: JsonNode) = frame.get("results").toList().map { it.get("points").intValue() }
+        assertEquals(ends.map(::points).reduce { sum, round -> sum.zip(round, Int::plus) }, points(matchEnd))
+        assertEquals(ends.last().get("teamResults").toList().map { it.get("roundsWon") }, matchEnd.get("teamResults").toList().map { it.get("roundsWon") })
+        assertEquals(0, world.runningTimers)
+    }
+
+    @Test
+    fun `extras are in the snapshot, and nothing in the hand is an error`() {
+        startMatch()
+        val pickups = anna.games("snapshot").single().get("pickups").toList()
+        assertEquals(setOf("id", "type", "idx", "expiresAt"), pickups.first().propertyNames().toSet())
+        assertEquals(setOf("EXTRA_LIFE", "BOOST", "LANTERN"), pickups.map { it.get("type").stringValue() }.toSet())
+        assertEquals("NO_EXTRA", anna.game("""{"t":"useExtra"}"""))
+    }
+
+    @Test
+    fun `without extras the lists stay empty`() {
+        startMatch("""{"extras":false}""")
+        val snapshot = anna.games("snapshot").single()
+        listOf("pickups", "held", "effects").forEach { assertEquals(0, snapshot.get(it).size(), it) }
     }
 
     // ── Settings ──

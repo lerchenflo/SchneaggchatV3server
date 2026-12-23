@@ -15,7 +15,10 @@ data class IoSettings(
     val teamCount: Int = 2,
     val zone: ZoneMode = ZoneMode.SHRINK_AND_STOP,
     val roundSeconds: Int = 180,
+    /** 1, or 3 for best of three. */
+    val bestOf: Int = 1,
     val respawn: RespawnMode = RespawnMode.OFF,
+    val extras: Boolean = true,
     val mapSize: MapSize = MapSize.AUTO,
     val fillWithBots: Boolean = true,
 )

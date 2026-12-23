@@ -10,7 +10,7 @@ data class IoSlot(val slot: Int, val userId: String?, val standIn: Boolean, val 
     val isBot: Boolean get() = userId == null
 }
 
-data class SnailRow(val slot: Int, val x: Double, val y: Double, val angle: Double, val isProtected: Boolean)
+data class SnailRow(val slot: Int, val x: Double, val y: Double, val angle: Double, val isProtected: Boolean, val isBoosted: Boolean)
 
 data class TrailTiles(val slot: Int, val tiles: List<Int>)
 
@@ -24,8 +24,20 @@ data class RegionOwner(val regionId: Int, val team: Int)
 /** [respawnAt] is null when the snail stays dead. */
 data class DeadRow(val slot: Int, val respawnAt: Long?)
 
+/** An extra on the ground. */
+data class Pickup(val id: Int, val type: ExtraType, val tile: Int, val expiresAt: Long)
+
+/** Each snail holds one at most. */
+data class HeldExtra(val slot: Int, val type: ExtraType, val expiresAt: Long)
+
+data class ExtraEffect(val slot: Int, val type: ExtraType, val until: Long)
+
+data class ExtraState(val pickups: List<Pickup>, val held: List<HeldExtra>, val effects: List<ExtraEffect>)
+
 // The enum names are the values on the wire.
-enum class FeedType { TRAIL_CUT, SELF_CRASH, ZONE_DEATH, ZONE_WARNING, ZONE_PHASE, REGION_TAKEN, TEAM_OUT, NEW_HOME, RESPAWN }
+enum class ExtraType { EXTRA_LIFE, BOOST, LANTERN }
+
+enum class FeedType { TRAIL_CUT, EXTRA_SAVED, SELF_CRASH, ZONE_DEATH, ZONE_WARNING, ZONE_PHASE, REGION_TAKEN, TEAM_OUT, NEW_HOME, RESPAWN }
 
 /** [slot] is who it happened to, [by] who did it. [phase] counts from 1. */
 data class FeedEvent(
@@ -50,6 +62,9 @@ data class TickResult(
     val ownerChanges: List<OwnerRun>,
     val scores: List<ScoreRow>?,
     val regionOwners: List<RegionOwner>?,
+    val pickups: List<Pickup>?,
+    val held: List<HeldExtra>?,
+    val effects: List<ExtraEffect>?,
     /** All slots, when a stand-in took over or a human came back. */
     val slots: List<IoSlot>?,
     val feed: List<FeedEvent>,
@@ -67,6 +82,7 @@ data class RoundSnapshot(
     val snails: List<SnailRow>,
     val scores: List<ScoreRow>,
     val regionOwners: List<RegionOwner>,
+    val extras: ExtraState,
     val slots: List<IoSlot>,
     val dead: List<DeadRow>,
 )

@@ -19,7 +19,7 @@ Changes while building:
 - **Ended devices and logouts** (decided by the night run's organizer 2026-12-23, for the user to confirm): every 60 s one read checks whether the device sessions of all game sockets still exist (`LiveSessions`; without a session id: the user). Gone: close 4004, also during a match. On a database error nobody is closed. This adds `RefreshTokenRepository` and `UserRepository` (read only) to the dependencies of D4; still nothing outside `games/live` imports from it. The 60 minutes of section 3 stay as well.
 - A round that ends early because everybody is done (Schneaggguess, Odd One Out, Wordle, the vote in Undercover) waits up to 10 s for a player who just lost the connection, never longer than its normal time. Nobody waits for a player who left the lobby.
 - `lobbies.joinAs` is `PLAYER` for somebody who left the running match and still plays in it, `SPECTATOR` once they are out for good (duel: eliminated, Yatzi: skipped, Undercover: out). They get their seat back in both cases, for the next match.
-- **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. Not sent before night 2: `pickups`, `held`, `effects`; flag bit1; `boostFactor` and `hillFactor` are 1. `roundsToWin` is 1.
+- **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. `hillFactor` is 1 (slower hills are not built).
 - `steer` of a dead or stood-in snail does nothing and is no error. A round starts 3 s after `roundStart`.
 - Schneagg.io writes no wins for now (user 2026-12-23: online wins count on no board yet), so `countsForHighscore` is always false; D13, D14 and 8.10 wait.
 - All people gone: bots steer on, after 60 s the lobby ends the match (`MATCH_ABORTED`) as in every game.
@@ -297,8 +297,8 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 | `respawn` | CHOICE | `OFF`, `FREE` | `OFF` | no | 1 |
 | `mapSize` | CHOICE | `AUTO`, `SMALL`, `LARGE` | `AUTO` | yes | 1 |
 | `fillWithBots` | BOOL | | `true` | yes | 1 |
-| `rounds` | CHOICE | `1`, `3` (best of 3) | `1` | no | 2 |
-| `extras` | BOOL | | `true` | no | 2 |
+| `bestOf` | CHOICE | `1`, `3` | `1` | no | built |
+| `extras` | BOOL | | `true` | no | built |
 | `dropIn` | BOOL | | `true` | no | 2 |
 | `theme` | CHOICE | `RANDOM` (more themes later) | `RANDOM` | yes | 2 |
 
@@ -312,7 +312,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 | `t` | fields | who | notes |
 |---|---|---|---|
 | `steer` | `angle: Double` | player | target heading in radians, 0 = +x (east), pi/2 = +y (south, screen down). Send on change, max 20/s. |
-| `useExtra` | - | player | night 2: BOOST or LANTERN; EXTRA_LIFE is passive |
+| `useExtra` | - | player | BOOST or LANTERN; nothing to use = `NO_EXTRA`; EXTRA_LIFE works by itself |
 | `takeOver` | `slot: Int` | spectator | night 2, drop-in (D16) |
 | `sizeVote` | `vote: TOO_SMALL \| JUST_RIGHT \| TOO_BIG` | player | night 2, phase ENDED, one per user |
 
@@ -320,7 +320,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 
 ```
 roundStart {
-  t: "roundStart", round: Int, roundsToWin: Int, startsAt: Long, protectionUntil: Long, endsAt: Long,
+  t: "roundStart", round: Int, roundsToWin: Int, roundsWon: [[team, won]], startsAt: Long, protectionUntil: Long, endsAt: Long,
   map: { size: Int, radius: Double, sizeModifier: Double, theme: String,
          tiles: String,          // size*size chars, row-major, index = y*size + x (legend 8.1)
          regionIds: String,      // base64, one byte per tile, 255 = none
@@ -333,7 +333,7 @@ Slot { slot: Int, userId: String?, bot: Boolean, standIn: Boolean, team: Int, sh
 snapshot {   // after roundStart for a (re)joining user, and for spectators joining a running round
   t: "snapshot", tick: Long, owners: [[ownerSlot, startIndex, length]], frozenRadius: Double?,
   trails: [[slot, idx, idx, ...]], snails: [SnailRow], scores: [[slot, points, kills]],
-  pickups: [Pickup], held: [[slot, type, expiresAt]], effects: [[slot, type, until]], dead: [[slot, respawnAt?]]
+  pickups: [Pickup], held: [{ slot, type, expiresAt }], effects: [{ slot, type, until }], dead: [[slot, respawnAt?]]
 }
 tick {
   t: "tick", tick: Long,
@@ -342,7 +342,7 @@ tick {
   own: [[ownerSlot, startIndex, length]],     // run-length ownership changes, ownerSlot -1 = neutral
   scores: [[slot, points, kills]]?,           // only when changed
   regionOwners: [[regionId, team]]?,          // only when changed, team -1 = none
-  pickups: [Pickup]?, held: [[slot, type, expiresAt]]?, effects: [[slot, type, until]]?,  // night 2, only when changed
+  pickups: [Pickup]?, held: [{ slot, type, expiresAt }]?, effects: [{ slot, type, until }]?,  // whole list, only when changed
   slots: [Slot]?,                             // only when control changed (stand-in, return, drop-in)
   feed: [FeedEvent]
 }
@@ -351,13 +351,15 @@ Pickup     { id, type: EXTRA_LIFE|BOOST|LANTERN, idx, expiresAt }
 FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|
                 EXTRA_SAVED|RESPAWN|DROP_IN, slot?, by?, team?, regionId?, phase? }
 roundEnd { t: "roundEnd", round, winnerTeam: Int?, reason: LAST_TEAM|TIMER|ABORTED,
-           results: [{ slot, userId?, points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }] }
+           results: [{ slot, userId?, points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }],
+           nextAt: Long? }              // when the next round is made; null after the last one
 matchEnd { t: "matchEnd", winnerTeam: Int?, countsForHighscore: Boolean, results: [...], teamResults: [...] }
 ```
 
 - Team colors and shades are drawn by the client from `team` and `shade`.
 - The client predicts only its own snail with `tuning`; others are interpolated between ticks.
 - `matchEnd` is also the lobby's `results` in phase ENDED.
+- **Best of 3:** 5 s after a round the next one comes with a new map; slots and teams stay, everything else starts fresh. A draw counts for nobody. After 5 rounds the most rounds win, equal ones draw. `scores` and `roundEnd.results` are those of the round, `matchEnd` adds up points and kills of all rounds, its `landTiles` are those of the last one. Who comes back during the break gets `roundStart`, `snapshot` and `roundEnd` of the round that ended.
 
 ### 7.4 Game error codes
 
@@ -425,9 +427,9 @@ Boundary = team land + the claimer's trail. Flood fill from VOID over all non-bo
 - **Stand-in (D15):** a disconnected player's slot gets the same brain (`standIn: true`) until the owner reconnects; then control goes back at once.
 - **Drop-in (D16, night 2):** a spectator's `takeOver` on a living pure bot gives them the slot (land, team, points stay), `promoteToPlayer`, `DROP_IN` feed event.
 
-### 8.9 Extras (night 2)
+### 8.9 Extras
 
-As in the client draft section 4: one held at a time, expires 35 s after pickup, uncollected ones vanish after 60 s and come back 15 s later at the next spot of the slice rotation, picked up by driving over, dropped on death. EXTRA_LIFE: a cut costs the trail instead of the life. BOOST: `boostFactor` 1.6 for 5 s. LANTERN: effect for 10 s, the client zooms out (D17). Spawn spots once per slice (fields: EXTRA_LIFE, hills: BOOST, forests: LANTERN), a few on slice borders. Also night 2: HILL tiles move at `hillFactor` 0.85.
+As in the client draft section 4: one held at a time, expires 35 s after pickup, uncollected ones vanish after 60 s and come back 15 s later at the next spot of the slice (2 inside and 1 near its border per type, the same for every slice), picked up by driving over, dropped on death. EXTRA_LIFE: a cut costs the trail instead of the life. BOOST: `boostFactor` 1.6 for 5 s. LANTERN: effect for 10 s, the client zooms out (D17). Spawn spots once per slice (fields: EXTRA_LIFE, hills: BOOST, forests: LANTERN), a few on slice borders. When two reach one at once, the nearer one gets it. Bots take what they drive over and use a boost when somebody is about to cut them. Not built: HILL tiles at `hillFactor` 0.85.
 
 ### 8.10 Results and highscore
 

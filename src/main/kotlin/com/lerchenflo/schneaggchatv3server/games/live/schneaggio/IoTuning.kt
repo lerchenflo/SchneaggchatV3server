@@ -19,6 +19,16 @@ object IoTuning {
     const val RESPAWN_MILLIS = 3_000L
     const val RESPAWN_PROTECTION_MILLIS = 2_000L
 
+    // Extras
+    const val BOOST_FACTOR = 1.6
+    const val BOOST_MILLIS = 5_000L
+    const val LANTERN_MILLIS = 10_000L
+    /** How long a snail can keep an extra without using it. */
+    const val HELD_MILLIS = 35_000L
+    /** How long an extra lies on the ground, and the time until the next one comes. */
+    const val PICKUP_MILLIS = 60_000L
+    const val PICKUP_PAUSE_MILLIS = 15_000L
+
     // Homes
     const val SPAWN_RING = 0.88
     const val HOME_RADIUS = 2.5

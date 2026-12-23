@@ -4,16 +4,18 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
 import kotlin.math.round
 
 private const val FLAG_PROTECTED = 1
+private const val FLAG_BOOSTED = 2
 
 /** Only one so far; the app draws every map the same. */
 private const val THEME = "DEFAULT"
 
-/** Hills and boosts come later, until then they change nothing. */
+/** Hills are as fast as the rest. */
 private const val NO_CHANGE = 1.0
 
-fun SchneaggIoRound.toRoundStart(roundNumber: Int, roundsToWin: Int) = IoFrame.RoundStart(
+fun SchneaggIoRound.toRoundStart(roundNumber: Int, score: MatchScore) = IoFrame.RoundStart(
     round = roundNumber,
-    roundsToWin = roundsToWin,
+    roundsToWin = score.roundsToWin,
+    roundsWon = List(teamCount) { team -> listOf(team, score.roundsWon(team)) },
     startsAt = startsAt,
     protectionUntil = protectionUntil,
     endsAt = endsAt,
@@ -25,7 +27,7 @@ fun SchneaggIoRound.toRoundStart(roundNumber: Int, roundsToWin: Int) = IoFrame.R
         tickMillis = IoTuning.TICK_MILLIS,
         speed = IoTuning.SPEED,
         turnRate = IoTuning.TURN_RATE,
-        boostFactor = NO_CHANGE,
+        boostFactor = IoTuning.BOOST_FACTOR,
         hillFactor = NO_CHANGE,
         protectionMs = IoTuning.START_PROTECTION_MILLIS,
         respawnMs = IoTuning.RESPAWN_MILLIS,
@@ -50,6 +52,9 @@ fun RoundSnapshot.toFrame() = IoFrame.Snapshot(
     snails = snails.map { it.toRow() },
     scores = scores.map { it.toRow() },
     regionOwners = regionOwners.map { it.toRow() },
+    pickups = extras.pickups.map { it.toFrame() },
+    held = extras.held,
+    effects = extras.effects,
     dead = dead.map { listOf(it.slot, it.respawnAt) },
 )
 
@@ -61,27 +66,34 @@ fun TickResult.toFrame() = IoFrame.Tick(
     own = ownerChanges.map { it.toRow() },
     scores = scores?.map { it.toRow() },
     regionOwners = regionOwners?.map { it.toRow() },
+    pickups = pickups?.map { it.toFrame() },
+    held = held,
+    effects = effects,
     slots = slots?.map { it.toFrame() },
     feed = feed.map { IoFrame.Event(it.type, it.slot, it.by, it.team, it.regionId, it.phase) },
 )
 
-fun RoundResult.toRoundEnd(roundNumber: Int, slots: List<IoSlot>) =
-    IoFrame.RoundEnd(roundNumber, winnerTeam, reason, playerResults(slots), teamFrames())
+fun RoundResult.toRoundEnd(roundNumber: Int, slots: List<IoSlot>, score: MatchScore, nextAt: Long?) =
+    IoFrame.RoundEnd(roundNumber, winnerTeam, reason, playerResults(slots), teamFrames(score), nextAt)
 
 /** Online wins are on no board yet. */
-fun RoundResult.toMatchEnd(slots: List<IoSlot>) =
-    IoFrame.MatchEnd(winnerTeam, countsForHighscore = false, playerResults(slots), teamFrames())
+fun MatchScore.toMatchEnd(slots: List<IoSlot>): IoFrame.MatchEnd =
+    total().let { IoFrame.MatchEnd(it.winnerTeam, countsForHighscore = false, it.playerResults(slots), it.teamFrames(this)) }
 
 private fun RoundResult.playerResults(slots: List<IoSlot>) =
     results.map { IoFrame.PlayerResult(it.slot, slots[it.slot].userId, it.points, it.kills, it.landTiles) }
 
-private fun RoundResult.teamFrames() =
-    teamResults.map { IoFrame.Team(it.team, it.score, it.isAlive, roundsWon = if (it.team == winnerTeam) 1 else 0) }
+private fun RoundResult.teamFrames(score: MatchScore) =
+    teamResults.map { IoFrame.Team(it.team, it.score, it.isAlive, score.roundsWon(it.team)) }
+
+private fun Pickup.toFrame() = IoFrame.Pickup(id, type, tile, expiresAt)
 
 private fun IoSlot.toFrame() = IoFrame.Slot(slot, userId, isBot, standIn, team, shade, slice)
 
 /** Two decimals of a tile are less than a pixel; three of an angle are 0.06 degrees. */
-private fun SnailRow.toRow(): List<Number> = listOf(slot, rounded(x, 100), rounded(y, 100), rounded(angle, 1000), if (isProtected) FLAG_PROTECTED else 0)
+private fun SnailRow.toRow(): List<Number> = listOf(slot, rounded(x, 100), rounded(y, 100), rounded(angle, 1000), flags())
+
+private fun SnailRow.flags(): Int = (if (isProtected) FLAG_PROTECTED else 0) or (if (isBoosted) FLAG_BOOSTED else 0)
 
 private fun rounded(value: Double, steps: Int): Double = round(value * steps) / steps
 

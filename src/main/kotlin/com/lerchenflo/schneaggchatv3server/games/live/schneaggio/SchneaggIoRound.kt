@@ -3,9 +3,11 @@ package com.lerchenflo.schneaggchatv3server.games.live.schneaggio
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot.BotBrain
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot.BotSenses
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot.BotSkill
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.ExtraSpots
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapGenerator
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Drive
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Extras
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Homes
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Lives
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Pose
@@ -40,7 +42,8 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     private val zone = ZoneKeeper(world, zonePlan)
     private val homes = Homes(world, zonePlan)
     private val lives = Lives(world, homes, settings.respawn)
-    private val drive = Drive(world, lives, zone)
+    private val extras = Extras(world, if (settings.extras) ExtraSpots.choose(map, Random(seed)) else emptyMap())
+    private val drive = Drive(world, lives, zone, extras)
     private val scoring = Scoring(world, startsAt)
 
     /** How well the bot of each slot plays. */
@@ -54,6 +57,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     private var lastScores = scoring.rows()
     private var regionChanges: List<RegionOwner> = emptyList()
     private var haveSlotsChanged = false
+    private var lastExtras = ExtraState(emptyList(), emptyList(), emptyList())
 
     /** Set when the round is over. */
     var result: RoundResult? = null
@@ -61,6 +65,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
 
     init {
         homes.placeStartHomes()
+        extras.advance(startsAt)
         world.changes.drain()
     }
 
@@ -71,6 +76,9 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
         snail.targetAngle = angle
         return true
     }
+
+    /** False when the snail is dead or holds nothing it can use. */
+    fun useExtra(slot: Int, now: Long): Boolean = result == null && world.snails[slot].let { it.isAlive && extras.use(it, now) }
 
     /** Lets a bot steer for a human who lost the connection, until they are back. */
     fun setStandIn(slot: Int, isStandIn: Boolean) {
@@ -97,6 +105,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
         snails = snailRows(),
         scores = scoring.rows(),
         regionOwners = scoring.ownedRegions(),
+        extras = extras.state(),
         slots = slots,
         dead = world.snails.filter { !it.isAlive }.map { DeadRow(it.slot, it.respawnAt) },
     )
@@ -105,6 +114,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
         val teamsBefore = teamsInGame()
         val isPhaseEnd = zone.advance(now)
         lives.respawnDueSnails(now)
+        extras.advance(now)
         steerBots(now)
         drive.moveAll(now, millis = (now - lastTickAt).coerceIn(0, IoTuning.MAX_STEP_MILLIS))
         homes.replaceLostHomes(now, isPhaseEnd)
@@ -115,7 +125,11 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     }
 
     private fun steerBots(now: Long) {
-        world.snails.filter { it.isAlive && isSteeredByBot(slots[it.slot]) }.forEach { it.targetAngle = brains[it.slot].steer(now) }
+        world.snails.filter { it.isAlive && isSteeredByBot(slots[it.slot]) }.forEach { snail ->
+            val brain = brains[snail.slot]
+            snail.targetAngle = brain.steer(now)
+            if (brain.isThreatened && snail.held?.type == ExtraType.BOOST) extras.use(snail, now)
+        }
     }
 
     /** Null while the round goes on. When the last teams die together, the best of them wins. */
@@ -132,6 +146,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     private fun report(): TickResult {
         val changes = world.changes.drain()
         val scores = scoring.rows()
+        val extraState = extras.state()
         return TickResult(
             tick = tickNumber++,
             snails = snailRows(),
@@ -140,11 +155,15 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
             ownerChanges = world.ownerRuns(changes.changedTiles),
             scores = scores.takeIf { it != lastScores },
             regionOwners = regionChanges.takeIf { it.isNotEmpty() },
+            pickups = extraState.pickups.takeIf { it != lastExtras.pickups },
+            held = extraState.held.takeIf { it != lastExtras.held },
+            effects = extraState.effects.takeIf { it != lastExtras.effects },
             slots = slots.takeIf { haveSlotsChanged },
             feed = changes.feed,
             roundEnd = result,
         ).also {
             lastScores = scores
+            lastExtras = extraState
             regionChanges = emptyList()
             haveSlotsChanged = false
         }
@@ -153,7 +172,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     private fun teamsInGame(): List<Int> = (0 until teamCount).filter(lives::isTeamInGame)
 
     private fun snailRows(): List<SnailRow> = world.snails.filter { it.isAlive }
-        .map { SnailRow(it.slot, it.pose.x, it.pose.y, it.pose.angle, it.isProtected(lastTickAt)) }
+        .map { SnailRow(it.slot, it.pose.x, it.pose.y, it.pose.angle, it.isProtected(lastTickAt), it.isBoosted) }
 
     private fun isSteeredByBot(slot: IoSlot): Boolean = slot.isBot || slot.standIn
 

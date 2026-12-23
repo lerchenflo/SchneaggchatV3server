@@ -13,6 +13,8 @@ sealed class IoFrame(val t: String) {
     data class RoundStart(
         val round: Int,
         val roundsToWin: Int,
+        /** Rows [team, rounds won so far]. */
+        val roundsWon: List<List<Int>>,
         val startsAt: Long,
         val protectionUntil: Long,
         val endsAt: Long,
@@ -32,6 +34,9 @@ sealed class IoFrame(val t: String) {
         val snails: List<List<Number>>,
         val scores: List<List<Int>>,
         val regionOwners: List<List<Int>>,
+        val pickups: List<Pickup>,
+        val held: List<HeldExtra>,
+        val effects: List<ExtraEffect>,
         val dead: List<List<Number?>>,
     ) : IoFrame("snapshot")
 
@@ -45,6 +50,9 @@ sealed class IoFrame(val t: String) {
         val own: List<List<Int>>,
         val scores: List<List<Int>>?,
         val regionOwners: List<List<Int>>?,
+        val pickups: List<Pickup>?,
+        val held: List<HeldExtra>?,
+        val effects: List<ExtraEffect>?,
         val slots: List<Slot>?,
         val feed: List<Event>,
     ) : IoFrame("tick")
@@ -55,6 +63,8 @@ sealed class IoFrame(val t: String) {
         val reason: EndReason,
         val results: List<PlayerResult>,
         val teamResults: List<Team>,
+        /** When the next round is announced, null after the last one. */
+        val nextAt: Long?,
     ) : IoFrame("roundEnd")
 
     data class MatchEnd(
@@ -79,6 +89,9 @@ sealed class IoFrame(val t: String) {
     data class Region(val id: Int, val type: RegionType, val ring: Ring, val slice: Int?, val points: Int)
 
     data class Slot(val slot: Int, val userId: String?, val bot: Boolean, val standIn: Boolean, val team: Int, val shade: Int, val slice: Int)
+
+    /** [idx] is the tile it lies on. */
+    data class Pickup(val id: Int, val type: ExtraType, val idx: Int, val expiresAt: Long)
 
     data class ZoneStep(val startAt: Long, val endAt: Long, val fromRadius: Double, val toRadius: Double)
 

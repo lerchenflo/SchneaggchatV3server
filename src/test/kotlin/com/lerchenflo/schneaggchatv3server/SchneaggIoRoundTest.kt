@@ -1,6 +1,8 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.EndReason
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ExtraState
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ExtraType
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedType
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoMode
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSeat
@@ -69,6 +71,7 @@ class SchneaggIoRoundTest {
         private val trails = snapshot.trails.associate { it.slot to it.tiles }.toMutableMap()
         private val regionOwners = snapshot.regionOwners.associate { it.regionId to it.team }.toMutableMap()
         private var scores = snapshot.scores
+        private var extras = snapshot.extras
 
         fun receive(tick: TickResult) {
             tick.clearedTrails.forEach(trails::remove)
@@ -76,15 +79,29 @@ class SchneaggIoRoundTest {
             tick.ownerChanges.forEach { run -> repeat(run.length) { owners[run.start + it] = run.ownerSlot } }
             tick.regionOwners?.forEach { if (it.team < 0) regionOwners.remove(it.regionId) else regionOwners[it.regionId] = it.team }
             tick.scores?.let { scores = it }
+            extras = ExtraState(tick.pickups ?: extras.pickups, tick.held ?: extras.held, tick.effects ?: extras.effects)
         }
 
-        private fun state() = listOf(owners, trails, regionOwners, scores)
+        private fun state() = listOf(owners, trails, regionOwners, scores, extras)
 
         override fun equals(other: Any?) = other is ReceivedBoard && state() == other.state()
 
         override fun hashCode() = state().hashCode()
 
         override fun toString() = state().toString()
+    }
+
+    @Test
+    fun `extras lie there from the start, unless they are switched off`() {
+        val slots = seats.size
+        val types = round().snapshot().extras.pickups.groupingBy { it.type }.eachCount()
+        assertEquals(ExtraType.entries.associateWith { slots }, types, "one of each for every slice")
+        assertFalse(round().useExtra(slot = 0, now = startsAt), "nothing in the hand")
+
+        val without = round(settings = IoSettings(extras = false))
+        val nothing = ExtraState(emptyList(), emptyList(), emptyList())
+        assertEquals(nothing, without.snapshot().extras)
+        assertTrue(playToEnd(without).all { it.pickups == null && it.held == null && it.effects == null })
     }
 
     @Test
