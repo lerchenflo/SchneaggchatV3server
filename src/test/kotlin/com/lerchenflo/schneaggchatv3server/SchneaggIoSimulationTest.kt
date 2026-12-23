@@ -70,6 +70,8 @@ class SchneaggIoSimulationTest {
         assertTrue(rounds.all { it.result.reason != EndReason.ABORTED })
         assertTrue(rounds.count { it.result.winnerTeam == null } <= rounds.size / 20, "draws are rare")
         assertTrue(rounds.sumOf { it.stuckSnails } <= rounds.size / 20, "bots don't get stuck")
+        assertTrue(rounds.count { round -> round.result.teamResults.none { it.isAlive } } <= rounds.size / 50, "all snails rarely die together")
+        assertTrue(medianSeconds(rounds.filter { it.setup == setups.first() }) > 110, "small rounds use most of their time")
         setups.forEach { setup -> assertFairSlices(rounds.filter { it.setup == setup }) }
     }
 
@@ -127,12 +129,14 @@ class SchneaggIoSimulationTest {
         )
     }
 
+    private fun medianSeconds(rounds: List<PlayedRound>): Double = rounds.map { it.seconds }.sorted()[rounds.size / 2]
+
     private fun printReport(name: String, rounds: List<PlayedRound>) {
-        val lengths = rounds.map { it.seconds }.sorted()
+        val lengths = rounds.map { it.seconds }
         val feed = rounds.flatMap { it.feed }.groupingBy { it }.eachCount().toSortedMap()
         val wins = rounds.groupingBy { it.result.winnerTeam }.eachCount().toSortedMap(nullsLast())
         println("== $name: ${rounds.size} rounds")
-        println("length s: min ${lengths.first()}, median ${lengths[lengths.size / 2]}, average %.0f, max ${lengths.last()}".format(lengths.average()))
+        println("length s: min ${lengths.min()}, median ${medianSeconds(rounds)}, average %.0f, max ${lengths.max()}".format(lengths.average()))
         println("end: ${rounds.groupingBy { it.result.reason }.eachCount()}, wins per team $wins, wins per slice ${winsPerSlice(rounds)}, " +
             "wins per skill ${rounds.flatMap { it.winnerSkills }.groupingBy { it }.eachCount().toSortedMap()}")
         println("events per round: " + feed.map { (type, count) -> "$type %.1f".format(count.toDouble() / rounds.size) }.joinToString())
