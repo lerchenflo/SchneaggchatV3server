@@ -28,6 +28,7 @@ object ClientFrameParser {
         val fields = FrameFields(node)
         return when (val type = fields.string("type")) {
             "hello" -> ClientFrame.Hello(fields.int("protocol"))
+            "time" -> ClientFrame.Time(fields.int("id"))
             "createLobby" -> ClientFrame.CreateLobby(fields.string("gameId"), fields.enum("visibility"))
             "joinLobby" -> ClientFrame.JoinLobby(
                 lobbyId = fields.id("lobbyId"),

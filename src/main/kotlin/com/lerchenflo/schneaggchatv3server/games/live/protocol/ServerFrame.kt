@@ -13,7 +13,11 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
         val serverTime: Long,
         val games: List<GameInfo>,
         val lobbyId: String?,
+        /** What an app may use beyond the first version of protocol 1, see [LiveFeatures]. */
+        val features: List<String>,
     ) : ServerFrame("welcome")
+
+    data class Time(val id: Int, val serverTime: Long) : ServerFrame("time")
 
     data class Online(val friendIds: List<String>, val total: Int) : ServerFrame("online")
 

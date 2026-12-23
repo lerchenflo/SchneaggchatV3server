@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.repository.UserRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendship
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
+import com.lerchenflo.schneaggchatv3server.util.Json
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -244,5 +245,17 @@ class LiveSocketHandlerTest {
         repeat(50) { connection.sendLobbyState("again$it$state") }
         held.toList().forEach { it.run() }
         assertEquals(listOf("49$state", "game", "again49$state"), sent)
+    }
+
+    @Test
+    fun `an app may ask for the clock of the server`() {
+        val socket = Socket()
+        val welcome = socket.sent.map(Json.mapper::readTree).first { it.get("type").stringValue() == "welcome" }
+        assertTrue("time" in welcome.get("features").toList().map { it.stringValue() })
+
+        world.time += 1_234
+        socket.send("""{"type":"time","id":5}""")
+        val answer = Json.mapper.readTree(socket.sent.last())
+        assertEquals(listOf("time", "5", "${world.time}"), listOf("type", "id", "serverTime").map { answer.get(it).asString() })
     }
 }

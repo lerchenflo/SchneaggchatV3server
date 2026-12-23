@@ -22,6 +22,8 @@ Changes while building:
 - **Schneaggguess live pins** (setting `livePins`, BOOL, default true): a player sends `pin { round, lat, long }` while choosing a place. Spectators and players who are out get `pin { round, userId, lat, long }`, at most one per player every 200 ms, the newest place wins; `snapshot.pins: [{ userId, lat, long }]` for those who come later. Whoever still plays never gets one, also not after the own guess. A pin that comes too late or with the setting off is ignored without an error.
 - **`GET /games/live/overview`** (login token) -> `{ playersOnline, openLobbies, runningMatches }`: connected people in a lobby or match, lobbies the user may see and whose match has not started, all matches of the server.
 - **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. `hillFactor` is 1 (slower hills are not built).
+- **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`. Client frame `time { id }` is answered with `time { id, serverTime }`.
+- `steer` takes optional `x` and `y` (tile units, both or none): where the app has its own snail. The server's snail then follows these positions instead of driving by itself. It never gets faster, enters every tile on the way and stays out of rocks. Reports more than 5 tiles apart, an app more than 500 ms behind or one that stands still: the server drives on by `angle`, until a report is ahead of its snail and near it. All numbers: `IoTuning`.
 - `steer` of a dead or stood-in snail does nothing and is no error. A round starts 3 s after `roundStart`.
 - Schneagg.io writes no wins for now (user 2026-12-23: online wins count on no board yet), so `countsForHighscore` is always false; D13, D14 and 8.10 wait.
 - All people gone: bots steer on, after 60 s the lobby ends the match (`MATCH_ABORTED`) as in every game.
@@ -315,7 +317,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 
 | `t` | fields | who | notes |
 |---|---|---|---|
-| `steer` | `angle: Double` | player | target heading in radians, 0 = +x (east), pi/2 = +y (south, screen down). Send on change, max 20/s. |
+| `steer` | `angle: Double`, `x: Double?`, `y: Double?` | player | target heading in radians, 0 = +x (east), pi/2 = +y (south, screen down). Send on change, with a position also every 50 to 100 ms, max 20/s. |
 | `useExtra` | - | player | BOOST or LANTERN; nothing to use = `NO_EXTRA`; EXTRA_LIFE works by itself |
 | `takeOver` | `slot: Int` | spectator | night 2, drop-in (D16) |
 | `sizeVote` | `vote: TOO_SMALL \| JUST_RIGHT \| TOO_BIG` | player | night 2, phase ENDED, one per user |

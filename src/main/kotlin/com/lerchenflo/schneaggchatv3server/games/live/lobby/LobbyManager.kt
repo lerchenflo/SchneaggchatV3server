@@ -13,6 +13,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LeaveReason
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveFeatures
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -108,6 +109,7 @@ class LobbyManager(
                     serverTime = now(),
                     games = catalog.values.map { it.toGameInfo() },
                     lobbyId = lobby?.id?.toHexString(),
+                    features = LiveFeatures.ALL,
                 )
             )
             onlineChanged = true
@@ -164,7 +166,7 @@ class LobbyManager(
                 is ClientFrame.JoinLobby -> join(connection, find(frame.lobbyId), frame.asSpectator)
                 is ClientFrame.AnswerInvite -> answerInvite(connection, frame)
                 is ClientFrame.Hello -> refuse(ErrorCode.BAD_MESSAGE, "Hello was already said")
-                is ClientFrame.Game -> Unit
+                is ClientFrame.Game, is ClientFrame.Time -> Unit
                 is ClientFrame.LeaveLobby -> leave(lobbyOf(userId), userId, LeaveReason.LEFT)
                 is ClientFrame.Kick -> kick(lobbyOf(userId), userId, frame.userId)
                 is ClientFrame.Invite -> invite(lobbyOf(userId), connection, frame)

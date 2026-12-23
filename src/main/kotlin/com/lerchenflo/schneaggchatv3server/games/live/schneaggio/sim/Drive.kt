@@ -26,7 +26,7 @@ class Drive(private val world: World, private val lives: Lives, private val zone
     }
 
     private fun move(snail: Snail, millis: Long): List<Int> {
-        val step = Movement.step(world.map, snail.pose, snail.targetAngle, millis, snail.speed)
+        val step = snail.reportedPath.step(world.map, snail.pose, snail.targetAngle, millis, snail.speed)
         snail.pose = step.pose
         return step.entered
     }

@@ -68,7 +68,7 @@ class LiveHostileInputTest {
 
     @Test
     fun `schneagg io`() = SchneaggIoLiveDefinition().let { game ->
-        attack(game, { game.now = it }, 2, "tick", HostileFrame("steer", numbers("angle", -4..4)))
+        attack(game, { game.now = it }, 2, "tick", HostileFrame("steer", numbers("angle", -4..4)), HostileFrame("steer", numbers("angle", -4..4), numbers("x", 0..80), numbers("y", 0..80)))
     }
 
     @Test

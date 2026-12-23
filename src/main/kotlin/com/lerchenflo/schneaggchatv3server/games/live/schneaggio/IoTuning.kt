@@ -14,6 +14,17 @@ object IoTuning {
     /** The newest trail tiles never count as a self crash: driving along a tile edge touches them again. */
     const val SELF_CRASH_GRACE_TILES = 3
 
+    // Positions reported by the app
+    /** How far the app's snail may be behind the clock before the server drives on without it. */
+    const val MAX_BEHIND_MILLIS = 500L
+    /** After a gap the server's snail drives at most this much faster to where the app is. */
+    const val CATCH_UP_FACTOR = 2
+    /** Between two reports, in tiles: more than a boosted snail drives in [MAX_BEHIND_MILLIS], else it would never be caught up with after a gap. */
+    const val MAX_REPORT_GAP = 5.0
+    const val FRESH_REPORT_MILLIS = 300L
+    /** The server's snail waits for a slow app at most this often. */
+    const val WAIT_PAUSE_MILLIS = 5_000L
+
     // Life and death
     const val START_PROTECTION_MILLIS = 5_000L
     const val RESPAWN_MILLIS = 3_000L

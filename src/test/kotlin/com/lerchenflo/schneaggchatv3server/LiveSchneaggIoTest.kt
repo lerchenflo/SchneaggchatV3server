@@ -121,7 +121,7 @@ class LiveSchneaggIoTest {
         world.pass(1_000)
         assertEquals(target, abs(angleOf(anna)), 0.01)
         assertEquals("NOT_PLAYER", watcher.run { send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}"""); steer(1.0) })
-        listOf("""{"t":"steer"}""", """{"t":"steer","angle":"1"}""", """{"t":"steer","angle":1e999}""", """{"t":"x"}""", "{}").forEach { assertEquals("BAD_MESSAGE", anna.game(it), it) }
+        listOf("""{"t":"steer"}""", """{"t":"steer","angle":"1"}""", """{"t":"steer","angle":1e999}""", """{"t":"steer","angle":1,"x":5}""", """{"t":"steer","angle":1,"x":5,"y":"5"}""", """{"t":"steer","angle":1,"x":1e999,"y":5}""", """{"t":"x"}""", "{}").forEach { assertEquals("BAD_MESSAGE", anna.game(it), it) }
     }
 
     @Test

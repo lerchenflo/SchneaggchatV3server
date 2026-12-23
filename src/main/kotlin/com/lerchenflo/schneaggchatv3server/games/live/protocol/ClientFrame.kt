@@ -5,6 +5,8 @@ import tools.jackson.databind.JsonNode
 
 /** Everything a client may send on `/gamews` (plan section 4.1), checked for types and lengths by [ClientFrameParser]. */
 sealed interface ClientFrame {
+    /** Asks for the server's clock; [id] comes back with the answer. */
+    data class Time(val id: Int) : ClientFrame
     data class Hello(val protocol: Int) : ClientFrame
     data class CreateLobby(val gameId: String, val visibility: Visibility) : ClientFrame
     data class JoinLobby(val lobbyId: ObjectId, val asSpectator: Boolean) : ClientFrame
