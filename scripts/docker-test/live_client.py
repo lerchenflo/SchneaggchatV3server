@@ -581,8 +581,13 @@ def play_jass_match(player, think=(.5, 2)):
             return hand
         played = hand['step']
         time.sleep(random.uniform(*think))
+        phase, steigern = states[played]['phase'], states[played]['steigern']
         if hand['playable']:
             player.game(t='play', step=played, weis=True, **random.choice(hand['playable']))
+        elif phase == 'BIDDING':
+            player.game(t='bid', step=played, points=steigern['nextBid']) if random.random() < .4 else player.game(t='pass', step=played)
+        elif phase == 'LAYING_AWAY':
+            player.game(t='layAway', step=played, cards=random.sample(hand['cards'], 6))
         else:
             player.game(t='call', step=played, call=random.choice(states[played]['possibleCalls']))
 

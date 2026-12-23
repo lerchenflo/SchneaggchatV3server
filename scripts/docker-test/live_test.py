@@ -584,6 +584,54 @@ def jass(*everybody):
     check(not open_weis, 'cards of a Weis only after the first trick', open_weis[:1])
 
 
+def jass_steigern(*everybody):
+    """A whole match of three people: bidding, middle, house suit; the hidden cards never come out early."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host, *others = players
+    lobby_id = make_lobby(host, *others)
+    host.socket.send(type='setGame', gameId='JASS_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'JASS_LIVE')
+    host.socket.send(type='setSettings', settings={'variant': 'STEIGERN', 'target': '500', 'minBid': '500'})
+    lobby = host.wait_lobby(lambda l: l['settings']['variant'] == 'STEIGERN')
+    equal(lobby and lobby['botCount'], 0, 'steigern: three seats')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    for player in players:
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(players))
+    host.socket.send(type='start')
+    first = watcher.wait_game('state', 10)
+    check(first and first['phase'] == 'BIDDING' and len(first['steigern']['middle']) == 3 and first['goals'] is None, 'the bidding starts with three open cards', first)
+    bidder = next(p for p in players if p.id == first['seats'][first['currentSeat']]['userId'])
+    bidder.wait_game('hand', 5)
+    equal(bidder.ask_game(t='bid', step=first['step'], points=490), 'BAD_MOVE', 'a bid below the minimum')
+    equal(watcher.ask_game(t='bid', step=first['step'], points=500), 'NOT_PLAYER', 'a bid of a spectator')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_jass_match(p, (0, .05))})) for p in players]
+    [t.start() for t in threads]
+    [t.join(280) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for all', (end, ends))
+    if not end:
+        return
+    winner = end['winnerTeam']
+    check(end['totals'][winner] >= end['goals'][winner] and end['totals'][1 - winner] < end['goals'][1 - winner], 'the first to the own goal wins', end)
+    states = watcher.games('state')
+    decided = next(s for s in states if s['phase'] == 'LAYING_AWAY')
+    hidden = cards_in(decided['steigern']['middle'][3:])
+    bidding = [s for s in states if s['phase'] == 'BIDDING' and s['steigern']['middle'] == decided['steigern']['middle'][:3]]
+    steps = {s['step'] for s in bidding}
+    early = [f for p in players for f in p.games('hand') if f['step'] in steps] + bidding
+    check(len(hidden) == 3 and bidding and not any(set(hidden) & set(cards_in(f)) for f in early), 'nobody gets the hidden cards during the bidding')
+    solo = decided['seats'][decided['steigern']['highestSeat']]['userId']
+    check(all(not f['laidAway'] for p in players if p.id != solo for f in p.games('hand')), 'only the solo player knows what was laid away')
+    called = [s for s in states if s['call']]
+    check(all(s['multiplier'] == (2 if s['round'] == 1 or s['call'] == s['steigern']['houseSuit'] else 1) for s in called), 'round 1 and the house suit count double')
+
+
 def jass_with_bots(alone):
     """One person and three computer players: the first two tricks."""
     alone.connect()
@@ -1072,14 +1120,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 83)]
+    names = [f'live{i}' for i in range(1, 87)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (jass_steigern, 4), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
