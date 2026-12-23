@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.blockfall
 
+import com.fasterxml.jackson.annotation.JsonInclude
+
 /** Payloads of the `game` frames (docs/live-blockfall-frames.md). */
 sealed class BlockfallFrame(val t: String) {
 
@@ -21,15 +23,18 @@ sealed class BlockfallFrame(val t: String) {
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : BlockfallFrame("matchEnd")
 
-    /** [next] is the number of the piece that falls now, [pending] the garbage on its way. */
+    /**
+     * [next] is the number of the piece that falls now, [pending] the garbage on its way. An empty
+     * [pending] and a false [isOut] are left out: this is sent after every piece of every player.
+     */
     data class PlayerBoard(
         val userId: String,
         val next: Int,
         val cells: String,
         val score: Int,
         val lines: Int,
-        val pending: List<Garbage>,
-        val isOut: Boolean,
+        @get:JsonInclude(JsonInclude.Include.NON_DEFAULT) val pending: List<Garbage>,
+        @get:JsonInclude(JsonInclude.Include.NON_DEFAULT) val isOut: Boolean,
     )
 
     /**
