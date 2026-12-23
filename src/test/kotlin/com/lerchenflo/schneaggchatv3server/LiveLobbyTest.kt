@@ -2,7 +2,6 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.FrameRateLimit
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
@@ -47,7 +46,7 @@ class LiveLobbyTest {
             override val tickMillis = 100L
             override fun onInput(userId: ObjectId, payload: JsonNode) {
                 when (payload.get("t").stringValue()) {
-                    "finish" -> context.finish(GameResults(mapOf("won" to userId.toHexString()), listOf(ServerScore(userId, Game.SCHNEAGG_IO, 1, 0))))
+                    "finish" -> context.finish(mapOf("won" to userId.toHexString()), listOf(ServerScore(userId, Game.SCHNEAGG_IO, 1, 0)))
                     "crash" -> error("bug")
                     "shout" -> context.broadcast(mapOf("t" to "shout"))
                     else -> context.sendError(userId, "NO_SUCH_MOVE", "?")

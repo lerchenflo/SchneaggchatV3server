@@ -271,7 +271,7 @@ interface LiveGameContext {
     fun send(userId: ObjectId, payload: Any)
     fun sendError(userId: ObjectId, code: String, ref: String?)
     fun promoteToPlayer(userId: ObjectId)               // drop-in: SPECTATOR -> PLAYER
-    fun finish(results: GameResults)                    // -> ENDED; LiveResults writes wins
+    fun finish(matchEnd, scores = emptyList())          // sends matchEnd -> ENDED; LiveResults writes the scores
 }
 
 data class GameResults(val summary: Any, val winners: List<ObjectId>, val countsForHighscore: Boolean)
