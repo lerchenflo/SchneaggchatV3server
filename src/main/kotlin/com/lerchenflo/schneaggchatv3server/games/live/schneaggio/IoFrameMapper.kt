@@ -73,15 +73,17 @@ fun TickResult.toFrame() = IoFrame.Tick(
     feed = feed.map { IoFrame.Event(it.type, it.slot, it.by, it.team, it.regionId, it.phase) },
 )
 
-fun RoundResult.toRoundEnd(roundNumber: Int, slots: List<IoSlot>, score: MatchScore, nextAt: Long?) =
-    IoFrame.RoundEnd(roundNumber, winnerTeam, reason, playerResults(slots), teamFrames(score), nextAt)
+fun RoundResult.toRoundEnd(roundNumber: Int, slots: List<IoSlot>, mode: IoMode, score: MatchScore, nextAt: Long?) =
+    IoFrame.RoundEnd(roundNumber, winnerTeam, reason, playerResults(slots, mode), teamFrames(score), nextAt)
 
 /** Online wins are on no board yet. */
-fun MatchScore.toMatchEnd(slots: List<IoSlot>): IoFrame.MatchEnd =
-    total().let { IoFrame.MatchEnd(it.winnerTeam, countsForHighscore = false, it.playerResults(slots), it.teamFrames(this)) }
+fun MatchScore.toMatchEnd(slots: List<IoSlot>, mode: IoMode): IoFrame.MatchEnd =
+    total().let { IoFrame.MatchEnd(it.winnerTeam, countsForHighscore = false, it.playerResults(slots, mode), it.teamFrames(this)) }
 
-private fun RoundResult.playerResults(slots: List<IoSlot>) =
-    results.map { IoFrame.PlayerResult(it.slot, slots[it.slot].userId, it.points, it.kills, it.landTiles) }
+private fun RoundResult.playerResults(slots: List<IoSlot>, mode: IoMode) = results.map {
+    val slot = slots[it.slot]
+    IoFrame.PlayerResult(it.slot, slot.userId, slot.team.takeIf { mode == IoMode.TEAMS }, it.points, it.kills, it.landTiles)
+}
 
 private fun RoundResult.teamFrames(score: MatchScore) =
     teamResults.map { IoFrame.Team(it.team, it.score, it.isAlive, score.roundsWon(it.team)) }
