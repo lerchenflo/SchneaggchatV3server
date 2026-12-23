@@ -1,9 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.oddoneout
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutFrame.Standing
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -59,7 +60,7 @@ class OddOneOutMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = players[userId] ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = players[userId] ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "tap" -> tap(player, fields.int("round"), fields.int("index"), fields.int("reactionMillis").toLong())
@@ -167,19 +168,12 @@ class OddOneOutMatch(
         val standings = standings()
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val matchEnd = OddOneOutFrame.MatchEnd(winners, standings)
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     /** Best first; players who are equal in everything share a place. */
-    private fun standings(): List<Standing> {
-        val sorted = players.values.sortedWith(ORDER)
-        var place = 1
-        return sorted.mapIndexed { index, player ->
-            if (index > 0 && ORDER.compare(sorted[index - 1], player) != 0) place = index + 1
-            Standing(player.hex, place, player.points, player.bestReaction)
-        }
-    }
+    private fun standings(): List<Standing> =
+        players.values.ranked(ORDER) { player, place -> Standing(player.hex, place, player.points, player.bestReaction) }
 
     companion object {
         const val FIRST_ROUND_MS = 3_000L
@@ -192,7 +186,6 @@ class OddOneOutMatch(
         /** Nobody sees and taps faster. */
         const val FASTEST_REACTION_MS = 150L
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_TAPPED = "ALREADY_TAPPED"
         const val BAD_TAP = "BAD_TAP"

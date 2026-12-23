@@ -1,8 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.games.live.yatzi
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -26,10 +29,9 @@ class YatziMatch(
         var missedTurns = 0
         var isSkipped = false
 
-        /** Null while connected. */
-        var goneSince: Long? = null
+        val presence = Presence()
 
-        fun isPlaying(now: Long): Boolean = !isSkipped && goneSince.let { it == null || now - it < COME_BACK_MS }
+        fun isPlaying(now: Long): Boolean = !isSkipped && !presence.isGoneForGood(now)
     }
 
     /** In turn order, with a random first player. */
@@ -49,7 +51,7 @@ class YatziMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = playerOf(userId) ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = playerOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "roll" -> roll(player, fields.int("turn"), fields.ints("keep", maxSize = YATZI_DICE).toSet())
@@ -88,15 +90,14 @@ class YatziMatch(
 
     override fun onDisconnect(userId: ObjectId) {
         val player = playerOf(userId) ?: return
-        if (player.goneSince != null) return
-        player.goneSince = now()
+        player.presence.lost(now())
         context.broadcast(state())
     }
 
     override fun onArrive(userId: ObjectId) {
         val player = playerOf(userId)
-        if (player?.goneSince != null) {
-            player.goneSince = null
+        if (player?.presence?.goneSince != null) {
+            player.presence.back()
             context.broadcast(state())
         }
         context.send(userId, state())
@@ -108,8 +109,7 @@ class YatziMatch(
 
     override fun tick(nowMillis: Long) {
         if (endWhenAlone(nowMillis)) return
-        // A move the app sends in the last moment still has to arrive
-        if (nowMillis >= turnEndsAt + LATE_MOVE_MS) missTurn()
+        if (nowMillis >= turnEndsAt + LATE_INPUT_MS) missTurn()
     }
 
     /** The last one who is there wins; with nobody left there is no winner. */
@@ -118,7 +118,7 @@ class YatziMatch(
         when (playing.size) {
             0 -> context.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more")
             // Alone, but the connection is lost as well: they still have time to come back
-            1 -> if (playing.single().goneSince == null) finish(lastPlayer = playing.single()) else return false
+            1 -> if (playing.single().presence.goneSince == null) finish(lastPlayer = playing.single()) else return false
             else -> return false
         }
         return true
@@ -154,17 +154,13 @@ class YatziMatch(
             standings = standings,
             players = playerFrames(),
         )
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     /** Best first, equal totals share a place. The [lastPlayer] is first whatever the points say. */
     private fun standings(lastPlayer: Player?): List<YatziFrame.Standing> {
-        val ranked = players.filter { it !== lastPlayer }.sortedByDescending { totalOf(it) }
-        val first = listOfNotNull(lastPlayer?.let { YatziFrame.Standing(it.hex, place = 1, totalOf(it)) })
-        return first + ranked.map { player ->
-            YatziFrame.Standing(player.hex, place = first.size + 1 + ranked.count { totalOf(it) > totalOf(player) }, totalOf(player))
-        }
+        val order = compareByDescending<Player> { it === lastPlayer }.thenByDescending { totalOf(it) }
+        return players.ranked(order) { player, place -> YatziFrame.Standing(player.hex, place, totalOf(player)) }
     }
 
     // ── State ──
@@ -175,7 +171,7 @@ class YatziMatch(
 
     private fun playerFrames() = players.map { player ->
         val card = game.cards[player.index]
-        YatziFrame.Player(player.hex, card.scores, card.upperScore, card.bonus, card.totalScore, player.goneSince, player.isSkipped)
+        YatziFrame.Player(player.hex, card.scores, card.upperScore, card.bonus, card.totalScore, player.presence.goneSince, player.isSkipped)
     }
 
     private fun state() = YatziFrame.State(
@@ -189,11 +185,8 @@ class YatziMatch(
     )
 
     companion object {
-        const val COME_BACK_MS = 30_000L
-        const val LATE_MOVE_MS = 1_000L
         const val MAX_MISSED_TURNS = 3
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"
     }

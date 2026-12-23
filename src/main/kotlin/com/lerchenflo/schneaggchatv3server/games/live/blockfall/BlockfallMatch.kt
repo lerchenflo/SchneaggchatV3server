@@ -1,8 +1,9 @@
 package com.lerchenflo.schneaggchatv3server.games.live.blockfall
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -52,7 +53,7 @@ class BlockfallMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = playerOf(userId) ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = playerOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "lock" -> lock(player, fields.int("number"), fields.int("rotation"), fields.int("row"), fields.int("col"))
@@ -132,9 +133,8 @@ class BlockfallMatch(
     override fun tick(nowMillis: Long) {
         if (nowMillis < startsAt) return
         players.filter { it.isPlaying }.forEach { player ->
-            val goneSince = player.presence.goneSince
             when {
-                goneSince != null && nowMillis - goneSince >= COME_BACK_MS -> knockOut(player)
+                player.presence.isGoneForGood(nowMillis) -> knockOut(player)
                 nowMillis - player.fallingSince >= longestFall(player) -> land(player, player.straightDown(pieceAt(player.next)))
             }
         }
@@ -161,21 +161,14 @@ class BlockfallMatch(
     private fun finish() {
         val standings = standings()
         val matchEnd = BlockfallFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     /** Who played longest, then the score; players who are equal in both share a place. */
     private fun standings(): List<BlockfallFrame.Standing> {
         val order = compareByDescending<BlockfallPlayer> { it.outAt ?: Long.MAX_VALUE }.thenByDescending { it.score }
-        return players.sortedWith(order).map { player ->
-            BlockfallFrame.Standing(
-                userId = player.hex,
-                place = 1 + players.count { order.compare(it, player) < 0 },
-                score = player.score,
-                lines = player.lines,
-                survivedMillis = (player.outAt ?: now()) - startsAt,
-            )
+        return players.ranked(order) { player, place ->
+            BlockfallFrame.Standing(player.hex, place, player.score, player.lines, survivedMillis = (player.outAt ?: now()) - startsAt)
         }
     }
 
@@ -190,13 +183,11 @@ class BlockfallMatch(
         /** Nobody lands more than ten pieces per second on average. */
         const val MIN_PIECE_MS = 100L
         const val LATE_LOCK_MS = 3_000L
-        const val COME_BACK_MS = 30_000L
 
         /** The app's speed (games/domain/tetris/TetrisEngine.kt). */
         const val FASTER_EVERY_MS = 30_000L
         const val MAX_SPEED = 3L
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val NOT_RUNNING = "NOT_RUNNING"
         const val OUT = "OUT"
         const val BAD_LOCK = "BAD_LOCK"

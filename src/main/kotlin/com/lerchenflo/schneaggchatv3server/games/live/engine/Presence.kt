@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.engine
 
-/** Whether a player is there, for games that go on early when nobody has anything left to do. */
+/** Whether a player is there, and how long the others wait when not. The same for every game. */
 class Presence {
     /** Null while connected. */
     var goneSince: Long? = null
@@ -24,7 +24,11 @@ class Presence {
     /** A short connection loss doesn't cost anybody the round. Nobody waits for a player who left on purpose. */
     fun isAwaited(now: Long): Boolean = goneSince.let { it == null || !hasLeft && now - it < SHORT_LOSS_MS }
 
+    /** Away for so long that the match goes on without them. */
+    fun isGoneForGood(now: Long): Boolean = goneSince.let { it != null && now - it >= COME_BACK_MS }
+
     companion object {
         const val SHORT_LOSS_MS = 10_000L
+        const val COME_BACK_MS = 30_000L
     }
 }

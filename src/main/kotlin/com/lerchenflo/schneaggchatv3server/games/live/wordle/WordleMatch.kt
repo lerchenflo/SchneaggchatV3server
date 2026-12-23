@@ -1,9 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.games.live.wordle
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
@@ -57,7 +59,7 @@ class WordleMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = playerOf(userId) ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = playerOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "guess" -> guess(player, fields.int("round"), fields.int("row"), fields.string("word").uppercase())
@@ -78,7 +80,7 @@ class WordleMatch(
         if (word == solution) {
             // The first one starts the countdown for the others, the end only ever gets earlier
             endsAt = minOf(endsAt, time + AFTER_FIRST_SOLVED_MS)
-            player.solvedMillis = time - startsAt
+            player.solvedMillis = (time - startsAt).coerceAtMost(roundMillis)
         }
         context.send(player.id, rowsOf(player))
         context.broadcast(WordleFrame.Progress(round, player.hex, states, player.solvedMillis != null, player.isDone, endsAt))
@@ -106,8 +108,7 @@ class WordleMatch(
     override fun tick(nowMillis: Long) {
         val nextAt = lastRoundEnd?.nextAt
         when {
-            // A guess the app sends in the last moment still has to arrive
-            !isRoundOver -> if (nowMillis >= endsAt + LATE_GUESS_MS || isEverybodyDone()) endRound()
+            !isRoundOver -> if (nowMillis >= endsAt + LATE_INPUT_MS || isEverybodyDone()) endRound()
             nextAt != null && nowMillis >= nextAt -> startRound(LEAD_MS)
         }
     }
@@ -154,16 +155,13 @@ class WordleMatch(
     private fun finish() {
         val standings = standings()
         val matchEnd = WordleFrame.MatchEnd(standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }, standings)
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores = emptyList()))
+        context.finish(matchEnd)
     }
 
     /** Most points first, then less time; players who are equal in both share a place. */
     private fun standings(): List<WordleFrame.Standing> {
         val order = compareByDescending<Player> { it.points }.thenBy { it.totalMillis }
-        return players.sortedWith(order).map { player ->
-            WordleFrame.Standing(player.hex, place = 1 + players.count { order.compare(it, player) < 0 }, player.points, player.totalMillis)
-        }
+        return players.ranked(order) { player, place -> WordleFrame.Standing(player.hex, place, player.points, player.totalMillis) }
     }
 
     // ── State ──
@@ -183,12 +181,10 @@ class WordleMatch(
         /** Time to look at the solution. */
         const val RESULT_MS = 6_000L
         const val AFTER_FIRST_SOLVED_MS = 60_000L
-        const val LATE_GUESS_MS = 1_000L
 
         private val SPEED_BONUS = listOf(3, 2, 1)
         private val FIVE_LETTERS = Regex("[A-Z]{$WORDLE_LETTERS}")
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_DONE = "ALREADY_DONE"
         const val WRONG_ROW = "WRONG_ROW"

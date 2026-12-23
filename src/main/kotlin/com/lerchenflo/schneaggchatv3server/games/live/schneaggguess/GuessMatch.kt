@@ -1,15 +1,17 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggguess
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
-import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessFrame.Standing
 import com.lerchenflo.schneaggchatv3server.games.model.Game
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoPicker.PickedPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegion
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.mapillaryPageUrl
@@ -90,7 +92,7 @@ class GuessMatch(
     // ── Input ──
 
     override fun onInput(userId: ObjectId, payload: JsonNode) {
-        val player = players[userId] ?: return context.sendError(userId, NOT_PLAYER, "Only players can do that")
+        val player = players[userId] ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "guess" -> guess(player, fields)
@@ -171,8 +173,7 @@ class GuessMatch(
         val current = round ?: return
         val end = current.end
         when {
-            // A guess the app sends when the time is up still has to arrive
-            end == null -> if (nowMillis >= current.endsAt + LATE_GUESS_MS) endRound(current) else endRoundWhenAllGuessed()
+            end == null -> if (nowMillis >= current.endsAt + LATE_INPUT_MS) endRound(current) else endRoundWhenAllGuessed()
             end.nextAt != null -> if (nowMillis >= end.nextAt) startRound(current.number + 1) else nextRoundWhenAllWant()
         }
     }
@@ -262,19 +263,12 @@ class GuessMatch(
             standings = standings,
             countsForHighscore = scores.isNotEmpty(),
         )
-        context.broadcast(matchEnd)
-        context.finish(GameResults(matchEnd, scores))
+        context.finish(matchEnd, scores)
     }
 
     /** Best first; players who are equal in everything share a place. */
-    private fun standings(): List<Standing> {
-        val order = if (isDuel) DUEL_ORDER else POINTS_ORDER
-        val sorted = players.values.sortedWith(order)
-        var place = 1
-        return sorted.mapIndexed { index, player ->
-            if (index > 0 && order.compare(sorted[index - 1], player) != 0) place = index + 1
-            Standing(player.hex, place, player.totalPoints, player.health.takeIf { isDuel }, player.eliminated)
-        }
+    private fun standings(): List<Standing> = players.values.ranked(if (isDuel) DUEL_ORDER else POINTS_ORDER) { player, place ->
+        Standing(player.hex, place, player.totalPoints, player.health.takeIf { isDuel }, player.eliminated)
     }
 
     private fun PickedPhoto.toFrame() = GuessFrame.Photo(
@@ -291,10 +285,8 @@ class GuessMatch(
         const val PHOTO_LOAD_MS = 3_000L
         const val BREAK_MS = 12_000L
         const val RUSH_MS = 15_000L
-        const val LATE_GUESS_MS = 1_000L
         const val EARLY_GUESS_MS = 500L
 
-        const val NOT_PLAYER = "NOT_PLAYER"
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_GUESSED = "ALREADY_GUESSED"
         const val ELIMINATED = "ELIMINATED"
