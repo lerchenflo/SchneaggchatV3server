@@ -48,6 +48,7 @@ class LiveSocket:
 
     def __init__(self, port, token, hello=True, path='/gamews'):
         self.frames, self.close_code, self.closed = [], None, threading.Event()
+        self.arrived_at, self.received_bytes = [], 0  # when every frame came
         self.news = threading.Condition()
         self.socket = socket.create_connection(('127.0.0.1', port), timeout=10)
         key = base64.b64encode(os.urandom(16)).decode()
@@ -77,6 +78,7 @@ class LiveSocket:
             if not chunk:
                 raise ConnectionError
             data += chunk
+        self.received_bytes += count
         return data
 
     def _read(self):
@@ -94,6 +96,7 @@ class LiveSocket:
                     text += data
                     if first & 128:
                         with self.news:
+                            self.arrived_at.append(time.time())
                             self.frames.append(json.loads(text))
                             self.news.notify_all()
                         text = b''
