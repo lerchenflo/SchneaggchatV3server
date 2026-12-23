@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
+from live_client import Http, LiveSocket, Player, SaltEyes, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_salt_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -125,7 +125,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -395,7 +395,7 @@ def who_wrote_it(*everybody):
     watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == len(everybody))
     first = start(*players, first='writeStart')[0]
-    equal(first and first['players'], [p.id for p in players], 'who wrote it: everybody writes')
+    equal(first and sorted(first['players']), sorted(p.id for p in players), 'who wrote it: everybody writes')
     if not first:
         return
     equal(host.ask_game(t='write', round=1, text='early'), 'WRONG_PHASE', 'a text before the start')
@@ -564,6 +564,67 @@ def chess(host, second, watcher):
     best = max(s['wins'] for s in states[-1]['seats'])
     winners = [s['userId'] for s in states[-1]['seats'] if s['wins'] == best]
     equal(end and end['winnerId'], winners[0] if len(winners) == 1 else None, 'who has more wins wins the series')
+
+
+def salt(*everybody):
+    """A meeting after the bell, then a match to the end: roles and deaths stay secret, a reconnect brings everything back."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host = players[0]
+    lobby_id = make_lobby(*players)
+    host.socket.send(type='setGame', gameId='SALT_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'SALT_LIVE')
+    host.socket.send(type='setSettings', settings={'tasks': '3', 'meetingSeconds': '30'})
+    host.wait_lobby(lambda l: l['settings']['tasks'] == '3')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    mark = len(host.socket.frames)
+    starts = dict(zip(players, start(*players, first='start')))
+    if not all(starts.values()):
+        return check(False, 'salt: everybody gets the start', starts)
+    impostors = [p for p, s in starts.items() if s['isImpostor']]
+    check(len(impostors) == 1 and all((s['saltAt'] is None) == (p not in impostors) for p, s in starts.items()), 'salt: one impostor, and only they know when to salt')
+    seen = watcher.wait_game('start', 5)
+    check(seen and not seen['isImpostor'] and not seen['tasks'] and seen['saltAt'] is None, 'salt: a spectator gets no role', seen)
+    equal(watcher.ask_game(t='walk', direction='UP'), 'NOT_PLAYER', 'a spectator can not walk')
+    equal(host.ask_game(t='walk', direction='NORTH'), 'BAD_MESSAGE', 'no such direction to walk')
+    equal(host.ask_game(t='say', text='hello'), 'WRONG_PHASE', 'nobody talks before a meeting')
+    wait_for_round(starts[host])
+    eyes = SaltEyes(host, mark)
+    eyes.look()
+    check(eyes.go_to(eyes.tile_of('B')), 'the host walks to the bell')
+    equal(host.ask_game(t='bell'), 'NOT_READY', 'no bell in the first 15 s')
+    time.sleep(max(0, starts[host]['startsAt'] / 1000 + 15.1 - time.time()))
+    host.game(t='bell')
+    meetings = [p.wait_game('meeting', 5) for p in everybody]
+    check(meetings[0] and all(m == meetings[0] for m in meetings) and len(meetings[0]['aliveIds']) == len(players), 'the bell calls everybody', meetings)
+    players[1].game(t='say', text='nobody may log this salty text')
+    check(watcher.wait_game('said', 5), 'everybody can read what is said')
+    for player in players:
+        player.game(t='vote', id=None)
+    result = watcher.wait_game('voteEnd', 5)
+    check(result and result['outId'] is None and len(result['votes']) == len(players), 'all votes for nobody: nobody is out', result)
+    host.connect()
+    snap = host.wait_game('snapshot', 5)
+    check(snap and snap['phase'] == 'RESULT' and len(snap['said']) == 1 and snap['isImpostor'] == starts[host]['isImpostor'], 'a reconnect during the result', snap and snap['phase'])
+    check(watcher.wait_game('back', 10), 'everybody is back at the start')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_salt_match(p, 0)})) for p in players]
+    [t.start() for t in threads]
+    [t.join(330) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'salt: the same matchEnd for players and spectators', (end, ends))
+    equal(end and end['impostorIds'], [p.id for p in impostors], 'the impostor is named at the end')
+    for player, first in starts.items():
+        own = next(x['id'] for x in first['players'] if x['userId'] == player.id)
+        frames = [f['payload'] for f in player.socket.frames if f['type'] == 'game']
+        out = next((n for n, p in enumerate(frames) if p['t'] == 'salted' and p['id'] == own or p['t'] == 'voteEnd' and p['outId'] == own), len(frames))
+        if player not in impostors:
+            check(not any(p['t'] in ('salted', 'saltAt') for p in frames[:out]), f'salt: {player.name} hears of no salting while alive')
+    leaked = [line for line in open(LOG, errors='ignore') if 'salty text' in line]
+    equal(leaked, [], 'salt: no text is in the server log')
 
 
 def blockfall(host, second, third, watcher):
@@ -1443,14 +1504,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 117)]
+    names = [f'live{i}' for i in range(1, 123)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

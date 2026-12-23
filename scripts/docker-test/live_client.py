@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, SALT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -429,6 +429,121 @@ def play_chess_match(player, think=(.5, 3), max_moves=None):
         player.game(t='move', round=state['round'], turn=played, **{'from': move['from'], 'to': move['to']}, **more)
 
 
+class SaltEyes:
+    """What one player of "Salz!" knows from the frames: the farm, who is where, the own tasks."""
+    COLUMNS = 27
+    WAYS = {'UP': -COLUMNS, 'DOWN': COLUMNS, 'LEFT': -1, 'RIGHT': 1}
+
+    def __init__(self, player, seen):
+        self.player, self.read = player, seen
+        self.phase, self.places, self.end, self.start, self.voted = None, {}, None, None, False
+        self.tasks, self.partners, self.alive, self.is_out, self.salt_at, self.starts_at = [], [], [], False, None, 0
+
+    def look(self):
+        """Reads the new frames."""
+        frames = self.player.socket.frames
+        while self.read < len(frames):
+            frame = frames[self.read]
+            self.read += 1
+            if frame['type'] == 'game':
+                self.take(frame['payload'])
+
+    def take(self, p):
+        kind = p['t']
+        if kind in ('start', 'snapshot'):
+            self.start, self.phase, self.starts_at = p, p.get('phase', 'PLAY'), p['startsAt']
+            self.me = next(x['id'] for x in p['players'] if x['userId'] == self.player.id)
+            self.places = {x['id']: x['tile'] for x in p['players'] if x['tile'] is not None}
+            self.tasks = [t['station'] for t in p['tasks'] if not t['isDone']]
+            self.partners, self.alive, self.salt_at = p['partnerIds'], [x['id'] for x in p['players']], p['saltAt']
+        if kind == 'back':
+            self.phase, self.starts_at, self.salt_at, self.voted = 'PLAY', p['startsAt'], p['saltAt'], False
+            self.places = {x['id']: x['tile'] for x in p['players']}
+        for step in p.get('steps', ()):
+            self.places[step['id']] = step['to']
+        if kind == 'gone':
+            for i in p['ids']:
+                self.places.pop(i, None)
+        elif kind == 'taskDone':
+            self.tasks.remove(p['station'])
+        elif kind == 'salted' and p['id'] == self.me or kind == 'voteEnd' and p['outId'] == self.me:
+            self.is_out = True
+        elif kind == 'saltAt':
+            self.salt_at = p['at']
+        elif kind == 'meeting':
+            self.phase, self.alive = 'MEETING', p['aliveIds']
+        elif kind == 'matchEnd':
+            self.end = p
+        if kind == 'voteEnd':
+            self.phase = 'RESULT'
+
+    def tile_of(self, char):
+        return ''.join(self.start['map']).index(str(char))
+
+    def way_to(self, target):
+        """The next direction, None when already there."""
+        farm, here = ''.join(self.start['map']), self.places[self.me]
+        found, waiting = {target: None}, [target]
+        for tile in waiting:
+            if tile == here:
+                return found[here]
+            for name, back in (('UP', 'DOWN'), ('DOWN', 'UP'), ('LEFT', 'RIGHT'), ('RIGHT', 'LEFT')):
+                other = tile + self.WAYS[name]
+                if farm[other] != '#' and other not in found:
+                    found[other] = back
+                    waiting.append(other)
+
+    def go_to(self, target, seconds=20):
+        """Walks there; False when something else came up."""
+        until = time.time() + seconds
+        while time.time() < until:
+            self.look()
+            if self.end or self.phase != 'PLAY':
+                return False
+            way = self.way_to(target)
+            self.player.game(t='walk', direction=way)
+            if way is None:
+                time.sleep(.4)
+                return True
+            time.sleep(.1)
+            self.salt_somebody()
+        return False
+
+    def salt_somebody(self):
+        if self.salt_at is None or self.is_out or time.time() * 1000 < self.salt_at:
+            return
+        row, column = divmod(self.places[self.me], self.COLUMNS)
+        for i, tile in self.places.items():
+            if i != self.me and i not in self.partners and math.hypot(tile // self.COLUMNS - row, tile % self.COLUMNS - column) <= 1:
+                self.player.game(t='salt', id=i)
+                self.salt_at += 1000  # not again before the answer is there
+                return
+
+
+def play_salt_match(player, seen=None):
+    """Does the tasks, salts whoever is near as impostor, votes at random until the match ends; the matchEnd payload, None when it stopped.
+    [seen]: the first frame to read, for a match that already runs."""
+    eyes = SaltEyes(player, match_frames(player) if seen is None else seen)
+    until = time.time() + 900
+    while time.time() < until:
+        eyes.look()
+        if eyes.end:
+            return eyes.end
+        if eyes.phase == 'MEETING' and not eyes.is_out and not eyes.voted:
+            time.sleep(random.uniform(.2, 2))
+            player.game(t='vote', id=random.choice(eyes.alive + [None]))
+            eyes.voted = True
+        elif eyes.phase == 'PLAY' and time.time() * 1000 > eyes.starts_at:
+            station = eyes.tasks[0] if eyes.tasks else random.randint(1, 8)
+            if eyes.go_to(eyes.tile_of(station)) and eyes.tasks:
+                player.game(t='taskStart', station=station)
+                time.sleep(4.1)
+                player.game(t='taskDone', station=station)
+        player.game(t='report')
+        time.sleep(.2)
+    return None
+
+
 BLOCKFALL_SHAPES = {  # one text per rotation, # = square, the pivot is at row 1, column 1
     'I': ('..../####', '..#./..#./..#./..#.'), 'O': ('.../.##/.##',),
     'J': ('#../###', '.##/.#./.#.', '.../###/..#', '.#./.#./##.'), 'L': ('..#/###', '.#./.#./.##', '.../###/#..', '##./.#./.#.'),
@@ -827,6 +942,8 @@ def main():
             ends[player.name] = play_maze_match(player)
         elif player.lobby()['gameId'] == 'CHESS_LIVE':
             ends[player.name] = play_chess_match(player)
+        elif player.lobby()['gameId'] == 'SALT_LIVE':
+            ends[player.name] = play_salt_match(player)
         elif player.lobby()['gameId'] == 'YATZI_LIVE':
             ends[player.name] = play_yatzi_match(player)
         elif player.lobby()['gameId'] == 'UNDERCOVER_LIVE':
