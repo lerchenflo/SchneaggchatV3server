@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_blockfall_match, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, play_jass_match, jass_points, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_blockfall_match, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, play_jass_match, jass_points, io_state, play_tower_match, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -125,7 +125,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -283,6 +283,46 @@ def odd_one_out_crowd(*players):
               f"round {r['round']}: the fastest right tap wins", r)
     won = [r['winnerId'] for r in rounds]
     check(ends[0] and all(s['points'] == won.count(s['userId']) for s in ends[0]['standings']), 'points = rounds won')
+
+
+def tower(host, slow_line, clumsy, watcher):
+    """Three people build the same towers, one with a slow line; refused drops, a spectator, a reconnect, the blame."""
+    players = (host, slow_line, clumsy)
+    for player in (*players, watcher):
+        player.connect()
+    make_lobby(*players)
+    host.socket.send(type='setGame', gameId='TOWER_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'TOWER_LIVE')
+    watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'], asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 4)
+    ends = {}
+    plans = {host: {}, slow_line: {'line': .2, 'off': lambda: 0}, clumsy: {'off': lambda: random.choice((0, 0, 200, -200))}}
+    threads = [threading.Thread(target=lambda p=p, how=how: ends.update({p.name: play_tower_match(p, **how)})) for p, how in plans.items()]
+    [t.start() for t in threads]
+    first = start(*players, first='bar')[0]['bar']
+    builder = next(p for p in players if p.id == first['userId'])
+    equal(builder.ask_game(t='drop', turn=1, slideMillis=0), 'NOT_YOUR_TURN', 'tower: a drop before the bar slides')
+    equal(watcher.ask_game(t='drop', turn=1, slideMillis=0), 'NOT_PLAYER', 'a spectator can not build')
+    equal(builder.ask_game(t='drop', turn='1', slideMillis=0), 'BAD_MESSAGE', 'a text as turn')
+
+    watcher.wait_game('placed', 60)
+    watcher.connect()
+    snap = watcher.wait_game('snapshot', 5)
+    check(snap and snap['blocks'][0]['userId'] is None and len(snap['order']) == 3, 'a reconnect brings back the tower', snap)
+    [t.join(280) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
+    if not end:
+        return
+    bars = {f['bar']['turn']: f['bar'] for f in host.games('bar')}
+    placed, falls = host.games('placed'), host.games('fallen')
+    check(all(f['block']['userId'] == bars[f['turn']]['userId'] for f in placed), 'every block names its builder')
+    check(all(f['userId'] == bars[f['turn']]['userId'] for f in falls), 'whoever dropped the last bar gets the blame', falls)
+    equal([(t['height'], t['blamedId']) for t in end['towers']], [(f['height'], f['userId']) for f in falls], 'three towers with their height and the blame')
+    mine = [f['block'] for f in placed if f['block']['userId'] == slow_line.id]
+    check(all(b['isPerfect'] for b in mine) and not any(f['userId'] == slow_line.id for f in falls), 'a slow line costs nothing', mine)
+    check(all(s['falls'] == sum(f['userId'] == s['userId'] for f in falls) for s in end['standings']), 'the falls are counted', end)
+    host.wait_lobby(lambda l: l['phase'] == 'ENDED')
 
 
 def blockfall(host, second, third, watcher):
@@ -1081,14 +1121,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 83)]
+    names = [f'live{i}' for i in range(1, 87)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

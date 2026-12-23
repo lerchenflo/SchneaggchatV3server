@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, TOWER_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -310,6 +310,33 @@ def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mist
         index = grid['oddIndex'] if random.random() >= mistakes else random.randrange(grid['size'] ** 2)
         time.sleep(max(0, start['startsAt'] / 1000 + reaction + line - time.time()))
         player.game(t='tap', round=played, index=index, reactionMillis=int(reaction * 1000))
+
+
+def play_tower_match(player, off=lambda: random.uniform(-14, 14), line=0.0):
+    """
+    Builds the tower with the others until the match ends; the matchEnd payload, None when it stopped. [off] is
+    how many units beside the block below they let go, [line] how long every drop is on its way.
+    """
+    seen, top = match_frames(player), None
+    while True:
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] in ('towerStart', 'placed', 'bar', 'matchEnd')
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and top, 60, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        seen = player.socket.frames.index(frame, seen) + 1
+        payload = frame['payload']
+        if payload['t'] == 'matchEnd':
+            return payload
+        if payload['t'] != 'bar':
+            top = payload['blocks'][-1] if payload['t'] == 'towerStart' else payload['block']
+            continue
+        bar = payload['bar']
+        if bar['userId'] != player.id:
+            continue
+        x = min(max(top['x'] + off(), 0), 300 - bar['width'])
+        slide = (300 - bar['width'] - x if bar['fromRight'] else x) / bar['speed'] * 1000
+        time.sleep(max(0, (bar['startsAt'] + slide) / 1000 + line - time.time()))
+        player.game(t='drop', turn=bar['turn'], slideMillis=int(slide))
 
 
 BLOCKFALL_SHAPES = {  # one text per rotation, # = square, the pivot is at row 1, column 1
@@ -680,6 +707,8 @@ def main():
             ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
         elif player.lobby()['gameId'] == 'ODD_ONE_OUT_LIVE':
             ends[player.name] = play_odd_match(player)
+        elif player.lobby()['gameId'] == 'TOWER_LIVE':
+            ends[player.name] = play_tower_match(player)
         elif player.lobby()['gameId'] == 'YATZI_LIVE':
             ends[player.name] = play_yatzi_match(player)
         elif player.lobby()['gameId'] == 'UNDERCOVER_LIVE':
