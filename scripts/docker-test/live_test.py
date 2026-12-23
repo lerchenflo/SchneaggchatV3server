@@ -5,7 +5,7 @@ broken frames, and whole Schneaggguess matches. Started by `run.sh live`, standa
 
 Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 """
-import json, os, random, re, subprocess, sys, threading, time, traceback
+import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
 from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_blockfall_match, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
@@ -565,6 +565,43 @@ def schneagg_io(host, second, watcher):
     check(len(ticks) > 120 * 13 and size < 1000, 'about 15 small ticks per second', (len(ticks), size))
 
 
+def crash_until_match_end(player):
+    """Drives loops over the own trail, so every round is over soon."""
+    while not player.games('matchEnd'):
+        for angle, seconds in ((0, 1.5), (math.pi / 2, .6), (math.pi, .6), (-math.pi / 2, 1.2)):
+            player.socket.send(type='game', payload={'t': 'steer', 'angle': angle})
+            time.sleep(seconds)
+
+
+def schneagg_io_best_of_three(host, second):
+    """Two people alone, short rounds: a new map every time, and the wins add up."""
+    for player in (host, second):
+        player.connect()
+    make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='SCHNEAGG_IO')
+    host.wait_lobby(lambda l: l['gameId'] == 'SCHNEAGG_IO')
+    host.socket.send(type='setSettings', settings={'mode': 'SOLO', 'fillWithBots': False, 'bestOf': '3', 'roundLength': '120'})
+    host.wait_lobby(lambda l: l['settings']['bestOf'] == '3' and l['botCount'] == 0)
+    for player in (host, second):
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: all(m['ready'] for m in l['members']))
+    host.socket.send(type='start')
+    snapshot = host.wait_game('snapshot', 15)
+    equal({p['type'] for p in snapshot['pickups']} if snapshot else None, {'EXTRA_LIFE', 'BOOST', 'LANTERN'}, 'extras lie on the map')
+    equal(host.ask_game(t='useExtra'), 'NO_EXTRA', 'using an extra without having one')
+    threading.Thread(target=crash_until_match_end, args=(host,), daemon=True).start()
+    end = second.wait_game('matchEnd', 200)
+    starts, ends = second.games('roundStart'), second.games('roundEnd')
+    check(end and 2 <= len(starts) == len(ends) <= 5, 'two to five rounds', (len(starts), len(ends)))
+    equal([s['round'] for s in starts], list(range(1, len(starts) + 1)), 'the rounds are counted')
+    check(len({s['map']['tiles'] for s in starts}) == len(starts), 'every round has a new map')
+    check(all(e['nextAt'] <= s['startsAt'] for e, s in zip(ends, starts[1:])) and ends and ends[-1]['nextAt'] is None, 'a break between the rounds, none after the last')
+    winners = [e['winnerTeam'] for e in ends]
+    equal([s['roundsWon'] for s in starts], [[[t, winners[:i].count(t)] for t in (0, 1)] for i in range(len(starts))], 'every start tells the wins so far')
+    equal(end and [r['points'] for r in end['results']], [sum(e['results'][slot]['points'] for e in ends) for slot in (0, 1)], 'the points of all rounds')
+    equal(end and [t['roundsWon'] for t in end['teamResults']], [winners.count(t) for t in (0, 1)], 'the wins in the result')
+
+
 def invite_as_notification(host, friend):
     """A friend outside the live games area hears of an invite over the chat socket (or a push, not testable here)."""
     befriend(host, friend)
@@ -952,7 +989,7 @@ def main():
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
