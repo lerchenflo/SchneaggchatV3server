@@ -265,6 +265,21 @@ class LiveLobbyTest {
     }
 
     @Test
+    fun `a chat message reaches everybody in the lobby and nobody else`() {
+        world.lobby("TEST", anna, ben)
+        assertNull(ben.send("""{"type":"chat","text":" Jass?\n"}"""))
+        listOf(anna, ben).forEach { person ->
+            val said = person.received.last { it.get("type").stringValue() == "chat" }
+            assertEquals("Jass?", said.get("text").stringValue())
+            assertEquals(ben.hex, said.get("userId").stringValue())
+        }
+        assertTrue(cleo.received.none { it.get("type").stringValue() == "chat" })
+        assertEquals("BAD_MESSAGE", ben.send("""{"type":"chat","text":"  "}"""))
+        assertEquals("BAD_MESSAGE", ben.send("""{"type":"chat","text":"${"x".repeat(201)}"}"""))
+        assertEquals("NOT_MEMBER", cleo.send("""{"type":"chat","text":"hi"}"""))
+    }
+
+    @Test
     fun `a new game resets ready and suggestions, and leaves too many players without a seat`() {
         world.lobby("BIG", anna, ben, cleo)
         ben.ready()
