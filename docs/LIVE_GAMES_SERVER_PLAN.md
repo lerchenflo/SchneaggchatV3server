@@ -387,7 +387,7 @@ All numbers live in `IoTuning` and are starting values for playtests.
 
 ### 8.3 Movement and trails
 
-- Continuous position in tile units, `speed` 5 tiles/s, heading turns toward the `steer` target by at most `turnRate` (2 pi/s). Blocking tile or VOID ahead: the snail does not move that tick.
+- Continuous position in tile units, `speed` 5 tiles/s, heading turns toward the `steer` target by at most `turnRate` (2 pi/s). Blocking tile or VOID ahead: the snail slides along it (since 2026-12-23, before it stood still): only the longer one of dx and dy counts, x when equal, else only the other one, unstretched; both blocked: it only turns. The heading keeps following `steer`.
 - Each time the head enters a new tile:
   - own team land and trail not empty -> **claim** (8.4);
   - outside team land -> tile joins the trail; a tile already in the own trail -> **SELF_CRASH**;

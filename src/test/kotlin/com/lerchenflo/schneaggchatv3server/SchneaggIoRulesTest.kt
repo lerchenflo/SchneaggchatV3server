@@ -28,6 +28,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.ZoneKeeper
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.ZonePlan
 import org.junit.jupiter.api.Test
 import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -113,12 +114,42 @@ class SchneaggIoRulesTest {
     }
 
     @Test
-    fun `an obstacle stops the snail but lets it turn`() {
-        val step = Movement.step(flatMap(setOf(tile(21, 20))), Pose(20.95, 20.5, 0.0), targetAngle = 0.2, millis = 66)
+    fun `a snail slides along an obstacle without turning along it`() {
+        val wall = flatMap((15..25).map { tile(21, it) }.toSet())
+        var pose = Pose(20.95, 20.5, 0.2)
+        repeat(3) {
+            val step = Movement.step(wall, pose, targetAngle = 0.2, millis = 66)
+            assertTrue(step.isBlocked)
+            assertEquals(20.95, step.pose.x, "exactly where it was")
+            assertEquals(pose.y + sin(0.2) * IoTuning.SPEED * 0.066, step.pose.y, 1e-9, "not faster than the heading allows")
+            assertEquals(0.2, step.pose.angle, 1e-9)
+            pose = step.pose
+        }
+    }
+
+    @Test
+    fun `sliding enters tiles like driving does`() {
+        val step = Movement.step(flatMap(setOf(tile(21, 20), tile(21, 21))), Pose(20.95, 20.95, PI / 4), targetAngle = PI / 4, millis = 66)
+
+        assertEquals(listOf(tile(20, 21)), step.entered)
+    }
+
+    @Test
+    fun `at a single corner the longer direction counts`() {
+        val corner = flatMap(setOf(tile(21, 21)))
+        fun slide(angle: Double) = Movement.step(corner, Pose(20.9, 20.9, angle), targetAngle = angle, millis = 66).pose
+
+        assertEquals(20.9, slide(PI / 4 - 0.1).y)
+        assertEquals(20.9, slide(PI / 4 + 0.1).x)
+    }
+
+    @Test
+    fun `a snail in a corner stands still but turns`() {
+        val step = Movement.step(flatMap(setOf(tile(21, 20), tile(20, 21))), Pose(20.95, 20.95, 0.5), targetAngle = 0.7, millis = 66)
 
         assertTrue(step.isBlocked)
-        assertEquals(MapPoint(20.95, 20.5), step.pose.point)
-        assertEquals(0.2, step.pose.angle, 1e-9)
+        assertEquals(MapPoint(20.95, 20.95), step.pose.point)
+        assertEquals(0.7, step.pose.angle, 1e-9)
     }
 
     @Test
