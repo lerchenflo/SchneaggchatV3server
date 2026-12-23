@@ -28,6 +28,7 @@ class RunningMatch(
     private val scheduler: LiveGameScheduler,
     private val now: () -> Long,
     private val present: () -> Map<ObjectId, LiveConnection>,
+    private val isHost: (ObjectId) -> Boolean,
     private val onEnd: (match: RunningMatch, results: GameResults?, error: ServerFrame.Error?) -> Unit,
 ) {
     private val lock = ReentrantLock()
@@ -132,6 +133,8 @@ class RunningMatch(
         override fun sendError(userId: ObjectId, code: String, message: String) {
             present()[userId]?.send(ServerFrame.Error(code, message, currentRef))
         }
+
+        override fun isHost(userId: ObjectId): Boolean = this@RunningMatch.isHost(userId)
 
         override fun <T> runInBackground(work: () -> T, then: (T) -> Unit) {
             scheduler.background.execute {
