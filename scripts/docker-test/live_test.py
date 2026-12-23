@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_blockfall_match, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -54,14 +54,15 @@ def make_lobby(host, *others, visibility='PUBLIC', **settings):
     return lobby_id
 
 
-def start(host, *players):
+def start(host, *players, first='roundStart'):
+    """Everybody is ready and the host starts; the [first] frame of the match of everybody."""
     everybody = (host, *players)
     for player in everybody:
         player.socket.send(type='setReady', ready=True)
     host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(everybody))
     marks = [len(p.socket.frames) for p in everybody]
     host.socket.send(type='start')
-    return [p.wait_game('roundStart', 15, start=mark) for p, mark in zip(everybody, marks)]
+    return [p.wait_game(first, 15, start=mark) for p, mark in zip(everybody, marks)]
 
 
 def wait_for_round(payload):
@@ -100,7 +101,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -258,6 +259,59 @@ def odd_one_out_crowd(*players):
               f"round {r['round']}: the fastest right tap wins", r)
     won = [r['winnerId'] for r in rounds]
     check(ends[0] and all(s['points'] == won.count(s['userId']) for s in ends[0]['standings']), 'points = rounds won')
+
+
+def blockfall(host, second, third, watcher):
+    """Two players with an own copy of the rules play until the end, the third one loses the connection for good."""
+    players = (host, second, third)
+    for player in (*players, watcher):
+        player.connect()
+    make_lobby(*players)
+    host.socket.send(type='setGame', gameId='BLOCKFALL_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'BLOCKFALL_LIVE')
+    host.socket.send(type='setSettings', settings={'minutes': '3'})
+    host.wait_lobby(lambda l: l['settings']['minutes'] == '3')
+    watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'], asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 4)
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_blockfall_match(p)})) for p in (host, second)]
+    [t.start() for t in threads]
+    first, _, thirds = start(*players, first='start')
+    check(first and len(first['pieces']) == 10 and first == thirds == watcher.wait_game('start', 5), 'blockfall: the same pieces for everybody', first)
+    equal(watcher.ask_game(t='lock', number=0, rotation=0, row=18, col=0), 'NOT_PLAYER', 'a spectator can not play')
+    equal(third.ask_game(t='lock', number=0, rotation=0, row=18, col=0), 'NOT_RUNNING', 'nothing lands before the start')
+    time.sleep(max(0, first['startsAt'] / 1000 + .1 - time.time()))
+    equal(third.ask_game(t='lock', number=0, rotation=0, row=5, col=4), 'BAD_LOCK', 'a piece in the air')
+    correction = third.wait_game('board', 5)
+    check(correction and correction['player']['userId'] == third.id and correction['player']['next'] == 0, 'the own board comes with the error', correction)
+    third.socket.vanish()
+    time.sleep(16)
+    third.connect()
+    snap, pieces = third.wait_game('snapshot', 5), third.wait_game('pieces', 5)
+    mine = snap and next(p for p in snap['players'] if p['userId'] == third.id)
+    check(mine and mine['next'] >= 1 and pieces and pieces['from'] == mine['next'] and not mine['isOut'], 'a reconnect brings back the field, the pieces fell on', (mine, pieces))
+    third.socket.vanish()
+    [t.join(240) for t in threads]
+
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) and ends[p.name][0] == end for p in (host, second)), 'the same matchEnd for players and spectators', (end, ends))
+    for player in (host, second):
+        equal(ends[player.name][1], [], 'the own field was always the server\'s')
+    boards = [b['player'] for b in watcher.games('board')]
+    attacks = watcher.games('garbage')
+    print(f"     blockfall: {len(boards)} pieces, {len(attacks)} attacks, {[(s['place'], s['lines'], s['survivedMillis']) for s in end['standings']]}")
+    check(len(attacks) >= 3 and all(a['userId'] != a['from'] for a in attacks), 'rows were sent', attacks)
+    check(any('X' in b['cells'] for b in boards), 'and rose')
+    outs = [o['userId'] for o in watcher.games('out')]
+    equal(outs[:1], [third.id], 'half a minute without connection is out')
+    check(third.id not in [a['userId'] for a in attacks[-1:]], 'nobody attacks who is out')
+    standing = {s['userId']: s for s in end['standings']}
+    for player in (host, second):
+        last = [b for b in boards if b['userId'] == player.id][-1]
+        equal((standing[player.id]['score'], standing[player.id]['lines']), (last['score'], last['lines']), 'score and lines of the last board')
+    sizes = [len(json.dumps(f, separators=(',', ':'))) for f in watcher.socket.frames if f['type'] == 'game' and f['payload']['t'] == 'board']
+    print(f'     board frames: {sum(sizes) // len(sizes)} bytes on average, {max(sizes)} at most')
+    check(sum(sizes) / len(sizes) < 300, 'a board frame is small', max(sizes))
 
 
 def wordle(host, second, third, watcher):
@@ -867,14 +921,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 70)]
+    names = [f'live{i}' for i in range(1, 74)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
 
     def run(part, own):
         try:

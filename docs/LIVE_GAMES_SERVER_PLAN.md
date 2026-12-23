@@ -1,6 +1,6 @@
 # Live games: game socket, lobbies and Schneagg.io (server)
 
-Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)), Undercover online ([live-undercover-frames.md](live-undercover-frames.md)) and the Wordle race ([live-wordle-frames.md](live-wordle-frames.md)). Schneagg.io with everything of night 1 (section 7 and 8, steps 4 to 6). **Open:** its night 2 (step 7). Where the code differs from this plan, the list below counts.
+Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)), Undercover online ([live-undercover-frames.md](live-undercover-frames.md)), the Wordle race ([live-wordle-frames.md](live-wordle-frames.md)) and the Blockfall battle ([live-blockfall-frames.md](live-blockfall-frames.md)). Schneagg.io with everything of night 1 (section 7 and 8, steps 4 to 6). **Open:** its night 2 (step 7). Where the code differs from this plan, the list below counts.
 
 Changes while building:
 
@@ -324,7 +324,7 @@ roundStart {
   map: { size: Int, radius: Double, sizeModifier: Double, theme: String,
          tiles: String,          // size*size chars, row-major, index = y*size + x (legend 8.1)
          regionIds: String,      // base64, one byte per tile, 255 = none
-         regions: [{ id, type, ring: OUTER|MIDDLE|CENTER, slice: Int? }] },
+         regions: [{ id, type, ring: OUTER|MIDDLE|CENTER, slice: Int?, points }] },
   slots: [Slot], teams: Int,
   zone: [{ startAt, endAt, fromRadius, toRadius }],   // empty when zone OFF
   tuning: { tickMillis, speed, turnRate, boostFactor, hillFactor, protectionMs, respawnMs }

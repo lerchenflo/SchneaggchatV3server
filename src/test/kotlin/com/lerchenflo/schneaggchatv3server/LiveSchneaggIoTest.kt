@@ -70,6 +70,8 @@ class LiveSchneaggIoTest {
     fun `everybody gets the same map and the homes, three seconds later the snails move`() {
         startMatch()
         assertEquals(roundStart, ben.games("roundStart").single())
+        val pointsByRegion = roundStart.get("map").get("regions").toList().associate { it.get("type").stringValue() to it.get("points").intValue() }
+        assertEquals(mapOf("HOME" to 1, "VILLAGE" to 3, "CENTER" to 5, "FOREST" to 2), pointsByRegion.filterKeys { it in setOf("HOME", "VILLAGE", "CENTER", "FOREST") })
         assertEquals(world.time + 3_000, roundStart.get("startsAt").longValue())
         assertEquals(180_000, roundStart.get("endsAt").longValue() - roundStart.get("startsAt").longValue())
         val map = roundStart.get("map")
