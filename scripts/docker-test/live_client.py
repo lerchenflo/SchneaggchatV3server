@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -310,6 +310,32 @@ def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mist
         index = grid['oddIndex'] if random.random() >= mistakes else random.randrange(grid['size'] ** 2)
         time.sleep(max(0, start['startsAt'] / 1000 + reaction + line - time.time()))
         player.game(t='tap', round=played, index=index, reactionMillis=int(reaction * 1000))
+
+
+def boom_ring(tile):
+    """0 is the outer ring of the 6x6 grid."""
+    row, column = divmod(tile, 6)
+    return min(row, 5 - row, column, 5 - column)
+
+
+def play_boom_match(player):
+    """Chooses random allowed moves and bombs, sometimes twice, until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    while True:
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played)
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 60, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        start = frame['payload']
+        if start['t'] == 'matchEnd':
+            return start
+        played = start['round']
+        me = next(p for p in start['players'] if p['userId'] == player.id)
+        tiles = [tile for tile in range(36) if boom_ring(tile) >= start['rings']]
+        moves = [t for t in tiles if abs(t // 6 - me['tile'] // 6) + abs(t % 6 - me['tile'] % 6) == 1] if me['isAlive'] else []
+        time.sleep(max(0, start['startsAt'] / 1000 - time.time()) + random.uniform(.05, 1))
+        for _ in range(random.randint(1, 2)):
+            player.game(t='choose', round=played, move=random.choice(moves + [None]), bomb=random.choice(tiles))
 
 
 BLOCKFALL_SHAPES = {  # one text per rotation, # = square, the pivot is at row 1, column 1
@@ -680,6 +706,8 @@ def main():
             ends[player.name] = play_guess_match(player, o.skill, log=lambda text: print(text, flush=True))
         elif player.lobby()['gameId'] == 'ODD_ONE_OUT_LIVE':
             ends[player.name] = play_odd_match(player)
+        elif player.lobby()['gameId'] == 'BOOM_GRID_LIVE':
+            ends[player.name] = play_boom_match(player)
         elif player.lobby()['gameId'] == 'YATZI_LIVE':
             ends[player.name] = play_yatzi_match(player)
         elif player.lobby()['gameId'] == 'UNDERCOVER_LIVE':
