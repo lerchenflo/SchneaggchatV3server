@@ -20,6 +20,9 @@ import org.springframework.web.socket.WebSocketSession
 import tools.jackson.databind.JsonNode
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Delayed
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /** Runs everything at once on the calling thread. */
@@ -30,6 +33,12 @@ internal class DirectExecutor : AbstractExecutorService() {
     override fun isShutdown() = false
     override fun isTerminated() = false
     override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+}
+
+private class TestTimer(private val onCancel: () -> Unit) : FutureTask<Unit>({ }), ScheduledFuture<Unit> {
+    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = super.cancel(mayInterruptIfRunning).also { onCancel() }
+    override fun getDelay(unit: TimeUnit): Long = 0
+    override fun compareTo(other: Delayed): Int = 0
 }
 
 /** A player with a fake socket: sends frames as JSON and keeps what the server sent. */
@@ -95,13 +104,15 @@ internal class LiveWorld(vararg definitions: LiveGameDefinition) {
     val results = mockk<LiveResults>(relaxed = true)
     val inviteNotifier = mockk<LiveInviteNotifier>(relaxed = true)
     private val ticks = CopyOnWriteArrayList<() -> Unit>()
-    val scheduler = mockk<LiveGameScheduler> {
-        every { every(any(), any()) } answers {
-            val action = secondArg<() -> Unit>()
+
+    /** No mock: mockk would never let go of it, and it holds the whole world of a test. */
+    val scheduler = object : LiveGameScheduler() {
+        override val background = DirectExecutor()
+
+        override fun every(millis: Long, action: () -> Unit): ScheduledFuture<*> {
             ticks += action
-            mockk(relaxed = true) { every { cancel(any()) } answers { ticks.remove(action) } }
+            return TestTimer { ticks.remove(action) }
         }
-        every { background } returns DirectExecutor()
     }
     val manager = LobbyManager(definitions.toList(), connections, results, scheduler, inviteNotifier).also { it.now = { time } }
 
