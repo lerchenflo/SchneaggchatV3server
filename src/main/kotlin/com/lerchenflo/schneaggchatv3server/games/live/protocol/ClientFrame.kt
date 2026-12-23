@@ -7,7 +7,8 @@ import tools.jackson.databind.JsonNode
 sealed interface ClientFrame {
     /** Asks for the server's clock; [id] comes back with the answer. */
     data class Time(val id: Int) : ClientFrame
-    data class Hello(val protocol: Int) : ClientFrame
+    /** [features]: what the app can do beyond the first version, see [LiveFeatures]. */
+    data class Hello(val protocol: Int, val features: Set<String>) : ClientFrame
     data class CreateLobby(val gameId: String, val visibility: Visibility) : ClientFrame
     data class JoinLobby(val lobbyId: ObjectId, val asSpectator: Boolean) : ClientFrame
     data object LeaveLobby : ClientFrame

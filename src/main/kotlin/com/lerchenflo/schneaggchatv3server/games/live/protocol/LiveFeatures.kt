@@ -8,5 +8,8 @@ object LiveFeatures {
     /** `x` and `y` in the `steer` frame of Schneagg.io. */
     const val STEER_POSITION = "steerPosition"
 
-    val ALL = listOf(TIME, STEER_POSITION)
+    /** Also in the `hello` of an app: it draws Boom Grid in any size. */
+    const val BOOM_GRID_SIZE = "boomGridSize"
+
+    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE)
 }

@@ -263,7 +263,7 @@ class WordleMatch(
 
         private const val BOT_GUESSES_PER_ROUND = 7
         private const val BOT_CARELESS = 0.45
-        private const val BOT_WATCHES_OTHERS = 0.35
+        private const val BOT_WATCHES_OTHERS = 0.12
 
         private val SPEED_BONUS = listOf(3, 2, 1)
         private val FIVE_LETTERS = Regex("[A-Z]{$WORDLE_LETTERS}")

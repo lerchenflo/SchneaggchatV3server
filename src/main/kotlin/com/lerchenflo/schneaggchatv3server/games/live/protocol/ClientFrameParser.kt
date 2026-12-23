@@ -9,6 +9,7 @@ object ClientFrameParser {
 
     private const val MAX_REF_LENGTH = 32
     private const val MAX_SETTINGS = 20
+    private const val MAX_FEATURES = 50
 
     /** [ref] is echoed in an error this frame causes. */
     class Envelope(val node: JsonNode, val ref: String?)
@@ -27,7 +28,7 @@ object ClientFrameParser {
     fun parse(node: JsonNode): ClientFrame {
         val fields = FrameFields(node)
         return when (val type = fields.string("type")) {
-            "hello" -> ClientFrame.Hello(fields.int("protocol"))
+            "hello" -> ClientFrame.Hello(fields.int("protocol"), if (fields.has("features")) fields.strings("features", MAX_FEATURES).toSet() else emptySet())
             "time" -> ClientFrame.Time(fields.int("id"))
             "createLobby" -> ClientFrame.CreateLobby(fields.string("gameId"), fields.enum("visibility"))
             "joinLobby" -> ClientFrame.JoinLobby(

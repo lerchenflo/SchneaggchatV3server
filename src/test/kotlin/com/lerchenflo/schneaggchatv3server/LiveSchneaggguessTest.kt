@@ -104,6 +104,22 @@ class LiveSchneaggguessTest {
     }
 
     @Test
+    fun `bots guess near the place in human time, and nothing counts against them`() {
+        world.lobby("SCHNEAGGGUESS_LIVE", anna)
+        anna.set("""{"botCount":"49"}""")
+        world.start(anna)
+        repeat(100) { if (anna.games("matchEnd").isEmpty()) world.pass(5_000) }
+        val end = anna.games("matchEnd").single()
+        assertEquals(false, end.get("countsForHighscore").booleanValue())
+        val guesses = (1..5).flatMap { anna.ended(it).get("guesses").toList() }.filter { it.get("userId").stringValue() != anna.hex }
+        val points = guesses.map { it.get("points").intValue() }
+        assertTrue(points.average() in 1_500.0..3_200.0 && points.toSet().size > 100, "${points.average()}")
+        assertTrue(guesses.all { it.get("timeMillis").longValue() in 3_000..55_000 })
+        assertTrue(photos.seen.all { it.second == listOf(anna.id) }, "bots have no history")
+        verify(exactly = 0) { world.results.write(match { it.isNotEmpty() }) }
+    }
+
+    @Test
     fun `nothing about the place leaves before the round ends`() {
         world.lobby("SCHNEAGGGUESS_LIVE", anna, ben, cleo)
         cleo.send("""{"type":"setRole","role":"SPECTATOR"}""")

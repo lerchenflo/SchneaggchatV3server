@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -26,6 +27,7 @@ class BlockfallLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("difficulty", BlockfallDifficulty.entries.map { it.name }, BlockfallDifficulty.MEDIUM.name, resetsReady = true),
         SettingSpec.bool("garbage", true, resetsReady = true),
         SettingSpec.choice("minutes", listOf("3", "5", "10"), "5", resetsReady = true),
+        botCountSetting(maxPlayers),
     )
 
     override fun settings(): List<SettingSpec> = specs

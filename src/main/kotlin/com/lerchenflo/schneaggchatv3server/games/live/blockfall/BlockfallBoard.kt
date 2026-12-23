@@ -35,6 +35,8 @@ enum class Piece(private vararg val rotations: List<Pair<Int, Int>>) {
     ),
     ;
 
+    val rotationCount: Int get() = rotations.size
+
     fun shape(rotation: Int): List<Pair<Int, Int>> = rotations[rotation % rotations.size]
 }
 
@@ -52,8 +54,16 @@ data class Placement(val piece: Piece, val rotation: Int, val row: Int, val col:
 }
 
 /** The field of one player, row 0 at the top. */
-class BlockfallBoard {
-    private val rows = MutableList(ROWS) { emptyRow() }
+class BlockfallBoard private constructor(private val rows: MutableList<CharArray>) {
+    constructor() : this(MutableList(ROWS) { CharArray(COLUMNS) { EMPTY } })
+
+    fun copy() = BlockfallBoard(rows.mapTo(mutableListOf()) { it.copyOf() })
+
+    /** Of every column, up to its highest square. */
+    fun heights(): List<Int> = (0 until COLUMNS).map { col -> ROWS - (rows.indexOfFirst { it[col] != EMPTY }.takeIf { it >= 0 } ?: ROWS) }
+
+    /** Empty squares with something above them. */
+    fun holes(): Int = heights().withIndex().sumOf { (col, height) -> (ROWS - height until ROWS).count { rows[it][col] == EMPTY } }
 
     fun fits(placement: Placement): Boolean =
         placement.cells.all { (row, col) -> row in 0 until ROWS && col in 0 until COLUMNS && rows[row][col] == EMPTY }

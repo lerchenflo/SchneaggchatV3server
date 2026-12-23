@@ -107,6 +107,7 @@ class LiveGameSocketHandler(
 
     private fun hello(connection: LiveConnection, frame: ClientFrame.Hello) {
         if (frame.protocol != LiveLimits.PROTOCOL) return connection.close(LiveConnections.WRONG_PROTOCOL)
+        connection.features = frame.features
         connection.contacts = friends.of(connection.userId)
         lobbyManager.refreshCatalog()
         lobbyManager.connected(connection)

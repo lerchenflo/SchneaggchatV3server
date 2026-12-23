@@ -16,6 +16,9 @@ class LobbyMember(val userId: ObjectId, var role: MemberRole, var choseToWatch: 
     var ready = false
     var team: Int? = null
 
+    /** Of the app that is or was connected last. */
+    var features: Set<String> = emptySet()
+
     /** Null while connected. */
     var disconnectedAt: Long? = null
 
@@ -60,6 +63,9 @@ class Lobby(
     /** Those of them who can only watch until the end, as of the last [refreshOutPlayers]. */
     private var outPlayers: Set<ObjectId> = emptySet()
 
+    /** With bots, from the countdown to the end of the results. */
+    private var seatsOfMatch = 0
+
     /** Since when no player of the running match is connected. */
     private var abandonedSince: Long? = null
 
@@ -75,7 +81,13 @@ class Lobby(
     val rematch = LinkedHashSet<ObjectId>()
 
     val players: List<LobbyMember> get() = members.values.filter { it.isPlayer }
-    val seatLimit: Int get() = definition.seatLimit(settings)
+    val seatLimit: Int get() = definition.seatLimit(settings).let { all ->
+        if (members.values.all { definition.canShowAllSeats(it.features) }) all else minOf(all, definition.seatsWithoutFeature)
+    }
+    val botCount: Int get() = lobbyPlayers().let { people ->
+        val wanted = definition.botCount(people, settings)
+        if (definition.haveBotsSeats) minOf(wanted, seatLimit - people.size).coerceAtLeast(0) else wanted
+    }
     val hasFreeSeat: Boolean get() = players.size < seatLimit
     val isFull: Boolean get() = members.size >= LiveLimits.MAX_MEMBERS
     val isBusy: Boolean get() = phase == LobbyPhase.STARTING || phase == LobbyPhase.RUNNING
@@ -91,8 +103,17 @@ class Lobby(
     fun matchPlayers(): List<LobbyPlayer> {
         val people = lobbyPlayers()
         if (!definition.haveBotsSeats) return people
-        return people + List(definition.botCount(people, settings)) { LobbyPlayer(BotIds.of(it + 1), team = null) }
+        return people + List(botCount) { LobbyPlayer(BotIds.of(it + 1), team = null) }
     }
+
+    /** The app is too old for the number of seats that are taken, also for watching. */
+    fun isTooBigFor(features: Set<String>): Boolean {
+        if (definition.canShowAllSeats(features)) return false
+        val taken = if (isBusy || phase == LobbyPhase.ENDED) seatsOfMatch else players.size
+        return taken > definition.seatsWithoutFeature
+    }
+
+    private fun LiveGameDefinition.canShowAllSeats(features: Set<String>): Boolean = featureForAllSeats.let { it == null || it in features }
 
     fun requireHost(userId: ObjectId) {
         if (userId != hostId) refuse(ErrorCode.NOT_HOST, "Only the host can do that")
@@ -107,7 +128,7 @@ class Lobby(
 
     // ── Members ──
 
-    fun add(userId: ObjectId, asSpectator: Boolean, now: Long) {
+    fun add(userId: ObjectId, asSpectator: Boolean, now: Long, features: Set<String> = emptySet()) {
         val takesSeat = when {
             phase == LobbyPhase.RUNNING -> userId in seatHolders
             else -> phase == LobbyPhase.LOBBY && hasFreeSeat && !asSpectator
@@ -117,7 +138,8 @@ class Lobby(
             role = if (takesSeat) MemberRole.PLAYER else MemberRole.SPECTATOR,
             choseToWatch = asSpectator && !takesSeat,
             joinedAt = now,
-        )
+        ).also { it.features = features }
+        if (phase == LobbyPhase.LOBBY) fillSeats()
         invites.remove(userId)
     }
 
@@ -160,8 +182,11 @@ class Lobby(
         if (member.isPlayer) cancelCountdown()
     }
 
-    fun connectionBack(userId: ObjectId) {
-        members[userId]?.disconnectedAt = null
+    fun connectionBack(userId: ObjectId, features: Set<String> = emptySet()) {
+        val member = members[userId] ?: return
+        member.disconnectedAt = null
+        member.features = features
+        if (phase == LobbyPhase.LOBBY) fillSeats()
     }
 
     fun setRole(userId: ObjectId, role: MemberRole) {
@@ -273,6 +298,7 @@ class Lobby(
     private fun beginCountdown(now: Long) {
         phase = LobbyPhase.STARTING
         startsAt = now + LiveLimits.COUNTDOWN_MS
+        seatsOfMatch = matchPlayers().size
     }
 
     fun wantRematch(userId: ObjectId) {

@@ -1,9 +1,14 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggguess
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.gaussian
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -19,6 +24,12 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.GeoUtils
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.sin
+import kotlin.random.Random
 
 /** What a match needs from the photo pool; both calls may wait for the database or Mapillary. */
 interface GuessPhotos {
@@ -80,12 +91,14 @@ class GuessMatch(
     private var round: Round? = null
     private var lastRoundEnd: GuessFrame.RoundEnd? = null
 
+    private val people = playerIds.filterNot(BotIds::isBot)
+
     override val tickMillis = 100L
+    override val botPlayer = Bots()
 
     override fun start() {
-        val ids = players.keys.toList()
         context.runInBackground(
-            work = { photos.pick(rules.region, ids, if (isDuel) MAX_DUEL_ROUNDS else POINTS_ROUNDS) },
+            work = { photos.pick(rules.region, people, if (isDuel) MAX_DUEL_ROUNDS else POINTS_ROUNDS) },
             then = { picked ->
                 if (picked == null) {
                     context.abort(PHOTOS_UNAVAILABLE, "Photos can't be loaded right now")
@@ -234,8 +247,7 @@ class GuessMatch(
                 standings = standings(),
             )
         )
-        val ids = players.keys.toList()
-        context.runInBackground(work = { photos.markSeen(next.photo, ids) }, then = {})
+        context.runInBackground(work = { photos.markSeen(next.photo, people) }, then = {})
     }
 
     /** The players a round waits for. */
@@ -289,8 +301,36 @@ class GuessMatch(
         if (isLast) finish()
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? {
+            val current = round ?: return null
+            if (players[botId]?.eliminated != false) return null
+            return if (current.end == null) current.number else "seen ${current.number}"
+        }
+
+        override fun plan(botId: ObjectId, random: Random): BotMove {
+            val current = round ?: error("Only asked while a round runs")
+            if (current.end != null) return BotMove(now() + BOT_LOOKS_MS) { mapOf("t" to "continue", "round" to current.number) }
+            val thinking = random.humanMillis(rules.roundMillis / 3).coerceAtMost(rules.roundMillis * 9 / 10)
+            val place = somewhereNear(LatLong(current.photo.photo.lat, current.photo.photo.long), random)
+            return BotMove(current.startsAt + thinking) { mapOf("t" to "guess", "round" to current.number, "lat" to place.lat, "long" to place.long) }
+        }
+
+        /** A bot can't look at a photo, so it is told the place and misses it like a person would: by a share of the region's size. */
+        private fun somewhereNear(place: LatLong, random: Random): LatLong {
+            val share = exp(ln(BOT_TYPICAL_MISS) + random.gaussian() * BOT_MISS_SPREAD).coerceAtMost(BOT_LARGEST_MISS)
+            val degrees = share * rules.region.diagonalMeters / METERS_PER_DEGREE
+            val direction = random.nextDouble() * 2 * PI
+            val lat = (place.lat + sin(direction) * degrees).coerceIn(-85.0, 85.0)
+            val long = place.long + cos(direction) * degrees / cos(lat * PI / 180).coerceAtLeast(0.1)
+            return LatLong(lat, (long + 540).mod(360.0) - 180)
+        }
+    }
+
     private fun finish() {
-        val counts = !isDuel && players.size > 1
+        val counts = !isDuel && players.size > 1 && people.size == players.size
         val scores = players.values.filter { counts && it.guesses > 0 }
             .map { ServerScore(it.id, Game.SCHNEAGGGUESS, it.totalPoints.toLong(), it.guessMillis, rules.region.id) }
         val standings = standings()
@@ -326,6 +366,13 @@ class GuessMatch(
         const val RUSH_MS = 15_000L
         const val EARLY_GUESS_MS = 500L
         const val PIN_INTERVAL_MS = 200L
+        const val BOT_LOOKS_MS = 3_000L
+
+        /** Of the region's diagonal; brings about 2,200 of 5,000 points. */
+        private const val BOT_TYPICAL_MISS = 0.08
+        private const val BOT_MISS_SPREAD = 0.8
+        private const val BOT_LARGEST_MISS = 0.4
+        private const val METERS_PER_DEGREE = 111_000.0
 
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_GUESSED = "ALREADY_GUESSED"

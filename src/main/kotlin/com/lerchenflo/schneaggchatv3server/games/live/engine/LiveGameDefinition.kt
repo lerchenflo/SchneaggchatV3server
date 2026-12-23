@@ -14,6 +14,10 @@ interface LiveGameDefinition {
     val maxPlayers: Int
     val supportsTeams: Boolean get() = false
 
+    /** Older apps can't show a match with more than [seatsWithoutFeature] seats, neither as players nor as watchers. Null: all apps can. */
+    val featureForAllSeats: String? get() = null
+    val seatsWithoutFeature: Int get() = maxPlayers
+
     /** Called often and under the lobby lock, so it must not wait for anything. */
     fun settings(): List<SettingSpec>
 

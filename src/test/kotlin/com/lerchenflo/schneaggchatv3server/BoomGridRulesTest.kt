@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomChoice
 import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomGrid
 import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.distanceOf
+import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.gridSizeFor
 import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.resolveMoves
 import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.ringOf
 import org.junit.jupiter.api.Test
@@ -181,6 +182,17 @@ class BoomGridRulesTest {
     }
 
     @Test
+    fun `the grid grows with the players, and rings fall until the middle is left`() {
+        assertEquals(listOf(6, 6, 7, 7, 8, 8, 9, 9), listOf(2, 8, 9, 10, 11, 13, 14, 16).map(::gridSizeFor))
+        for ((size, tilesLeft) in listOf(6 to 4, 7 to 9, 8 to 4, 9 to 9)) {
+            val grid = BoomGrid(listOf(BoomPlayer("a", 0), BoomPlayer("b", 1)), size = size)
+            val falls = (1..20).filter { round -> grid.copy(round = round).fallsAfter }
+            assertEquals(listOf(3, 6, 9).take((size - 2) / 2), falls)
+            assertEquals(tilesLeft, (0 until size * size).count { ringOf(it, size) >= falls.size })
+        }
+    }
+
+    @Test
     fun `everybody starts on another tile, spread out`() {
         repeat(500) { seed ->
             for (count in 2..8) {
@@ -188,6 +200,14 @@ class BoomGridRulesTest {
                 assertEquals(count, tiles.toSet().size)
                 val nearest = tiles.flatMapIndexed { index, tile -> tiles.drop(index + 1).map { distanceOf(tile, it) } }.min()
                 assertTrue(nearest >= if (count <= 3) 4 else 2, "$count players: $tiles")
+            }
+        }
+        repeat(200) { seed ->
+            for (count in 9..16) {
+                val grid = BoomGrid.start(Random(seed), List(count) { "p$it" })
+                val tiles = grid.players.map { it.tile }
+                assertEquals(count, tiles.toSet().size)
+                assertTrue(tiles.all { it in 0 until grid.size * grid.size })
             }
         }
         assertTrue((1..50).map { BoomGrid.start(Random(it), listOf("a", "b")) }.toSet().size > 40)

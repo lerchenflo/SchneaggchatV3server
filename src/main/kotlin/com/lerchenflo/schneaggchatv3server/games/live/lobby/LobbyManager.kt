@@ -101,13 +101,15 @@ class LobbyManager(
             greeted = connections.greet(connection)
             if (!greeted) return@step
             val userId = connection.userId
+            // With a newer app they were in a match that this one can't draw
+            lobbyByUser[userId]?.takeIf { it.isTooBigFor(connection.features) }?.let { leave(it, userId, LeaveReason.CLOSED) }
             val lobby = lobbyByUser[userId]
             connection.send(
                 ServerFrame.Welcome(
                     protocol = LiveLimits.PROTOCOL,
                     userId = userId.toHexString(),
                     serverTime = now(),
-                    games = catalog.values.map { it.toGameInfo() },
+                    games = catalog.values.map { it.toGameInfo(connection.features) },
                     lobbyId = lobby?.id?.toHexString(),
                     features = LiveFeatures.ALL,
                 )
@@ -117,7 +119,7 @@ class LobbyManager(
             sendList(connection)
             lobbies.values.forEach { other -> other.validInvite(userId, now())?.let { connection.send(it.toFrame(other)) } }
             if (lobby != null) {
-                lobby.connectionBack(userId)
+                lobby.connectionBack(userId, connection.features)
                 changed(lobby)
                 lobby.match?.let { match -> afterwards += { match.arrive(userId) } }
             }
@@ -234,7 +236,7 @@ class LobbyManager(
 
     private fun Step.join(connection: LiveConnection, lobby: Lobby, asSpectator: Boolean) {
         val userId = connection.userId
-        LobbyRules.joinRefusal(lobby, userId, connection.contacts, now())?.let { code ->
+        LobbyRules.joinRefusal(lobby, userId, connection.contacts, connection.features, now())?.let { code ->
             if (code == ErrorCode.LOBBY_NOT_FOUND) refuseUnknownLobby()
             refuse(code, "Joining is not possible")
         }
@@ -245,7 +247,7 @@ class LobbyManager(
     private fun Step.enter(lobby: Lobby, connection: LiveConnection, asSpectator: Boolean) {
         val userId = connection.userId
         if (lobby.invites[userId] != null) connection.send(ServerFrame.InviteGone(lobby.id.toHexString()))
-        lobby.add(userId, asSpectator, now())
+        lobby.add(userId, asSpectator, now(), connection.features)
         // The connection may have ended while this frame waited for the lock
         if (!connections.isOnline(userId)) lobby.connectionLost(userId, now())
         lobbyByUser[userId] = lobby
@@ -449,7 +451,7 @@ class LobbyManager(
         val (first, others) = lobbies.values.reversed()
             .filter { LobbyRules.canSee(it, userId, connection.contacts, time) }
             .partition { it === own || it.validInvite(userId, time) != null }
-        val items = (first + others).take(LiveLimits.MAX_LISTED_LOBBIES).map { it.toListItem(userId, connection.contacts, time) }
+        val items = (first + others).take(LiveLimits.MAX_LISTED_LOBBIES).map { it.toListItem(userId, connection.contacts, connection.features, time) }
         if (items == connection.sentLobbies) return
         connection.sentLobbies = items
         connection.send(ServerFrame.Lobbies(items))
