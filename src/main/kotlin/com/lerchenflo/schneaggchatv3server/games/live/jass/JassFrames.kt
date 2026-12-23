@@ -63,6 +63,8 @@ sealed class JassFrame(val t: String) {
     /**
      * The bidding. [nextBid] is the lowest bid allowed now, null when it is over. [middle] are the open cards in the
      * middle, all of them once the bidding is over and none after the solo player laid cards away; [hiddenCards] lie face down.
+     * Five players have no middle. There [wishedCard] went from [giverSeat] to the highest bidder, both null once the first
+     * round begins; whoever held [calledCard] is the partner, and [movedSeats] are the two that changed places for it.
      */
     data class Steigern(
         val dealerSeat: Int,
@@ -73,6 +75,10 @@ sealed class JassFrame(val t: String) {
         val middle: List<JassCard>,
         val hiddenCards: Int,
         val houseSuit: Suit?,
+        val wishedCard: JassCard?,
+        val giverSeat: Int?,
+        val calledCard: JassCard?,
+        val movedSeats: List<Int>,
     )
 
     data class PlayedCard(val seat: Int, val card: JassCard)
@@ -86,4 +92,4 @@ sealed class JassFrame(val t: String) {
 }
 
 /** PASSED_OUT (nobody bid), TRICK_DONE, ROUND_DONE and MATCH_DONE are pauses to look at the table. */
-enum class JassPhase { BIDDING, PASSED_OUT, LAYING_AWAY, CALLING, PLAYING, TRICK_DONE, ROUND_DONE, MATCH_DONE }
+enum class JassPhase { BIDDING, PASSED_OUT, LAYING_AWAY, SWAPPING, CALLING_PARTNER, CALLING, PLAYING, TRICK_DONE, ROUND_DONE, MATCH_DONE }

@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.bson.types.ObjectId
 import org.springframework.core.annotation.Order
@@ -18,7 +19,7 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override val gameId = "JASS_LIVE"
     override val minPlayers = 1
-    override val maxPlayers = JASS_SEATS
+    override val maxPlayers = STEIGERN_FIVE_SEATS
     override val supportsTeams = true
 
     /** Replaced in tests. */
@@ -26,6 +27,7 @@ class JassLiveDefinition : LiveGameDefinition {
 
     private val specs = listOf(
         SettingSpec.choice("variant", JassVariant.entries.map { it.name }, JassVariant.KREUZJASS.name, resetsReady = true),
+        SettingSpec.choice("seats", GOALS_BY_SEATS.keys.toList(), STEIGERN_SEATS.toString(), resetsReady = true),
         SettingSpec.choice("minBid", MIN_BIDS.map { it.toString() }, "850", resetsReady = true),
         SettingSpec.choice("target", TARGETS.map { it.toString() }, "1000", resetsReady = true),
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
@@ -35,7 +37,15 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override fun settings(): List<SettingSpec> = specs
 
-    override fun seatLimit(settings: Map<String, Any>): Int = variantOf(settings).seats
+    /** Five players reach other goals than three, unless the host wants something else. */
+    override fun patch(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> {
+        val next = specs.applyPatch(current, patch)
+        val goals = if (next["seats"] == current["seats"]) emptyMap() else GOALS_BY_SEATS.getValue(next.getValue("seats") as String)
+        return next + (goals - patch.keys)
+    }
+
+    override fun seatLimit(settings: Map<String, Any>): Int =
+        if (variantOf(settings) == JassVariant.KREUZJASS) JASS_SEATS else (settings.getValue("seats") as String).toInt()
 
     /** In Steigern the bidding makes the teams. */
     override fun teamCount(settings: Map<String, Any>): Int = if (variantOf(settings) == JassVariant.KREUZJASS) JassMatch.TEAMS else 0
@@ -82,9 +92,14 @@ class JassLiveDefinition : LiveGameDefinition {
         /** In steps of 50, the app shows a list this long with a minus and a plus button. */
         val TARGETS = 500..2000 step 50
         val MIN_BIDS = TARGETS
+        /** What usually is played with this many seats in Steigern. */
+        val GOALS_BY_SEATS = mapOf(
+            STEIGERN_SEATS.toString() to mapOf("minBid" to "850", "target" to "1000"),
+            STEIGERN_FIVE_SEATS.toString() to mapOf("minBid" to "1100", "target" to "1200"),
+        )
         const val SEATS_PER_TEAM = JASS_SEATS / JassMatch.TEAMS
     }
 }
 
 /** The names are values of a lobby setting. */
-enum class JassVariant(val seats: Int) { KREUZJASS(JASS_SEATS), STEIGERN(STEIGERN_SEATS) }
+enum class JassVariant { KREUZJASS, STEIGERN }

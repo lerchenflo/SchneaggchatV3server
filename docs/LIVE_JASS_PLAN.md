@@ -50,6 +50,12 @@ Rules: https://jassa.at/dreier-steigern/ (read again 2026-12-23). Frames and cou
 - The dealer of round 1 is drawn. Not built: the variants of the page (Bock in round 1, middle stays secret, calling instead of the middle), playing for money.
 - Computer players bid what a hand brought at the median over 6000 measured matches (5 points per value of the hand + 44% of the others' goal - 185) plus 100, and 100 more after every deal nobody wanted. Between computer players the solo player wins about a third of the matches.
 
+## 3c. Steigern for five (user, 2026-12-23)
+Rules: https://jassa.at/fuenfer-steigern/ (read 2026-12-23). Frames: [live-jass-frames.md](live-jass-frames.md), "Steigern for five".
+- Swap and partner are never skipped, and neither may be a card the highest bidder holds. The holder of the called card is known at once, since the seats may have to change.
+- Partners side by side: the partner changes places with the opponent on their other side.
+- Computer players: 8 points per value of the hand + 59% of the others' goal - 230, measured like for three. Between computer players the two win a bit less than half of the matches.
+
 ## 4. Cards
 Free pictures: only one 19th century deck (Fuchs, Salzburg) on Commons, about 100 x 190 px, too small. Modern cards belong to their makers. So OWN drawings in the style of single German cards: four suit signs as vectors, number cards laid out from them, own figures for Unter (sign low), Ober (sign high), König (crown, sign high), Sau (two big signs), Schellen 6 with "WELI". Small corner sign for reading on a phone.
 

@@ -28,7 +28,7 @@ class JassMatch(
     private val now: () -> Long,
 ) : LiveGame {
 
-    private class Seat(val index: Int, val userId: ObjectId?) {
+    private class Seat(var index: Int, val userId: ObjectId?) {
         var missedMoves = 0
 
         /** Missed too many moves: the computer plays until the person is back. */
@@ -39,11 +39,11 @@ class JassMatch(
         fun isPlayedByBot(now: Long): Boolean = userId == null || isAway || !presence.isAwaited(now)
     }
 
-    private val seats = seatedPlayers.mapIndexed(::Seat)
+    private var seats = seatedPlayers.mapIndexed(::Seat)
     private val totals = IntArray(TEAMS)
 
     /** Null in Kreuzjass. */
-    private val steigern = rules.minBid?.let { SteigerCourse(it, random) }
+    private val steigern = rules.minBid?.let { SteigerCourse(it, random, seatedPlayers.size) }
 
     /** Null while it is still open who plays alone. */
     private var round: JassRound? = null
@@ -58,7 +58,7 @@ class JassMatch(
     override val tickMillis = 100L
 
     init {
-        require(seats.size == if (steigern == null) JASS_SEATS else STEIGERN_SEATS) { "Wrong number of seats" }
+        require(seats.size in if (steigern == null) setOf(JASS_SEATS) else setOf(STEIGERN_SEATS, STEIGERN_FIVE_SEATS)) { "Wrong number of seats" }
     }
 
     private val teams: List<Int>? get() = if (steigern == null) KREUZJASS_TEAMS else steigern.teams
@@ -81,6 +81,11 @@ class JassMatch(
                 val cards = fields.objects("cards", MIDDLE_CARDS).map(::cardIn).toSet()
                 move(seat, userId, fields, { auction()?.layAway(cards) }, ::beginRound)
             }
+            "swap" -> {
+                val (wished, given) = cardIn(FrameFields(fields.obj("wish"))) to cardIn(FrameFields(fields.obj("give")))
+                move(seat, userId, fields, { auction()?.swap(wished, given) }, ::auctionMoved)
+            }
+            "callPartner" -> cardIn(fields).let { card -> move(seat, userId, fields, { auction()?.callPartner(card) }, ::partnerFound) }
             "push" -> move(seat, userId, fields, { round?.push() }, ::roundMoved)
             "call" -> fields.enum<JassCall>("call").let { call -> move(seat, userId, fields, { round?.name(call) }, ::roundMoved) }
             "play" -> {
@@ -152,10 +157,14 @@ class JassMatch(
     }
 
     private fun moveForSeat() {
-        val auction = auction()
-        when {
-            auction == null -> roundMoved(checkNotNull(round?.let(::botMove)) { BROKE_RULES })
-            auction.isDecided -> beginRound(checkNotNull(auction.layAway(SteigerBot.chooseAway(auction))) { BROKE_RULES })
+        val auction = auction() ?: return roundMoved(checkNotNull(round?.let(::botMove)) { BROKE_RULES })
+        when (auction.phase) {
+            JassPhase.LAYING_AWAY -> beginRound(checkNotNull(auction.layAway(SteigerBot.chooseAway(auction))) { BROKE_RULES })
+            JassPhase.SWAPPING -> {
+                val (wished, given) = SteigerBot.chooseSwap(auction)
+                auctionMoved(checkNotNull(auction.swap(wished, given)) { BROKE_RULES })
+            }
+            JassPhase.CALLING_PARTNER -> partnerFound(checkNotNull(auction.callPartner(SteigerBot.choosePartnerCard(auction))) { BROKE_RULES })
             else -> auctionMoved(checkNotNull(botBid(auction)) { BROKE_RULES })
         }
     }
@@ -174,7 +183,7 @@ class JassMatch(
         JassPhase.TRICK_DONE -> if (round?.isOver == true) enter(JassPhase.ROUND_DONE, ROUND_DONE_MS) else enter(JassPhase.PLAYING, rules.moveMillis)
         JassPhase.ROUND_DONE -> startRound()
         JassPhase.MATCH_DONE -> finish()
-        JassPhase.BIDDING, JassPhase.LAYING_AWAY, JassPhase.CALLING, JassPhase.PLAYING -> Unit
+        JassPhase.BIDDING, JassPhase.LAYING_AWAY, JassPhase.SWAPPING, JassPhase.CALLING_PARTNER, JassPhase.CALLING, JassPhase.PLAYING -> Unit
     }
 
     // ── Rounds ──
@@ -191,11 +200,19 @@ class JassMatch(
 
     private fun auctionMoved(next: SteigerAuction) {
         steigern?.auction = next
-        when {
-            next.isPassedOut -> enter(JassPhase.PASSED_OUT, PASSED_OUT_MS)
-            next.isDecided -> enter(JassPhase.LAYING_AWAY, rules.moveMillis * LAYING_AWAY_FACTOR)
-            else -> enter(JassPhase.BIDDING, rules.moveMillis)
+        val millis = when (next.phase) {
+            JassPhase.PASSED_OUT -> PASSED_OUT_MS
+            JassPhase.LAYING_AWAY, JassPhase.SWAPPING -> rules.moveMillis * CARD_CHANGE_FACTOR
+            else -> rules.moveMillis
         }
+        enter(next.phase, millis)
+    }
+
+    /** The first round begins, with partners never side by side. */
+    private fun partnerFound(call: PartnerCall) {
+        steigern?.partnerFound(call)
+        seats = call.seatOrder.map(seats::get).onEachIndexed { index, seat -> seat.index = index }
+        beginRound(call.round)
     }
 
     private fun beginRound(dealt: JassRound) {
@@ -258,7 +275,7 @@ class JassMatch(
     /** Null during a pause. */
     private fun currentSeat(): Seat? = when (phase) {
         JassPhase.BIDDING -> auction()?.currentSeat
-        JassPhase.LAYING_AWAY -> auction()?.highestSeat
+        JassPhase.LAYING_AWAY, JassPhase.SWAPPING, JassPhase.CALLING_PARTNER -> auction()?.highestSeat
         JassPhase.CALLING, JassPhase.PLAYING -> round?.currentSeat
         JassPhase.PASSED_OUT, JassPhase.TRICK_DONE, JassPhase.ROUND_DONE, JassPhase.MATCH_DONE -> null
     }?.let(seats::get)
@@ -328,8 +345,8 @@ class JassMatch(
         const val ROUND_DONE_MS = 6_000L
         const val PASSED_OUT_MS = 2_000L
 
-        /** Choosing six cards takes longer than one move. */
-        const val LAYING_AWAY_FACTOR = 2
+        /** Laying cards away or swapping one takes longer than one move. */
+        const val CARD_CHANGE_FACTOR = 2
 
         /** In a row. After that nobody waits for this person any more. */
         const val MAX_MISSED_MOVES = 2

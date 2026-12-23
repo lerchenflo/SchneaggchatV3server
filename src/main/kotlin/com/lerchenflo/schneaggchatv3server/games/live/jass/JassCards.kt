@@ -12,6 +12,9 @@ val WELI = JassCard(Suit.SCHELLEN, Rank.SIX)
 
 val JASS_DECK: List<JassCard> = Suit.entries.flatMap { suit -> Rank.entries.map { rank -> JassCard(suit, rank) } }
 
+/** Five players get seven cards each, without the Weli. */
+fun jassDeckFor(seatCount: Int): List<JassCard> = if (seatCount == STEIGERN_FIVE_SEATS) JASS_DECK - WELI else JASS_DECK
+
 /** What is played in a round: a trump suit, or no trump with the high (Bock) or the low (Geiss) cards winning. */
 enum class JassCall(val trump: Suit?) {
     EICHEL(Suit.EICHEL),

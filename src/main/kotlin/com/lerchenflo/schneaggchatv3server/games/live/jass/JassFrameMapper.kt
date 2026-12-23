@@ -16,14 +16,18 @@ fun JassRound.weisFrames(): List<JassFrame.Weis> = announced.map { said ->
     )
 }
 
-/** [isRoundDealt]: the solo player has laid cards away, the middle is empty. */
+/** [isRoundDealt]: nothing of the bidding lies on the table any more. */
 fun SteigerCourse.toFrame(isRoundDealt: Boolean) = JassFrame.Steigern(
     dealerSeat = dealer,
-    nextBid = auction.nextBid.takeUnless { auction.isDecided || auction.isPassedOut },
+    nextBid = auction.nextBid.takeIf { auction.phase == JassPhase.BIDDING },
     highestBid = auction.highestBid,
     highestSeat = auction.highestSeat,
     passedSeats = auction.passed.sorted(),
     middle = if (isRoundDealt) emptyList() else auction.openCards,
     hiddenCards = if (isRoundDealt) 0 else auction.middle.size - auction.openCards.size,
     houseSuit = houseSuit,
+    wishedCard = auction.swap?.wished.takeUnless { isRoundDealt },
+    giverSeat = auction.swap?.giver.takeUnless { isRoundDealt },
+    calledCard = partnerCall?.card,
+    movedSeats = partnerCall?.seatOrder.orEmpty().withIndex().filter { (seat, before) -> seat != before }.map { it.index },
 )

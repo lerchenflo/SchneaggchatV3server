@@ -34,7 +34,7 @@ object JassBot {
 
     /** A card nobody can beat, else the cheapest one. */
     private fun lead(round: JassRound, call: JassCall, playable: List<JassCard>): JassCard {
-        val unseen = JASS_DECK - round.tricks.flatMap { it.cards }.toSet() - round.hands[round.currentSeat].toSet()
+        val unseen = jassDeckFor(round.hands.size) - round.tricks.flatMap { it.cards }.toSet() - round.hands[round.currentSeat].toSet()
         val certain = playable.filter { card -> unseen.none { beats(call, it, card, round.tricks.size) } }
         return certain.maxByOrNull { call.pointsOf(it) } ?: cheapest(call, playable)
     }

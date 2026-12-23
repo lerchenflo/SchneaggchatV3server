@@ -6,11 +6,14 @@ import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerBot
 import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerCourse
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
+import com.lerchenflo.schneaggchatv3server.games.live.jass.WELI
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassPhase
 import com.lerchenflo.schneaggchatv3server.games.live.jass.SOLO_TEAM
 import com.lerchenflo.schneaggchatv3server.games.live.jass.ScoreReason
 import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerAuction
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Suit
 import com.lerchenflo.schneaggchatv3server.games.live.jass.dealSteigernRound
+import com.lerchenflo.schneaggchatv3server.games.live.jass.steigernTeams
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -69,7 +72,7 @@ class SteigerRulesTest {
     @Test
     fun `later rounds count double only with the house suit`() {
         repeat(200) { seed ->
-            val round = dealSteigernRound(Random(seed), dealer = 1, solo = 2, houseSuit = Suit.LAUB)
+            val round = dealSteigernRound(Random(seed), dealer = 1, teams = steigernTeams(3, setOf(2)), houseSuit = Suit.LAUB)
             assertEquals(2, round.currentSeat)
             assertEquals(SOLO_TEAM, round.teams[2])
             assertEquals(if (round.call == JassCall.LAUB) 2 * 157 else 157, playedPoints(round, Random(seed)))
@@ -107,10 +110,15 @@ class SteigerRulesTest {
     /** Bids and plays whole matches between computer players. */
     @Test
     fun `the computer bids so that both sides can win`() {
-        for ((minBid, target) in listOf(500 to 500, 850 to 1000, 1000 to 1200, 2000 to 500)) {
-            val matches = (1..400).map { playBotMatch(Random(it), minBid, target) }
+        checkBotMatches(seatCount = 3, listOf(500 to 500, 850 to 1000, 1000 to 1200, 2000 to 500))
+        checkBotMatches(seatCount = 5, listOf(500 to 500, 1000 to 1000, 1100 to 1200, 2000 to 500))
+    }
+
+    private fun checkBotMatches(seatCount: Int, goals: List<Pair<Int, Int>>) {
+        for ((minBid, target) in goals) {
+            val matches = (1..400).map { playBotMatch(Random(it), minBid, target, seatCount) }
             val wins = matches.count { it.hasSoloWon }
-            println("minimum $minBid, others $target: solo wins $wins of 400, deals ${matches.map { it.deals }.average()}, bid ${matches.map { it.bid }.average()}, rounds ${matches.map { it.rounds }.average()}")
+            println("$seatCount seats, minimum $minBid, others $target: solo wins $wins of 400, deals ${matches.map { it.deals }.average()}, bid ${matches.map { it.bid }.average()}, rounds ${matches.map { it.rounds }.average()}")
             assertTrue(matches.maxOf { it.deals } < 60, "somebody always dares at last")
             if (minBid <= target) assertTrue(wins in 80..280, "minimum $minBid: solo won $wins of 400")
         }
@@ -118,8 +126,8 @@ class SteigerRulesTest {
 
     private class BotMatch(val hasSoloWon: Boolean, val bid: Int, val deals: Int, val rounds: Int)
 
-    private fun playBotMatch(random: Random, minBid: Int, target: Int): BotMatch {
-        val course = SteigerCourse(minBid, random)
+    private fun playBotMatch(random: Random, minBid: Int, target: Int, seatCount: Int): BotMatch {
+        val course = SteigerCourse(minBid, random, seatCount)
         while (!course.auction.isDecided) {
             val auction = course.auction
             if (auction.isPassedOut) course.dealAgain() else course.auction = assertNotNull(SteigerBot.chooseBid(auction, target, course.passedOutDeals)?.let(auction::bid) ?: auction.pass())
@@ -127,7 +135,7 @@ class SteigerRulesTest {
         val goals = listOf(course.bid!!, target)
         val totals = IntArray(2)
         var number = 1
-        var round = assertNotNull(course.auction.layAway(SteigerBot.chooseAway(course.auction)))
+        var round = botFirstRound(course)
         while (true) {
             while (!round.isOver) {
                 round = assertNotNull(if (round.call == null) round.name(JassBot.chooseCall(round)!!) else round.play(JassBot.chooseCard(round)))
@@ -138,6 +146,73 @@ class SteigerRulesTest {
                 }
             }
             round = course.dealRound(++number)
+        }
+    }
+
+    private fun botFirstRound(course: SteigerCourse): JassRound {
+        if (course.auction.phase == JassPhase.LAYING_AWAY) return assertNotNull(course.auction.layAway(SteigerBot.chooseAway(course.auction)))
+        val (wished, given) = SteigerBot.chooseSwap(course.auction)
+        course.auction = assertNotNull(course.auction.swap(wished, given))
+        val call = assertNotNull(course.auction.callPartner(SteigerBot.choosePartnerCard(course.auction)))
+        course.partnerFound(call)
+        return call.round
+    }
+
+    // ── Five players ──
+
+    private fun decidedByFive(seed: Int): SteigerAuction {
+        val start = SteigerAuction.deal(Random(seed), dealer = seed % 5, minBid = 1100, seatCount = 5)
+        return assertNotNull(start.bid(1100)?.pass()?.pass()?.pass()?.pass())
+    }
+
+    @Test
+    fun `five players - one card is swapped, partners never sit side by side`() {
+        repeat(300) { seed ->
+            val random = Random(seed)
+            val decided = decidedByFive(seed)
+            val solo = decided.highestSeat!!
+            assertEquals(JASS_DECK - WELI, decided.hands.flatten().sortedWith(compareBy({ it.suit }, { it.rank })))
+            assertTrue(decided.hands.all { it.size == 7 } && decided.middle.isEmpty())
+            val own = decided.hands[solo]
+            val wished = (decided.hands.flatten() - own.toSet()).random(random)
+            assertNull(decided.swap(own.first(), own.last()), "an own card")
+            assertNull(decided.swap(WELI, own.first()), "not in the game")
+            assertNull(decided.swap(wished, wished), "only an own card can be given")
+            assertNull(decided.callPartner(wished), "the swap comes first")
+            val swapped = assertNotNull(decided.swap(wished, own.first()))
+            assertTrue(wished in swapped.hands[solo] && own.first() in swapped.hands[swapped.swap!!.giver])
+
+            assertNull(swapped.callPartner(wished), "an own card")
+            val called = (swapped.hands.flatten() - swapped.hands[solo].toSet()).random(random)
+            val call = assertNotNull(swapped.callPartner(called))
+            val partner = call.round.hands.indexOfFirst { called in it }
+            assertEquals(setOf(solo, partner), call.round.teams.indices.filter { call.round.teams[it] == SOLO_TEAM }.toSet())
+            assertTrue((partner - solo).mod(5) in setOf(2, 3), "$solo and $partner")
+            assertEquals(solo, call.seatOrder[solo], "the highest bidder stays")
+            assertEquals(call.seatOrder.map { swapped.hands[it] }, call.round.hands, "the cards move with the people")
+            assertTrue(call.seatOrder.withIndex().count { (seat, before) -> seat != before } in setOf(0, 2))
+        }
+    }
+
+    @Test
+    fun `five players - Bock in the first round, then the turned suit is the house suit`() {
+        repeat(200) { seed ->
+            val course = SteigerCourse(minBid = 1100, Random(seed), seatCount = 5)
+            course.auction = assertNotNull(course.auction.bid(1100)?.pass()?.pass()?.pass()?.pass())
+            val first = botFirstRound(course)
+            assertNull(first.name(JassCall.GEISS))
+            val bock = assertNotNull(first.name(JassCall.BOCK))
+            course.named(JassCall.BOCK)
+            assertNull(course.houseSuit)
+            assertEquals(2 * 157, playedPoints(bock, Random(seed)))
+
+            val solo = first.starter
+            val partner = first.teams.indices.single { it != solo && first.teams[it] == SOLO_TEAM }
+            val second = course.dealRound(2)
+            assertEquals(second.call?.trump, course.houseSuit)
+            assertEquals(2 * 157, playedPoints(second, Random(seed)))
+            val dealers = listOf(course.dealer) + (3..5).map { course.dealRound(it); course.dealer }
+            assertEquals(listOf(solo, partner, (partner + 1) % 5, (partner + 2) % 5), dealers)
         }
     }
 
