@@ -483,8 +483,39 @@ Each step: `./gradlew compileKotlin`, then `scripts/docker-test/run.sh` (or the 
 
 - For the user: Undercover shows clues written by players to strangers in public lobbies, and there is no report function. Allow it only for friends and private lobbies until there is one? (now: public allowed)
 
-- Deploy: same app and container as today; the proxy in front must allow WebSocket on `/gamews` like `/ws` (check the proxy config on the server before release).
 - Tuning numbers (`IoTuning`, map size, zone timing) come from playtests via telemetry.
+
+---
+
+### 12.1 Deploy list
+
+Same app, container and database as today. Nothing has to be done in a certain order between server and app: the released app never opens
+`/gamews`, the new one needs the new server.
+
+1. **Proxy:** it must let WebSocket through on `/gamews` like on `/ws`, with an idle timeout above 15 s (the server pings that often). Check the config on the server, it is not in this repository.
+2. **Env:** nothing new. Schneaggguess needs `MAPILLARY_TOKEN`, which is there already; without it the game lists no regions, the others still run.
+3. **Database:** no migration, no new collection, no new index. Lobbies and matches are only in memory, so a restart ends running matches: update when nobody plays.
+4. **New values old apps can meet:** `gameinvite` on the chat socket and the push `game_invite`. The released app shows nothing for them. `Game.SCHNEAGG_IO` is a new name in the scores, no result is written for it yet.
+5. **Rollback:** the old server just has no `/gamews`. Only rows with `SCHNEAGG_IO` in `gamescores` would be a problem for it, and none are written.
+6. **After the start:** no `live_` ERROR in the log. A `live_too_slow` WARN means that a client could not keep up and was disconnected.
+
+### 12.2 Load test (2026-12-23, `scripts/docker-test/run.sh load`)
+
+30 matches at once, as many as the server allows, with 161 players: 10 Schneagg.io lobbies with 8 snails (5 with 8 players, 5 with 2 players and bots),
+one Schneaggguess lobby with 50 players, 19 lobbies of the other games without Jass. 3 minutes, on a container with 2 CPUs and 2 GB. That size is an
+assumption: the compose files set no limit, and the size of the production machine is written down nowhere.
+
+| | Result |
+|---|---|
+| Processor | 15% of one core on average, 94% at most (idle: 6 to 13%) |
+| Memory | 715 MB before, 734 MB at the end; Java heap 138 MB after a collection |
+| Schneagg.io ticks (every 66 ms) | median on time, 99% at most 7 ms late, 99.9% 20 ms, worst 50 ms |
+| Garbage collection | longest pause 99 ms |
+| Data per player and second | Schneagg.io 6.7 KB, Schneaggguess with 50 players 8.2 KB, Blockfall 4.3 KB, the others 2.3 to 2.9 KB |
+
+- **Found and fixed:** after a match 50 players who tapped "again" at once got 50 whole lobby states each, more than may wait for one client, and 49 of them were disconnected. A waiting state is now replaced by a newer one.
+- **Left as it is:** of the 2.3 to 2.9 KB in the quiet games most should be the lobby list, which also goes to people in a match (not measured on its own).
+- Clients and server ran on the same machine, so the network plays no part in these numbers.
 
 ---
 

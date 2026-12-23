@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
+import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.games.live.LiveInviteNotifier
 import com.lerchenflo.schneaggchatv3server.games.live.LiveResults
@@ -48,7 +49,7 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
     var closedWith: CloseStatus? = null
     lateinit var connection: LiveConnection
 
-    fun connect(friends: Set<ObjectId> = emptySet()): LivePlayer {
+    fun connect(friends: Set<ObjectId> = emptySet(), blocked: Set<ObjectId> = emptySet()): LivePlayer {
         // Only the rest is a mock: it would keep every frame together with a stack trace, too much for whole matches
         val session = object : WebSocketSession by mockk() {
             override fun sendMessage(message: WebSocketMessage<*>) {
@@ -61,7 +62,7 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
         }
         closedWith = null
         connection = LiveConnection(id, null, session, DirectExecutor()) { world.time }
-        connection.friends = friends
+        connection.contacts = LiveContacts(friends, blocked)
         world.connections.add(connection)
         world.manager.connected(connection)
         return this

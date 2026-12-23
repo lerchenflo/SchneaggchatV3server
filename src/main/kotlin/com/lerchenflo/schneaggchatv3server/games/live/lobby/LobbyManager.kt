@@ -67,7 +67,7 @@ class LobbyManager(
             if (lobby.id !in lobbies) return@forEach
             lobby.version++
             val text = Json.mapper.writeValueAsString(lobby.toState())
-            lobby.members.keys.forEach { connections.of(it)?.sendText(text) }
+            lobby.members.keys.forEach { connections.of(it)?.sendLobbyState(text) }
         }
     }
 
@@ -132,6 +132,12 @@ class LobbyManager(
         lobby.match?.let { match -> afterwards += { match.disconnect(userId, hasLeft = false) } }
     }
 
+    /** Somebody became a friend, ended a friendship or blocked somebody. */
+    fun contactsChanged(connection: LiveConnection) = step {
+        sendOnline(connection)
+        sendList(connection)
+    }
+
     /** Is the user in a match that runs or is about to start? */
     fun isPlaying(userId: ObjectId): Boolean = lock.withLock {
         lobbyByUser[userId]?.let { it.isBusy && it.members.getValue(userId).isPlayer } ?: false
@@ -189,7 +195,9 @@ class LobbyManager(
 
     private fun lobbyOf(userId: ObjectId): Lobby = lobbyByUser[userId] ?: refuse(ErrorCode.NOT_MEMBER, "Not in a lobby")
 
-    private fun find(lobbyId: ObjectId): Lobby = lobbies[lobbyId] ?: refuse(ErrorCode.LOBBY_NOT_FOUND, "This lobby does not exist")
+    private fun find(lobbyId: ObjectId): Lobby = lobbies[lobbyId] ?: refuseUnknownLobby()
+
+    private fun refuseUnknownLobby(): Nothing = refuse(ErrorCode.LOBBY_NOT_FOUND, "This lobby does not exist")
 
     private fun game(gameId: String): LiveGameDefinition = catalog[gameId] ?: refuse(ErrorCode.UNKNOWN_GAME, "Unknown game")
 
@@ -200,14 +208,17 @@ class LobbyManager(
         val closing = if (lobbyByUser[userId]?.members?.size == 1) 1 else 0
         if (lobbies.size - closing >= LiveLimits.MAX_LOBBIES) refuse(ErrorCode.SERVER_FULL, "Too many lobbies right now")
         lobbyByUser[userId]?.let { leave(it, userId, LeaveReason.REPLACED) }
-        val lobby = Lobby(ObjectId.get(), game, frame.visibility, userId, now())
+        val lobby = Lobby(ObjectId.get(), game, frame.visibility, userId)
         lobbies[lobby.id] = lobby
         enter(lobby, connection, asSpectator = false)
     }
 
     private fun Step.join(connection: LiveConnection, lobby: Lobby, asSpectator: Boolean) {
         val userId = connection.userId
-        LobbyRules.joinRefusal(lobby, userId, connection.friends, now())?.let { refuse(it, "Joining is not possible") }
+        LobbyRules.joinRefusal(lobby, userId, connection.contacts, now())?.let { code ->
+            if (code == ErrorCode.LOBBY_NOT_FOUND) refuseUnknownLobby()
+            refuse(code, "Joining is not possible")
+        }
         lobbyByUser[userId]?.let { leave(it, userId, LeaveReason.REPLACED) }
         enter(lobby, connection, asSpectator)
     }
@@ -257,7 +268,7 @@ class LobbyManager(
         val isNotification = !connections.isOnline(userId)
         when {
             userId in lobby.members -> refuse(ErrorCode.ALREADY_MEMBER, "Already in this lobby")
-            userId !in inviter.friends -> refuse(ErrorCode.NOT_FRIENDS, "Only friends can be invited")
+            userId !in inviter.contacts.friends -> refuse(ErrorCode.NOT_FRIENDS, "Only friends can be invited")
             lobby.isKicked(userId) -> refuse(ErrorCode.KICKED, "This user was kicked from the lobby")
             userId in lobby.invites -> refuse(ErrorCode.ALREADY_INVITED, "Already invited")
             lobby.invites.size >= LiveLimits.MAX_PENDING_INVITES -> refuse(ErrorCode.TOO_MANY_INVITES, "Too many open invites")
@@ -403,7 +414,7 @@ class LobbyManager(
 
     private fun sendOnline(connection: LiveConnection) {
         val frame = ServerFrame.Online(
-            friendIds = connection.friends.filter(connections::isOnline).map { it.toHexString() }.sorted(),
+            friendIds = connection.contacts.friends.filter(connections::isOnline).map { it.toHexString() }.sorted(),
             total = connections.online().size,
         )
         if (frame == connection.sentOnline) return
@@ -416,9 +427,9 @@ class LobbyManager(
         val time = now()
         val own = lobbyByUser[userId]
         val (first, others) = lobbies.values.reversed()
-            .filter { LobbyRules.canSee(it, userId, connection.friends, time) }
+            .filter { LobbyRules.canSee(it, userId, connection.contacts, time) }
             .partition { it === own || it.validInvite(userId, time) != null }
-        val items = (first + others).take(LiveLimits.MAX_LISTED_LOBBIES).map { it.toListItem(userId, connection.friends, time) }
+        val items = (first + others).take(LiveLimits.MAX_LISTED_LOBBIES).map { it.toListItem(userId, connection.contacts, time) }
         if (items == connection.sentLobbies) return
         connection.sentLobbies = items
         connection.send(ServerFrame.Lobbies(items))

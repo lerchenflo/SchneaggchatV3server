@@ -7,6 +7,7 @@
 #   scripts/docker-test/run.sh unit     only ./gradlew test (contextLoads needs the containers)
 #   scripts/docker-test/run.sh e2e      only the end-to-end test
 #   scripts/docker-test/run.sh live     only the live games test (/gamews: lobbies, rights, whole matches)
+#   scripts/docker-test/run.sh load     as many live matches as the server allows, on 2 CPUs and 2 GB; never part of a full run
 #   scripts/docker-test/run.sh api      only the API test (fills every field, calls every route)
 #
 # The e2e and API tests run the server in a container built from ./Dockerfile, so /app (images,
@@ -24,7 +25,7 @@
 set -euo pipefail
 
 MODE="${1:-all}"
-case "$MODE" in all|unit|e2e|live|api) ;; *) echo "Usage: $0 [all|unit|e2e|live|api]" >&2; exit 2 ;; esac
+case "$MODE" in all|unit|e2e|live|load|api) ;; *) echo "Usage: $0 [all|unit|e2e|live|load|api]" >&2; exit 2 ;; esac
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/scripts/docker-test"
@@ -257,6 +258,15 @@ run_live_test() {
     finish_test "$status"
 }
 
+# A small server on purpose: nothing limits it in production, and how big that machine is stands nowhere
+run_load_test() {
+    echo "== Load test of the live games"
+    COV_NAME=load start_server -e RATE_LIMIT_ENABLED=false --cpus 2 --memory 2g -e JAVA_TOOL_OPTIONS=-Xlog:gc:file=/tmp/gc.log
+    local status=0
+    python3 -I "$HERE/live_load.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$SERVER_CONTAINER" || status=$?
+    finish_test "$status"
+}
+
 # Rate limiting is off here: the test sends hundreds of requests in seconds from one address.
 # The media retention job runs every 2 seconds instead of daily, the test moves sendDate back.
 
@@ -299,6 +309,7 @@ start_containers
 [[ "$MODE" == all || "$MODE" == unit ]] && run_unit_tests
 [[ "$MODE" == all || "$MODE" == e2e ]] && run_e2e_test
 [[ "$MODE" == all || "$MODE" == live ]] && run_live_test
+[[ "$MODE" == load ]] && run_load_test
 [[ "$MODE" == all || "$MODE" == api ]] && run_api_test
 
 [[ "$COVERAGE" == 1 && "$MODE" != unit ]] && coverage_report

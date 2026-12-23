@@ -35,7 +35,6 @@ class Lobby(
     definition: LiveGameDefinition,
     var visibility: Visibility,
     creatorId: ObjectId,
-    val createdAt: Long,
 ) {
     var definition: LiveGameDefinition = definition
         private set
