@@ -12,7 +12,7 @@ Points: trump: Unter (Buur) 20, 9 (Nell) 14, Sau 11, 10 = 10, König 4, Ober 3, 
 Bock, Gaiß, Slalom: no trump, each 8 counts 8 (9 counts 0, Unter 2), round = 157 as well.
 Order high to low: trump: Unter 9 Sau König Ober 10 8 7 6. Other suits and Bock: Sau König Ober Unter 10 9 8 7 6. Gaiß: 6 wins, Sau loses. Slalom: Bock and Gaiß in turn per trick, the caller says which one starts.
 
-Trump: round 1: whoever holds the Weli names one of the four suits (no pushing, no Bock / Gaiß / Slalom) and leads. Then clockwise from round to round. From round 2 the caller may push once to the partner ("schieben"), who must name; no pushing back. The caller leads in any case.
+Trump: round 1: whoever holds the Weli names one of the four suits (no pushing, no Bock / Gaiß / Slalom) and leads. Then clockwise from round to round. From round 2 the caller may push once to the partner ("schieben"), who must name; no pushing back. Whoever had to call first (the one who pushed) leads in any case.
 
 Play:
 - Led suit in hand: play that suit, or a trump. Trumping is always allowed.
@@ -37,7 +37,7 @@ End: at the target, also in the middle of a round. Points count trick by trick; 
 
 ## 3. Game
 - 1 to 4 people, computer players fill the empty seats (setting `bots`, on) and take over for somebody who is gone or out of time; the person can come back any time.
-- Settings: `target` 500 / 1000 (default) / 1500 / 2500; `noTrump` (Bock, Gaiß, Slalom) default off; `moveSeconds` 20 / 30 (default) / 60. Pushing always allowed. Partners: seats 1+3 and 2+4 in join order, host may shuffle.
+- Settings: `target` 500 / 1000 (default) / 1500 / 2500; `noTrump` (Bock, Gaiß, Slalom) default off; `moveSeconds` 20 / 30 (default) / 60. Pushing always allowed. `bots` default on. Partners are the two lobby teams: pick one with `setTeam`, the host may shuffle; whoever picked none gets the free seats clockwise in join order, so without any choice seats 1+3 play against 2+4.
 - The server deals, checks every card, counts, finds Weis and Stöck. Weis: the player sees the own Weis with the first card, already switched on, can switch it off. Stöck come by themselves.
 - Secrets as in Undercover: hands only to their owner. Of a Weis everybody first hears only the points, the cards of the winning team after the first trick. Spectators see no hands.
 - The app greys out cards that can't be played (list from the server) and shows the last trick on tap.

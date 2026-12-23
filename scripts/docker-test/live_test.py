@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_yatzi_match, yatzi_points
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_jass_match, jass_points, play_yatzi_match, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -100,7 +100,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -366,6 +366,96 @@ def undercover(*everybody):
         check(not leaks, f'{player.name} never got a secret of somebody else', leaks)
     check(not watcher.games('secret'), 'a spectator gets no secret')
     check(all((p['role'] is None) == p['isAlive'] for s in watcher.games('state') for p in s['players']), 'roles only of players who are out')
+
+
+def cards_in(value):
+    """Every card anywhere in a frame."""
+    if isinstance(value, dict) and set(value) == {'suit', 'rank'}:
+        return [(value['suit'], value['rank'])]
+    values = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [card for v in values for card in cards_in(v)]
+
+
+def jass(*everybody):
+    """A whole match with four people and a spectator: teams, refused moves, a reconnect, nobody sees a hand of somebody else."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host, *others = players
+    lobby_id = make_lobby(host, *others)
+    host.socket.send(type='setGame', gameId='JASS_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'JASS_LIVE')
+    host.socket.send(type='setSettings', settings={'target': '500', 'noTrump': True})
+    host.wait_lobby(lambda l: l['settings']['target'] == '500')
+    for player in players[:2]:
+        player.socket.send(type='setTeam', team=1)
+    host.wait_lobby(lambda l: sum(m['team'] == 1 for m in l['members']) == 2)
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    for player in players:
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(players))
+    host.socket.send(type='start')
+    first = watcher.wait_game('state', 10)
+    check(first and [s['team'] for s in first['seats']] == [0, 1, 0, 1] and {first['seats'][i]['userId'] for i in (1, 3)} == {players[0].id, players[1].id},
+          'jass: partners sit opposite', first)
+    hands = {p.id: p.wait_game('hand', 5) for p in players}
+    equal(len({c for h in hands.values() for c in cards_in(h)}), 36, 'four different hands')
+    caller = next(p for p in players if p.id == first['seats'][first['currentSeat']]['userId'])
+    other = next(p for p in players if p is not caller)
+    check(('SCHELLEN', 'SIX') in cards_in(hands[caller.id]['cards']), 'the Weli calls first')
+    equal(caller.ask_game(t='push', step=first['step']), 'BAD_MOVE', 'no pushing in the first round')
+    equal(caller.ask_game(t='call', step=first['step'], call='BOCK'), 'BAD_MOVE', 'no Bock in the first round')
+    equal(other.ask_game(t='call', step=first['step'], call='HERZ'), 'NOT_YOUR_TURN', 'a call out of turn')
+    equal(watcher.ask_game(t='call', step=first['step'], call='HERZ'), 'NOT_PLAYER', 'a call of a spectator')
+    caller.game(t='call', step=first['step'], call='HERZ')
+    playing = watcher.wait_game('state', 5, phase='PLAYING')
+    foreign = hands[other.id]['cards'][0]
+    equal(caller.ask_game(t='play', step=playing['step'], weis=True, **foreign), 'BAD_MOVE', 'a card of somebody else')
+    other.connect()
+    again = other.wait_game('hand', 5)
+    equal(again and again['cards'], hands[other.id]['cards'], 'a reconnect brings back the hand')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_jass_match(p, (0, .05))})) for p in players]
+    [t.start() for t in threads]
+    [t.join(280) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
+    check(max(end['totals']) >= 500 > min(end['totals']), 'the first team with 500 points wins', end['totals'])
+    states = {s['step']: s for s in watcher.games('state')}
+    tricks = [s for s in states.values() if s['phase'] == 'TRICK_DONE']
+    wrong = []
+    for state in tricks:
+        written = [s for s in state['roundScores'] if s['reason'] == 'TRICK'][-1]
+        last = 5 if sum(state['tricksOfTeams']) == 9 else 0
+        if written['points'] != jass_points(state['call'], state['lastTrick']['cards']) + last or written['team'] != state['lastTrick']['winnerSeat'] % 2:
+            wrong.append(state)
+    check(len(tricks) > 9 and not wrong, f'the points of {len(tricks)} tricks are right', wrong[:1])
+    check(not watcher.games('hand'), 'a spectator gets no hand')
+    for player in players:
+        rounds = {s['step']: s['round'] for s in states.values()}
+        per_round = {}
+        for hand in player.games('hand'):
+            per_round.setdefault(rounds.get(hand['step']), set()).update(cards_in(hand))
+        check(all(len(cards) <= 9 for cards in per_round.values()), f'{player.name} only ever gets the own nine cards', per_round)
+    open_weis = [s for s in states.values() if sum(s['tricksOfTeams']) == 0 and any(w['cards'] for w in s['weis'])]
+    check(not open_weis, 'cards of a Weis only after the first trick', open_weis[:1])
+
+
+def jass_with_bots(alone):
+    """One person and three computer players: the first two tricks."""
+    alone.connect()
+    make_lobby(alone)
+    alone.socket.send(type='setGame', gameId='JASS_LIVE')
+    lobby = alone.wait_lobby(lambda l: l['gameId'] == 'JASS_LIVE')
+    equal(lobby and lobby['botCount'], 3, 'three computer players fill up')
+    alone.socket.send(type='setReady', ready=True)
+    alone.wait_lobby(lambda l: l['members'][0]['ready'])
+    alone.socket.send(type='start')
+    threading.Thread(target=play_jass_match, args=(alone, (0, .05)), daemon=True).start()
+    check(alone.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == 'state' and sum(f['payload']['tricksOfTeams']) == 2, 40), 'the computer players play')
+    alone.socket.send(type='leaveLobby')
 
 
 def invite_as_notification(host, friend):
@@ -748,14 +838,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 63)]
+    names = [f'live{i}' for i in range(1, 69)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (undercover, 6), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (undercover, 6), (jass, 5), (jass_with_bots, 1), (churn, 5)]
 
     def run(part, own):
         try:

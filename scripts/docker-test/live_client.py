@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, JASS_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -370,6 +370,47 @@ def play_undercover_match(player, think=(1, 4)):
             player.game(t='guess' if state['phase'] == 'MR_WHITE_GUESS' else 'clue', step=played, text=f'hint {random.randrange(1000)}')
 
 
+def jass_points(call, cards):
+    """What the cards of a trick are worth, written independently of the server."""
+    def points(card):
+        is_trump = card['suit'] == call
+        by_rank = {'SAU': 11, 'TEN': 10, 'KOENIG': 4, 'OBER': 3, 'UNTER': 20 if is_trump else 2, 'NINE': 14 if is_trump else 0,
+                   'EIGHT': 0 if call in ('EICHEL', 'LAUB', 'HERZ', 'SCHELLEN') else 8}
+        return by_rank.get(card['rank'], 0)
+    return sum(points(c['card']) for c in cards)
+
+
+def play_jass_match(player, think=(.5, 2)):
+    """Plays random allowed cards until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    states = {}
+
+    def is_mine(state):
+        return state['currentSeat'] is not None and state['seats'][state['currentSeat']]['userId'] == player.id
+
+    def next_event(frame):
+        if frame['type'] == 'lobby':
+            return frame['phase'] == 'LOBBY' and played > 0
+        payload = frame.get('payload', {}) if frame['type'] == 'game' else {}
+        if payload.get('t') == 'state':
+            states[payload['step']] = payload
+        # The hand comes after the state of the same step
+        return payload.get('t') == 'matchEnd' or (payload.get('t') == 'hand' and payload['step'] > played and is_mine(states.get(payload['step'], {'currentSeat': None})))
+    while True:
+        frame = player.socket.wait(next_event, 150, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        hand = frame['payload']
+        if hand['t'] == 'matchEnd':
+            return hand
+        played = hand['step']
+        time.sleep(random.uniform(*think))
+        if hand['playable']:
+            player.game(t='play', step=played, weis=True, **random.choice(hand['playable']))
+        else:
+            player.game(t='call', step=played, call=random.choice(states[played]['possibleCalls']))
+
+
 def distance_meters(lat1, long1, lat2, long2):
     a, b = math.radians(lat1), math.radians(lat2)
     h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(long2 - long1) / 2) ** 2
@@ -424,6 +465,8 @@ def main():
             ends[player.name] = play_yatzi_match(player)
         elif player.lobby()['gameId'] == 'UNDERCOVER_LIVE':
             ends[player.name] = play_undercover_match(player)
+        elif player.lobby()['gameId'] == 'JASS_LIVE':
+            ends[player.name] = play_jass_match(player)
         else:
             ends[player.name] = play_turn_match(player)
     threads = [threading.Thread(target=play, args=(player,)) for player in players]
@@ -439,6 +482,9 @@ def main():
     if o.game == 'UNDERCOVER_LIVE':
         end = next(iter(ends.values())) or {}
         print(end.get('winner'), end.get('civilianWord'), end.get('undercoverWord'), {names.get(p['userId']): p['role'] for p in end.get('players', [])})
+    if o.game == 'JASS_LIVE':
+        end = next(iter(ends.values())) or {}
+        print('totals', end.get('totals'), 'winners', [names.get(i, i) for i in end.get('winnerIds', [])], 'rounds', end.get('rounds'))
     if 'winnerId' in (next(iter(ends.values())) or {}):
         end = next(iter(ends.values()))
         print(end['reason'], 'winner:', names.get(end['winnerId'], end['winnerId']))
