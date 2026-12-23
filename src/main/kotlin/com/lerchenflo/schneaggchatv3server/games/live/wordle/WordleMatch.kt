@@ -11,14 +11,19 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
+import kotlin.random.Random
 
-/** Everybody looks for the same word at the same time. Few tries count most, being fast gives a bonus. */
+/**
+ * Everybody looks for the same word at the same time and helps the others with it: a letter that is in the
+ * word is shown to all. Few tries count most, being fast and finding a letter first give a bonus.
+ */
 class WordleMatch(
     private val context: LiveGameContext,
     playerIds: List<ObjectId>,
     /** One per round. */
     private val solutions: List<String>,
     private val roundMillis: Long,
+    private val random: Random,
     private val now: () -> Long,
 ) : LiveGame {
 
@@ -33,11 +38,13 @@ class WordleMatch(
         // Of the current round
         val rows = mutableListOf<WordleFrame.Row>()
         var solvedMillis: Long? = null
+        var foundLetters = 0
         val isDone: Boolean get() = solvedMillis != null || rows.size == WORDLE_ROWS
 
         fun clearBoard() {
             rows.clear()
             solvedMillis = null
+            foundLetters = 0
         }
     }
 
@@ -45,6 +52,12 @@ class WordleMatch(
     private var round = 0
     private var startsAt = 0L
     private var endsAt = 0L
+
+    /** Letters of the word somebody had in a guess, in the order they were found. */
+    private val foundLetters = mutableListOf<WordleFrame.FoundLetter>()
+
+    /** All letters of the word out of order, once the first one has solved it. */
+    private var mixedLetters: String? = null
 
     /** Of the round that ended last. */
     private var lastRoundEnd: WordleFrame.RoundEnd? = null
@@ -84,7 +97,29 @@ class WordleMatch(
         }
         context.send(player.id, rowsOf(player))
         context.broadcast(WordleFrame.Progress(round, player.hex, states, player.solvedMillis != null, player.isDone, endsAt))
+        if (shareLetters(player, word, states)) context.broadcast(letters())
     }
+
+    /** True when the others learn something new from this guess. */
+    private fun shareLetters(player: Player, word: String, states: List<LetterState>): Boolean {
+        if (word == solution) {
+            if (mixedLetters != null) return false
+            mixedLetters = mix(solution)
+            return true
+        }
+        val inWord = word.filterIndexed { index, _ -> states[index] != LetterState.ABSENT }
+        val newLetters = inWord.toSet().flatMap { letter ->
+            val known = foundLetters.count { it.letter == letter.toString() }
+            List((inWord.count { it == letter } - known).coerceAtLeast(0)) { WordleFrame.FoundLetter(letter.toString(), player.hex) }
+        }
+        foundLetters += newLetters
+        player.foundLetters += newLetters.size
+        return newLetters.isNotEmpty()
+    }
+
+    /** Never the word itself. */
+    private fun mix(word: String): String =
+        generateSequence { word.toList().shuffled(random).joinToString("") }.first { it != word }
 
     // ── Connections ──
 
@@ -97,7 +132,7 @@ class WordleMatch(
     }
 
     override fun onArrive(userId: ObjectId) {
-        context.send(userId, WordleFrame.Snapshot(round, solutions.size, startsAt, endsAt, playerFrames(), lastRoundEnd))
+        context.send(userId, WordleFrame.Snapshot(round, solutions.size, startsAt, endsAt, playerFrames(), letters(), lastRoundEnd))
         val player = playerOf(userId) ?: return
         player.presence.back()
         context.send(userId, rowsOf(player))
@@ -122,6 +157,8 @@ class WordleMatch(
     private fun startRound(leadMillis: Long) {
         round++
         players.forEach { it.clearBoard() }
+        foundLetters.clear()
+        mixedLetters = null
         startsAt = now() + leadMillis
         endsAt = startsAt + roundMillis
         context.broadcast(WordleFrame.RoundStart(round, solutions.size, startsAt, endsAt, playerFrames()))
@@ -131,10 +168,11 @@ class WordleMatch(
         val fastest = players.filter { it.solvedMillis != null }.sortedBy { it.solvedMillis }
         val results = players.map { player ->
             val solvedMillis = player.solvedMillis
-            val points = if (solvedMillis == null) 0 else pointsFor(tries = player.rows.size, place = fastest.indexOf(player))
+            val solvedPoints = if (solvedMillis == null) 0 else pointsFor(tries = player.rows.size, place = fastest.indexOf(player))
+            val points = solvedPoints + player.foundLetters
             player.points += points
             player.totalMillis += solvedMillis ?: roundMillis
-            WordleFrame.Result(player.hex, player.rows.size.takeIf { solvedMillis != null }, solvedMillis, points)
+            WordleFrame.Result(player.hex, player.rows.size.takeIf { solvedMillis != null }, solvedMillis, player.foundLetters, points)
         }
         val isLast = round == solutions.size
         val end = WordleFrame.RoundEnd(
@@ -168,6 +206,8 @@ class WordleMatch(
 
     private fun playerOf(userId: ObjectId): Player? = players.find { it.id == userId }
 
+    private fun letters() = WordleFrame.Letters(round, foundLetters.toList(), mixedLetters)
+
     private fun rowsOf(player: Player) = WordleFrame.MyRows(round, player.rows.toList())
 
     private fun playerFrames() = players.map { player ->
@@ -180,7 +220,7 @@ class WordleMatch(
 
         /** Time to look at the solution. */
         const val RESULT_MS = 6_000L
-        const val AFTER_FIRST_SOLVED_MS = 60_000L
+        const val AFTER_FIRST_SOLVED_MS = 30_000L
 
         private val SPEED_BONUS = listOf(3, 2, 1)
         private val FIVE_LETTERS = Regex("[A-Z]{$WORDLE_LETTERS}")

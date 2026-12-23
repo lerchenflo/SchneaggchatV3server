@@ -22,7 +22,7 @@ class LiveWordleTest {
     private val words = listOf("KATZE", "BLUME", "STEIN", "VOGEL", "APFEL")
     private val definition = object : WordleLiveDefinition() {
         override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long) = WordleMatch(
-            context, players.map { it.userId }, words.take((settings.getValue("rounds") as String).toInt()), (settings.getValue("roundSeconds") as String).toLong() * 1000,
+            context, players.map { it.userId }, words.take((settings.getValue("rounds") as String).toInt()), (settings.getValue("roundSeconds") as String).toLong() * 1000, Random(seed),
         ) { world.time }
     }
     private val world: LiveWorld = LiveWorld(definition)
@@ -69,32 +69,58 @@ class LiveWordleTest {
     }
 
     @Test
-    fun `points for tries and speed, the others have a minute after the first one`() {
+    fun `points for tries and speed, the others have half a minute after the first one`() {
         startMatch()
-        assertEquals(world.time + 180_000, start.get("endsAt").longValue())
+        assertEquals(world.time + 120_000, start.get("endsAt").longValue())
         world.pass(10_000)
         ben.guess("HALLO")
         ben.guess("KATZE")
-        assertEquals(world.time + 60_000, watcher.games("progress").last().get("endsAt").longValue())
+        assertEquals(world.time + 30_000, watcher.games("progress").last().get("endsAt").longValue())
         world.pass(5_000)
         anna.guess("KATZE")
         assertEquals(ben.games("progress").first { it.get("isSolved").booleanValue() }.get("endsAt"), watcher.games("progress").last().get("endsAt"), "only the first one")
         assertEquals("ALREADY_DONE", anna.guess("KATZE"))
-        world.pass(55_900)
+        world.pass(25_900)
         assertTrue(watcher.games("roundEnd").isEmpty())
         world.pass(100)
         val results = end.get("results")
-        assertEquals(listOf(8, 8, 0), listOf(anna, ben, cleo).map { results.of(it).get("points").intValue() }, "6 + 2, 5 + 3, not found")
+        assertEquals(listOf(8, 9, 0), listOf(anna, ben, cleo).map { results.of(it).get("points").intValue() }, "6 + 2, 5 + 3 + the A, not found")
         assertEquals(listOf(1, 2), listOf(anna, ben).map { results.of(it).get("tries").intValue() })
         assertTrue(results.of(cleo).get("tries").isNull)
         assertEquals(15_000, results.of(anna).get("solvedMillis").longValue())
         val standings = end.get("standings")
-        assertEquals(listOf(ben, anna, cleo).map { it.hex }, standings.toList().map { it.get("userId").stringValue() }, "equal points: less time")
-        assertEquals(180_000, standings.of(cleo).get("totalMillis").longValue())
+        assertEquals(listOf(ben, anna, cleo).map { it.hex }, standings.toList().map { it.get("userId").stringValue() })
+        assertEquals(120_000, standings.of(cleo).get("totalMillis").longValue())
         world.pass(6_000)
         assertEquals(2, start.get("round").intValue())
-        assertEquals(listOf(8, 8, 0), listOf(anna, ben, cleo).map { start.get("players").of(it).get("points").intValue() })
+        assertEquals(listOf(8, 9, 0), listOf(anna, ben, cleo).map { start.get("players").of(it).get("points").intValue() })
         assertTrue(start.get("players").toList().all { it.get("rows").size() == 0 })
+    }
+
+    @Test
+    fun `a letter of the word is shown to everybody, all of them mixed after the first one has it`() {
+        fun LivePlayer.found() = games("letters").last().get("found").toList().joinToString("") { it.get("letter").stringValue() }
+        startMatch()
+        anna.guess("KAKAO")
+        assertEquals("KA", ben.found(), "the second K and A are not in the word")
+        cleo.guess("KASSE")
+        assertEquals("KAE", watcher.found())
+        val sent = watcher.games("letters").size
+        ben.guess("ASSEL")
+        assertEquals(sent, watcher.games("letters").size, "nothing new")
+        assertTrue(watcher.games("letters").all { it.get("mixed").isNull })
+        ben.guess("KATZE")
+        val mixed = cleo.games("letters").last().get("mixed").stringValue()
+        assertEquals("KATZE".toList().sorted(), mixed.toList().sorted())
+        assertFalse(mixed == "KATZE")
+        cleo.disconnect(); cleo.connect()
+        assertEquals(mixed, cleo.games("snapshot").last().get("letters").get("mixed").stringValue())
+        anna.guess("KATZE"); cleo.guess("KATZE")
+        world.pass(100)
+        assertEquals(listOf(2, 0, 1), listOf(anna, ben, cleo).map { end.get("results").of(it).get("foundLetters").intValue() })
+        world.pass(8_000)
+        anna.guess("LLAMA", round = 2)
+        assertEquals("LM", watcher.found(), "a new word starts without letters")
     }
 
     @Test
@@ -131,7 +157,7 @@ class LiveWordleTest {
         assertTrue(end.get("nextAt").isNull)
         val matchEnd = watcher.games("matchEnd").single()
         assertEquals(listOf(ben.hex), matchEnd.get("winnerIds").toList().map { it.stringValue() })
-        assertEquals(listOf(27, 24, 18), listOf(ben, anna, cleo).map { matchEnd.get("standings").of(it).get("points").intValue() })
+        assertEquals(listOf(27, 24, 20), listOf(ben, anna, cleo).map { matchEnd.get("standings").of(it).get("points").intValue() })
         assertEquals(matchEnd, watcher.lobby.get("results"))
         assertEquals("ENDED", watcher.phase)
         assertEquals(0, world.runningTimers)
