@@ -26,7 +26,7 @@ class JassLiveDefinition : LiveGameDefinition {
 
     private val specs = listOf(
         SettingSpec.choice("target", listOf("500", "1000", "1500", "2500"), "1000", resetsReady = true),
-        SettingSpec.bool("noTrump", default = false, resetsReady = true),
+        SettingSpec.bool("noTrump", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
     )

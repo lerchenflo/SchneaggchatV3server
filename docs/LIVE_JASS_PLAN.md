@@ -37,7 +37,7 @@ End: at the target, also in the middle of a round. Points count trick by trick; 
 
 ## 3. Game
 - 1 to 4 people, computer players fill the empty seats (setting `bots`, on) and take over for somebody who is gone or out of time; the person can come back any time.
-- Settings: `target` 500 / 1000 (default) / 1500 / 2500; `noTrump` (Bock, Gaiß, Slalom) default off; `moveSeconds` 20 / 30 (default) / 60. Pushing always allowed. `bots` default on. Partners are the two lobby teams: pick one with `setTeam`, the host may shuffle; whoever picked none gets the free seats clockwise in join order, so without any choice seats 1+3 play against 2+4.
+- Settings: `target` 500 / 1000 (default) / 1500 / 2500; `noTrump` (Bock, Gaiß, Slalom) default on (user, 2026-12-23); `moveSeconds` 20 / 30 (default) / 60. Pushing always allowed. `bots` default on. Partners are the two lobby teams: pick one with `setTeam`, the host may shuffle; whoever picked none gets the free seats clockwise in join order, so without any choice seats 1+3 play against 2+4.
 - The server deals, checks every card, counts, finds Weis and Stöck. Weis: the player sees the own Weis with the first card, already switched on, can switch it off. Stöck come by themselves.
 - Secrets as in Undercover: hands only to their owner. Of a Weis everybody first hears only the points, the cards of the winning team after the first trick. Spectators see no hands.
 - The app greys out cards that can't be played (list from the server) and shows the last trick on tap.
