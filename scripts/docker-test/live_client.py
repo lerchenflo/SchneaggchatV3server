@@ -556,6 +556,15 @@ def jass_points(call, cards):
     return sum(points(c['card']) for c in cards)
 
 
+# Every card but the Weli
+STEIGERN_FIVE_DECK = [
+    {'suit': suit, 'rank': rank}
+    for suit in ('EICHEL', 'LAUB', 'HERZ', 'SCHELLEN')
+    for rank in ('SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN', 'UNTER', 'OBER', 'KOENIG', 'SAU')
+    if (suit, rank) != ('SCHELLEN', 'SIX')
+]
+
+
 def play_jass_match(player, think=(.5, 2)):
     """Plays random allowed cards until the match ends; the matchEnd payload, None when it stopped."""
     seen, played = match_frames(player), 0
@@ -588,6 +597,12 @@ def play_jass_match(player, think=(.5, 2)):
             player.game(t='bid', step=played, points=steigern['nextBid']) if random.random() < .4 else player.game(t='pass', step=played)
         elif phase == 'LAYING_AWAY':
             player.game(t='layAway', step=played, cards=random.sample(hand['cards'], 6))
+        elif phase in ('SWAPPING', 'CALLING_PARTNER'):
+            wish = random.choice([c for c in STEIGERN_FIVE_DECK if c not in hand['cards']])
+            if phase == 'SWAPPING':
+                player.game(t='swap', step=played, wish=wish, give=random.choice(hand['cards']))
+            else:
+                player.game(t='callPartner', step=played, **wish)
         else:
             player.game(t='call', step=played, call=random.choice(states[played]['possibleCalls']))
 
