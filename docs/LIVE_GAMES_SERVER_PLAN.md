@@ -146,6 +146,7 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
 | `kick` | `userId` | host | kicked user can't rejoin this lobby; no players in phase RUNNING |
 | `suggestGame` | `gameId: String?` | member | null clears own suggestion |
+| `chat` | `text` (1 to 200 characters, one line) | member, in every phase | everybody in the lobby gets `chat` with `lobbyId`, `userId`, `text`; not stored |
 | `start` | - | host, all humans ready | -> STARTING |
 | `cancelStart` | - | host, phase STARTING | |
 | `toLobby` | - | host, phase ENDED | otherwise automatic after 60 s |

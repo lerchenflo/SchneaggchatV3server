@@ -24,6 +24,7 @@ sealed interface ClientFrame {
     data class AnswerInvite(val lobbyId: ObjectId, val accept: Boolean) : ClientFrame
     data class Kick(val userId: ObjectId) : ClientFrame
     data class SuggestGame(val gameId: String?) : ClientFrame
+    data class Chat(val text: String) : ClientFrame
     data object Start : ClientFrame
     data object CancelStart : ClientFrame
     data object ToLobby : ClientFrame

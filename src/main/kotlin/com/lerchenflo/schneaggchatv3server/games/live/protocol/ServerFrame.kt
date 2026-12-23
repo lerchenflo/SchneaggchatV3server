@@ -46,6 +46,9 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
 
     data class InviteGone(val lobbyId: String) : ServerFrame("inviteGone")
 
+    /** Goes to everybody in the lobby once and is not kept anywhere. */
+    data class Chat(val lobbyId: String, val userId: String, val text: String) : ServerFrame("chat")
+
     data class Game(val lobbyId: String, val payload: Any) : ServerFrame("game")
 
     /** [code]: an [ErrorCode] or a code of the running game. */

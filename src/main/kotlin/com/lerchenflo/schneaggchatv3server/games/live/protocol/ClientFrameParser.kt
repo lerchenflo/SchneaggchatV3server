@@ -46,6 +46,7 @@ object ClientFrameParser {
             "answerInvite" -> ClientFrame.AnswerInvite(fields.id("lobbyId"), fields.boolean("accept"))
             "kick" -> ClientFrame.Kick(fields.id("userId"))
             "suggestGame" -> ClientFrame.SuggestGame(if (fields.has("gameId")) fields.string("gameId") else null)
+            "chat" -> ClientFrame.Chat(fields.optionalLine("text", LiveLimits.MAX_CHAT_TEXT))
             "start" -> ClientFrame.Start
             "cancelStart" -> ClientFrame.CancelStart
             "toLobby" -> ClientFrame.ToLobby

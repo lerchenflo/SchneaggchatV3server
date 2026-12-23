@@ -186,6 +186,7 @@ class LobbyManager(
                 is ClientFrame.SetReady -> change(userId) { setReady(userId, frame.ready) }
                 is ClientFrame.SetRole -> change(userId) { setRole(userId, frame.role) }
                 is ClientFrame.SuggestGame -> change(userId) { suggest(userId, frame.gameId?.let { game(it).gameId }) }
+                is ClientFrame.Chat -> chat(lobbyOf(userId), userId, frame.text)
                 is ClientFrame.CancelStart -> change(userId) { cancelStart(userId) }
                 is ClientFrame.Rematch -> change(userId) { wantRematch(userId) }
             }
@@ -195,6 +196,12 @@ class LobbyManager(
     private fun passToMatch(connection: LiveConnection, frame: ClientFrame.Game, ref: String?) {
         val match = lock.withLock { lobbyOf(connection.userId).match } ?: refuse(ErrorCode.NOT_RUNNING, "No match is running")
         match.input(connection.userId, connection, frame.payload, ref)
+    }
+
+    private fun chat(lobby: Lobby, userId: ObjectId, text: String) {
+        if (text.isBlank()) refuse(ErrorCode.BAD_MESSAGE, "text is empty")
+        val message = ServerFrame.Chat(lobby.id.toHexString(), userId.toHexString(), text)
+        lobby.members.keys.forEach { connections.send(it, message) }
     }
 
     private fun Step.change(userId: ObjectId, action: Lobby.() -> Unit) {

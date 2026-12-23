@@ -41,6 +41,7 @@ object LiveLimits {
     const val NOTIFICATION_COOLDOWN_MS = 2 * 60_000L
     const val NOTIFICATIONS_PER_HOUR = 20
     const val MAX_INVITE_MESSAGE = 100
+    const val MAX_CHAT_TEXT = 200
     const val DISCONNECT_GRACE_MS = 30_000L
     const val ENDED_MS = 60_000L
     const val REMATCH_GRACE_MS = 5_000L
