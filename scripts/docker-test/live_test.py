@@ -43,6 +43,30 @@ def befriend(a, b):
     http.call('POST', f'/users/addfriend/{a.id}', b.token)
 
 
+def block(blocker, blocked):
+    """There is no route for it yet, so the row goes into the database."""
+    low, high = sorted((blocker.id, blocked.id))
+    moment = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
+    mongo(f"db.friendships.insertOne({{userId1: ObjectId('{low}'), userId2: ObjectId('{high}'), requesterId: ObjectId('{blocker.id}'), "
+          f"status: 'BLOCKED', createdAt: {moment}, updatedAt: {moment}}})")
+
+
+def blocked_people(host, blocked, blocker):
+    host.connect()
+    lobby_id = make_lobby(host)
+    block(host, blocked)
+    block(blocker, host)
+    for player, who in ((blocked, 'blocked by the host'), (blocker, 'who blocked the host')):
+        player.connect()
+        time.sleep(1)
+        check(not any(i['lobbyId'] == lobby_id for f in player.socket.frames if f['type'] == 'lobbies' for i in f['items']), f'{who}: the PUBLIC lobby is not listed')
+        for as_spectator in (False, True):
+            equal(player.ask(type='joinLobby', lobbyId=lobby_id, asSpectator=as_spectator), 'LOBBY_NOT_FOUND', f'{who}: joining, asSpectator {as_spectator}')
+        player.ask(type='joinLobby', lobbyId='f' * 24)
+        messages = {f['message'] for f in player.socket.frames if f['type'] == 'error'}
+        equal(len(messages), 1, f'{who}: the answer is the one for an unknown lobby, word by word')
+
+
 def make_lobby(host, *others, visibility='PUBLIC', **settings):
     host.socket.send(type='createLobby', gameId=GUESS, visibility=visibility)
     lobby_id = host.wait_lobby(lambda l: l['hostId'] == host.id and len(l['members']) == 1 and l['phase'] == 'LOBBY')['lobbyId']
@@ -921,14 +945,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 74)]
+    names = [f'live{i}' for i in range(1, 77)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
 
     def run(part, own):
         try:
