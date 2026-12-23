@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.oddoneout
 import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutFrame.Standing
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -31,7 +32,7 @@ class OddOneOutMatch(
 
     private class Player(val id: ObjectId) {
         val hex: String = id.toHexString()
-        var isConnected = true
+        val presence = Presence()
         var points = 0
 
         /** Of all right taps, to break ties. */
@@ -88,14 +89,18 @@ class OddOneOutMatch(
     private fun countedReaction(claimed: Long, arrivedAfter: Long): Long =
         claimed.coerceIn(arrivedAfter - LINE_CREDIT_MS, arrivedAfter).coerceAtLeast(FASTEST_REACTION_MS)
 
-    // ── Connections: nobody waits for a lost one ──
+    // ── Connections ──
 
     override fun onDisconnect(userId: ObjectId) {
-        players[userId]?.isConnected = false
+        players[userId]?.presence?.lost(now())
+    }
+
+    override fun onLeave(userId: ObjectId) {
+        players[userId]?.presence?.left(now())
     }
 
     override fun onArrive(userId: ObjectId) {
-        players[userId]?.isConnected = true
+        players[userId]?.presence?.back()
         val current = round
         context.send(
             userId,
@@ -126,8 +131,8 @@ class OddOneOutMatch(
 
     /** With nobody connected the round runs until its time is up. */
     private fun hasEverybodyTapped(current: Round): Boolean {
-        val connected = players.values.filter { it.isConnected }
-        return connected.isNotEmpty() && connected.all { it.id in current.taps }
+        val awaited = players.values.filter { it.presence.isAwaited(now()) }
+        return awaited.isNotEmpty() && awaited.all { it.id in current.taps }
     }
 
     private fun startRound(number: Int, leadMillis: Long) {

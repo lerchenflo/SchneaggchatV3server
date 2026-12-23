@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.schneaggguess
 import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -44,8 +45,7 @@ class GuessMatch(
     private class Player(val id: ObjectId) {
         val hex: String = id.toHexString()
 
-        /** Null while connected. */
-        var goneSince: Long? = null
+        val presence = Presence()
         var totalPoints = 0
 
         /** Sum of the guess times, and the same with full rounds for missing guesses, to break ties. */
@@ -134,12 +134,15 @@ class GuessMatch(
     // ── Connections ──
 
     override fun onDisconnect(userId: ObjectId) {
-        val player = players[userId] ?: return
-        player.goneSince = now()
+        players[userId]?.presence?.lost(now())
+    }
+
+    override fun onLeave(userId: ObjectId) {
+        players[userId]?.presence?.left(now())
     }
 
     override fun onArrive(userId: ObjectId) {
-        players[userId]?.goneSince = null
+        players[userId]?.presence?.back()
         val current = round ?: return // roundStart reaches them as well
         context.send(
             userId,
@@ -195,10 +198,8 @@ class GuessMatch(
         context.runInBackground(work = { photos.markSeen(next.photo, ids) }, then = {})
     }
 
-    /** The players a round waits for. A short connection loss doesn't cost anybody the round. */
-    private fun awaited(): List<Player> = players.values.filter { player ->
-        !player.eliminated && player.goneSince.let { it == null || now() - it < GONE_GRACE_MS }
-    }
+    /** The players a round waits for. */
+    private fun awaited(): List<Player> = players.values.filter { !it.eliminated && it.presence.isAwaited(now()) }
 
     /** With nobody connected the round runs until its time is up. */
     private fun endRoundWhenAllGuessed() {
@@ -292,7 +293,6 @@ class GuessMatch(
         const val RUSH_MS = 15_000L
         const val LATE_GUESS_MS = 1_000L
         const val EARLY_GUESS_MS = 500L
-        const val GONE_GRACE_MS = 5_000L
 
         const val NOT_PLAYER = "NOT_PLAYER"
         const val WRONG_ROUND = "WRONG_ROUND"

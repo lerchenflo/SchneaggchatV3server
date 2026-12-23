@@ -129,7 +129,7 @@ class LobbyManager(
         val lobby = lobbyByUser[userId] ?: return@step
         lobby.connectionLost(userId, now())
         changed(lobby)
-        lobby.match?.let { match -> afterwards += { match.disconnect(userId) } }
+        lobby.match?.let { match -> afterwards += { match.disconnect(userId, hasLeft = false) } }
     }
 
     /** Is the user in a match that runs or is about to start? */
@@ -244,7 +244,7 @@ class LobbyManager(
                 .forEach { connections.send(it.userId, ServerFrame.InviteGone(lobby.id.toHexString())) }
             if (match != null) afterwards += { match.cancel() }
         } else if (match != null) {
-            afterwards += { match.disconnect(userId) }
+            afterwards += { match.disconnect(userId, hasLeft = true) }
         }
     }
 

@@ -68,11 +68,11 @@ class RunningMatch(
         if (!ended) receivers[userId] = connection
     }
 
-    /** The member left the lobby or lost the connection. */
-    fun disconnect(userId: ObjectId) = guarded {
+    /** The member lost the connection, or [hasLeft] the lobby. */
+    fun disconnect(userId: ObjectId, hasLeft: Boolean) = guarded {
         if (userId in present()) return@guarded
         receivers.remove(userId)
-        game?.onDisconnect(userId)
+        if (hasLeft) game?.onLeave(userId) else game?.onDisconnect(userId)
     }
 
     /** Ends the match without telling anybody: its lobby is gone. */

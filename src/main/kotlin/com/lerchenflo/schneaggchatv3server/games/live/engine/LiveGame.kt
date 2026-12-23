@@ -19,8 +19,11 @@ interface LiveGame {
 
     fun tick(nowMillis: Long)
 
-    /** A player lost the connection or left the lobby. */
+    /** A player lost the connection. */
     fun onDisconnect(userId: ObjectId)
+
+    /** A player left the lobby on purpose, but can still come back. */
+    fun onLeave(userId: ObjectId) = onDisconnect(userId)
 
     /** A player or spectator is new or back: send what they need to draw the current state. */
     fun onArrive(userId: ObjectId)
