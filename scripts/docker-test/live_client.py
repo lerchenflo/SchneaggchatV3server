@@ -352,7 +352,7 @@ def blockfall_rows(cells):
 
 
 def blockfall_best(rows, piece):
-    """Straight down to the place that leaves the fewest holes and the lowest field: (rotation, row, col)."""
+    """Straight down to the place with few holes and a low field, better two rows at once than one: (rotation, row, col)."""
     def free(rotation, row, col):
         return all(0 <= r < 20 and 0 <= c < 10 and rows[r][c] == '.' for r, c in blockfall_squares(piece, rotation, row, col))
     places = []
@@ -367,7 +367,7 @@ def blockfall_best(rows, piece):
             heights = [next((20 - r for r in range(20) if after[r][c] != '.'), 0) for c in range(10)]
             holes = sum(heights[c] - sum(after[r][c] != '.' for r in range(20)) for c in range(10))
             bumps = sum(abs(a - b) for a, b in zip(heights, heights[1:]))
-            places.append((.5 * sum(heights) + 3.6 * holes + 1.8 * bumps - 7.6 * cleared, rotation, row, col))
+            places.append((.5 * sum(heights) + 3.6 * holes + 1.8 * bumps - (0, -4, 12, 30, 60)[cleared], rotation, row, col))
     return min(places)[1:] if places else None
 
 
