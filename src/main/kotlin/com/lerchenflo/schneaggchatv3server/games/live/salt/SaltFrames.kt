@@ -35,6 +35,9 @@ sealed class SaltFrame(val t: String) {
 
     data class Steps(val steps: List<MazeStep>) : SaltFrame("steps")
 
+    /** Slime the receiver has not seen being made. */
+    data class Trails(val pieces: List<TrailPiece>) : SaltFrame("trails")
+
     data class Gone(val ids: List<Int>) : SaltFrame("gone")
 
     data class Busy(val id: Int, val station: Int?) : SaltFrame("busy")
@@ -84,6 +87,7 @@ sealed class SaltFrame(val t: String) {
         val busy: List<Busy>,
         val aliveIds: List<Int>,
         val puddles: List<Puddle>,
+        val trails: Set<TrailPiece>,
         val meeting: Meeting?,
         val said: List<Said>,
         val votedIds: List<Int>,
@@ -101,6 +105,9 @@ sealed class SaltFrame(val t: String) {
 
     /** [tile] is null for somebody the receiver does not see. */
     data class Player(val id: Int, val userId: String, val tile: Int?)
+
+    /** Snail [id] has left [tile] towards [to]. */
+    data class TrailPiece(val id: Int, val tile: Int, val to: Int, val at: Long)
 
     data class Place(val id: Int, val tile: Int)
 

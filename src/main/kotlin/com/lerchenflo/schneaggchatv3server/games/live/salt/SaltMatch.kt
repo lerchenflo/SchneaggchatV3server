@@ -35,6 +35,9 @@ class SaltMatch(
     private class View(val actor: SaltActor?) {
         var seenIds = emptySet<Int>()
         val puddles = mutableSetOf<SaltFrame.Puddle>()
+
+        /** Seen being made, or found later. */
+        val trails = mutableSetOf<SaltFrame.TrailPiece>()
     }
 
     private var phase = SaltPhase.PLAY
@@ -45,6 +48,9 @@ class SaltMatch(
     private val actors = cast(playerIds)
     private val views = actors.map(::View) + View(null)
     private val puddles = mutableListOf<SaltFrame.Puddle>()
+
+    /** The slime of the living, each piece for [TRAIL_MS]. */
+    private val trails = ArrayDeque<SaltFrame.TrailPiece>()
     private var sabotage: SaltFrame.Sabotage? = null
 
     /** The impostors share it. */
@@ -214,6 +220,7 @@ class SaltMatch(
         meeting = null
         voteEnd = null
         puddles.clear()
+        trails.clear()
         knownOutIds = outIds()
         time = now()
         startsAt = time + LEAD_MS
@@ -225,6 +232,7 @@ class SaltMatch(
         for (view in views) {
             val visible = visibleTo(view)
             view.puddles.clear()
+            view.trails.clear()
             view.seenIds = visible.map { it.id }.toSet()
             send(view, SaltFrame.Back(startsAt, visible.map { SaltFrame.Place(it.id, it.step.to) }, knownOutIds.toList(), saltAtOf(view), view.actor?.bellLeft ?: 0))
         }
@@ -282,7 +290,9 @@ class SaltMatch(
         while (time + MazeRound.TICK_MS <= nowMillis) {
             time += MazeRound.TICK_MS
             if (sabotage.let { it != null && time >= it.until }) sabotage = null
+            trails.removeIf { it.at <= time - TRAIL_MS }
             val steps = actors.mapNotNull { it.advance(time) }
+            trails += piecesOf(steps)
             showChanges(steps)
             steps.filter { it.from != it.to }.forEach { setWork(actors[it.id], null) }
         }
@@ -342,13 +352,26 @@ class SaltMatch(
         if (steps.isNotEmpty()) send(view, SaltFrame.Steps(steps))
         entered.forEach { actor -> actor.work?.let { send(view, SaltFrame.Busy(actor.id, it.station)) } }
         findPuddles(view).forEach { send(view, it) }
+        view.trails += piecesOf(steps)
+        findTrails(view).takeIf { it.isNotEmpty() }?.let { send(view, SaltFrame.Trails(it)) }
     }
 
     /** The new ones in sight. They stay known until the next meeting. */
-    private fun findPuddles(view: View): List<SaltFrame.Puddle> {
+    private fun findPuddles(view: View): List<SaltFrame.Puddle> = puddles.filter { isInSight(view, it.tile) }.filter(view.puddles::add)
+
+    /** Ghosts leave none. */
+    private fun piecesOf(steps: List<MazeStep>): List<SaltFrame.TrailPiece> =
+        steps.filter { it.from != it.to && !actors[it.id].isOut }.map { SaltFrame.TrailPiece(it.id, it.from, it.to, it.at) }
+
+    /** The new ones in sight, without what was sent as a step. */
+    private fun findTrails(view: View): List<SaltFrame.TrailPiece> {
+        view.trails.removeIf { it.at <= time - TRAIL_MS }
+        return trails.filter { it !in view.trails && isInSight(view, it.tile) }.onEach(view.trails::add)
+    }
+
+    private fun isInSight(view: View, tile: Int): Boolean {
         val viewer = view.actor
-        val inSight = puddles.filter { viewer == null || viewer.isOut || viewer.distanceTo(it.tile, time) <= sightOf(viewer) }
-        return inSight.filter(view.puddles::add)
+        return viewer == null || viewer.isOut || viewer.distanceTo(tile, time) <= sightOf(viewer)
     }
 
     // ── Frames ──
@@ -399,6 +422,10 @@ class SaltMatch(
         val visible = visibleTo(view)
         view.seenIds = visible.map { it.id }.toSet()
         findPuddles(view)
+        findTrails(view)
+        val steps = visible.flatMap { listOfNotNull(it.step, it.next) }
+        val shownBySteps = piecesOf(steps).toSet()
+        view.trails += shownBySteps
         val start = startFor(view)
         val seesAll = view.actor.let { it == null || it.isOut }
         return SaltFrame.Snapshot(
@@ -416,10 +443,11 @@ class SaltMatch(
             sabotageAt = start.sabotageAt,
             bellLeft = start.bellLeft,
             meetingSeconds = start.meetingSeconds,
-            steps = visible.flatMap { listOfNotNull(it.step, it.next) },
+            steps = steps,
             busy = visible.mapNotNull { actor -> actor.work?.let { SaltFrame.Busy(actor.id, it.station) } },
             aliveIds = actors.map { it.id } - (if (seesAll) outIds() else knownOutIds),
             puddles = view.puddles.toList(),
+            trails = view.trails - shownBySteps,
             meeting = meeting?.frame,
             said = meeting?.said.orEmpty(),
             votedIds = meeting?.votedIds.orEmpty(),
@@ -438,6 +466,7 @@ class SaltMatch(
         const val BELL_BLOCKED_MS = 15_000L
         const val TASK_MS = 4_000L
         const val RESULT_MS = 5_000L
+        const val TRAIL_MS = 15_000L
         const val PLAYERS_FOR_TWO = 7
 
         /** In tiles. */

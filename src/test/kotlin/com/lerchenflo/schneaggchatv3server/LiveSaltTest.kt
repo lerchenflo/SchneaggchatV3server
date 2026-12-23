@@ -58,6 +58,11 @@ class LiveSaltTest {
             ?: (if (back >= 0) frames[back] else watcher.start).get("players").toList().first { it.int("id") == id }.int("tile")!!
     }
 
+    private fun JsonNode.long(name: String): Long = get(name).longValue()
+
+    /** Snail, tile, next tile, time; null for standing still. */
+    private fun pieceOf(step: JsonNode): List<Long>? = listOf("id", "from", "to", "at").map { step.long(it) }.takeIf { it[1] != it[2] }
+
     /** Row and column of everybody, on the way between two tiles. Only before the first meeting. */
     private fun placesNow(): Map<Int, Pair<Double, Double>> {
         val steps = watcher.games("steps").flatMap { it.get("steps").toList() }.filter { it.get("at").longValue() <= world.time }.associateBy { it.int("id") }
@@ -364,17 +369,30 @@ class LiveSaltTest {
         val known = players.associateWith { player -> player.start.get("players").toList().filter { it.int("tile") != null }.map { it.int("id")!! }.toMutableSet() }
         val read = players.associateWith { 0 }.toMutableMap()
         val out = mutableSetOf<Int>()
+        val slime = mutableListOf<List<Long>>()
+        val pieces = players.associateWith { mutableSetOf<List<Long>>() }
         repeat(500) {
             if (watcher.games("matchEnd").isNotEmpty() || watcher.games("meeting").isNotEmpty()) return
             players.filter { random.nextInt(4) == 0 }.forEach { it.walk(MazeDirection.entries.random(random)) }
             players.filter { it.isImpostor }.forEach { killer -> snails.forEach { killer.salt(it) } }
-            world.pass(100)
             out += watcher.games("salted").map { it.int("id")!! }
+            val stepFrames = watcher.games("steps").size
+            world.pass(100)
+            slime += watcher.games("steps").drop(stepFrames).flatMap { it.get("steps").toList() }.filter { it.int("id") !in out }.mapNotNull(::pieceOf)
             val places = placesNow()
             for (player in players) {
+                val found = mutableListOf<List<Long>>()
                 val frames = player.all("game").map { it.get("payload") }
                 for (frame in frames.drop(read.getValue(player))) when (frame.text("t")) {
-                    "steps" -> known.getValue(player) += frame.get("steps").toList().map { it.int("id")!! }
+                    "steps" -> {
+                        known.getValue(player) += frame.get("steps").toList().map { it.int("id")!! }
+                        pieces.getValue(player) += frame.get("steps").toList().mapNotNull(::pieceOf)
+                    }
+                    "trails" -> frame.get("pieces").toList().map { listOf(it.long("id"), it.long("tile"), it.long("to"), it.long("at")) }.forEach { piece ->
+                        assertTrue(piece in slime && pieces.getValue(player).add(piece), "a real one, and not twice")
+                        assertTrue(piece[3] > world.time - 15_100)
+                        found += piece
+                    }
                     "gone" -> known.getValue(player) -= frame.ints("ids")
                     "busy" -> assertTrue(frame.int("id") in known.getValue(player))
                 }
@@ -388,6 +406,11 @@ class LiveSaltTest {
                 val sight = if (player.isImpostor) 7 else 6
                 assertTrue(known.getValue(player).none { it in out }, "nobody alive sees a ghost")
                 assertEquals(places.keys.filter { it !in out && distanceOf(it) <= sight }.toSet(), known.getValue(player).toSet())
+                fun distanceOf(piece: List<Long>) = hypot(piece[1] / 27 - row, piece[1] % 27 - column)
+                val young = slime.filter { it[3] in world.time - 14_900..world.time }
+                assertEquals(emptyList(), young.filter { distanceOf(it) <= sight && it !in pieces.getValue(player) }, "all slime in sight")
+                // In the 50 ms between two looks nobody gets further than a quarter of a tile
+                assertTrue(found.all { distanceOf(it) <= sight + .25 }, "none far away")
             }
         }
         for (snail in snails.filter { it.number !in out }) assertTrue(snail.all("game").none { it.get("payload").text("t") in listOf("salted", "saltAt") })
@@ -413,6 +436,24 @@ class LiveSaltTest {
             assertTrue(!snapshot(player).get("isImpostor").booleanValue() && snapshot(player).get("saltAt").isNull && snapshot(player).get("sabotageAt").isNull)
         }
         assertEquals("PLAY", snapshot(watcher).text("phase"))
+    }
+
+    @Test
+    fun `slime stays for 15 s and tells who was here`() {
+        startMatch(5)
+        val (first, second) = snails
+        walkTo(first to station(1), second to station(5))
+        assertTrue(second.games("trails").none { frame -> frame.get("pieces").toList().any { it.int("id") == first.number && it.int("tile") == station(1) } })
+        first.walk(MazeDirection.LEFT)
+        world.pass(500)
+        first.disconnect(); first.connect()
+        val snapshot = first.games("snapshot").last()
+        val left = snapshot.get("trails").toList().filter { it.int("id") == first.number }
+        assertTrue(station(1) in left.map { it.int("tile") })
+        assertTrue(left.none { piece -> snapshot.get("steps").toList().any { it.long("at") == piece.long("at") && it.int("id") == first.number } }, "not twice")
+        world.pass(15_500)
+        first.disconnect(); first.connect()
+        assertTrue(first.games("snapshot").last().get("trails").isEmpty, "gone after 15 s")
     }
 
     // ── Connections ──
