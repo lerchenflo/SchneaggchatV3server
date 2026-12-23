@@ -335,8 +335,9 @@ def boom_grid(*everybody):
     host.wait_lobby(lambda l: sum(m['role'] == 'PLAYER' for m in l['members']) == len(players))
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    equal(host.lobby()['maxPlayers'], 8, 'boom grid: apps that did not say they can draw more get eight seats')
     first = start(*players)[0]
-    check(first and len({p['tile'] for p in first['players']}) == len(players) and first['rings'] == 0, 'boom grid: everybody starts on another tile', first)
+    check(first and first['gridSize'] == 6 and len({p['tile'] for p in first['players']}) == len(players) and first['rings'] == 0, 'boom grid: everybody starts on another tile', first)
     if not first:
         return
     equal(host.ask_game(t='choose', round=1, move=None, bomb=0), 'WRONG_ROUND', 'a choice before the round starts')
@@ -1076,6 +1077,10 @@ def schneagg_io(host, second, watcher):
     check(first and len(first['map']['tiles']) == first['map']['size'] ** 2 and len(first['slots']) == 4, 'the round starts with a map')
     check(host.wait_game('snapshot', 5) and len(set(io_state(host)['land'].values())) == 4, 'everybody has a home before the first move')
     equal(host.ask_game(t='steer', angle='north'), 'BAD_MESSAGE', 'a text as angle')
+    equal(host.ask_game(t='steer', angle=1.0, x=3.0), 'BAD_MESSAGE', 'a place without its y')
+    host.socket.send(type='time', id=7)
+    answer = host.wait_type('time', 5, id=7)
+    check(answer and abs(answer['serverTime'] / 1000 - time.time()) < 5, 'the clock of the server', answer)
 
     ends = {}
     threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_io_match(p)}), daemon=True) for p in (host, second)]
@@ -1114,6 +1119,44 @@ def schneagg_io(host, second, watcher):
     check(len(ticks) > 120 * 13 and size < 1000, 'about 15 small ticks per second', (len(ticks), size))
 
 
+def against_bots(*everybody):
+    """One person alone against computer players, a game each."""
+    turns, odd, guess, boom, blocks = everybody
+
+    def match_of(player, game_id, bots, play, **settings):
+        player.connect(features=['boomGridSize'])
+        make_lobby(player)
+        player.socket.send(type='setGame', gameId=game_id)
+        player.wait_lobby(lambda l: l['gameId'] == game_id)
+        player.socket.send(type='setSettings', settings={'botCount': str(bots), **settings})
+        lobby = player.wait_lobby(lambda l: l['botCount'] == bots)
+        equal(lobby and (lobby['minPlayers'], len(lobby['members'])), (1, 1), f'{game_id}: one person is enough, bots are no members')
+        player.socket.send(type='setReady', ready=True)
+        player.wait_lobby(lambda l: l['members'][0]['ready'])
+        player.socket.send(type='start')
+        end = play(player)
+        ids = {f'{number:024x}' for number in range(1, bots + 1)} | {player.id}
+        players = end and (end.get('standings') or end['seats'])
+        check(players and {p['userId'] for p in players} == ids, f'{game_id}: a whole match against {bots}', end)
+        check(end and not end.get('countsForHighscore'), f'{game_id}: no highscore against bots', end)
+        return end
+
+    def only_watch(player):
+        return player.wait_game('matchEnd', 280)
+
+    jobs = [
+        lambda: match_of(turns, 'TIC_TAC_TOE_LIVE', 1, play_turn_match),
+        lambda: match_of(odd, 'ODD_ONE_OUT_LIVE', 5, play_odd_match),
+        lambda: match_of(guess, GUESS, 5, lambda player: play_guess_match(player, .8), region='AT-8'),
+        lambda: match_of(boom, 'BOOM_GRID_LIVE', 15, only_watch),
+        lambda: match_of(blocks, 'BLOCKFALL_LIVE', 7, only_watch),
+    ]
+    threads = [threading.Thread(target=job, daemon=True) for job in jobs]
+    [t.start() for t in threads]
+    [t.join(290) for t in threads]
+    equal({frame['gridSize'] for frame in boom.games('roundStart')}, {9}, 'boom grid: 16 seats on 9x9')
+
+
 def crash_until_match_end(player):
     """Drives loops over the own trail, so every round is over soon."""
     while not player.games('matchEnd'):
@@ -1129,7 +1172,7 @@ def schneagg_io_best_of_three(host, second):
     make_lobby(host, second)
     host.socket.send(type='setGame', gameId='SCHNEAGG_IO')
     host.wait_lobby(lambda l: l['gameId'] == 'SCHNEAGG_IO')
-    host.socket.send(type='setSettings', settings={'mode': 'SOLO', 'fillWithBots': False, 'bestOf': '3', 'roundLength': '120'})
+    host.socket.send(type='setSettings', settings={'mode': 'SOLO', 'botCount': '0', 'bestOf': '3', 'roundLength': '120'})
     host.wait_lobby(lambda l: l['settings']['bestOf'] == '3' and l['botCount'] == 0)
     for player in (host, second):
         player.socket.send(type='setReady', ready=True)
@@ -1540,14 +1583,18 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 126)]
+    for _ in range(60):  # the server answers before it has made the account the others are copied from
+        if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
+            break
+        time.sleep(1)
+    names = [f'live{i}' for i in range(1, 131)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (against_bots, 5), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

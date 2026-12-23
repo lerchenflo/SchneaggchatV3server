@@ -22,8 +22,14 @@ Changes while building:
 - **Schneaggguess live pins** (setting `livePins`, BOOL, default true): a player sends `pin { round, lat, long }` while choosing a place. Spectators and players who are out get `pin { round, userId, lat, long }`, at most one per player every 200 ms, the newest place wins; `snapshot.pins: [{ userId, lat, long }]` for those who come later. Whoever still plays never gets one, also not after the own guess. A pin that comes too late or with the setting off is ignored without an error.
 - **`GET /games/live/overview`** (login token) -> `{ playersOnline, openLobbies, runningMatches }`: connected people in a lobby or match, lobbies the user may see and whose match has not started, all matches of the server.
 - **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. `hillFactor` is 1 (slower hills are not built).
-- **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`. Client frame `time { id }` is answered with `time { id, serverTime }`.
+- **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`, `boomGridSize`. An app does the same in `hello.features` (optional, at most 50 short texts), so far only `boomGridSize`. Client frame `time { id }` is answered with `time { id, serverTime }`.
 - `steer` takes optional `x` and `y` (tile units, both or none): where the app has its own snail. The server's snail then follows these positions instead of driving by itself. It never gets faster, enters every tile on the way and stays out of rocks. Reports more than 5 tiles apart, an app more than 500 ms behind or one that stands still: the server drives on by `angle`, until a report is ahead of its snail and near it. All numbers: `IoTuning`.
+- **Computer players (2026-12-23).** Setting `botCount`, CHOICE `"0"` to `"<maxPlayers - 1>"`, resets ready, default `"0"`, Schneagg.io `"3"` (replaces `fillWithBots`). In Schneagg.io, Tic Tac Toe, Four in a Row, Stack Tower, Odd One Out, Wordle, Yatzi, Boom Grid, Schneaggguess, chess and Blockfall. Jass and Maze keep their own setting; Undercover, Who wrote it? and Salt! have none.
+  - They take free seats behind the people. `lobby.botCount` is how many really play along now, `lobby.minPlayers` how many people are needed with the current settings (all games).
+  - Their `userId` is 22 zeros and the number in hex, from 1 (`BotIds`): `000000000000000000000001`. It stands wherever the game has user ids, never in `members`. In Schneagg.io, Jass and Maze a bot has `userId` null.
+  - Schneagg.io with teams: all teams the same size with at most the wanted number of bots, more only when the people alone don't fill the teams evenly.
+  - They play through the same input as people (`BotPlayer`), know only what their seat may know, make mistakes and take their time. Only in Schneaggguess they are told the place and miss it by a random share of the region's size.
+  - They send `continue` themselves; only people are asked for a rematch. With bots nothing goes to a highscore board.
 - `steer` of a dead or stood-in snail does nothing and is no error. A round starts 3 s after `roundStart`.
 - Schneagg.io writes no wins for now (user 2026-12-23: online wins count on no board yet), so `countsForHighscore` is always false; D13, D14 and 8.10 wait.
 - All people gone: bots steer on, after 60 s the lobby ends the match (`MATCH_ABORTED`) as in every game.
@@ -302,7 +308,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 | `roundLength` | CHOICE | `120`, `180`, `240`, `300` (seconds) | `180` | no | 1 |
 | `respawn` | CHOICE | `OFF`, `FREE` | `OFF` | no | 1 |
 | `mapSize` | CHOICE | `AUTO`, `SMALL`, `LARGE` | `AUTO` | yes | 1 |
-| `fillWithBots` | BOOL | | `true` | yes | 1 |
+| `botCount` | CHOICE | `0` to one less than the seats | `3` | yes | 1 |
 | `bestOf` | CHOICE | `1`, `3` | `1` | no | built |
 | `extras` | BOOL | | `true` | no | built |
 | `dropIn` | BOOL | | `true` | no | 2 |

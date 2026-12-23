@@ -46,7 +46,7 @@ def user_id(token):
 class LiveSocket:
     """One connection. Every text frame the server sent is in [frames], in order."""
 
-    def __init__(self, port, token, hello=True, path='/gamews'):
+    def __init__(self, port, token, hello=True, path='/gamews', features=()):
         self.frames, self.close_code, self.closed = [], None, threading.Event()
         self.arrived_at, self.received_bytes = [], 0  # when every frame came
         self.news = threading.Condition()
@@ -69,7 +69,7 @@ class LiveSocket:
         self.socket.settimeout(None)
         threading.Thread(target=self._read, daemon=True).start()
         if hello:
-            self.send(type='hello', protocol=PROTOCOL)
+            self.send(type='hello', protocol=PROTOCOL, **({'features': list(features)} if features else {}))
 
     def _exactly(self, count):
         data = b''
@@ -158,8 +158,8 @@ class Player:
         self.id = user_id(self.token)
         self.socket = None
 
-    def connect(self):
-        self.socket = LiveSocket(self.port, self.token)
+    def connect(self, features=()):
+        self.socket = LiveSocket(self.port, self.token, features=features)
         if not self.wait_type('welcome'):
             raise SystemExit(f'{self.name}: no welcome (HTTP {self.socket.status}, closed with {self.socket.close_code})')
         return self

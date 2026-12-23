@@ -2,7 +2,7 @@
 
 Built 2026-12-23 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/boomgrid/`.
 
-Game id `BOOM_GRID_LIVE`, 2 to 8 players, no settings, no teams, no bots, no highscores. Everybody secretly chooses a move and a bomb, then all of it happens at once; the last one standing wins. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
+Game id `BOOM_GRID_LIVE`, 2 to 16 players, no teams, no highscores. Computer players: [LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), "Computer players". Everybody secretly chooses a move and a bomb, then all of it happens at once; the last one standing wins. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
 
 ## Client -> server (`game.payload`)
 
@@ -11,17 +11,20 @@ Game id `BOOM_GRID_LIVE`, 2 to 8 players, no settings, no teams, no bots, no hig
 ## Server -> client
 
 ```
-roundStart { t, round, rings, fallsAfter, startsAt, endsAt, players: [Player] }
+roundStart { t, round, gridSize, rings, fallsAfter, startsAt, endsAt, players: [Player] }
 chosen     { t, round, userId }
 reveal     { t, round, moves: [{userId, from, target, to}], bombs: [{userId, tile}], hitIds, ringFalls, fallenIds, leftIds,
              players: [Player], nextAt: Long? }
-snapshot   { t, round, rings, fallsAfter, startsAt, endsAt, players: [Player], chosenIds, myMove: Int?, myBomb: Int?, lastReveal: reveal? }
+snapshot   { t, round, gridSize, rings, fallsAfter, startsAt, endsAt, players: [Player], chosenIds, myMove: Int?, myBomb: Int?, lastReveal: reveal? }
 matchEnd   { t, winnerId: String?, standings: [{userId, place, rounds}] }
 
 Player     { userId, tile, isAlive }
 ```
 
-- Tiles 0 to 35 = row * 6 + column. `round` counts from 1. `rings`: outer rings already gone, 0 to 2. `fallsAfter`: the next one falls after this round.
+- `gridSize`: tiles per side, the same in the whole match. Tile = row * gridSize + column. `round` counts from 1. `rings`: outer rings already gone.
+- **Size by seats, bots included:** up to 8: 6x6, 9 and 10: 7x7, 11 to 13: 8x8, 14 to 16: 9x9 (`gridSizeFor`, `MOST_PLAYERS`).
+- **Older apps** draw only 6x6. An app that can draw every size says so in `hello.features` (`"boomGridSize"`), also after a reconnect. For the others `maxPlayers` of the game is 8. While one of them is in the lobby, also as a watcher, it has 8 seats. When more than 8 seats are taken (in the lobby: people, in a match: with bots), such an app can't join, also not to watch: `joinAs` NONE, `LOBBY_FULL`. A member who comes back with one gets `lobbyLeft` CLOSED.
+- `fallsAfter`: the next one falls after this round.
 - `Player.tile` of a ghost is where they got out.
 - `chosen` comes to everybody, only the first time in a round, and never says what.
 - `reveal.moves` has everybody who was alive at the start of the round, also who stayed (`target` = `from`). `to` != `target`: bounced back. `bombs` only has those who threw one. `players` are how it is afterwards. `nextAt` is the time of the next `roundStart`, null when the match is over (`matchEnd` follows at once).
@@ -35,7 +38,7 @@ Player     { userId, tile, isAlive }
 - Order: moves, bombs, the ring falls.
 - Moves are at the same time. Two or more to the same tile all go back; two who would swap tiles both go back; onto a tile somebody stays on or bounced back to: go back too, and so on. Going to a tile somebody else leaves is fine, also in a circle.
 - A bomb hits only its own tile, and whoever stands there after the moves, also who threw it. All bombs count at once.
-- The outer ring falls after rounds 3 and 6. The 2x2 tiles in the middle never fall.
+- The outer ring falls after rounds 3 and 6, on 8x8 and 9x9 also after round 9. The 2x2 or 3x3 tiles in the middle never fall.
 - Out = ghost: no move any more, but a bomb in every round.
 - One left after the bombs wins, and no ring falls any more. The falling ring can leave one (wins) or nobody. Nobody left, or 20 rounds: a draw, `winnerId` null.
 - Places after the rounds survived; out in the same round = the same place, whether by bomb, ring or leaving.
