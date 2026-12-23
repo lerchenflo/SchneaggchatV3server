@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -363,6 +363,70 @@ def play_tower_match(player, off=lambda: random.uniform(-14, 14), line=0.0):
         slide = (300 - bar['width'] - x if bar['fromRight'] else x) / bar['speed'] * 1000
         time.sleep(max(0, (bar['startsAt'] + slide) / 1000 + line - time.time()))
         player.game(t='drop', turn=bar['turn'], slideMillis=int(slide))
+
+
+def play_who_match(player, think=(.5, 3)):
+    """Writes a text and assigns the others at random until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    while True:
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'writeStart' and f['payload']['round'] > played)
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 400, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        if frame['payload']['t'] == 'matchEnd':
+            return frame['payload']
+        played = frame['payload']['round']
+        time.sleep(max(0, frame['payload']['startsAt'] / 1000 - time.time()) + random.uniform(*think))
+        player.game(t='write', round=played, text=f'I am somebody who likes the number {random.randint(1, 999)}')
+        guess = player.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] in ('guessStart', 'reveal') and f['payload']['round'] == played, 200, seen)
+        if guess is None or guess['payload']['t'] == 'reveal':
+            continue
+        time.sleep(random.uniform(*think))
+        texts = [t['id'] for t in guess['payload']['texts'] if t['id'] != guess['payload']['ownTextId']]
+        others = [a for a in guess['payload']['authorIds'] if a != player.id]
+        player.game(t='assign', round=played, guesses=dict(zip(texts, random.sample(others, len(others)))), isDone=True)
+
+
+def play_maze_match(player, think=(.1, .5)):
+    """Turns at random in every round until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    while True:
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played)
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 60, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        if frame['payload']['t'] == 'matchEnd':
+            return frame['payload']
+        played, ends_at = frame['payload']['round'], frame['payload']['endsAt'] / 1000
+        time.sleep(max(0, frame['payload']['startsAt'] / 1000 - time.time()))
+        while time.time() < ends_at and player.wait_game('roundEnd', random.uniform(*think), start=seen, round=played) is None:
+            player.game(t='turn', round=played, direction=random.choice(('UP', 'DOWN', 'LEFT', 'RIGHT')))
+
+
+def play_chess_match(player, think=(.5, 3), max_moves=None):
+    """Plays random legal moves until the match ends, resigns a game after [max_moves] own ones; the matchEnd payload, None when it stopped."""
+    seen, played, moves = match_frames(player), 0, {}
+    while True:
+        def is_next(f):
+            if f['type'] != 'game':
+                return f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0
+            p = f['payload']
+            return p['t'] == 'matchEnd' or p['t'] == 'state' and p['turn'] > played and p['currentSeat'] is not None and p['seats'][p['currentSeat']]['userId'] == player.id
+        frame = player.socket.wait(is_next, 1900, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        state = frame['payload']
+        if state['t'] == 'matchEnd':
+            return state
+        played = state['turn']
+        time.sleep(random.uniform(*think))
+        moves[state['round']] = moves.get(state['round'], 0) + 1
+        if max_moves and moves[state['round']] > max_moves:
+            player.game(t='resign', round=state['round'])
+            continue
+        move = random.choice(state['moves'])
+        more = {'promoteTo': random.choice(('QUEEN', 'ROOK', 'BISHOP', 'KNIGHT'))} if move['promotes'] else {}
+        player.game(t='move', round=state['round'], turn=played, **{'from': move['from'], 'to': move['to']}, **more)
 
 
 BLOCKFALL_SHAPES = {  # one text per rotation, # = square, the pivot is at row 1, column 1
@@ -757,6 +821,12 @@ def main():
             ends[player.name] = play_boom_match(player)
         elif player.lobby()['gameId'] == 'TOWER_LIVE':
             ends[player.name] = play_tower_match(player)
+        elif player.lobby()['gameId'] == 'WHO_WROTE_IT_LIVE':
+            ends[player.name] = play_who_match(player)
+        elif player.lobby()['gameId'] == 'MAZE_LIVE':
+            ends[player.name] = play_maze_match(player)
+        elif player.lobby()['gameId'] == 'CHESS_LIVE':
+            ends[player.name] = play_chess_match(player)
         elif player.lobby()['gameId'] == 'YATZI_LIVE':
             ends[player.name] = play_yatzi_match(player)
         elif player.lobby()['gameId'] == 'UNDERCOVER_LIVE':

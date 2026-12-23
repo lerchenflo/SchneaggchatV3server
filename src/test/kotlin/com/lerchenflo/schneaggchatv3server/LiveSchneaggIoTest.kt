@@ -177,6 +177,8 @@ class LiveSchneaggIoTest {
         assertEquals(roundEnd.get("winnerTeam"), matchEnd.get("winnerTeam"))
         assertEquals(4, matchEnd.get("results").size())
         assertEquals(setOf(anna.hex, ben.hex), matchEnd.get("results").toList().mapNotNull { it.get("userId").takeUnless { id -> id.isNull }?.stringValue() }.toSet())
+        val teams = roundStart.get("slots").toList().map { it.get("team") }
+        listOf(roundEnd, matchEnd).forEach { frame -> assertEquals(teams, frame.get("results").toList().map { it.get("team") }) }
         assertEquals(false, matchEnd.get("countsForHighscore").booleanValue())
         val wins = matchEnd.get("teamResults").toList().associate { it.get("team").intValue() to it.get("roundsWon").intValue() }
         assertEquals(wins.mapValues { (team, _) -> if (matchEnd.get("winnerTeam").let { !it.isNull && it.intValue() == team }) 1 else 0 }, wins)
@@ -184,6 +186,14 @@ class LiveSchneaggIoTest {
         assertEquals("ENDED", anna.phase)
         assertEquals(0, world.runningTimers)
         verify { world.results.write(emptyList()) }
+    }
+
+    @Test
+    fun `the results of a solo match have no teams`() {
+        startMatch("""{"mode":"SOLO","roundLength":"120"}""")
+        repeat(130) { if (anna.games("matchEnd").isEmpty()) world.pass(1_000) }
+        val results = (anna.games("roundEnd") + anna.games("matchEnd")).flatMap { it.get("results").toList() }
+        assertTrue(results.isNotEmpty() && results.all { it.get("team").isNull })
     }
 
     @Test

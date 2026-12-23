@@ -109,7 +109,8 @@ sealed class IoFrame(val t: String) {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     data class Event(val e: FeedType, val slot: Int?, val by: Int?, val team: Int?, val regionId: Int?, val phase: Int?)
 
-    data class PlayerResult(val slot: Int, val userId: String?, val points: Int, val kills: Int, val landTiles: Int)
+    /** [team] is null in a solo match. */
+    data class PlayerResult(val slot: Int, val userId: String?, val team: Int?, val points: Int, val kills: Int, val landTiles: Int)
 
     data class Team(val team: Int, val score: Int, val alive: Boolean, val roundsWon: Int)
 }

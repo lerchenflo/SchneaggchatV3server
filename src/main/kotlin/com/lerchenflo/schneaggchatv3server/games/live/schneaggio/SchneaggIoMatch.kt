@@ -113,14 +113,14 @@ class SchneaggIoMatch(
         score.add(result)
         val nextAt = if (score.isDecided) null else nowMillis + BREAK_MS
         goesOnAt = nextAt ?: (nowMillis + MATCH_END_MS)
-        val frame = result.toRoundEnd(roundNumber, slots, score, nextAt)
+        val frame = result.toRoundEnd(roundNumber, slots, settings.mode, score, nextAt)
         roundEnd = frame
         context.broadcast(frame)
     }
 
     private fun goOn(ended: SchneaggIoRound) {
         goesOnAt = null
-        if (score.isDecided) context.finish(score.toMatchEnd(ended.slots)) else prepareRound()
+        if (score.isDecided) context.finish(score.toMatchEnd(ended.slots, settings.mode)) else prepareRound()
     }
 
     private fun rememberLiving(snapshot: RoundSnapshot) {

@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_guess_match, play_io_match, play_jass_match, play_odd_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
+from live_client import Http, LiveSocket, Player, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -379,6 +379,191 @@ def tower(host, slow_line, clumsy, watcher):
     check(all(b['isPerfect'] for b in mine) and not any(f['userId'] == slow_line.id for f in falls), 'a slow line costs nothing', mine)
     check(all(s['falls'] == sum(f['userId'] == s['userId'] for f in falls) for s in end['standings']), 'the falls are counted', end)
     host.wait_lobby(lambda l: l['phase'] == 'ENDED')
+
+
+def who_wrote_it(*everybody):
+    """Two rounds: refused frames, a reconnect, the host goes on, and nobody hears of an author before the reveal."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host, second, third, fourth = players
+    lobby_id = make_lobby(*players)
+    host.socket.send(type='setGame', gameId='WHO_WROTE_IT_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'WHO_WROTE_IT_LIVE')
+    host.socket.send(type='setSettings', settings={'rounds': '2', 'writeSeconds': '60', 'guessSeconds': '60'})
+    host.wait_lobby(lambda l: l['settings']['rounds'] == '2')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    first = start(*players, first='writeStart')[0]
+    equal(first and first['players'], [p.id for p in players], 'who wrote it: everybody writes')
+    if not first:
+        return
+    equal(host.ask_game(t='write', round=1, text='early'), 'WRONG_PHASE', 'a text before the start')
+    wait_for_round(first)
+    equal(watcher.ask_game(t='write', round=1, text='me too'), 'NOT_PLAYER', 'a text of a spectator')
+    equal(host.ask_game(t='write', round=1, text='x' * 201), 'BAD_TEXT', 'a text that is too long')
+    equal(host.ask_game(t='write', round=1, text=' \u200b '), 'BAD_TEXT', 'a text with nothing to see')
+    texts = {p.id: f'Something about number {n}' for n, p in enumerate(players)}
+    for player in reversed(players):
+        player.game(t='write', round=1, text=texts[player.id])
+    guess = {p.id: p.wait_game('guessStart', 5, round=1) for p in everybody}
+    check(all(guess.values()), 'it goes on as soon as everybody has written', guess)
+    if not all(guess.values()):
+        return
+    equal(len({json.dumps((g['texts'], g['authorIds'])) for g in guess.values()}), 1, 'the same texts in the same order for everybody')
+    ids = {text['text']: text['id'] for text in guess[watcher.id]['texts']}
+    equal([guess[p.id]['ownTextId'] for p in everybody], [ids[texts[p.id]] for p in players] + [None], 'everybody only gets the id of the own text')
+    right = {ids[texts[p.id]]: p.id for p in players if p is not host}
+    equal(host.ask_game(t='assign', round=1, guesses={**right, ids[texts[host.id]]: host.id}, isDone=True), 'BAD_GUESS', 'a guess about the own text')
+    equal(host.ask_game(t='assign', round=1, guesses={t: second.id for t in right}, isDone=True), 'BAD_GUESS', 'the same person twice')
+    equal(host.ask_game(t='assign', round=1, guesses={ids[texts[second.id]]: 5}, isDone=True), 'BAD_MESSAGE', 'a number as person')
+    host.game(t='assign', round=1, guesses=right, isDone=True)
+    watcher.wait_game('done', 5, userId=host.id)
+    host.connect()
+    snap = host.wait_game('snapshot', 5)
+    check(snap and snap['phase'] == 'GUESS' and snap['myGuesses'] == right and snap['myText'] == texts[host.id], 'a reconnect brings back the own text and guesses', snap)
+    watcher.connect()
+    snap = watcher.wait_game('snapshot', 5)
+    check(snap and not snap['myGuesses'] and snap['myText'] is None and snap['ownTextId'] is None and snap['lastReveal'] is None, 'a spectator gets no secret', snap)
+    check(not any(p.games('reveal') for p in everybody), 'no reveal so far')
+    for player in (second, third, fourth):
+        player.game(t='assign', round=1, guesses={}, isDone=True)
+    reveal = watcher.wait_game('reveal', 5, round=1)
+    equal(reveal and {t['id']: t['authorId'] for t in reveal['texts']}, {ids[texts[p.id]]: p.id for p in players}, 'the reveal has all authors')
+    equal(reveal and [s['points'] for s in reveal['scores']], [3, 0, 0, 0], 'a point for each right one')
+    equal(second.ask_game(t='next', round=1), 'NOT_HOST', 'only the host goes on')
+    host.game(t='next', round=1)
+    check(watcher.wait_game('writeStart', 5, round=2), 'the host goes on without waiting')
+
+    for player in players:
+        player.game(t='write', round=2, text=texts[player.id])
+    check(watcher.wait_game('guessStart', 5, round=2), 'the second round')
+    for player in players:
+        player.game(t='assign', round=2, guesses={}, isDone=True)
+    ends = [p.wait_game('matchEnd', 10) for p in everybody]
+    check(ends[0] and all(e == ends[0] for e in ends), 'who wrote it: the same matchEnd for everybody', ends)
+    equal(ends[0] and (ends[0]['winnerIds'], [s['recognized'] for s in ends[0]['standings']]), ([host.id], [0, 1, 1, 1]), 'the best one wins, and who was found how often')
+    leaked = [line for line in open(LOG, errors='ignore') if 'Something about number' in line]
+    equal(leaked, [], 'no text is in the server log')
+
+
+def maze(*everybody):
+    """Two rounds with computer ghosts: refused frames, a reconnect, and an own count of steps, dots and points."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host = players[0]
+    lobby_id = make_lobby(*players)
+    host.socket.send(type='setGame', gameId='MAZE_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'MAZE_LIVE')
+    host.socket.send(type='setSettings', settings={'rounds': '1', 'roundSeconds': '60', 'runners': '2'})
+    host.wait_lobby(lambda l: l['settings']['runners'] == '2')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_maze_match(p)})) for p in players]
+    [t.start() for t in threads]
+    first = start(*players)[0]
+    equal(first and [(a['isRunner'], a['userId'] is None) for a in first['actors']], [(True, False)] * 2 + [(False, False)] + [(False, True)] * 3, 'maze: two runners, a ghost and three computers')
+    if not first:
+        return
+    equal(watcher.ask_game(t='turn', round=1, direction='UP'), 'NOT_PLAYER', 'a spectator can not turn')
+    equal(host.ask_game(t='turn', round=2, direction='UP'), 'WRONG_ROUND', 'a turn in another round')
+    equal(host.ask_game(t='turn', round=1, direction='BACK'), 'BAD_MESSAGE', 'no such direction')
+    wait_for_round(first)
+    time.sleep(6)
+    late = everybody[1]
+    late.connect()
+    snap = late.wait_game('snapshot', 5)
+    check(snap and len(snap['actors']) == 6 and {s['id'] for s in snap['steps']} == set(range(6)), 'a reconnect brings back all actors', snap)
+    [t.join(90) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'maze: the same matchEnd for players and spectators', (end, ends))
+    round_end = watcher.wait_game('roundEnd', 1)
+    if not end or not round_end:
+        return
+
+    walls = {row * 19 + column for row, line in enumerate(first['maze']) for column, char in enumerate(line) if char == '#'}
+    where = {a['id']: (a['tile'], first['startsAt']) for a in first['actors']}
+    jumps, sent_home = [], [(f['id'], f['backAt']) for t in ('caught', 'ghostEaten') for f in watcher.games(t)]
+    for step in (s for f in watcher.games('steps') for s in f['steps']):
+        tile, free_at = where[step['id']]
+        if (step['id'], step['at']) not in sent_home and (step['from'] != tile or step['at'] < free_at or step['to'] in walls):
+            jumps.append((step, tile, free_at))
+        where[step['id']] = (step['to'], step['at'] + step['millis'])
+    equal(jumps, [], 'every step begins where and when the last one ended')
+    eaten = watcher.games('eaten')
+    equal(len({f['tile'] for f in eaten}), len(eaten), 'no dot twice')
+    dots = sum(line.count('.') + line.count('o') for line in first['maze'])
+    equal([f['dotsLeft'] for f in eaten], list(range(dots - 1, dots - 1 - len(eaten), -1)), 'the dots count down')
+    users = {a['id']: a['userId'] for a in first['actors']}
+    points = {p.id: 0 for p in players}
+    gains = ([(users[f['id']], 5 if f['isBig'] else 1) for f in eaten] + [(users[f['byId']], 10) for f in watcher.games('ghostEaten')]
+             + [(users[f['byId']], 15) for f in watcher.games('caught')]
+             + [(a['userId'], 20) for a in first['actors'] if a['isRunner'] == (round_end['winner'] == 'RUNNERS')])
+    for user_id, gain in gains:
+        if user_id:
+            points[user_id] += gain
+    equal({s['userId']: s['points'] for s in end['standings']}, points, 'maze: the points add up')
+
+
+def chess(host, second, watcher):
+    """A game to mate move by move, with refused moves, a draw offer and a reconnect, then random games until the series is over."""
+    everybody, players = (host, second, watcher), (host, second)
+    for player in everybody:
+        player.connect()
+    lobby_id = make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='CHESS_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'CHESS_LIVE')
+    host.socket.send(type='setSettings', settings={'clock': '3', 'bestOf': '3'})
+    host.wait_lobby(lambda l: l['settings']['bestOf'] == '3')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    first = start(host, second, first='state')[0]
+    check(first and len(first['pieces']) == 32 and len(first['moves']) == 20, 'chess: 32 pieces and 20 moves', first)
+    if not first:
+        return
+    by_id = {p.id: p for p in players}
+    white, black = (by_id[next(s['userId'] for s in first['seats'] if s['color'] == color)] for color in ('WHITE', 'BLACK'))
+
+    def cell(name):
+        return {'row': 8 - int(name[1]), 'column': ord(name[0]) - ord('a')}
+
+    def move(text, turn):
+        return dict(t='move', round=1, turn=turn, **{'from': cell(text[:2]), 'to': cell(text[2:])})
+    equal(black.ask_game(**move('e7e5', 1)), 'NOT_YOUR_TURN', 'a move out of turn')
+    equal(watcher.ask_game(**move('e2e4', 1)), 'NOT_PLAYER', 'a move of a spectator')
+    equal(white.ask_game(**move('e2e5', 1)), 'BAD_MOVE', 'three steps with a pawn')
+    equal(white.ask_game(t='acceptDraw', round=1, turn=1), 'BAD_OFFER', 'nothing to accept')
+    white.game(t='offerDraw', round=1, turn=1)
+    offer = black.wait_game('state', 5, drawOfferedBy=first['currentSeat'])
+    check(offer, 'the other one sees the offer')
+    black.game(t='declineDraw', round=1, turn=1)
+    for turn, text in enumerate(('e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'), 1):
+        (white if turn % 2 else black).game(**move(text, turn))
+        state = watcher.wait_game('state', 5, turn=turn + 1)
+        check(state and state['lastMove'] == {'from': cell(text[:2]), 'to': cell(text[2:])}, f'chess: {text}', state)
+        if turn == 3:
+            black.connect()
+            equal(black.wait_game('state', 5, turn=4)['pieces'], state['pieces'], 'a reconnect brings back the board')
+    over = watcher.wait_game('state', 5, turn=8)
+    equal(over and (over['roundOver']['reason'], over['roundOver']['winnerSeat'], over['moves']), ('CHECKMATE', first['currentSeat'], []), 'mate in four')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_chess_match(p, (0, .03), max_moves=60)})) for p in players]
+    [t.start() for t in threads]
+    for player in players:
+        player.game(t='continue', round=1)
+    second_game = watcher.wait_game('state', 5, round=2)
+    check(second_game and [s['color'] for s in second_game['seats']] == [s['color'] for s in reversed(first['seats'])], 'the colors swap', second_game)
+    [t.join(200) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'chess: the same matchEnd for players and spectators', (end, ends))
+    states = watcher.games('state')
+    check(all(len(s['pieces']) + len(s['captured']) == 32 for s in states), 'no piece gets lost')
+    best = max(s['wins'] for s in states[-1]['seats'])
+    winners = [s['userId'] for s in states[-1]['seats'] if s['wins'] == best]
+    equal(end and end['winnerId'], winners[0] if len(winners) == 1 else None, 'who has more wins wins the series')
 
 
 def blockfall(host, second, third, watcher):
@@ -1258,14 +1443,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 105)]
+    names = [f'live{i}' for i in range(1, 117)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

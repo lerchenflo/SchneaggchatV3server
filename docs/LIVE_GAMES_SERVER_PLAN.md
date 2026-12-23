@@ -354,7 +354,7 @@ Pickup     { id, type: EXTRA_LIFE|BOOST|LANTERN, idx, expiresAt }
 FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|
                 EXTRA_SAVED|RESPAWN|DROP_IN, slot?, by?, team?, regionId?, phase? }
 roundEnd { t: "roundEnd", round, winnerTeam: Int?, reason: LAST_TEAM|TIMER|ABORTED,
-           results: [{ slot, userId?, points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }],
+           results: [{ slot, userId?, team: Int? (null in SOLO), points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }],
            nextAt: Long? }              // when the next round is made; null after the last one
 matchEnd { t: "matchEnd", winnerTeam: Int?, countsForHighscore: Boolean, results: [...], teamResults: [...] }
 ```
