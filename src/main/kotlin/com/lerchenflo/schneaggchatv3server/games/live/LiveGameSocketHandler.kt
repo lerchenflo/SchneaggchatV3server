@@ -14,6 +14,7 @@ import org.bson.types.ObjectId
 import org.springframework.dao.DataAccessException
 import org.springframework.security.core.Authentication
 import org.springframework.stereotype.Component
+import org.springframework.web.socket.BinaryMessage
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PongMessage
 import org.springframework.web.socket.TextMessage
@@ -107,6 +108,11 @@ class LiveGameSocketHandler(
         connection.friends = friends.of(connection.userId)
         lobbyManager.refreshCatalog()
         lobbyManager.connected(connection)
+    }
+
+    /** Not the default: it closes past our queue, while another thread may still be sending. */
+    override fun handleBinaryMessage(session: WebSocketSession, message: BinaryMessage) {
+        session.connection()?.close(CloseStatus.NOT_ACCEPTABLE)
     }
 
     override fun handlePongMessage(session: WebSocketSession, message: PongMessage) {
