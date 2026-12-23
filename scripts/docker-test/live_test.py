@@ -765,6 +765,14 @@ def points_match(host, second, watcher, outsider):
             equal(host.ask_game(t='guess', round=1, lat=147, long=9.7), 'BAD_GUESS', 'a guess outside the world')
             equal(host.ask_game(t='guess', round=1, lat='47', long=9.7), 'BAD_MESSAGE', 'a guess with a text as latitude')
             equal(host.ask_game(t='continue', round=1), 'WRONG_ROUND', 'continue during a round')
+            host.game(t='pin', round=1, lat=47.1, long=9.6)
+            pin = watcher.wait_game('pin', 5)
+            equal(pin, {'t': 'pin', 'round': 1, 'userId': host.id, 'lat': 47.1, 'long': 9.6}, 'a spectator sees where the host puts the pin')
+            watcher.connect()
+            snap = watcher.wait_game('snapshot', 5) or {}
+            equal(snap.get('pins'), [{'userId': host.id, 'lat': 47.1, 'long': 9.6}], 'and still after a reconnect')
+            overview = json.loads(http.call('GET', '/games/live/overview', outsider.token)[1])
+            check(overview['playersOnline'] >= 3 and overview['runningMatches'] >= 1, 'the overview counts them', overview)
         lat, long = place_of(payload['photo'], 1)
         # points, damage and a foreign userId in the frame must not count
         host.game(t='guess', round=number, lat=lat, long=long, points=9, userId=second.id)
@@ -805,6 +813,7 @@ def points_match(host, second, watcher, outsider):
     equal({k: rows.get(k) for k in totals}, {k: (totals[k], times[k]) for k in totals}, 'both results are on the board of the region')
     seen = mongo(f"print(db.games_schneaggguess_photos.countDocuments({{regionId: '{region}', $and: [{{'seenBy.userId': ObjectId('{host.id}')}}, {{'seenBy.userId': ObjectId('{second.id}')}}]}}))")
     equal(seen, '5', 'the 5 photos are marked as seen for both')
+    check(not host.games('pin') and not second.games('pin'), 'a player never gets a pin')
     host.socket.send(type='toLobby')
     check(host.wait_lobby(lambda l: l['phase'] == 'LOBBY' and l['results'] is None and not any(m['ready'] for m in l['members'])), 'back in the lobby')
 

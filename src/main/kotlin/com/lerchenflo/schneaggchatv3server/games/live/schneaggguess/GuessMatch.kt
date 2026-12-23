@@ -28,7 +28,8 @@ interface GuessPhotos {
     fun markSeen(photo: PickedPhoto, playerIds: List<ObjectId>)
 }
 
-data class GuessRules(val mode: GuessMode, val region: SchneaggguessRegion, val roundMillis: Long, val rush: Boolean)
+/** [livePins]: whoever watches sees where the players put their pins. */
+data class GuessRules(val mode: GuessMode, val region: SchneaggguessRegion, val roundMillis: Long, val rush: Boolean, val livePins: Boolean)
 
 /**
  * One Schneaggguess match: everybody sees the same photo, a guess is final, the server scores it.
@@ -43,6 +44,12 @@ class GuessMatch(
 ) : LiveGame {
 
     private class Guess(val position: LatLong, val timeMillis: Long, val points: Int)
+
+    /** The pin of a player who has not guessed yet. [isSent]: the watchers know its [position]. */
+    private class Pin(var position: LatLong) {
+        var isSent = false
+        var sentAt = 0L
+    }
 
     private class Player(val id: ObjectId) {
         val hex: String = id.toHexString()
@@ -61,6 +68,7 @@ class GuessMatch(
 
     private class Round(val number: Int, val photo: PickedPhoto, val startsAt: Long, var endsAt: Long) {
         val guesses = LinkedHashMap<ObjectId, Guess>()
+        val pins = LinkedHashMap<Player, Pin>()
         var end: GuessFrame.RoundEnd? = null
         val wantNext = HashSet<ObjectId>()
         val multiplier = GuessScoring.multiplier(number)
@@ -96,6 +104,7 @@ class GuessMatch(
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             "guess" -> guess(player, fields)
+            "pin" -> movePin(player, fields)
             "continue" -> wantNext(player, fields.int("round"))
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
@@ -103,18 +112,16 @@ class GuessMatch(
 
     private fun guess(player: Player, fields: FrameFields) {
         val number = fields.int("round")
-        val lat = fields.double("lat")
-        val long = fields.double("long")
+        val position = LatLong(fields.double("lat"), fields.double("long"))
         val current = round ?: return context.sendError(player.id, ErrorCode.NOT_RUNNING.name, "The first round has not started yet")
         val time = now()
         when {
-            lat !in -90.0..90.0 || long !in -180.0..180.0 -> return context.sendError(player.id, BAD_GUESS, "Not a place on earth")
+            !position.isOnEarth() -> return context.sendError(player.id, BAD_GUESS, "Not a place on earth")
             player.eliminated -> return context.sendError(player.id, ELIMINATED, "You are out")
             number == current.number && player.id in current.guesses -> return context.sendError(player.id, ALREADY_GUESSED, "Your guess is final")
             number != current.number || current.end != null || time < current.startsAt - EARLY_GUESS_MS ->
                 return context.sendError(player.id, WRONG_ROUND, "This round is not running")
         }
-        val position = LatLong(lat, long)
         val distance = GeoUtils.haversineMeters(position, LatLong(current.photo.photo.lat, current.photo.photo.long))
         current.guesses[player.id] = Guess(
             position = position,
@@ -125,6 +132,36 @@ class GuessMatch(
         context.broadcast(GuessFrame.Guessed(current.number, player.hex, current.endsAt))
         endRoundWhenAllGuessed()
     }
+
+    /** A pin that comes too late or that nobody may see is no mistake of the player: it is just not used. */
+    private fun movePin(player: Player, fields: FrameFields) {
+        val number = fields.int("round")
+        val position = LatLong(fields.double("lat"), fields.double("long"))
+        if (!position.isOnEarth()) return context.sendError(player.id, BAD_GUESS, "Not a place on earth")
+        val current = round ?: return
+        val isThinking = !player.eliminated && number == current.number && current.end == null && player.id !in current.guesses
+        if (!rules.livePins || !isThinking) return
+        val pin = current.pins.getOrPut(player) { Pin(position) }
+        pin.position = position
+        pin.isSent = false
+    }
+
+    /** Never to anybody who still plays. When a pin moves often, only its newest place is sent. */
+    private fun sendMovedPins(current: Round, nowMillis: Long) {
+        current.pins.filterValues { !it.isSent && nowMillis - it.sentAt >= PIN_INTERVAL_MS }.forEach { (player, pin) ->
+            pin.isSent = true
+            pin.sentAt = nowMillis
+            context.broadcastTo(GuessFrame.Pin(current.number, player.hex, pin.position.lat, pin.position.long), ::isWatching)
+        }
+    }
+
+    private fun isWatching(userId: ObjectId): Boolean = players[userId]?.eliminated ?: true
+
+    /** None after the end: `roundEnd` has the guesses. */
+    private fun Round.pinFrames(): List<GuessFrame.PlayerPin> =
+        if (end != null) emptyList() else pins.map { (player, pin) -> GuessFrame.PlayerPin(player.hex, pin.position.lat, pin.position.long) }
+
+    private fun LatLong.isOnEarth(): Boolean = lat in -90.0..90.0 && long in -180.0..180.0
 
     private fun wantNext(player: Player, number: Int) {
         val current = round
@@ -161,6 +198,7 @@ class GuessMatch(
                 guessedUserIds = current.guesses.keys.map { it.toHexString() },
                 myGuess = current.guesses[userId]?.position?.let { GuessFrame.Position(it.lat, it.long) },
                 lastRoundEnd = lastRoundEnd,
+                pins = if (isWatching(userId)) current.pinFrames() else emptyList(),
             ),
         )
     }
@@ -172,6 +210,7 @@ class GuessMatch(
     override fun tick(nowMillis: Long) {
         val current = round ?: return
         val end = current.end
+        if (end == null) sendMovedPins(current, nowMillis)
         when {
             end == null -> if (nowMillis >= current.endsAt + LATE_INPUT_MS) endRound(current) else endRoundWhenAllGuessed()
             end.nextAt != null -> if (nowMillis >= end.nextAt) startRound(current.number + 1) else nextRoundWhenAllWant()
@@ -286,6 +325,7 @@ class GuessMatch(
         const val BREAK_MS = 12_000L
         const val RUSH_MS = 15_000L
         const val EARLY_GUESS_MS = 500L
+        const val PIN_INTERVAL_MS = 200L
 
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_GUESSED = "ALREADY_GUESSED"

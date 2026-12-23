@@ -116,10 +116,13 @@ class RunningMatch(
     }
 
     private val context = object : LiveGameContext {
-        override fun broadcast(payload: Any) {
-            if (receivers.isEmpty()) return
+        override fun broadcast(payload: Any) = broadcastTo(payload) { true }
+
+        override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
+            val chosen = receivers.filterKeys(isFor).values
+            if (chosen.isEmpty()) return
             val text = Json.mapper.writeValueAsString(ServerFrame.Game(lobbyId, payload))
-            receivers.values.forEach { it.sendText(text) }
+            chosen.forEach { it.sendText(text) }
         }
 
         override fun send(userId: ObjectId, payload: Any) {
