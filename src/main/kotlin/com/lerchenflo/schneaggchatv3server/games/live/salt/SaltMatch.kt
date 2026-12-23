@@ -1,0 +1,465 @@
+package com.lerchenflo.schneaggchatv3server.games.live.salt
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
+import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeDirection
+import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeRound
+import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeStep
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import org.bson.types.ObjectId
+import tools.jackson.databind.JsonNode
+import kotlin.random.Random
+
+data class SaltSetup(val impostors: Int, val tasks: Int, val meetingSeconds: Int)
+
+/**
+ * "Salz!": snails do tasks on a farm, an impostor salts them, meetings vote somebody out.
+ *
+ * Nobody may learn a role or anything about somebody out of sight. So every receiver has a [View], and
+ * whatever happens to an actor goes only to the views that see it. The texts are only in memory and
+ * must not get into a log.
+ */
+class SaltMatch(
+    private val context: LiveGameContext,
+    playerIds: List<ObjectId>,
+    private val setup: SaltSetup,
+    private val random: Random,
+    private val now: () -> Long,
+) : LiveGame {
+
+    /** What one player has on the screen, or all spectators together ([actor] is null). */
+    private class View(val actor: SaltActor?) {
+        var seenIds = emptySet<Int>()
+        val puddles = mutableSetOf<SaltFrame.Puddle>()
+    }
+
+    private var phase = SaltPhase.PLAY
+    private var startsAt = now() + LEAD_MS
+
+    /** Everything on the farm has happened until then. */
+    private var time = now()
+    private val actors = cast(playerIds)
+    private val views = actors.map(::View) + View(null)
+    private val puddles = mutableListOf<SaltFrame.Puddle>()
+    private var sabotage: SaltFrame.Sabotage? = null
+
+    /** The impostors share it. */
+    private var sabotageAt = startsAt + FIRST_SALT_MS
+    private var meeting: SaltMeeting? = null
+    private var voteEnd: SaltFrame.VoteEnd? = null
+
+    /** What everybody knows since the last meeting. */
+    private var knownOutIds = emptySet<Int>()
+
+    /** Why somebody was out most recently. */
+    private var lastLoss = SaltEndReason.LEFT
+
+    private val living: List<SaltActor> get() = actors.filterNot { it.isOut }
+
+    /** Ghosts go on with their tasks, those of leavers don't count. */
+    private val realTasks: List<SaltTask> get() = actors.filterNot { it.isImpostor || it.hasLeft }.flatMap { it.tasks }
+
+    override val tickMillis = MazeRound.TICK_MS
+
+    /** Order, ids, places and roles are independent of each other. */
+    private fun cast(playerIds: List<ObjectId>): List<SaltActor> {
+        val ids = playerIds.shuffled(random)
+        val count = if (ids.size >= PLAYERS_FOR_TWO) setup.impostors else 1
+        val impostors = ids.shuffled(random).take(count).toSet()
+        val homes = SaltMap.STARTS.shuffled(random)
+        return ids.mapIndexed { id, userId ->
+            val tasks = SaltMap.STATIONS.keys.shuffled(random).take(setup.tasks).map(::SaltTask)
+            SaltActor(id, userId, userId in impostors, tasks, homes[id], startsAt).also { if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS }
+        }
+    }
+
+    override fun start() = views.forEach { view ->
+        view.seenIds = visibleTo(view).map { it.id }.toSet()
+        send(view, startFor(view))
+    }
+
+    // ── Input ──
+
+    override fun onInput(userId: ObjectId, payload: JsonNode) {
+        val actor = actorOf(userId) ?: return context.refuseSpectator(userId)
+        val fields = FrameFields(payload)
+        when (fields.string("t")) {
+            "walk" -> (if (fields.has("direction")) fields.enum<MazeDirection>("direction") else null).let { if (phase == SaltPhase.PLAY) actor.walk(it) }
+            "taskStart" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { startTask(actor, it) } }
+            "taskDone" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { finishTask(actor, it) } }
+            "salt" -> fields.int("id").let { inPhase(actor, SaltPhase.PLAY) { salt(actor, it) } }
+            "sabotage" -> fields.enum<SaltSabotage>("kind").let { inPhase(actor, SaltPhase.PLAY) { startSabotage(actor, it) } }
+            "report" -> inPhase(actor, SaltPhase.PLAY) { report(actor) }
+            "bell" -> inPhase(actor, SaltPhase.PLAY) { ringBell(actor) }
+            "say" -> fields.optionalLine("text", MAX_SENT_TEXT).let { inPhase(actor, SaltPhase.MEETING) { say(actor, it) } }
+            "vote" -> (if (fields.has("id")) fields.int("id") else null).let { inPhase(actor, SaltPhase.MEETING) { vote(actor, it) } }
+            else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
+        }
+    }
+
+    private fun inPhase(actor: SaltActor, wanted: SaltPhase, action: () -> Unit) =
+        if (phase == wanted) action() else refuseTo(actor, ErrorCode.WRONG_PHASE.name)
+
+    /** The code is all there is to say: it must not tell more than the player sees. */
+    private fun refuseTo(actor: SaltActor, code: String) = context.sendError(actor.userId, code, "This is not possible now")
+
+    private fun startTask(actor: SaltActor, station: Int) {
+        val isOpen = actor.tasks.any { it.station == station && !it.isDone }
+        when {
+            !isOpen -> refuseTo(actor, BAD_TASK)
+            !actor.isStanding(now()) || actor.step.to != SaltMap.STATIONS[station] -> refuseTo(actor, TOO_FAR)
+            else -> setWork(actor, SaltWork(station, now()))
+        }
+    }
+
+    private fun finishTask(actor: SaltActor, station: Int) {
+        val work = actor.work?.takeIf { it.station == station } ?: return refuseTo(actor, BAD_TASK)
+        if (now() < work.since + TASK_MS - LAG_MS) return refuseTo(actor, NOT_READY)
+        actor.tasks.first { it.station == station }.isDone = true
+        setWork(actor, null)
+        context.send(actor.userId, SaltFrame.TaskDone(station))
+        if (!actor.isImpostor) broadcastProgress()
+    }
+
+    private fun setWork(actor: SaltActor, work: SaltWork?) {
+        if (actor.work?.station == work?.station) return
+        actor.work = work
+        views.filter { actor.id in it.seenIds }.forEach { send(it, SaltFrame.Busy(actor.id, work?.station)) }
+    }
+
+    private fun salt(actor: SaltActor, id: Int) {
+        val time = now()
+        if (!actor.isImpostor || actor.isOut || time < actor.saltAt) return refuseTo(actor, NOT_READY)
+        val victim = living.find { it.id == id && !it.isImpostor && actor.distanceTo(it, time) <= SALT_TILES + LAG_TILES } ?: return refuseTo(actor, TOO_FAR)
+        actor.saltedCount++
+        actor.saltAt = time + SALT_PAUSE_MS
+        puddles += SaltFrame.Puddle(victim.id, victim.step.to)
+        lose(victim, SaltEndReason.SALTED)
+        for (view in views) {
+            val viewer = view.actor
+            if (viewer == null || viewer.isOut || viewer === actor) send(view, SaltFrame.Salted(victim.id, actor.id.takeIf { viewer != null }))
+        }
+        context.send(actor.userId, SaltFrame.SaltAt(actor.saltAt))
+        showChanges(emptyList())
+    }
+
+    private fun startSabotage(actor: SaltActor, kind: SaltSabotage) {
+        val time = now()
+        if (!actor.isImpostor || actor.isOut || time < sabotageAt) return refuseTo(actor, NOT_READY)
+        sabotageAt = time + SABOTAGE_PAUSE_MS
+        sabotage = SaltFrame.Sabotage(kind, time + SABOTAGE_MS, nextAt = null)
+        views.forEach { view -> sabotageFor(view)?.let { send(view, it) } }
+    }
+
+    // ── Meetings ──
+
+    private fun report(actor: SaltActor) {
+        if (actor.isOut) return refuseTo(actor, NOT_READY)
+        val known = views.first { it.actor === actor }.puddles
+        val puddle = known.filter { actor.distanceTo(it.tile, now()) <= REPORT_TILES + LAG_TILES }.minByOrNull { actor.distanceTo(it.tile, now()) }
+        if (puddle == null) refuseTo(actor, TOO_FAR) else startMeeting(actor, puddle)
+    }
+
+    private fun ringBell(actor: SaltActor) {
+        if (actor.isOut || actor.bellLeft == 0 || now() < startsAt + BELL_BLOCKED_MS) return refuseTo(actor, NOT_READY)
+        if (!actor.isStanding(now()) || actor.step.to != SaltMap.BELL) return refuseTo(actor, TOO_FAR)
+        actor.bellLeft--
+        startMeeting(actor, puddle = null)
+    }
+
+    private fun startMeeting(by: SaltActor, puddle: SaltFrame.Puddle?) {
+        phase = SaltPhase.MEETING
+        sabotage = null
+        actors.forEach { it.work = null }
+        knownOutIds = outIds()
+        val frame = SaltFrame.Meeting(by.id, puddle?.id, now() + setup.meetingSeconds * 1000L, living.map { it.id }, knownOutIds.toList())
+        meeting = SaltMeeting(frame)
+        context.broadcast(frame)
+    }
+
+    private fun say(actor: SaltActor, text: String) {
+        if (actor.isOut) return refuseTo(actor, NOT_READY)
+        if (text.length !in 1..MAX_TEXT) return refuseTo(actor, BAD_TEXT)
+        val line = SaltFrame.Said(actor.id, text)
+        meeting?.say(line)
+        context.broadcast(line)
+    }
+
+    private fun vote(actor: SaltActor, forId: Int?) {
+        val current = meeting ?: return
+        if (actor.isOut || actor.id in current.votedIds) return refuseTo(actor, NOT_READY)
+        if (forId != null && living.none { it.id == forId }) return refuseTo(actor, BAD_VOTE)
+        current.vote(actor.id, forId)
+        context.broadcast(SaltFrame.Voted(actor.id))
+    }
+
+    private fun endMeeting(current: SaltMeeting) {
+        val votes = current.votesOf(living.map { it.id }.toSet())
+        val out = living.find { it.id == SaltMeeting.outOf(votes) }
+        out?.let { lose(it, SaltEndReason.VOTED) }
+        knownOutIds = outIds()
+        phase = SaltPhase.RESULT
+        val result = SaltFrame.VoteEnd(votes, out?.id, out?.isImpostor, now() + RESULT_MS)
+        voteEnd = result
+        context.broadcast(result)
+    }
+
+    /** Everybody is back at the start, ghosts too. */
+    private fun goBack() {
+        phase = SaltPhase.PLAY
+        meeting = null
+        voteEnd = null
+        puddles.clear()
+        knownOutIds = outIds()
+        time = now()
+        startsAt = time + LEAD_MS
+        val homes = SaltMap.STARTS.shuffled(random)
+        actors.forEach {
+            it.placeAt(homes[it.id], startsAt)
+            if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS
+        }
+        for (view in views) {
+            val visible = visibleTo(view)
+            view.puddles.clear()
+            view.seenIds = visible.map { it.id }.toSet()
+            send(view, SaltFrame.Back(startsAt, visible.map { SaltFrame.Place(it.id, it.step.to) }, knownOutIds.toList(), saltAtOf(view), view.actor?.bellLeft ?: 0))
+        }
+    }
+
+    // ── Connections ──
+
+    override fun onDisconnect(userId: ObjectId) {
+        val actor = actorOf(userId) ?: return
+        actor.presence.lost(now())
+        actor.walk(null)
+    }
+
+    override fun onLeave(userId: ObjectId) {
+        actorOf(userId)?.presence?.left(now())
+    }
+
+    override fun onArrive(userId: ObjectId) {
+        val actor = actorOf(userId)
+        actor?.presence?.back()
+        context.send(userId, snapshotFor(views.first { it.actor === actor }))
+    }
+
+    /** Can watch as a ghost after coming back. */
+    override fun isOut(userId: ObjectId): Boolean = actorOf(userId)?.hasLeft == true
+
+    private fun removeGone(nowMillis: Long) {
+        val gone = actors.filter { !it.hasLeft && !it.presence.isAwaited(nowMillis) }
+        if (gone.isEmpty()) return
+        gone.forEach {
+            it.hasLeft = true
+            if (!it.isOut) lose(it, SaltEndReason.LEFT)
+        }
+        broadcastProgress()
+    }
+
+    // ── Time ──
+
+    override fun tick(nowMillis: Long) {
+        removeGone(nowMillis)
+        when (phase) {
+            SaltPhase.PLAY -> {
+                play(nowMillis)
+                finishIfOver()
+            }
+            SaltPhase.MEETING -> meeting?.let { if (!finishIfOver() && (nowMillis > it.frame.endsAt + LAG_MS || haveAllVoted(it))) endMeeting(it) }
+            // The result of the vote stays for a moment, also when it is the last one
+            SaltPhase.RESULT -> if (nowMillis >= (voteEnd?.nextAt ?: 0) && !finishIfOver()) goBack()
+        }
+    }
+
+    private fun haveAllVoted(current: SaltMeeting): Boolean = living.all { it.id in current.votedIds }
+
+    private fun play(nowMillis: Long) {
+        while (time + MazeRound.TICK_MS <= nowMillis) {
+            time += MazeRound.TICK_MS
+            if (sabotage.let { it != null && time >= it.until }) sabotage = null
+            val steps = actors.mapNotNull { it.advance(time) }
+            showChanges(steps)
+            steps.filter { it.from != it.to }.forEach { setWork(actors[it.id], null) }
+        }
+    }
+
+    private fun lose(actor: SaltActor, reason: SaltEndReason) {
+        actor.isOut = true
+        actor.work = null
+        lastLoss = reason
+    }
+
+    /** Null while the match goes on. */
+    private fun ending(): Pair<SaltWinner, SaltEndReason>? {
+        val (impostors, snails) = living.partition { it.isImpostor }
+        return when {
+            impostors.isEmpty() -> SaltWinner.SNAILS to lastLoss
+            impostors.size >= snails.size -> SaltWinner.IMPOSTORS to lastLoss
+            realTasks.all { it.isDone } -> SaltWinner.SNAILS to SaltEndReason.TASKS
+            else -> null
+        }
+    }
+
+    private fun finishIfOver(): Boolean = ending()?.let { (winner, reason) -> finish(winner, reason) } != null
+
+    private fun finish(winner: SaltWinner, reason: SaltEndReason) {
+        fun hasWon(actor: SaltActor) = !actor.hasLeft && actor.isImpostor == (winner == SaltWinner.IMPOSTORS)
+        val standings = actors.ranked(compareByDescending(::hasWon)) { actor, place ->
+            SaltFrame.Standing(actor.hex, place, if (actor.isImpostor) 0 else actor.tasks.count { it.isDone }, actor.saltedCount, actor.isImpostor)
+        }
+        val matchEnd = SaltFrame.MatchEnd(winner, reason, actors.filter { it.isImpostor }.map { it.hex }, actors.filter(::hasWon).map { it.hex }, standings)
+        context.finish(matchEnd)
+    }
+
+    // ── Sight ──
+
+    /** Ghosts and spectators see everybody, the living only the living near them. */
+    private fun visibleTo(view: View): List<SaltActor> {
+        val viewer = view.actor
+        if (viewer == null || viewer.isOut) return actors
+        return living.filter { it === viewer || viewer.distanceTo(it, time) <= sightOf(viewer) }
+    }
+
+    private fun sightOf(viewer: SaltActor): Double = when {
+        viewer.isImpostor -> IMPOSTOR_SIGHT
+        sabotage?.kind == SaltSabotage.DARK -> DARK_SIGHT
+        else -> SIGHT
+    }
+
+    private fun showChanges(newSteps: List<MazeStep>) = views.forEach { view ->
+        val visible = visibleTo(view)
+        val ids = visible.map { it.id }.toSet()
+        val entered = visible.filter { it.id !in view.seenIds }
+        val gone = view.seenIds - ids
+        val steps = entered.flatMap { listOfNotNull(it.step, it.next) } + newSteps.filter { it.id in ids && it.id in view.seenIds }
+        view.seenIds = ids
+        if (gone.isNotEmpty()) send(view, SaltFrame.Gone(gone.toList()))
+        if (steps.isNotEmpty()) send(view, SaltFrame.Steps(steps))
+        entered.forEach { actor -> actor.work?.let { send(view, SaltFrame.Busy(actor.id, it.station)) } }
+        findPuddles(view).forEach { send(view, it) }
+    }
+
+    /** The new ones in sight. They stay known until the next meeting. */
+    private fun findPuddles(view: View): List<SaltFrame.Puddle> {
+        val viewer = view.actor
+        val inSight = puddles.filter { viewer == null || viewer.isOut || viewer.distanceTo(it.tile, time) <= sightOf(viewer) }
+        return inSight.filter(view.puddles::add)
+    }
+
+    // ── Frames ──
+
+    private fun actorOf(userId: ObjectId): SaltActor? = actors.find { it.userId == userId }
+
+    private fun outIds(): Set<Int> = actors.filter { it.isOut }.map { it.id }.toSet()
+
+    private fun send(view: View, frame: SaltFrame) {
+        val actor = view.actor
+        if (actor != null) context.send(actor.userId, frame) else context.broadcastTo(frame) { actorOf(it) == null }
+    }
+
+    private fun broadcastProgress() = context.broadcast(SaltFrame.Progress(realTasks.count { it.isDone }, realTasks.size))
+
+    private fun saltAtOf(view: View): Long? = view.actor?.takeIf { it.isImpostor && !it.isOut }?.saltAt
+
+    private fun sabotageAtOf(view: View): Long? = sabotageAt.takeIf { view.actor.let { it != null && it.isImpostor && !it.isOut } }
+
+    private fun sabotageFor(view: View): SaltFrame.Sabotage? = sabotage?.copy(nextAt = sabotageAtOf(view))
+
+    private fun partnersOf(view: View): List<Int> {
+        val viewer = view.actor?.takeIf { it.isImpostor } ?: return emptyList()
+        return actors.filter { it.isImpostor && it !== viewer }.map { it.id }
+    }
+
+    private fun playersFor(view: View) = actors.map { SaltFrame.Player(it.id, it.hex, it.step.to.takeIf { _ -> it.id in view.seenIds }) }
+
+    private fun tasksOf(view: View) = view.actor?.tasks.orEmpty().map { SaltFrame.Task(it.station, it.isDone) }
+
+    private fun startFor(view: View) = SaltFrame.Start(
+        startsAt = startsAt,
+        columns = SaltMap.COLUMNS,
+        map = SaltMap.LAYOUT,
+        players = playersFor(view),
+        isImpostor = view.actor?.isImpostor == true,
+        partnerIds = partnersOf(view),
+        tasks = tasksOf(view),
+        done = realTasks.count { it.isDone },
+        total = realTasks.size,
+        saltAt = saltAtOf(view),
+        sabotageAt = sabotageAtOf(view),
+        bellLeft = view.actor?.bellLeft ?: 0,
+        meetingSeconds = setup.meetingSeconds,
+    )
+
+    private fun snapshotFor(view: View): SaltFrame.Snapshot {
+        val visible = visibleTo(view)
+        view.seenIds = visible.map { it.id }.toSet()
+        findPuddles(view)
+        val start = startFor(view)
+        val seesAll = view.actor.let { it == null || it.isOut }
+        return SaltFrame.Snapshot(
+            phase = phase,
+            startsAt = start.startsAt,
+            columns = start.columns,
+            map = start.map,
+            players = start.players,
+            isImpostor = start.isImpostor,
+            partnerIds = start.partnerIds,
+            tasks = start.tasks,
+            done = start.done,
+            total = start.total,
+            saltAt = start.saltAt,
+            sabotageAt = start.sabotageAt,
+            bellLeft = start.bellLeft,
+            meetingSeconds = start.meetingSeconds,
+            steps = visible.flatMap { listOfNotNull(it.step, it.next) },
+            busy = visible.mapNotNull { actor -> actor.work?.let { SaltFrame.Busy(actor.id, it.station) } },
+            aliveIds = actors.map { it.id } - (if (seesAll) outIds() else knownOutIds),
+            puddles = view.puddles.toList(),
+            meeting = meeting?.frame,
+            said = meeting?.said.orEmpty(),
+            votedIds = meeting?.votedIds.orEmpty(),
+            voteEnd = voteEnd,
+            sabotage = sabotageFor(view),
+        )
+    }
+
+    companion object {
+        /** From start and back until everybody can walk. */
+        const val LEAD_MS = 4_000L
+        const val FIRST_SALT_MS = 20_000L
+        const val SALT_PAUSE_MS = 25_000L
+        const val SABOTAGE_MS = 12_000L
+        const val SABOTAGE_PAUSE_MS = 40_000L
+        const val BELL_BLOCKED_MS = 15_000L
+        const val TASK_MS = 4_000L
+        const val RESULT_MS = 5_000L
+        const val PLAYERS_FOR_TWO = 7
+
+        /** In tiles. */
+        const val SIGHT = 6.0
+        const val DARK_SIGHT = 2.5
+        const val IMPOSTOR_SIGHT = 7.0
+        const val SALT_TILES = 1.5
+        const val REPORT_TILES = 2.0
+
+        /** The app shows everything a moment later, and what it sends takes a moment. */
+        const val LAG_TILES = 0.3
+        const val LAG_MS = 300L
+
+        const val MAX_TEXT = 120
+
+        /** Longer ones are not even cleaned up. */
+        private const val MAX_SENT_TEXT = 1_000
+
+        const val TOO_FAR = "TOO_FAR"
+        const val NOT_READY = "NOT_READY"
+        const val BAD_TASK = "BAD_TASK"
+        const val BAD_TEXT = "BAD_TEXT"
+        const val BAD_VOTE = "BAD_VOTE"
+    }
+}

@@ -9,6 +9,14 @@ data class MazeStep(val id: Int, val from: Int, val to: Int, val at: Long, val m
 /** Not a field of the step: that goes to the apps as it is. */
 val MazeStep.endsAt: Long get() = at + millis
 
+/** Row and column, between two tiles on the way. */
+fun MazeStep.positionAt(time: Long, columns: Int): Pair<Double, Double> {
+    val part = if (millis == 0L) 1.0 else ((time - at).toDouble() / millis).coerceIn(0.0, 1.0)
+    val (fromRow, fromColumn) = from / columns to from % columns
+    val across = if (isWrap) (if (fromColumn == 0) -1 else 1) else to % columns - fromColumn
+    return fromRow + (to / columns - fromRow) * part to fromColumn + across * part
+}
+
 /** A runner or a ghost in one round. [userId] is null for a computer ghost. */
 class MazeActor(val id: Int, userId: String?, val isRunner: Boolean, val home: Int, startsAt: Long) {
     var userId: String? = userId
@@ -52,17 +60,9 @@ class MazeActor(val id: Int, userId: String?, val isRunner: Boolean, val home: I
 
     /** In tiles, also through the tunnel. */
     fun distanceTo(other: MazeActor, time: Long): Double {
-        val (row, column) = positionAt(time)
-        val (otherRow, otherColumn) = other.positionAt(time)
+        val (row, column) = step.positionAt(time, Maze.COLUMNS)
+        val (otherRow, otherColumn) = other.step.positionAt(time, Maze.COLUMNS)
         val across = abs(column - otherColumn) % Maze.COLUMNS
         return hypot(row - otherRow, minOf(across, Maze.COLUMNS - across))
-    }
-
-    private fun positionAt(time: Long): Pair<Double, Double> {
-        val part = if (step.millis == 0L) 1.0 else ((time - step.at).toDouble() / step.millis).coerceIn(0.0, 1.0)
-        val (fromRow, fromColumn) = step.from / Maze.COLUMNS to step.from % Maze.COLUMNS
-        val rows = step.to / Maze.COLUMNS - fromRow
-        val columns = if (step.isWrap) (if (fromColumn == 0) -1 else 1) else step.to % Maze.COLUMNS - fromColumn
-        return fromRow + rows * part to fromColumn + columns * part
     }
 }
