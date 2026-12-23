@@ -129,7 +129,7 @@ def broken_frames(p):
     p.connect()
     p.socket.send_raw(b'\x00\x01', opcode=2)
     p.socket.closed.wait(5)
-    equal(p.socket.close_code, 1003, 'a binary frame: 1003')
+    check(p.socket.close_code == 1003, 'a binary frame: 1003', ('closed' if p.socket.closed.is_set() else 'still open', p.socket.close_code))
 
     p.connect()
     began = time.time()
