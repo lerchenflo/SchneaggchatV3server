@@ -38,7 +38,7 @@ player    { userId, next, cells, score, lines, pending: [{number, rows, hole}]?,
 - `next`: number of the piece that falls now. `cells` is the field after piece `next - 1`.
 - `pending` is missing when nothing is on its way, `isOut` when the player is still in: the default values are an empty list and `false`.
 - `board` goes to everybody after every piece that landed. The player compares it with the own field after piece `next - 1`; when it differs, the server's counts and the app plays on from it with piece `next`.
-- `garbage`: `from` sent rows to `userId`. `player.pending` is always the whole list of what is on its way.
+- `garbage`: `from` sent rows to `userId`. `player.pending` is always the whole list of what is on its way. A `garbage` can arrive although an own `lock` that is still on its way already weakened it. So as soon as a `board` has the same `next` as the own field, its `pending` replaces the own list.
 - `snapshot` comes to everybody who joins or reconnects, a player who is still in gets `pieces` right after it.
 - `start` comes 3 s before `startsAt`; piece 0 begins to fall at `startsAt`.
 - `out` has no place: it is the number of players still in, plus one. `matchEnd` has the final places and is also the lobby's `results`.
