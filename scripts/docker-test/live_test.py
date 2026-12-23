@@ -14,7 +14,7 @@ LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.arg
 http = Http(PORT)
 results = []
 GUESS = 'SCHNEAGGGUESS_LIVE'
-JASS_MATCH_SECONDS = 500  # a round takes about 45 s, every trick lies on the table for 3.5 s
+JASS_MATCH_SECONDS = 500  # a round takes about 30 s, every trick lies on the table for 2 s
 # ERROR lines every local run has: no push keys in the container
 ALLOWED_ERRORS = ('init_apns', 'init_firebase', 'send_fcm', 'send_apns')
 

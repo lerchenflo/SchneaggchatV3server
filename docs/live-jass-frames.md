@@ -60,7 +60,7 @@ matchEnd { t, winnerTeam, winnerIds, totals, goals, rounds, seats: [Seat] }
 
 - Seats count clockwise from 0; always read `team`, only in Kreuzjass it is seat % 2. `userId` null = a computer player.
 - `goals`: what team 0 and team 1 have to reach; in Kreuzjass both `target`.
-- `phase`: (`BIDDING`, `PASSED_OUT`, `LAYING_AWAY`, `SWAPPING`, `CALLING_PARTNER` only in Steigern, see below), `CALLING`, `PLAYING`, `TRICK_DONE` (3.5 s, the finished trick is still in `table`), `ROUND_DONE` (6 s, `roundScores` has the whole round), `MATCH_DONE` (1.5 s, then `matchEnd`). `currentSeat` is null in the last three.
+- `phase`: (`BIDDING`, `PASSED_OUT`, `LAYING_AWAY`, `SWAPPING`, `CALLING_PARTNER` only in Steigern, see below), `CALLING`, `PLAYING`, `TRICK_DONE` (2 s, the finished trick is still in `table`), `ROUND_DONE` (6 s, `roundScores` has the whole round), `MATCH_DONE` (2 s, then `matchEnd`). `currentSeat` is null in the last three.
 - `starterSeat` had to call first and leads the first trick, also after pushing.
 - `hand.playable` and `hand.weis` are only filled when it is the owner's turn; `hand.weis` only in the first trick.
 - `weis`: what was said, first only with the points. After the first trick the team that writes its Weis shows the `cards`; for the other team they stay null.

@@ -347,8 +347,8 @@ class JassMatch(
         const val TEAMS = 2
         const val BOT_THINKS_MS = 800L
 
-        /** The cards lie there for 3 s, then the app moves them to the winner. */
-        const val TRICK_DONE_MS = 3_500L
+        /** The cards lie there for 1.5 s, then the app moves them to the winner in about 0.4 s. */
+        const val TRICK_DONE_MS = 2_000L
         const val ROUND_DONE_MS = 6_000L
         const val PASSED_OUT_MS = 2_000L
 
