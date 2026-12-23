@@ -587,8 +587,9 @@ def play_jass_match(player, think=(.5, 2)):
             player.game(t='call', step=played, call=random.choice(states[played]['possibleCalls']))
 
 
-def play_io_match(player, think=(.3, 1.2)):
-    """Drives around in Schneagg.io until the match ends: small loops, so some land is won; the matchEnd payload, None when it stopped."""
+def play_io_match(player, think=(.3, 1.2), extra_chance=0):
+    """Drives around in Schneagg.io until the match ends: small loops, so some land is won; the matchEnd payload, None when it stopped.
+    With [extra_chance] it tries to use an extra after a turn, whether it holds one or not."""
     seen, angle, turn = match_frames(player), random.uniform(-3, 3), random.choice((-1, 1))
     while True:
         frame = player.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == 'matchEnd'
@@ -599,6 +600,8 @@ def play_io_match(player, think=(.3, 1.2)):
             return None
         angle = (angle + turn * random.uniform(.8, 1.6) + 3.14159) % 6.28318 - 3.14159
         player.game(t='steer', angle=angle)
+        if random.random() < extra_chance:
+            player.game(t='useExtra')
 
 
 def io_state(player):

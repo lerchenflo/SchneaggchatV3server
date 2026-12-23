@@ -9,7 +9,7 @@ Usage: live_load.py LOG MONGO_CONTAINER PORT PASSWORD SERVER_CONTAINER
 import json, multiprocessing, os, random, re, statistics, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import (Http, Player, play_blockfall_match, play_guess_match, play_io_match, play_odd_match, play_turn_match,
+from live_client import (Http, Player, play_blockfall_match, play_guess_match, play_io_match, play_jass_match, play_odd_match, play_turn_match,
                          play_undercover_match, play_wordle_match, play_yatzi_match)
 
 LOG, MONGO, PORT, PASSWORD, SERVER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
@@ -23,13 +23,19 @@ def play_wordle(player):
         play_wordle_match(player, file.read().split())
 
 
+def play_io(player):
+    play_io_match(player, extra_chance=.2)
+
+
 # (game, people per lobby, how they play), one entry per lobby. The server runs at most 30 matches.
-IO = ('SCHNEAGG_IO', 8, play_io_match)
-IO_WITH_BOTS = ('SCHNEAGG_IO', 2, play_io_match)
-LOBBIES = ([IO] * 5 + [IO_WITH_BOTS] * 5 + [('SCHNEAGGGUESS_LIVE', 50, lambda p: play_guess_match(p, random.random()))]
-           + [('TIC_TAC_TOE_LIVE', 2, play_turn_match)] * 4 + [('FOUR_IN_A_ROW_LIVE', 2, play_turn_match)] * 3
-           + [('ODD_ONE_OUT_LIVE', 4, play_odd_match)] * 3 + [('YATZI_LIVE', 3, play_yatzi_match)] * 3
-           + [('UNDERCOVER_LIVE', 5, play_undercover_match)] * 2 + [('WORDLE_LIVE', 4, play_wordle)] * 2
+IO = ('SCHNEAGG_IO', 8, play_io)
+IO_WITH_BOTS = ('SCHNEAGG_IO', 2, play_io)
+JASS = ('JASS_LIVE', 4, play_jass_match)
+JASS_WITH_BOTS = ('JASS_LIVE', 1, play_jass_match)
+LOBBIES = ([IO] * 5 + [IO_WITH_BOTS] * 5 + [JASS] * 5 + [JASS_WITH_BOTS] * 5 + [('SCHNEAGGGUESS_LIVE', 50, lambda p: play_guess_match(p, random.random()))]
+           + [('TIC_TAC_TOE_LIVE', 2, play_turn_match)] * 2 + [('FOUR_IN_A_ROW_LIVE', 2, play_turn_match)]
+           + [('ODD_ONE_OUT_LIVE', 4, play_odd_match)] + [('YATZI_LIVE', 3, play_yatzi_match)]
+           + [('UNDERCOVER_LIVE', 5, play_undercover_match)] + [('WORDLE_LIVE', 4, play_wordle)]
            + [('BLOCKFALL_LIVE', 4, play_blockfall_match)] * 2)
 
 
