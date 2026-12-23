@@ -65,7 +65,7 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = JassMatch(
         context = context,
-        seatedPlayers = seatPlayers(players, seatLimit(settings)),
+        seatedPlayers = seatPlayers(if (variantOf(settings) == JassVariant.KREUZJASS) pairedUp(players) else players, seatLimit(settings)),
         rules = JassRules(
             target = (settings.getValue("target") as String).toInt(),
             isNoTrumpAllowed = settings.getValue("noTrump") as Boolean,
@@ -75,6 +75,13 @@ class JassLiveDefinition : LiveGameDefinition {
         random = Random(seed),
         now = now,
     )
+
+    /** Two people play together against two computer players, unless both picked a team. */
+    internal fun pairedUp(players: List<LobbyPlayer>): List<LobbyPlayer> {
+        if (players.size != 2) return players
+        val team = players.firstNotNullOfOrNull { it.team } ?: 0
+        return players.map { it.copy(team = it.team ?: team) }
+    }
 
     /** Whoever picked a team sits in it, the others take the free seats clockwise. Null is a computer player. */
     internal fun seatPlayers(players: List<LobbyPlayer>, seatCount: Int = JASS_SEATS): List<ObjectId?> {
