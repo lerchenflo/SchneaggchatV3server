@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_yatzi_match, yatzi_points
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_yatzi_match, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -100,7 +100,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -305,6 +305,69 @@ def yatzi(host, second, third, watcher):
     equal(set(end['winnerIds']), {p['userId'] for p in end['players'] if p['totalScore'] == best}, 'most points win')
 
 
+def texts_in(value):
+    """Every text anywhere in a frame."""
+    if isinstance(value, str):
+        return [value]
+    values = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for v in values for text in texts_in(v)]
+
+
+def undercover(*everybody):
+    """A whole match with an undercover and a Mr. White: refused moves, a reconnect, and nobody ever gets a secret of somebody else."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host, *others = players
+    lobby_id = make_lobby(host, *others)
+    host.socket.send(type='setGame', gameId='UNDERCOVER_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'UNDERCOVER_LIVE')
+    equal(host.ask(type='setSettings', settings={'mrWhites': '3'}), 'BAD_SETTINGS', 'more Mr. Whites than allowed')
+    host.socket.send(type='setSettings', settings={'mrWhites': '1', 'mrWhiteTip': True})
+    host.wait_lobby(lambda l: l['settings']['mrWhites'] == '1')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    for player in players:
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(players))
+    host.socket.send(type='start')
+    secrets = {p.id: p.wait_game('secret', 10) for p in players}
+    words = [s and s['word'] for s in secrets.values()]
+    check(sorted(words.count(w) for w in set(words)) == [1, 1, len(players) - 2] and None in words, 'one undercover, one Mr. White', words)
+    check(all(s['isMrWhite'] == (s['word'] is None) == (s['tip'] is not None) for s in secrets.values()), 'only Mr. White gets the tip', secrets)
+
+    first = watcher.wait_game('state', 15, phase='CLUES')
+    mover = next(p for p in players if p.id == first['currentPlayerId'])
+    other = next(p for p in players if p is not mover)
+    own = secrets[mover.id]['word']
+    check(own, 'Mr. White does not start')
+    equal(mover.ask_game(t='clue', step=first['step'], text=f'my {own.upper()}!'), 'BAD_CLUE', 'the own word as clue')
+    equal(mover.ask_game(t='clue', step=first['step'], text='x' * 41), 'BAD_MESSAGE', 'a clue that is too long')
+    equal(other.ask_game(t='clue', step=first['step'], text='hello'), 'NOT_YOUR_TURN', 'a clue out of turn')
+    equal(watcher.ask_game(t='clue', step=first['step'], text='hello'), 'NOT_PLAYER', 'a clue of a spectator')
+    equal(mover.ask_game(t='vote', step=first['step'], userId=other.id), 'NOT_YOUR_TURN', 'a vote during the clues')
+    other.connect()
+    equal(other.wait_game('secret', 5), secrets[other.id], 'a reconnect brings back the own word')
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_undercover_match(p, (0, .05))})) for p in players]
+    [t.start() for t in threads]
+    [t.join(200) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
+    equal({w for w in words if w}, {end['civilianWord'], end['undercoverWord']}, 'both words are shown at the end')
+    role_words = {'CIVILIAN': end['civilianWord'], 'UNDERCOVER': end['undercoverWord'], 'MR_WHITE': None}
+    check(all(secrets[p['userId']]['word'] == role_words[p['role']] for p in end['players']), 'everybody had the word of their role')
+    tip = next(s['tip'] for s in secrets.values() if s['tip'])
+    for player in everybody:
+        secret = secrets.get(player.id, {'word': None, 'tip': None})
+        frames = [f for f in player.socket.frames if f.get('payload', {}).get('t') != 'matchEnd' and not f.get('results')]
+        leaks = [t for t in texts_in(frames) if t in {end['civilianWord'], end['undercoverWord'], tip} - {secret['word'], secret['tip']}]
+        check(not leaks, f'{player.name} never got a secret of somebody else', leaks)
+    check(not watcher.games('secret'), 'a spectator gets no secret')
+    check(all((p['role'] is None) == p['isAlive'] for s in watcher.games('state') for p in s['players']), 'roles only of players who are out')
+
+
 def invite_as_notification(host, friend):
     """A friend outside the live games area hears of an invite over the chat socket (or a push, not testable here)."""
     befriend(host, friend)
@@ -468,6 +531,8 @@ def spectators(host, second, early, late):
     def watch(player, **fields):
         mark = frame_mark(player)
         player.socket.send(type='joinLobby', lobbyId=lobby_id, **fields)
+        # role() reads the host's state, which may come a moment later
+        host.wait_lobby(lambda l: player.id in [m['userId'] for m in l['members']], 5)
         return player.wait_type('lobby', 5, start=mark)
 
     watch(early, asSpectator=True)
@@ -683,14 +748,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 57)]
+    names = [f'live{i}' for i in range(1, 63)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (undercover, 6), (churn, 5)]
 
     def run(part, own):
         try:

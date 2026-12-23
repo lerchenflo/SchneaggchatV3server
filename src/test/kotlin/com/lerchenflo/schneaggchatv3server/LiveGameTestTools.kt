@@ -74,6 +74,9 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
     val lobby: JsonNode get() = last("lobby")
     val phase: String get() = lobby.get("phase").stringValue()
 
+    /** What the newest lobby list says about its first lobby. */
+    val joinAs: String get() = last("lobbies").get("items").get(0).get("joinAs").stringValue()
+
     private val JsonNode.type: String get() = get("type").stringValue()
 }
 

@@ -339,6 +339,9 @@ class LiveLobbyTest {
         assertEquals(listOf("gone ${ben.id}", "here ${ben.id}"), game.events)
 
         ben.send("""{"type":"leaveLobby"}""")
+        world.pass(600)
+        assertEquals("PLAYER", ben.joinAs, "still in the running match")
+        assertEquals("SPECTATOR", cleo.joinAs)
         cleo.join(lobbyId)
         ben.join(lobbyId)
         assertEquals("PLAYER", anna.role(ben))
