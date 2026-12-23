@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_blockfall_match, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, play_jass_match, jass_points, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
+from live_client import Http, LiveSocket, Player, boom_ring, distance_meters, place_of, play_blockfall_match, play_boom_match, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, play_jass_match, jass_points, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -125,7 +125,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'BOOM_GRID_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -283,6 +283,62 @@ def odd_one_out_crowd(*players):
               f"round {r['round']}: the fastest right tap wins", r)
     won = [r['winnerId'] for r in rounds]
     check(ends[0] and all(s['points'] == won.count(s['userId']) for s in ends[0]['standings']), 'points = rounds won')
+
+
+def boom_grid(*everybody):
+    """Eight people play until the end; refused choices, a spectator, a reconnect, and nobody hears of a choice too early."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host = players[0]
+    make_lobby(*players[:4])
+    host.socket.send(type='setGame', gameId='BOOM_GRID_LIVE')
+    lobby = host.wait_lobby(lambda l: l['gameId'] == 'BOOM_GRID_LIVE')
+    for player in players[4:]:
+        player.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'])
+    host.wait_lobby(lambda l: sum(m['role'] == 'PLAYER' for m in l['members']) == len(players))
+    watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    first = start(*players)[0]
+    check(first and len({p['tile'] for p in first['players']}) == len(players) and first['rings'] == 0, 'boom grid: everybody starts on another tile', first)
+    if not first:
+        return
+    equal(host.ask_game(t='choose', round=1, move=None, bomb=0), 'WRONG_ROUND', 'a choice before the round starts')
+    wait_for_round(first)
+    own = next(p['tile'] for p in first['players'] if p['userId'] == host.id)
+    equal(watcher.ask_game(t='choose', round=1, move=None, bomb=0), 'NOT_PLAYER', 'a spectator can not choose')
+    equal(host.ask_game(t='choose', round=1, move=own, bomb=0), 'BAD_MOVE', 'the own tile is no move')
+    equal(host.ask_game(t='choose', round=1, move=None, bomb=36), 'BAD_MOVE', 'a bomb beside the grid')
+    equal(host.ask_game(t='choose', round=1, move='1', bomb=0), 'BAD_MESSAGE', 'a text as move')
+    host.game(t='choose', round=1, move=None, bomb=7)
+    heard = watcher.wait_game('chosen', 5, round=1, userId=host.id)
+    equal(sorted(heard or {}), ['round', 't', 'userId'], 'the others only hear that somebody has chosen')
+    host.connect()
+    snap = host.wait_game('snapshot', 5)
+    check(snap and (snap['myMove'], snap['myBomb']) == (None, 7) and host.id in snap['chosenIds'], 'a reconnect brings back the own choice', snap)
+    watcher.connect()
+    snap = watcher.wait_game('snapshot', 5)
+    check(snap and snap['myMove'] is None and snap['myBomb'] is None and snap['lastReveal'] is None, 'a spectator gets no choice', snap)
+
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_boom_match(p)})) for p in players]
+    [t.start() for t in threads]
+    [t.join(280) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
+    reveals = watcher.games('reveal')
+    if not end or not reveals:
+        return
+    bomb = next((b['tile'] for b in reveals[0]['bombs'] if b['userId'] == host.id), None)
+    equal(bomb, 7, 'the choice from before the reconnect counts')
+    for r in reveals:
+        bombed, left = {b['tile'] for b in r['bombs']}, [m for m in r['moves'] if m['userId'] not in r['leftIds']]
+        check(sorted(r['hitIds']) == sorted(m['userId'] for m in left if m['to'] in bombed) and len({m['to'] for m in r['moves']}) == len(r['moves']),
+              f"round {r['round']}: bombs hit after the moves, nobody shares a tile", r)
+    check(all(r['round'] in (3, 6) for r in reveals if r['ringFalls']), 'rings only fall after rounds 3 and 6')
+    alive = [p for p in reveals[-1]['players'] if p['isAlive']]
+    equal(end['winnerId'], alive[0]['userId'] if len(alive) == 1 else None, 'the last one wins, else it is a draw')
+    check(all(boom_ring(p['tile']) >= sum(r['ringFalls'] for r in reveals) for p in alive), 'nobody alive stands on a ring that is gone', alive)
 
 
 def blockfall(host, second, third, watcher):
@@ -1169,7 +1225,7 @@ def main():
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (boom_grid, 9), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
