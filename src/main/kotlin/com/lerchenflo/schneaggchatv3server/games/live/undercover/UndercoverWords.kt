@@ -42,7 +42,9 @@ internal fun givesAway(clue: String, word: String): Boolean {
     return parts.indices.any { start -> parts.drop(start).runningReduce(String::plus).any { it == secret } }
 }
 
-private fun plain(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKD).lowercase().filter { it.isLetterOrDigit() }
+/** "ß" is "SS" in capitals. */
+private fun plain(text: String): String =
+    Normalizer.normalize(text, Normalizer.Form.NFKD).lowercase().replace("ß", "ss").filter { it.isLetterOrDigit() }
 
 private const val SHORT_WORD = 3
 private val NOT_IN_WORD = Regex("[^\\p{L}\\p{M}\\p{N}]+")

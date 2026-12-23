@@ -1,6 +1,6 @@
 # Live games: game socket, lobbies and Schneagg.io (server)
 
-Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)), Undercover online ([live-undercover-frames.md](live-undercover-frames.md)) and Jass ([LIVE_JASS_PLAN.md](LIVE_JASS_PLAN.md), [live-jass-frames.md](live-jass-frames.md)). **Open:** Schneagg.io: its game logic is in work on the branch `schneagg-io-core` and not connected yet (steps 4 to 7). Where the code differs from this plan, the list below counts.
+Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)), Undercover online ([live-undercover-frames.md](live-undercover-frames.md)) and Jass ([LIVE_JASS_PLAN.md](LIVE_JASS_PLAN.md), [live-jass-frames.md](live-jass-frames.md)). Schneagg.io with everything of night 1 (section 7 and 8, steps 4 to 6). **Open:** its night 2 (step 7). Where the code differs from this plan, the list below counts.
 
 Changes while building:
 
@@ -18,6 +18,10 @@ Changes while building:
 - Tests: `scripts/docker-test/run.sh live` (`live_test.py`, `live_client.py`) instead of sections in `api_test.py` and `e2e.py`.
 - **Ended devices and logouts** (decided by the night run's organizer 2026-12-23, for the user to confirm): every 60 s one read checks whether the device sessions of all game sockets still exist (`LiveSessions`; without a session id: the user). Gone: close 4004, also during a match. On a database error nobody is closed. This adds `RefreshTokenRepository` and `UserRepository` (read only) to the dependencies of D4; still nothing outside `games/live` imports from it. The 60 minutes of section 3 stay as well.
 - `lobbies.joinAs` is `PLAYER` for somebody who left the running match and still plays in it, `SPECTATOR` once they are out for good (duel: eliminated, Yatzi: skipped, Undercover: out). They get their seat back in both cases, for the next match.
+- **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. Not sent before night 2: `pickups`, `held`, `effects`; flag bit1; `boostFactor` and `hillFactor` are 1. `roundsToWin` is 1.
+- `steer` of a dead or stood-in snail does nothing and is no error. A round starts 3 s after `roundStart`.
+- Schneagg.io writes no wins for now (user 2026-12-23: online wins count on no board yet), so `countsForHighscore` is always false; D13, D14 and 8.10 wait.
+- All people gone: bots steer on, after 60 s the lobby ends the match (`MATCH_ABORTED`) as in every game.
 - The host can't kick a player while the match runs (`WRONG_PHASE`), so nobody wins by kicking. Spectators can be kicked at any time.
 
 Source: client notes `SchneaggchatV3/plans/game-session-lobby-plan.md` and `SchneaggchatV3/plans/schneagg-io-game-plan.md` (both untracked drafts written without project context). This plan replaces their server parts; the client agent rewrites both drafts from the contract here.

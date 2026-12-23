@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -411,6 +411,46 @@ def play_jass_match(player, think=(.5, 2)):
             player.game(t='call', step=played, call=random.choice(states[played]['possibleCalls']))
 
 
+def play_io_match(player, think=(.3, 1.2)):
+    """Drives around in Schneagg.io until the match ends: small loops, so some land is won; the matchEnd payload, None when it stopped."""
+    seen, angle, turn = match_frames(player), random.uniform(-3, 3), random.choice((-1, 1))
+    while True:
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == 'matchEnd'
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY', random.uniform(*think), seen)
+        if frame:
+            return frame['payload'] if frame['type'] == 'game' else None
+        if player.socket.closed.is_set():
+            return None
+        angle = (angle + turn * random.uniform(.8, 1.6) + 3.14159) % 6.28318 - 3.14159
+        player.game(t='steer', angle=angle)
+
+
+def io_state(player):
+    """What an app knows from the newest snapshot and the ticks after it: land, trails, scores, snails."""
+    frames = [f['payload'] for f in player.socket.frames if f['type'] == 'game']
+    start = max(i for i, f in enumerate(frames) if f['t'] == 'snapshot')
+    snapshot, land, trails = frames[start], {}, {}
+    scores, snails = {row[0]: row for row in snapshot['scores']}, snapshot['snails']
+
+    def own(row):
+        land.update({tile: row[0] for tile in range(row[1], row[1] + row[2])})
+    for row in snapshot['owners']:
+        own(row)
+    for row in snapshot['trails']:
+        trails[row[0]] = row[1:]
+    for tick in (f for f in frames[start:] if f['t'] == 'tick'):
+        for slot in tick['trailClear']:
+            trails.pop(slot, None)
+        for row in tick['trailAdd']:
+            trails[row[0]] = trails.get(row[0], []) + row[1:]
+        for row in tick['own']:
+            own(row)
+        scores.update({row[0]: row for row in tick.get('scores', [])})
+        snails = tick['snails']
+    return {'land': {tile: slot for tile, slot in land.items() if slot >= 0}, 'trails': {slot: tiles for slot, tiles in trails.items() if tiles},
+            'scores': scores, 'snails': snails}
+
+
 def distance_meters(lat1, long1, lat2, long2):
     a, b = math.radians(lat1), math.radians(lat2)
     h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(long2 - long1) / 2) ** 2
@@ -467,6 +507,8 @@ def main():
             ends[player.name] = play_undercover_match(player)
         elif player.lobby()['gameId'] == 'JASS_LIVE':
             ends[player.name] = play_jass_match(player)
+        elif player.lobby()['gameId'] == 'SCHNEAGG_IO':
+            ends[player.name] = play_io_match(player)
         else:
             ends[player.name] = play_turn_match(player)
     threads = [threading.Thread(target=play, args=(player,)) for player in players]
@@ -485,6 +527,8 @@ def main():
     if o.game == 'JASS_LIVE':
         end = next(iter(ends.values())) or {}
         print('totals', end.get('totals'), 'winners', [names.get(i, i) for i in end.get('winnerIds', [])], 'rounds', end.get('rounds'))
+    for row in (next(iter(ends.values())) or {}).get('results', []) if o.game == 'SCHNEAGG_IO' else []:
+        print('slot', row['slot'], names.get(row['userId'], 'bot'), 'points', row['points'], 'kills', row['kills'], 'land', row['landTiles'])
     if 'winnerId' in (next(iter(ends.values())) or {}):
         end = next(iter(ends.values()))
         print(end['reason'], 'winner:', names.get(end['winnerId'], end['winnerId']))

@@ -1,0 +1,94 @@
+package com.lerchenflo.schneaggchatv3server.games.live.schneaggio
+
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
+import kotlin.math.round
+
+private const val FLAG_PROTECTED = 1
+
+/** Only one so far; the app draws every map the same. */
+private const val THEME = "DEFAULT"
+
+/** Hills and boosts come later, until then they change nothing. */
+private const val NO_CHANGE = 1.0
+
+fun SchneaggIoRound.toRoundStart(roundNumber: Int, roundsToWin: Int) = IoFrame.RoundStart(
+    round = roundNumber,
+    roundsToWin = roundsToWin,
+    startsAt = startsAt,
+    protectionUntil = protectionUntil,
+    endsAt = endsAt,
+    map = map.toFrame(),
+    slots = slots.map { it.toFrame() },
+    teams = teamCount,
+    zone = zonePhases.map { IoFrame.ZoneStep(it.startAt, it.endAt, it.fromRadius, it.toRadius) },
+    tuning = IoFrame.Tuning(
+        tickMillis = IoTuning.TICK_MILLIS,
+        speed = IoTuning.SPEED,
+        turnRate = IoTuning.TURN_RATE,
+        boostFactor = NO_CHANGE,
+        hillFactor = NO_CHANGE,
+        protectionMs = IoTuning.START_PROTECTION_MILLIS,
+        respawnMs = IoTuning.RESPAWN_MILLIS,
+    ),
+)
+
+private fun IoMap.toFrame() = IoFrame.MapInfo(
+    size = size,
+    radius = radius,
+    sizeModifier = sizeModifier,
+    theme = THEME,
+    tiles = encodeTiles(),
+    regionIds = encodeRegionIds(),
+    regions = regions.map { IoFrame.Region(it.id, it.type, it.ring, it.slice) },
+)
+
+fun RoundSnapshot.toFrame() = IoFrame.Snapshot(
+    tick = tick,
+    owners = owners.map { it.toRow() },
+    frozenRadius = frozenRadius,
+    trails = trails.map { it.toRow() },
+    snails = snails.map { it.toRow() },
+    scores = scores.map { it.toRow() },
+    regionOwners = regionOwners.map { it.toRow() },
+    dead = dead.map { listOf(it.slot, it.respawnAt) },
+)
+
+fun TickResult.toFrame() = IoFrame.Tick(
+    tick = tick,
+    snails = snails.map { it.toRow() },
+    trailAdd = addedTrails.map { it.toRow() },
+    trailClear = clearedTrails,
+    own = ownerChanges.map { it.toRow() },
+    scores = scores?.map { it.toRow() },
+    regionOwners = regionOwners?.map { it.toRow() },
+    slots = slots?.map { it.toFrame() },
+    feed = feed.map { IoFrame.Event(it.type, it.slot, it.by, it.team, it.regionId, it.phase) },
+)
+
+fun RoundResult.toRoundEnd(roundNumber: Int, slots: List<IoSlot>) =
+    IoFrame.RoundEnd(roundNumber, winnerTeam, reason, playerResults(slots), teamFrames())
+
+/** Online wins are on no board yet. */
+fun RoundResult.toMatchEnd(slots: List<IoSlot>) =
+    IoFrame.MatchEnd(winnerTeam, countsForHighscore = false, playerResults(slots), teamFrames())
+
+private fun RoundResult.playerResults(slots: List<IoSlot>) =
+    results.map { IoFrame.PlayerResult(it.slot, slots[it.slot].userId, it.points, it.kills, it.landTiles) }
+
+private fun RoundResult.teamFrames() =
+    teamResults.map { IoFrame.Team(it.team, it.score, it.isAlive, roundsWon = if (it.team == winnerTeam) 1 else 0) }
+
+private fun IoSlot.toFrame() = IoFrame.Slot(slot, userId, isBot, standIn, team, shade, slice)
+
+/** Two decimals of a tile are less than a pixel; three of an angle are 0.06 degrees. */
+private fun SnailRow.toRow(): List<Number> = listOf(slot, rounded(x, 100), rounded(y, 100), rounded(angle, 1000), if (isProtected) FLAG_PROTECTED else 0)
+
+private fun rounded(value: Double, steps: Int): Double = round(value * steps) / steps
+
+private fun TrailTiles.toRow(): List<Int> = listOf(slot) + tiles
+
+private fun OwnerRun.toRow(): List<Int> = listOf(ownerSlot, start, length)
+
+private fun ScoreRow.toRow(): List<Int> = listOf(slot, points, kills)
+
+private fun RegionOwner.toRow(): List<Int> = listOf(regionId, team)

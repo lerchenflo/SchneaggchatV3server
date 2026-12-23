@@ -1,0 +1,413 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.EndReason
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedEvent
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.OwnerRun
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RegionOwner
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RespawnMode
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ZoneMode
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoRegion
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapPoint
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.RegionType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.Ring
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.SliceGeometry
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.TileType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Drive
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Homes
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.LandClaim
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Lives
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Movement
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Pose
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Scoring
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Snail
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.World
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.ZoneKeeper
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.ZonePlan
+import org.junit.jupiter.api.Test
+import kotlin.math.PI
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The rules of Schneagg.io one by one, on a flat round board without obstacles unless a test adds one. */
+class SchneaggIoRulesTest {
+
+    private val geometry = SliceGeometry(radius = 20.0, sliceCount = 2)
+
+    /** A board with one snail per entry in [teams]; all wait in the south until a test places them. */
+    private inner class Board(
+        vararg teams: Int,
+        obstacles: Set<Int> = emptySet(),
+        zone: ZoneMode = ZoneMode.OFF,
+        respawn: RespawnMode = RespawnMode.OFF,
+    ) {
+        val map = flatMap(obstacles)
+        val world = World(map, teams.mapIndexed { slot, team -> Snail(slot, team, slice = slot % 2, Pose(22.5, 35.5, 0.0)) }, teams.max() + 1)
+        private val zonePlan = ZonePlan.create(zone, map.radius, startsAt = 0, roundMillis = 100_000)
+        val zoneKeeper = ZoneKeeper(world, zonePlan)
+        val homes = Homes(world, zonePlan)
+        val lives = Lives(world, homes, respawn)
+        private val drive = Drive(world, lives, zoneKeeper)
+
+        fun snail(slot: Int) = world.snails[slot]
+
+        fun give(slot: Int, columns: IntRange, rows: IntRange) = tiles(columns, rows).forEach { world.claimTile(it, slot) }
+
+        fun trail(slot: Int, columns: IntRange, rows: IntRange) = tiles(columns, rows).forEach { world.extendTrail(snail(slot), it) }
+
+        /** Slot 0's trail around columns 10 to 20 and rows 15 to 19, above its land in row 20. */
+        fun openLoop() {
+            give(0, 10..20, 20..20)
+            trail(0, 10..10, 15..19)
+            trail(0, 11..20, 15..15)
+            trail(0, 20..20, 16..19)
+        }
+
+        /** Puts a snail on a tile so that its next step enters the tile to the right. */
+        fun aimRight(slot: Int, column: Int, row: Int) = place(slot, Pose(column + 0.9, row + 0.5, 0.0))
+
+        fun aimLeft(slot: Int, column: Int, row: Int) = place(slot, Pose(column + 0.1, row + 0.5, PI))
+
+        fun place(slot: Int, pose: Pose) {
+            snail(slot).pose = pose
+            snail(slot).targetAngle = pose.angle
+        }
+
+        fun step(now: Long = 50_000) = drive.moveAll(now, IoTuning.TICK_MILLIS)
+
+        fun feed(): List<FeedEvent> = world.changes.drain().feed
+    }
+
+    private fun tile(column: Int, row: Int) = row * geometry.size + column
+
+    private fun tiles(columns: IntRange, rows: IntRange) = rows.flatMap { row -> columns.map { tile(it, row) } }
+
+    private fun flatMap(obstacles: Set<Int> = emptySet()): IoMap {
+        val distances = (0 until geometry.tileCount).map { geometry.middle.distanceTo(geometry.tileMiddle(it)) }
+        return IoMap(
+            geometry = geometry,
+            sizeModifier = 1.0,
+            regions = listOf(
+                IoRegion(0, RegionType.HOME, Ring.OUTER, slice = 0, distances.count { it > CENTER_RADIUS && it <= geometry.radius }),
+                IoRegion(1, RegionType.CENTER, Ring.CENTER, slice = null, distances.count { it <= CENTER_RADIUS }),
+            ),
+            tiles = distances.mapIndexed { index, distance ->
+                if (distance > geometry.radius) TileType.VOID else if (index in obstacles) TileType.WATER else TileType.GRASS
+            },
+            regionIds = distances.map { if (it > geometry.radius) IoMap.NO_REGION else if (it <= CENTER_RADIUS) 1 else 0 }.toIntArray(),
+        )
+    }
+
+    // Movement
+
+    @Test
+    fun `a snail turns the short way and not faster than allowed`() {
+        val step = Movement.step(flatMap(), Pose(20.5, 20.5, 3.0), targetAngle = -3.0, millis = 10)
+
+        assertEquals(3.0 + IoTuning.TURN_RATE * 0.01, step.pose.angle, 1e-9)
+        assertEquals(IoTuning.SPEED * 0.01, step.pose.point.distanceTo(MapPoint(20.5, 20.5)), 1e-9)
+    }
+
+    @Test
+    fun `an obstacle stops the snail but lets it turn`() {
+        val step = Movement.step(flatMap(setOf(tile(21, 20))), Pose(20.95, 20.5, 0.0), targetAngle = 0.2, millis = 66)
+
+        assertTrue(step.isBlocked)
+        assertEquals(MapPoint(20.95, 20.5), step.pose.point)
+        assertEquals(0.2, step.pose.angle, 1e-9)
+    }
+
+    @Test
+    fun `driving over a corner enters the tile beside it`() {
+        val step = Movement.step(flatMap(), Pose(20.95, 20.9, PI / 4), targetAngle = PI / 4, millis = 66)
+
+        assertEquals(listOf(tile(21, 20), tile(21, 21)), step.entered)
+    }
+
+    // Claim
+
+    @Test
+    fun `leaving land starts a trail and coming back claims it`() {
+        val board = Board(0, 1)
+        board.give(0, 10..12, 20..20)
+        board.aimRight(0, 12, 20)
+        board.step()
+        assertEquals(listOf(tile(13, 20)), board.snail(0).trail)
+
+        board.aimLeft(0, 13, 20)
+        board.step()
+        assertTrue(board.snail(0).trail.isEmpty())
+        assertEquals(4, board.world.landOf(0))
+    }
+
+    @Test
+    fun `a closed loop claims the trail and everything inside, enemy land too`() {
+        val board = Board(0, 1)
+        board.give(1, 14..15, 17..18)
+        board.openLoop()
+
+        LandClaim(board.world).claim(board.snail(0))
+
+        tiles(10..20, 15..20).forEach { assertEquals(0, board.world.ownerAt(it)) }
+        assertEquals(11 * 6, board.world.landOf(0))
+        assertEquals(0, board.world.landOf(1))
+        assertTrue(board.snail(0).trail.isEmpty())
+    }
+
+    @Test
+    fun `a claim leaves out obstacles, teammates' land and frozen tiles`() {
+        val board = Board(0, 0, obstacles = setOf(tile(12, 17)))
+        board.give(1, 15..15, 17..17)
+        board.openLoop()
+        board.world.zoneRadius = board.map.centerDistance(tile(11, 18))
+
+        LandClaim(board.world).claim(board.snail(0))
+
+        assertEquals(World.NOBODY, board.world.ownerAt(tile(12, 17)))
+        assertEquals(1, board.world.ownerAt(tile(15, 17)))
+        assertEquals(World.NOBODY, board.world.ownerAt(tile(11, 16)))
+        assertEquals(0, board.world.ownerAt(tile(11, 18)))
+    }
+
+    @Test
+    fun `an enemy trail inside a claim stays and nobody dies`() {
+        val board = Board(0, 1)
+        board.trail(1, 14..15, 17..17)
+        board.openLoop()
+
+        LandClaim(board.world).claim(board.snail(0))
+
+        assertTrue(board.snail(1).isAlive)
+        assertEquals(tiles(14..15, 17..17), board.snail(1).trail)
+    }
+
+    // Deaths
+
+    @Test
+    fun `who drives over an enemy trail kills its owner, whose land stays`() {
+        val board = Board(0, 1)
+        board.give(1, 5..8, 20..20)
+        board.trail(1, 14..14, 10..20)
+        board.aimRight(0, 13, 15)
+
+        board.step()
+
+        assertFalse(board.snail(1).isAlive)
+        assertTrue(board.snail(1).trail.isEmpty())
+        assertEquals(4, board.world.landOf(1))
+        assertEquals(1, board.snail(0).kills)
+        assertEquals(IoTuning.KILL_POINTS, board.snail(0).points)
+        assertEquals(listOf(FeedEvent(FeedType.TRAIL_CUT, slot = 1, by = 0), FeedEvent(FeedType.TEAM_OUT, team = 1)), board.feed())
+    }
+
+    @Test
+    fun `a teammate's trail is harmless`() {
+        val board = Board(0, 0, 1)
+        board.trail(1, 14..14, 10..20)
+        board.aimRight(0, 13, 15)
+
+        board.step()
+
+        assertTrue(board.snail(1).isAlive)
+        assertEquals(0, board.snail(0).kills)
+    }
+
+    @Test
+    fun `a protected snail can't be cut but can cut`() {
+        val board = Board(0, 1)
+        board.trail(0, 10..12, 15..15)
+        board.trail(1, 14..14, 10..20)
+        board.snail(1).protectedUntil = 60_000
+
+        board.aimRight(0, 13, 15)
+        board.step(now = 59_999)
+        assertTrue(board.snail(1).isAlive)
+        assertEquals(0, board.snail(0).kills)
+
+        board.aimLeft(1, 11, 15)
+        board.step(now = 59_999)
+        assertFalse(board.snail(0).isAlive)
+        assertEquals(1, board.snail(1).kills)
+    }
+
+    @Test
+    fun `two snails that cut each other in the same step both die`() {
+        val board = Board(0, 1)
+        board.trail(0, 10..13, 15..15)
+        board.trail(1, 12..12, 20..25)
+        board.aimRight(0, 11, 22)
+        board.aimLeft(1, 14, 15)
+
+        board.step()
+
+        assertTrue(board.world.snails.none { it.isAlive })
+        assertEquals(listOf(1, 1), board.world.snails.map { it.kills })
+    }
+
+    @Test
+    fun `a snail dies on its own trail, but not on its newest tiles`() {
+        val board = Board(0, 1)
+        board.trail(0, 10..14, 15..15)
+
+        board.aimRight(0, 13, 15)
+        board.step()
+        assertTrue(board.snail(0).isAlive)
+
+        board.aimRight(0, 9, 15)
+        board.step()
+        assertFalse(board.snail(0).isAlive)
+        assertEquals(FeedType.SELF_CRASH, board.feed().first().type)
+    }
+
+    // Zone
+
+    @Test
+    fun `the zone shrinks in three phases and then stops`() {
+        val plan = ZonePlan.create(ZoneMode.SHRINK_AND_STOP, mapRadius = 100.0, startsAt = 1_000, roundMillis = 100_000)
+
+        assertEquals(listOf(9_000L to 26_000L, 34_000L to 51_000L, 59_000L to 76_000L), plan.phases.map { it.startAt to it.endAt })
+        assertEquals(Double.POSITIVE_INFINITY, plan.radiusAt(8_999))
+        assertEquals(100.0, plan.radiusAt(9_000), 1e-9)
+        assertEquals(85.0, plan.radiusAt(17_500), 1e-9)
+        assertEquals(70.0, plan.radiusAt(30_000), 1e-9)
+        assertEquals(50.0, plan.nextRadius(30_000), 1e-9)
+        assertEquals(30.0, plan.radiusAt(101_000), 1e-9)
+    }
+
+    @Test
+    fun `the zone can close completely or stay away`() {
+        val closing = ZonePlan.create(ZoneMode.CLOSE_COMPLETELY, mapRadius = 100.0, startsAt = 0, roundMillis = 100_000)
+        val off = ZonePlan.create(ZoneMode.OFF, mapRadius = 100.0, startsAt = 0, roundMillis = 100_000)
+
+        assertEquals(4, closing.phases.size)
+        assertEquals(0.0, closing.radiusAt(100_000), 1e-9)
+        assertTrue(off.phases.isEmpty())
+        assertEquals(Double.POSITIVE_INFINITY, off.radiusAt(100_000))
+    }
+
+    @Test
+    fun `outside the zone snails die, trails go and land is frozen`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(0, 21..21, 3..3)
+        board.place(0, Pose(21.5, 3.5, 0.0))
+        board.trail(1, 21..21, 4..20)
+        board.place(1, Pose(21.5, 20.5, 0.0))
+
+        board.zoneKeeper.advance(FIRST_SHRINK_END)
+        assertTrue(board.snail(1).trail.isEmpty())
+        board.step(FIRST_SHRINK_END)
+        board.world.claimTile(tile(21, 3), 1)
+
+        assertFalse(board.snail(0).isAlive)
+        assertTrue(board.snail(1).isAlive)
+        assertEquals(0, board.world.ownerAt(tile(21, 3)))
+        assertTrue(FeedEvent(FeedType.ZONE_DEATH, slot = 0) in board.feed())
+    }
+
+    @Test
+    fun `a team whose land froze gets a new home when the shrink ends`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(0, 21..21, 3..3)
+        board.give(1, 20..22, 20..22)
+
+        val isPhaseEnd = board.zoneKeeper.advance(FIRST_SHRINK_END)
+        board.homes.replaceLostHomes(FIRST_SHRINK_END, isPhaseEnd)
+
+        assertTrue(isPhaseEnd)
+        assertTrue(board.world.hasUsableLand(0))
+        assertEquals(listOf<Int?>(0), board.feed().filter { it.type == FeedType.NEW_HOME }.map { it.team })
+    }
+
+    @Test
+    fun `a team that lost all land gets a new home after a while`() {
+        val board = Board(0, 1)
+        board.give(1, 20..22, 20..22)
+
+        board.homes.replaceLostHomes(10_000, isPhaseEnd = false)
+        assertFalse(board.world.hasUsableLand(0))
+        board.homes.replaceLostHomes(10_000 + IoTuning.LANDLESS_MILLIS, isPhaseEnd = false)
+        assertTrue(board.world.hasUsableLand(0))
+    }
+
+    // Respawn
+
+    @Test
+    fun `a snail comes back protected on own land, far from enemies`() {
+        val board = Board(0, 1, respawn = RespawnMode.FREE)
+        board.give(0, 10..30, 20..20)
+        board.trail(0, 14..14, 10..19)
+        board.aimRight(1, 13, 15)
+        board.step(now = 50_000)
+        assertFalse(board.snail(0).isAlive)
+
+        board.lives.respawnDueSnails(50_000 + IoTuning.RESPAWN_MILLIS - 1)
+        assertFalse(board.snail(0).isAlive)
+        board.lives.respawnDueSnails(50_000 + IoTuning.RESPAWN_MILLIS)
+
+        assertTrue(board.snail(0).isAlive)
+        assertTrue(board.snail(0).isProtected(54_999))
+        assertFalse(board.snail(0).isProtected(55_000))
+        assertEquals(MapPoint(30.5, 20.5), board.snail(0).pose.point)
+    }
+
+    // Scores
+
+    @Test
+    fun `a region pays the member with most of its tiles once the team has more than half`() {
+        val board = Board(0, 0, 1)
+        val scoring = Scoring(board.world, startsAt = 0)
+        val center = (0 until board.map.tileCount).filter { board.map.regionOf(it) == 1 }
+        val half = center.size / 2
+        center.take(half).forEach { board.world.claimTile(it, 1) }
+        assertTrue(scoring.updateRegionOwners().isEmpty())
+
+        center.drop(half).take(3).forEach { board.world.claimTile(it, 0) }
+        assertEquals(listOf(RegionOwner(1, team = 0)), scoring.updateRegionOwners())
+        scoring.payIncomeWhenDue(9_999)
+        assertEquals(0, board.snail(1).points)
+        scoring.payIncomeWhenDue(20_000)
+
+        assertEquals(2 * IoTuning.CENTER_POINTS, board.snail(1).points)
+        assertEquals(0, board.snail(0).points)
+    }
+
+    @Test
+    fun `points decide, then land in the center, then all land, else it is a draw`() {
+        val board = Board(0, 1)
+        val scoring = Scoring(board.world, startsAt = 0)
+        fun winner(vararg candidates: Int) = scoring.result(EndReason.TIMER, candidates.toList(), aliveTeams = listOf(0, 1)).winnerTeam
+
+        assertNull(winner(0, 1))
+        board.give(0, 5..8, 20..20)
+        assertEquals(0, winner(0, 1))
+        board.give(1, 21..21, 21..21)
+        assertEquals(1, winner(0, 1))
+        board.snail(0).points = 1
+        assertEquals(0, winner(0, 1))
+        assertEquals(1, winner(1))
+    }
+
+    // Reports
+
+    @Test
+    fun `changed tiles are reported as runs with their new owner`() {
+        val board = Board(0, 1)
+        board.give(0, 10..14, 20..20)
+        board.give(1, 13..14, 20..20)
+
+        val runs = board.world.ownerRuns(board.world.changes.drain().changedTiles)
+
+        assertEquals(listOf(OwnerRun(0, tile(10, 20), 3), OwnerRun(1, tile(13, 20), 2)), runs)
+        assertEquals(runs, board.world.ownerRuns())
+    }
+
+    private companion object {
+        const val CENTER_RADIUS = 4.0
+        /** The zone has just shrunk to 14 of 20 tiles. */
+        const val FIRST_SHRINK_END = 25_000L
+    }
+}
