@@ -39,7 +39,7 @@ private fun IoMap.toFrame() = IoFrame.MapInfo(
     theme = THEME,
     tiles = encodeTiles(),
     regionIds = encodeRegionIds(),
-    regions = regions.map { IoFrame.Region(it.id, it.type, it.ring, it.slice) },
+    regions = regions.map { IoFrame.Region(it.id, it.type, it.ring, it.slice, it.points) },
 )
 
 fun RoundSnapshot.toFrame() = IoFrame.Snapshot(
