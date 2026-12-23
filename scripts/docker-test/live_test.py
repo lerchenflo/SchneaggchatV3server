@@ -289,7 +289,7 @@ def blockfall(host, second, third, watcher):
     third.connect()
     snap, pieces = third.wait_game('snapshot', 5), third.wait_game('pieces', 5)
     mine = snap and next(p for p in snap['players'] if p['userId'] == third.id)
-    check(mine and mine['next'] >= 1 and pieces and pieces['from'] == mine['next'] and not mine['isOut'], 'a reconnect brings back the field, the pieces fell on', (mine, pieces))
+    check(mine and mine['next'] >= 1 and pieces and pieces['from'] == mine['next'] and 'isOut' not in mine, 'a reconnect brings back the field, the pieces fell on', (mine, pieces))
     third.socket.vanish()
     [t.join(240) for t in threads]
 

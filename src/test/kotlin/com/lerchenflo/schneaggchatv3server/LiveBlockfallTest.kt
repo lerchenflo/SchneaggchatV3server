@@ -44,7 +44,7 @@ class LiveBlockfallTest {
     /** Five O next to each other: two full rows. */
     private fun LivePlayer.clearTwo(ground: Int = 18) = (0..8 step 2).forEach { assertNull(lock(ground, it)) }
 
-    private fun JsonNode.pending() = get("pending").toList().map { Triple(it.get("number").intValue(), it.get("rows").intValue(), it.get("hole").intValue()) }
+    private fun JsonNode.pending() = path("pending").toList().map { Triple(it.get("number").intValue(), it.get("rows").intValue(), it.get("hole").intValue()) }
 
     @Test
     fun `everybody gets the same pieces, never more than ten ahead`() {
@@ -67,6 +67,7 @@ class LiveBlockfallTest {
         startMatch()
         anna.lock(18, 0)
         assertEquals("OO........OO........", anna.board().get("cells").stringValue())
+        assertEquals(setOf("userId", "next", "cells", "score", "lines"), anna.board().propertyNames().toSet(), "nothing on its way, not out: left out")
         (2..8 step 2).forEach { anna.lock(18, it) }
         val board = anna.board()
         assertEquals(listOf("", 300, 2, 5), listOf(board.get("cells").stringValue(), board.get("score").intValue(), board.get("lines").intValue(), board.get("next").intValue()))

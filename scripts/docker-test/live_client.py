@@ -336,6 +336,16 @@ def blockfall_risen(rows, pending, number):
     return rows, [g for g in pending if g not in due]
 
 
+def blockfall_weakened(pending, cleared):
+    left, rest = max(0, cleared - 1 if cleared < 4 else 4), []
+    for g in pending:
+        taken = min(left, g['rows'])
+        left -= taken
+        if g['rows'] > taken:
+            rest.append({**g, 'rows': g['rows'] - taken})
+    return rest
+
+
 def blockfall_rows(cells):
     rows = [cells[i:i + 10] for i in range(0, len(cells), 10)]
     return ['.' * 10] * (20 - len(rows)) + rows
@@ -386,7 +396,7 @@ def play_blockfall_match(player, think=(.3, .6)):
                     rows, number = blockfall_rows(board['cells']), board['next']
                     own[number] = board['cells']
                 if board['next'] == number:
-                    pending = board['pending']
+                    pending = board.get('pending', [])
         place = blockfall_best(rows, order[number]) if number < len(order) else None
         if place is None:  # out, or waiting for pieces
             time.sleep(.1)
@@ -397,6 +407,8 @@ def play_blockfall_match(player, think=(.3, .6)):
         rows, cleared = blockfall_landed(rows, order[number], rotation, row, col)
         if cleared == 0:
             rows, pending = blockfall_risen(rows, pending, number)
+        else:
+            pending = blockfall_weakened(pending, cleared)
         number += 1
         own[number] = ''.join(rows[next((i for i, r in enumerate(rows) if r != '.' * 10), 20):])
 
