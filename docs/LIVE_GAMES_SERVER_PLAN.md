@@ -519,7 +519,7 @@ files set no limit, and the size of the production machine is written down nowhe
 | Longest garbage collection pause | 99 ms | 89 ms |
 | Data per player and second | Schneagg.io 6.7 KB, Schneaggguess 8.2 KB, Blockfall 4.3 KB, the others 2.3 to 2.9 KB | Schneagg.io 5.9 KB, Schneaggguess 6.8 KB, Blockfall 3.1 KB, Jass 2.2 KB, the others 1.1 to 1.9 KB |
 
-- No connection was lost and the server logged no error in either run.
+- No connection was lost and the server log had no error of the live games in either run (the test looks for `live_` tags only).
 - No Jass and no Yatzi match reached its end in the 3 minutes, so the end of those matches was not part of the load.
 - **Found and fixed:** after a match 50 players who tapped "again" at once got 50 whole lobby states each, more than may wait for one client, and 49 of them were disconnected. A waiting state is now replaced by a newer one.
 - **Left as it is:** of the 2.3 to 2.9 KB in the quiet games most should be the lobby list, which also goes to people in a match (not measured on its own).
