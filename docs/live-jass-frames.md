@@ -8,7 +8,7 @@ Game id `JASS_LIVE`, 1 to 4 people, two teams (0 and 1), no highscores. Rematch 
 
 | key | kind | values | default |
 |---|---|---|---|
-| `target` | CHOICE | `"500"`, `"1000"`, `"1500"`, `"2500"` | `"1000"` |
+| `target` | CHOICE | `"500"` to `"2000"` in steps of 50 | `"1000"` |
 | `noTrump` | BOOL | Bock, Geiss and Slalom may be called | `true` |
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"` | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |

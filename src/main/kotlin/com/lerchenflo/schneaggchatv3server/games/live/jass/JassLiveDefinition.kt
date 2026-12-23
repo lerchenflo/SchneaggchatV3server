@@ -25,7 +25,7 @@ class JassLiveDefinition : LiveGameDefinition {
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 
     private val specs = listOf(
-        SettingSpec.choice("target", listOf("500", "1000", "1500", "2500"), "1000", resetsReady = true),
+        SettingSpec.choice("target", TARGETS.map { it.toString() }, "1000", resetsReady = true),
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
@@ -69,6 +69,8 @@ class JassLiveDefinition : LiveGameDefinition {
     private fun hasBots(settings: Map<String, Any>): Boolean = settings.getValue("bots") as Boolean
 
     private companion object {
+        /** In steps of 50, the app shows a list this long with a minus and a plus button. */
+        val TARGETS = 500..2000 step 50
         const val SEATS_PER_TEAM = JASS_SEATS / JassMatch.TEAMS
     }
 }
