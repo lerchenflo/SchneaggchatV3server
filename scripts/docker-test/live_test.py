@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, io_state, play_yatzi_match, yatzi_points
+from live_client import Http, LiveSocket, Player, distance_meters, place_of, play_guess_match, play_odd_match, play_turn_match, play_undercover_match, play_io_match, io_state, play_wordle_match, play_yatzi_match, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -100,7 +100,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'SCHNEAGG_IO'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -258,6 +258,69 @@ def odd_one_out_crowd(*players):
               f"round {r['round']}: the fastest right tap wins", r)
     won = [r['winnerId'] for r in rounds]
     check(ends[0] and all(s['points'] == won.count(s['userId']) for s in ends[0]['standings']), 'points = rounds won')
+
+
+def wordle(host, second, third, watcher):
+    """A whole match, the players find the words from the colors; refused guesses, a reconnect, a spectator."""
+    players = (host, second, third)
+    for player in (*players, watcher):
+        player.connect()
+    make_lobby(*players)
+    host.socket.send(type='setGame', gameId='WORDLE_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'WORDLE_LIVE')
+    host.socket.send(type='setSettings', settings={'roundSeconds': '120'})
+    host.wait_lobby(lambda l: l['settings']['roundSeconds'] == '120')
+    watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'], asSpectator=True)
+    first = start(*players)[0]
+
+    def guess(player, word, row=0, number=1):
+        return player.ask_game(t='guess', round=number, row=row, word=word)
+    equal(guess(host, 'KATZE'), 'WRONG_ROUND', 'wordle: a guess before the start')
+    wait_for_round(first)
+    equal(guess(watcher, 'KATZE'), 'NOT_PLAYER', 'a spectator can not guess')
+    equal(guess(host, 'KATZ'), 'BAD_GUESS', 'four letters')
+    equal(guess(host, 'KATZE', row=1), 'WRONG_ROW', 'a row is left out')
+    host.game(t='guess', round=1, row=0, word='qqqqq')
+    mine = host.wait_game('myRows', 5, round=1)
+    equal(mine and mine['rows'], [{'word': 'QQQQQ', 'states': ['ABSENT'] * 5}], 'any five letters are a guess')
+    host.connect()
+    snap, mine = host.wait_game('snapshot', 5), host.wait_game('myRows', 5)
+    check(snap and mine and len(mine['rows']) == 1 and next(p for p in snap['players'] if p['userId'] == host.id)['rows'] == [['ABSENT'] * 5],
+          'a reconnect brings back the own rows', (snap, mine))
+
+    with open(os.path.join(os.path.dirname(__file__), '../../src/main/resources/games/wordle/de.txt')) as file:
+        words = file.read().split()
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_wordle_match(p, words)})) for p in players]
+    [t.start() for t in threads]
+    [t.join(400) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
+    rounds = watcher.games('roundEnd')
+    equal([r['round'] for r in rounds], [1, 2, 3], 'three rounds')
+    check(len({r['solution'] for r in rounds}) == 3 and all(r['solution'] in words for r in rounds), 'three different words of the list', rounds)
+    solutions = {r['round']: r['solution'] for r in rounds}
+    for player in (second, third):
+        check(all(row['states'] == wordle_colors(row['word'], solutions[r['round']]) for r in player.games('myRows') for row in r['rows']),
+              'every color is right')
+    for r in rounds:
+        fastest = sorted((x['solvedMillis'], x['userId']) for x in r['results'] if x['tries'])
+        bonus = {user: points for (_, user), points in zip(fastest, (3, 2, 1))}
+        check(all(x['points'] == (7 - x['tries'] + bonus[x['userId']] if x['tries'] else 0) for x in r['results']), f"round {r['round']}: points", r)
+    check(all(s['points'] == sum(x['points'] for r in rounds for x in r['results'] if x['userId'] == s['userId']) for s in end['standings']), 'the points add up')
+    for player in (*players, watcher):
+        frames, known = player.socket.frames, set()
+        early = []
+        for f in frames:
+            if f['type'] != 'game':
+                continue
+            p = f['payload']
+            if p['t'] == 'roundEnd':
+                known.add(p['round'])
+            elif p['t'] != 'myRows':
+                early += [n for n, word in solutions.items() if n not in known and word in json.dumps(p)]
+        equal(early, [], 'no solution before the end of its round')
+    check(not watcher.games('myRows'), 'a spectator gets no letters')
 
 
 def yatzi(host, second, third, watcher):
@@ -804,14 +867,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 66)]
+    names = [f'live{i}' for i in range(1, 70)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (yatzi, 4), (undercover, 6), (schneagg_io, 3), (churn, 5)]
 
     def run(part, own):
         try:

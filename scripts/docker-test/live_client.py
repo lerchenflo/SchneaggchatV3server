@@ -309,6 +309,46 @@ def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mist
         player.game(t='tap', round=played, index=index, reactionMillis=int(reaction * 1000))
 
 
+def wordle_colors(guess, solution):
+    """The colors of a guess, written independently of the server."""
+    colors, left = ['ABSENT'] * 5, list(solution)
+    for i in range(5):
+        if guess[i] == solution[i]:
+            colors[i] = 'CORRECT'
+            left.remove(guess[i])
+    for i in range(5):
+        if colors[i] == 'ABSENT' and guess[i] in left:
+            colors[i] = 'PRESENT'
+            left.remove(guess[i])
+    return colors
+
+
+def play_wordle_match(player, words, think=(.3, 1.2)):
+    """Finds the words from the own colors until the match ends; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
+                                              or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 320, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        start = frame['payload']
+        if start['t'] == 'matchEnd':
+            return start
+        played = start['round']
+        time.sleep(max(0, start['startsAt'] / 1000 - time.time()))
+        rows = next((r['rows'] for r in reversed(player.games('myRows')) if r['round'] == played), [])
+        while len(rows) < 6 and not (rows and set(rows[-1]['states']) == {'CORRECT'}):
+            time.sleep(random.uniform(*think))
+            possible = [w for w in words if all(wordle_colors(r['word'], w) == r['states'] for r in rows)]
+            player.game(t='guess', round=played, row=len(rows), word=random.choice(possible))
+            mine = player.socket.wait(lambda f: f['type'] == 'game' and f['payload']['t'] == 'myRows'
+                                      and f['payload']['round'] == played and len(f['payload']['rows']) > len(rows), 5, seen)
+            if mine is None:
+                break  # the round ended before
+            rows = mine['payload']['rows']
+
+
 YATZI_UPPER = ('ONES', 'TWOS', 'THREES', 'FOURS', 'FIVES', 'SIXES')
 
 
