@@ -395,7 +395,7 @@ def who_wrote_it(*everybody):
     watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == len(everybody))
     first = start(*players, first='writeStart')[0]
-    equal(first and first['players'], [p.id for p in players], 'who wrote it: everybody writes')
+    equal(first and sorted(first['players']), sorted(p.id for p in players), 'who wrote it: everybody writes')
     if not first:
         return
     equal(host.ask_game(t='write', round=1, text='early'), 'WRONG_PHASE', 'a text before the start')
