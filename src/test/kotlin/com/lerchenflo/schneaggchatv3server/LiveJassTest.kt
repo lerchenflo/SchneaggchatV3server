@@ -2,7 +2,10 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_DECK
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.jass.Rank
+import com.lerchenflo.schneaggchatv3server.games.live.jass.Suit
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -57,6 +60,19 @@ class LiveJassTest {
         } else {
             assertNull(player.play(player.hand.get("playable").toList().random(random)))
         }
+    }
+
+    @Test
+    fun `no frame of a client ends the match of the others`() {
+        val step: Pair<String, (JsonNode) -> List<Any?>> = "step" to { listOf(it.get("step")) }
+        val names = { values: List<Enum<*>> -> { _: JsonNode -> values.map { "\"${it.name}\"" } } }
+        world.surviveHostileInput(
+            "JASS_LIVE", players, watcher, "state", settings = """{"noTrump":true}""",
+            HostileFrame("call", step, "call" to names(JassCall.entries)),
+            HostileFrame("push", step),
+            HostileFrame("play", step, "suit" to names(Suit.entries), "rank" to names(Rank.entries), "weis" to { listOf(true, false) }),
+            HostileFrame("back"),
+        )
     }
 
     @Test
