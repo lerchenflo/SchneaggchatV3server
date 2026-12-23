@@ -12,6 +12,7 @@ import java.util.concurrent.locks.ReentrantLock
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.concurrent.withLock
+import kotlin.random.Random
 
 /**
  * One match of a lobby: runs the game under its own lock and sends its frames.
@@ -23,6 +24,7 @@ import kotlin.concurrent.withLock
 class RunningMatch(
     private val lobbyId: String,
     private val definition: LiveGameDefinition,
+    /** People and bots. */
     private val players: List<LobbyPlayer>,
     private val settings: Map<String, Any>,
     private val scheduler: LiveGameScheduler,
@@ -33,6 +35,7 @@ class RunningMatch(
 ) {
     private val lock = ReentrantLock()
     private var game: LiveGame? = null
+    private var bots: BotDriver? = null
     private var ended = false
     private var ticks: ScheduledFuture<*>? = null
     private var currentRef: String? = null
@@ -49,13 +52,18 @@ class RunningMatch(
         receivers += present()
         val created = definition.create(context, players, settings, seed)
         game = created
+        val botIds = players.map { it.userId }.filter(BotIds::isBot)
+        bots = created.botPlayer?.let { BotDriver(botIds, it, Random(seed), created::onInput) }
         created.start()
         // Whoever left between the end of the countdown and now
-        players.filter { it.userId !in receivers }.forEach { created.onDisconnect(it.userId) }
+        players.filter { it.userId !in receivers && !BotIds.isBot(it.userId) }.forEach { created.onDisconnect(it.userId) }
         if (!ended) ticks = scheduler.every(created.tickMillis) { tick() }
     }
 
-    fun tick() = guarded { game?.tick(now()) }
+    fun tick() = guarded {
+        game?.tick(now())
+        if (!ended) bots?.tick(now(), isOver = { ended })
+    }
 
     fun input(userId: ObjectId, connection: LiveConnection, payload: JsonNode, ref: String?) = guarded(connection, ref) {
         val running = game ?: throw LiveRefusal(ErrorCode.NOT_RUNNING, "The match has not started yet")
@@ -145,7 +153,9 @@ class RunningMatch(
 
         override fun finish(matchEnd: Any, scores: List<ServerScore>) {
             broadcast(matchEnd)
-            end(GameResults(matchEnd, scores), error = null)
+            // Whoever plays against bots chooses how hard it gets, so it counts for no highscore
+            val counted = if (players.any { BotIds.isBot(it.userId) }) emptyList() else scores
+            end(GameResults(matchEnd, counted), error = null)
         }
 
         override fun abort(code: String, message: String) = this@RunningMatch.abort(code, message)

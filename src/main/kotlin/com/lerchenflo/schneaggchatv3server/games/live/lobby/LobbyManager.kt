@@ -349,7 +349,7 @@ class LobbyManager(
         val match = RunningMatch(
             lobbyId = lobby.id.toHexString(),
             definition = lobby.definition,
-            players = lobby.lobbyPlayers(),
+            players = lobby.matchPlayers(),
             settings = lobby.settings,
             scheduler = scheduler,
             now = now,

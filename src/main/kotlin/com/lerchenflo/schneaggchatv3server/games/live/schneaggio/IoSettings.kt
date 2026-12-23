@@ -20,5 +20,6 @@ data class IoSettings(
     val respawn: RespawnMode = RespawnMode.OFF,
     val extras: Boolean = true,
     val mapSize: MapSize = MapSize.AUTO,
-    val fillWithBots: Boolean = true,
+    /** Wanted by the host; with teams the real number is the one that keeps them even. */
+    val bots: Int = 3,
 )

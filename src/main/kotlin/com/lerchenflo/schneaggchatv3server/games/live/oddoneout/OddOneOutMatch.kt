@@ -1,8 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.games.live.oddoneout
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.chance
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutFrame.Standing
@@ -54,6 +58,7 @@ class OddOneOutMatch(
     private var lastRoundEnd: OddOneOutFrame.RoundEnd? = null
 
     override val tickMillis = 50L
+    override val botPlayer = Bots()
 
     override fun start() = startRound(1, FIRST_ROUND_MS)
 
@@ -164,6 +169,23 @@ class OddOneOutMatch(
         if (isLast) finish()
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? = round.takeIf { it.end == null }?.number
+
+        /** The less the odd tile stands out and the more tiles there are, the longer it takes. Too long: no tap at all. */
+        override fun plan(botId: ObjectId, random: Random): BotMove? {
+            val current = round
+            val grid = current.grid
+            val typical = BOT_LOOK_MS + BOT_SEARCH_MS * grid.size * grid.size / TILES_OF_MEDIUM * (BOT_EASY_DELTA / grid.oddDelta)
+            val reaction = random.humanMillis(typical.toLong())
+            if (reaction > current.endsAt - current.startsAt) return null
+            val index = if (random.chance(BOT_WRONG)) (0 until grid.size * grid.size).minus(grid.oddIndex).random(random) else grid.oddIndex
+            return BotMove(current.startsAt + reaction) { mapOf("t" to "tap", "round" to current.number, "index" to index, "reactionMillis" to reaction) }
+        }
+    }
+
     private fun finish() {
         val standings = standings()
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
@@ -185,6 +207,12 @@ class OddOneOutMatch(
 
         /** Nobody sees and taps faster. */
         const val FASTEST_REACTION_MS = 150L
+
+        private const val BOT_LOOK_MS = 700L
+        private const val BOT_SEARCH_MS = 700L
+        private const val TILES_OF_MEDIUM = 16.0
+        private const val BOT_EASY_DELTA = 0.3
+        private const val BOT_WRONG = 0.07
 
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_TAPPED = "ALREADY_TAPPED"

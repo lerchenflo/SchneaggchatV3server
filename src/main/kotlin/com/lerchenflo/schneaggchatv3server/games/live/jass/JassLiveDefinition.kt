@@ -52,6 +52,8 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override fun playersPickTeams(settings: Map<String, Any>): Boolean = teamCount(settings) > 0
 
+    override fun peopleNeeded(settings: Map<String, Any>): Int = if (hasBots(settings)) 1 else seatLimit(settings)
+
     override fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int =
         if (hasBots(settings)) (seatLimit(settings) - players.size).coerceAtLeast(0) else 0
 

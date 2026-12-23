@@ -12,6 +12,8 @@ enum class WordleLanguage { DE, EN }
 object WordleWords {
     private val lists: Map<WordleLanguage, List<String>> by lazy { WordleLanguage.entries.associateWith { gameList("wordle/${it.name.lowercase()}.txt") } }
 
+    fun all(language: WordleLanguage): List<String> = lists.getValue(language)
+
     /** Different words. */
     fun pick(language: WordleLanguage, count: Int, random: Random): List<String> = lists.getValue(language).shuffled(random).take(count)
 }

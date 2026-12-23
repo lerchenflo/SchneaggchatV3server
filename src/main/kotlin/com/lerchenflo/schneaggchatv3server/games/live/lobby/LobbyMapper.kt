@@ -37,6 +37,7 @@ fun Lobby.toState() = ServerFrame.LobbyState(
             joinedAt = it.joinedAt,
         )
     },
+    minPlayers = definition.peopleNeeded(settings),
     maxPlayers = seatLimit,
     botCount = definition.botCount(lobbyPlayers(), settings),
     invites = invites.values.map {

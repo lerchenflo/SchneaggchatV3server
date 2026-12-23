@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
@@ -85,6 +86,13 @@ class Lobby(
         invites[userId]?.takeIf { !it.declined && it.expiresAt > now }
 
     fun lobbyPlayers(): List<LobbyPlayer> = players.map { LobbyPlayer(it.userId, it.team) }
+
+    /** Everybody who sits in the next match, bots last. */
+    fun matchPlayers(): List<LobbyPlayer> {
+        val people = lobbyPlayers()
+        if (!definition.haveBotsSeats) return people
+        return people + List(definition.botCount(people, settings)) { LobbyPlayer(BotIds.of(it + 1), team = null) }
+    }
 
     fun requireHost(userId: ObjectId) {
         if (userId != hostId) refuse(ErrorCode.NOT_HOST, "Only the host can do that")
@@ -248,7 +256,10 @@ class Lobby(
         requireHost(userId)
         requirePhase(LobbyPhase.LOBBY)
         val current = players
-        if (current.size < definition.minPlayers) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least ${definition.minPlayers} players needed")
+        val needed = definition.peopleNeeded(settings)
+        // From here on other settings would help as well, so the game says what is wrong
+        if (current.size in definition.minPlayers until needed) requireStartable()
+        if (current.size < needed) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least $needed players needed")
         if (current.size > seatLimit) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most $seatLimit players allowed")
         if (current.any { !it.ready || !it.connected }) refuse(ErrorCode.NOT_ALL_READY, "Not every player is ready")
         requireStartable()
@@ -276,7 +287,7 @@ class Lobby(
     fun isRematchAgreed(now: Long): Boolean {
         if (phase != LobbyPhase.ENDED) return false
         val awaited = players.filter { player -> player.disconnectedAt.let { it == null || now - it < LiveLimits.REMATCH_GRACE_MS } }
-        return awaited.size >= definition.minPlayers && awaited.all { it.connected && it.userId in rematch }
+        return awaited.size >= definition.peopleNeeded(settings) && awaited.all { it.connected && it.userId in rematch }
     }
 
     /** Same settings, seats and teams. The caller removes members who are not connected first. */
