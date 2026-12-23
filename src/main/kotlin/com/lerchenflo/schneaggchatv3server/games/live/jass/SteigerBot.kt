@@ -45,6 +45,7 @@ object SteigerBot {
     }
 
     private const val HIGH_TRUMPS = 3
+
     private class Measured(val pointsPerValue: Int, val percentOfTarget: Int, val lost: Int)
 
     private val ALONE = Measured(pointsPerValue = 5, percentOfTarget = 44, lost = 185)

@@ -290,6 +290,18 @@ class LiveSteigernTest {
     }
 
     @Test
+    fun `nobody bids for a person who is away, until three deals found nobody`() {
+        startMatch(humans = 3)
+        var turns = 0
+        while (matchEnd == null) {
+            assertTrue(turns++ < 60_000, "stuck: $state")
+            world.pass(100)
+        }
+        val passedOut = watcher.games("state").count { it.text("phase") == "PASSED_OUT" }
+        assertTrue(passedOut >= 3, "only $passedOut deals without a bid")
+    }
+
+    @Test
     fun `a reconnect brings back the sixteen cards`() {
         startMatch(humans = 3)
         val solo = current!!

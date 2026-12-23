@@ -172,8 +172,13 @@ class JassMatch(
     private fun botMove(round: JassRound): JassRound? =
         if (round.call == null) JassBot.chooseCall(round)?.let(round::name) ?: round.push() else round.play(JassBot.chooseCard(round))
 
-    private fun botBid(auction: SteigerAuction): SteigerAuction? =
-        SteigerBot.chooseBid(auction, rules.target, steigern?.passedOutDeals ?: 0)?.let(auction::bid) ?: auction.pass()
+    /** For a person who is away it only passes, until too many deals in a row found nobody. */
+    private fun botBid(auction: SteigerAuction): SteigerAuction? {
+        val passedOutDeals = steigern?.passedOutDeals ?: 0
+        val mayBid = seats[auction.currentSeat].userId == null || passedOutDeals >= DEALS_WITHOUT_BID
+        val points = if (mayBid) SteigerBot.chooseBid(auction, rules.target, passedOutDeals) else null
+        return points?.let(auction::bid) ?: auction.pass()
+    }
 
     private fun endPause() = when (phase) {
         JassPhase.PASSED_OUT -> {
@@ -350,6 +355,9 @@ class JassMatch(
 
         /** In a row. After that nobody waits for this person any more. */
         const val MAX_MISSED_MOVES = 2
+
+        /** In a row. After that the computer also bids for people who are away, or they would get new cards forever. */
+        const val DEALS_WITHOUT_BID = 3
 
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"

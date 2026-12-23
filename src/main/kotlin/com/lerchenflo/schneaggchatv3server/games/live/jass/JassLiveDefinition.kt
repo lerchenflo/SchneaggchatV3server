@@ -28,8 +28,8 @@ class JassLiveDefinition : LiveGameDefinition {
     private val specs = listOf(
         SettingSpec.choice("variant", JassVariant.entries.map { it.name }, JassVariant.KREUZJASS.name, resetsReady = true),
         SettingSpec.choice("seats", GOALS_BY_SEATS.keys.toList(), STEIGERN_SEATS.toString(), resetsReady = true),
-        SettingSpec.choice("minBid", MIN_BIDS.map { it.toString() }, "850", resetsReady = true),
-        SettingSpec.choice("target", TARGETS.map { it.toString() }, "1000", resetsReady = true),
+        SettingSpec.choice("minBid", GOALS.map { it.toString() }, GOALS_BY_SEATS.getValue(STEIGERN_SEATS.toString()).getValue("minBid"), resetsReady = true),
+        SettingSpec.choice("target", GOALS.map { it.toString() }, GOALS_BY_SEATS.getValue(STEIGERN_SEATS.toString()).getValue("target"), resetsReady = true),
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
@@ -90,13 +90,14 @@ class JassLiveDefinition : LiveGameDefinition {
 
     private companion object {
         /** In steps of 50, the app shows a list this long with a minus and a plus button. */
-        val TARGETS = 500..2000 step 50
-        val MIN_BIDS = TARGETS
+        val GOALS = 500..2000 step 50
+
         /** What usually is played with this many seats in Steigern. */
         val GOALS_BY_SEATS = mapOf(
             STEIGERN_SEATS.toString() to mapOf("minBid" to "850", "target" to "1000"),
             STEIGERN_FIVE_SEATS.toString() to mapOf("minBid" to "1100", "target" to "1200"),
         )
+
         const val SEATS_PER_TEAM = JASS_SEATS / JassMatch.TEAMS
     }
 }

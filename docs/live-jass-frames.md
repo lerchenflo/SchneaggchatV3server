@@ -78,7 +78,7 @@ matchEnd { t, winnerTeam, winnerIds, totals, goals, rounds, seats: [Seat] }
 
 Team 0 is the solo player, team 1 the other two. All of this is null, empty or 1 in Kreuzjass, and `steigern` itself is null there.
 
-1. `BIDDING`: everybody has 10 cards; `steigern.middle` has the 3 open cards, `hiddenCards` = 3. The seat left of `dealerSeat` starts, clockwise, `currentSeat` bids or passes. `nextBid` is the lowest allowed bid. `team` of the seats and `goals` are null, `starterSeat` too. Out of time = pass.
+1. `BIDDING`: everybody has 10 cards; `steigern.middle` has the 3 open cards, `hiddenCards` = 3. The seat left of `dealerSeat` starts, clockwise, `currentSeat` bids or passes. `nextBid` is the lowest allowed bid. `team` of the seats and `goals` are null, `starterSeat` too. Out of time or away = pass; only after three deals in a row without a bid the computer also bids for people who are away.
 2. `PASSED_OUT` (2 s): all three passed. Then new cards from the same dealer, `BIDDING` again, still round 1. The hidden cards of the old deal are never shown.
 3. `LAYING_AWAY` (twice `moveSeconds`): the bidding is over. `highestSeat` is the solo player, `goals` = [bid, `target`]. `middle` has all 6 cards for everybody, and they are in the solo player's `hand.cards` already (16, `cardCount` too). `layAway` picks 6.
 4. `CALLING`: the solo player names one of the four suits (`possibleCalls`, no pushing, no Bock). It becomes `houseSuit`. `middle` is empty from here on; only the solo player finds the 6 cards in `hand.laidAway`, for this round.
