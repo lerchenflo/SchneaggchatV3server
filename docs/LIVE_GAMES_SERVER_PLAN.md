@@ -1,6 +1,6 @@
 # Live games: game socket, lobbies and Schneagg.io (server)
 
-Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)) and Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)). **Open:** Schneagg.io: its game logic is in work on the branch `schneagg-io-core` and not connected yet (steps 4 to 7). Where the code differs from this plan, the list below counts.
+Status 2026-12-23 (branch `live-games-server`, not merged): **built** are the socket, the lobby layer and the engine (steps 1 to 3), Schneaggguess live (points and duel), Tic Tac Toe and Four in a Row online (frames in [live-turn-games-frames.md](live-turn-games-frames.md)), Odd One Out online ([live-odd-one-out-frames.md](live-odd-one-out-frames.md)), Yatzi online ([live-yatzi-frames.md](live-yatzi-frames.md)) and Undercover online ([live-undercover-frames.md](live-undercover-frames.md)). **Open:** Schneagg.io: its game logic is in work on the branch `schneagg-io-core` and not connected yet (steps 4 to 7). Where the code differs from this plan, the list below counts.
 
 Changes while building:
 
@@ -17,6 +17,7 @@ Changes while building:
 - Notifications: one per inviter and friend in 2 minutes (`ALREADY_INVITED`), 20 per inviter and hour (`TOO_MANY_INVITES`), across lobbies.
 - Tests: `scripts/docker-test/run.sh live` (`live_test.py`, `live_client.py`) instead of sections in `api_test.py` and `e2e.py`.
 - **Ended devices and logouts** (decided by the night run's organizer 2026-12-23, for the user to confirm): every 60 s one read checks whether the device sessions of all game sockets still exist (`LiveSessions`; without a session id: the user). Gone: close 4004, also during a match. On a database error nobody is closed. This adds `RefreshTokenRepository` and `UserRepository` (read only) to the dependencies of D4; still nothing outside `games/live` imports from it. The 60 minutes of section 3 stay as well.
+- `lobbies.joinAs` is `PLAYER` for somebody who left the running match and still plays in it, `SPECTATOR` once they are out for good (duel: eliminated, Yatzi: skipped, Undercover: out). They get their seat back in both cases, for the next match.
 - The host can't kick a player while the match runs (`WRONG_PHASE`), so nobody wins by kicking. Spectators can be kicked at any time.
 
 Source: client notes `SchneaggchatV3/plans/game-session-lobby-plan.md` and `SchneaggchatV3/plans/schneagg-io-game-plan.md` (both untracked drafts written without project context). This plan replaces their server parts; the client agent rewrites both drafts from the contract here.
@@ -474,6 +475,8 @@ Each step: `./gradlew compileKotlin`, then `scripts/docker-test/run.sh` (or the 
 ---
 
 ## 12. Open points
+
+- For the user: Undercover shows clues written by players to strangers in public lobbies, and there is no report function. Allow it only for friends and private lobbies until there is one? (now: public allowed)
 
 - Deploy: same app and container as today; the proxy in front must allow WebSocket on `/gamews` like `/ws` (check the proxy config on the server before release).
 - Tuning numbers (`IoTuning`, map size, zone timing) come from playtests via telemetry.

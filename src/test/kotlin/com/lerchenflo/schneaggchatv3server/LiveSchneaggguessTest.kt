@@ -248,7 +248,12 @@ class LiveSchneaggguessTest {
         listOf(anna, cleo).forEach { it.guess(2) }
         ben.guess(2, 500_000.0)
         assertEquals(true, anna.ended(2).get("standings").of(ben).get("eliminated").booleanValue())
-        // Ben watches on: nobody waits for him
+        val lobbyId = ben.lobby.get("lobbyId").stringValue()
+        ben.send("""{"type":"leaveLobby"}""")
+        world.pass(600)
+        assertEquals("SPECTATOR", ben.joinAs, "out in the duel: only watching is left")
+        ben.send("""{"type":"joinLobby","lobbyId":"$lobbyId"}""")
+        // Nobody waits for him
         anna.next(2); cleo.next(2)
         world.pass(4_000)
         assertEquals("ELIMINATED", ben.guess(3))

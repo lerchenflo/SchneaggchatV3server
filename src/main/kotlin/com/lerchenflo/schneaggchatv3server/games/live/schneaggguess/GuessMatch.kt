@@ -160,6 +160,8 @@ class GuessMatch(
         )
     }
 
+    override fun isOut(userId: ObjectId): Boolean = players[userId]?.eliminated == true
+
     // ── Rounds ──
 
     override fun tick(nowMillis: Long) {

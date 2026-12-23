@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -207,14 +207,19 @@ def place_of(photo, skill):
     return random.uniform(46.9, 47.55), random.uniform(9.6, 10.2)
 
 
+def match_frames(player):
+    """Waits for the start of a match; from which frame on to look for its events."""
+    player.wait_lobby(lambda l: l['phase'] in ('STARTING', 'RUNNING'), 300)
+    return len(player.socket.frames) - 1
+
+
 def play_guess_match(player, skill, think=(0.5, 3), log=lambda text: None):
     """Guesses every round until the match ends; the matchEnd payload, None when it stopped."""
-    start = len(player.socket.frames) - 1
-    done = 0
+    seen, done = match_frames(player), 0
     while True:
         frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
                                               or f['payload']['t'] == 'roundStart' and f['payload']['round'] > done))
-                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and done > 0), 150, max(start, 0))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and done > 0), 150, seen)
         if frame is None or frame['type'] == 'lobby':
             return None
         payload = frame['payload']
@@ -260,8 +265,7 @@ def pick_move(board, seat):
 
 def play_turn_match(player, think=(0.5, 3)):
     """Plays Tic Tac Toe or Four in a Row until the match ends; the matchEnd payload, None when it stopped."""
-    seen = max(len(player.socket.frames) - 1, 0)
-    played = 0
+    seen, played = match_frames(player), 0
     while True:
         def next_event(frame):
             if frame['type'] == 'lobby':
@@ -289,7 +293,7 @@ def play_odd_match(player, react=lambda: random.uniform(.6, 1.6), line=0.0, mist
     Plays Odd One Out until the match ends; the matchEnd payload, None when it stopped. [react] gives the
     seconds until the tap, [line] is how long every tap is on its way, [mistakes] the share of wrong taps.
     """
-    seen, played = max(len(player.socket.frames) - 1, 0), 0
+    seen, played = match_frames(player), 0
     while True:
         frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd'
                                               or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played))
@@ -321,7 +325,7 @@ def yatzi_points(dice):
 
 def play_yatzi_match(player, think=(.5, 2)):
     """Plays Yatzi until the match ends; the matchEnd payload, None when it stopped."""
-    seen, played = max(len(player.socket.frames) - 1, 0), 0
+    seen, played = match_frames(player), 0
     while True:
         frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'state'
                                               and f['payload']['currentPlayerId'] == player.id and f['payload']['turn'] > played))
@@ -340,6 +344,30 @@ def play_yatzi_match(player, think=(.5, 2)):
             card = next(p['scores'] for p in state['players'] if p['userId'] == player.id)
             points = {c: p for c, p in yatzi_points(dice).items() if c not in card}
             player.game(t='score', turn=played, category=max(points, key=points.get))
+
+
+def play_undercover_match(player, think=(1, 4)):
+    """Plays Undercover with meaningless clues and random votes; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+
+    def is_mine(state):
+        alive = next((p['isAlive'] for p in state['players'] if p['userId'] == player.id), False)
+        return state['step'] > played and (state['currentPlayerId'] == player.id or state['phase'] == 'VOTING' and alive)
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'state' and is_mine(f['payload'])))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 300, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        state = frame['payload']
+        if state['t'] == 'matchEnd':
+            return state
+        played = state['step']
+        time.sleep(random.uniform(*think))
+        if state['phase'] == 'VOTING':
+            others = [p['userId'] for p in state['players'] if p['isAlive'] and p['userId'] != player.id]
+            player.game(t='vote', step=played, userId=random.choice(others))
+        else:
+            player.game(t='guess' if state['phase'] == 'MR_WHITE_GUESS' else 'clue', step=played, text=f'hint {random.randrange(1000)}')
 
 
 def distance_meters(lat1, long1, lat2, long2):
@@ -394,6 +422,8 @@ def main():
             ends[player.name] = play_odd_match(player)
         elif player.lobby()['gameId'] == 'YATZI_LIVE':
             ends[player.name] = play_yatzi_match(player)
+        elif player.lobby()['gameId'] == 'UNDERCOVER_LIVE':
+            ends[player.name] = play_undercover_match(player)
         else:
             ends[player.name] = play_turn_match(player)
     threads = [threading.Thread(target=play, args=(player,)) for player in players]
@@ -406,6 +436,9 @@ def main():
         print(standing['place'], names.get(standing['userId'], standing['userId']), standing['points'], standing['bestReactionMillis'])
     for standing in (next(iter(ends.values())) or {}).get('standings', []) if o.game == 'YATZI_LIVE' else []:
         print(standing['place'], names.get(standing['userId'], standing['userId']), standing['totalScore'])
+    if o.game == 'UNDERCOVER_LIVE':
+        end = next(iter(ends.values())) or {}
+        print(end.get('winner'), end.get('civilianWord'), end.get('undercoverWord'), {names.get(p['userId']): p['role'] for p in end.get('players', [])})
     if 'winnerId' in (next(iter(ends.values())) or {}):
         end = next(iter(ends.values()))
         print(end['reason'], 'winner:', names.get(end['winnerId'], end['winnerId']))

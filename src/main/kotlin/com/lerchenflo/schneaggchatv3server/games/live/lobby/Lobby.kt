@@ -57,6 +57,9 @@ class Lobby(
     /** Players of the running match: whoever of them comes back gets the seat again. */
     private var seatHolders: Set<ObjectId> = emptySet()
 
+    /** Those of them who can only watch until the end, as of the last [refreshOutPlayers]. */
+    private var outPlayers: Set<ObjectId> = emptySet()
+
     /** Since when no player of the running match is connected. */
     private var abandonedSince: Long? = null
 
@@ -108,6 +111,19 @@ class Lobby(
             joinedAt = now,
         )
         invites.remove(userId)
+    }
+
+    /** What joining now would mean. Whoever is out gets the seat back as well, but only for the next match. */
+    fun wouldPlay(userId: ObjectId): Boolean = when (phase) {
+        LobbyPhase.LOBBY -> hasFreeSeat
+        LobbyPhase.RUNNING -> userId in seatHolders && userId !in outPlayers
+        else -> false
+    }
+
+    /** True when it changed. */
+    fun refreshOutPlayers(): Boolean {
+        val newest = match?.outPlayers.orEmpty()
+        return (newest != outPlayers).also { outPlayers = newest }
     }
 
     fun remove(userId: ObjectId) {
@@ -317,6 +333,7 @@ class Lobby(
     private fun leaveMatch() {
         match = null
         seatHolders = emptySet()
+        outPlayers = emptySet()
         abandonedSince = null
     }
 
