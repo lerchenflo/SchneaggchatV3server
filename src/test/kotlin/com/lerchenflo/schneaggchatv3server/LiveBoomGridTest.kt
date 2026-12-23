@@ -194,7 +194,7 @@ class LiveBoomGridTest {
         while (matchEnd == null) {
             playing.forEachIndexed { index, player ->
                 val goal = if (distanceOf(playing[0].tile, 14) + distanceOf(playing[1].tile, 21) <= distanceOf(playing[0].tile, 21) + distanceOf(playing[1].tile, 14)) middle[index] else middle[1 - index]
-                if (player.tile != goal) player.choose(tilesNextTo(player.tile).minBy { distanceOf(it, goal) })
+                if (player.tile != goal) player.choose(tilesNextTo(player.tile).sortedByDescending(::ringOf).minBy { distanceOf(it, goal) }) // inwards first: the outer ring falls
             }
             toReveal()
             if (matchEnd == null) toNextRound()
