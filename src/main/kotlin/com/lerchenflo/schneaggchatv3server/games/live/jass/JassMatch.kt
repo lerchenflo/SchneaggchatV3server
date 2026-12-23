@@ -346,7 +346,9 @@ class JassMatch(
     companion object {
         const val TEAMS = 2
         const val BOT_THINKS_MS = 800L
-        const val TRICK_DONE_MS = 1_500L
+
+        /** The cards lie there for 3 s, then the app moves them to the winner. */
+        const val TRICK_DONE_MS = 3_500L
         const val ROUND_DONE_MS = 6_000L
         const val PASSED_OUT_MS = 2_000L
 
