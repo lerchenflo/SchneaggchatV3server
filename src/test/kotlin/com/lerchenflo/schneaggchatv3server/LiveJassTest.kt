@@ -166,7 +166,7 @@ class LiveJassTest {
         assertEquals(4, state.get("table").size())
         assertEquals(0, state.get("weis").size())
         assertTrue(players.all { it.play(it.hand.get("cards").get(0)) == "NOT_YOUR_TURN" })
-        world.pass(1_400)
+        world.pass(3_400)
         assertEquals("TRICK_DONE", phase)
         world.pass(100)
         assertEquals("PLAYING", phase)
