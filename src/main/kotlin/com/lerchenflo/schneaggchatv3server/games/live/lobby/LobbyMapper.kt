@@ -37,6 +37,7 @@ fun Lobby.toState() = ServerFrame.LobbyState(
             joinedAt = it.joinedAt,
         )
     },
+    maxPlayers = seatLimit,
     botCount = definition.botCount(lobbyPlayers(), settings),
     invites = invites.values.map {
         InviteState(it.userId.toHexString(), it.invitedBy.toHexString(), it.expiresAt, it.declined)

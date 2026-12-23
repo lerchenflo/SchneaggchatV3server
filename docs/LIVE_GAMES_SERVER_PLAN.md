@@ -171,13 +171,14 @@ SettingSpec     { key, kind: CHOICE | BOOL, options: [String]?, default: String|
 LobbyListItem   { lobbyId, gameId, hostId, visibility, phase, players: Int, maxPlayers: Int,
                   spectators: Int, joinAs: PLAYER | SPECTATOR | NONE, invited: Boolean }
 LobbyState      { lobbyId, version: Long, gameId, visibility, hostId, phase, startsAt: Long?,
-                  settings: {key: value}, members: [Member], botCount: Int,
+                  settings: {key: value}, members: [Member], maxPlayers: Int, botCount: Int,
                   invites: [Invite], suggestions: [{userId, gameId}], results: {...}? }
 Member          { userId, role: PLAYER | SPECTATOR, ready, team: Int?, connected, joinedAt }
 Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 ```
 
 - `phase`: `LOBBY`, `STARTING` (countdown until `startsAt`), `RUNNING`, `ENDED` (`results` set, game-defined object, Schneagg.io: the `matchEnd` payload).
+- `maxPlayers`: seats with the current settings (Jass: 4, 3 or 5), at most the `maxPlayers` of the game.
 - `botCount`: bots the game would add with the current members and settings (Schneagg.io: fill rule 8.3), so the lobby can show "+2 bots".
 - Names and pictures: the client resolves user ids through the existing `/users/lookup`.
 - The client drops a `lobby` frame whose `version` is not newer than the last one it applied.

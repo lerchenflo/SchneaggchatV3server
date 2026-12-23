@@ -346,6 +346,7 @@ class LiveSteigernTest {
         fun goals() = listOf("minBid", "target").map { host.lobby.get("settings").text(it) }
         assertNull(host.send("""{"type":"setSettings","settings":{"variant":"STEIGERN","seats":"5"}}"""))
         assertEquals(listOf("1100", "1200"), goals())
+        assertEquals(5, host.lobby.get("maxPlayers").intValue())
         assertEquals(4, host.lobby.get("botCount").intValue())
         assertNull(host.send("""{"type":"setSettings","settings":{"minBid":"1500"}}"""))
         assertEquals(listOf("1500", "1200"), goals())
@@ -361,11 +362,13 @@ class LiveSteigernTest {
         assertNull(host.send("""{"type":"setTeam","team":1}"""))
         assertNull(host.send("""{"type":"setSettings","settings":{"variant":"STEIGERN"}}"""))
         assertEquals(listOf("PLAYER", "PLAYER", "PLAYER", "SPECTATOR"), roles())
+        assertEquals(3, host.lobby.get("maxPlayers").intValue())
         world.pass(600)
         assertEquals(3, watcher.last("lobbies").get("items").get(0).get("maxPlayers").intValue())
         assertTrue(host.lobby.get("members").toList().all { it.get("team").isNull }, "the bidding makes the teams")
         assertEquals("NOT_ALLOWED", host.send("""{"type":"setTeam","team":1}"""))
         assertNull(host.send("""{"type":"setSettings","settings":{"variant":"KREUZJASS"}}"""))
         assertEquals(List(4) { "PLAYER" }, roles())
+        assertEquals(4, host.lobby.get("maxPlayers").intValue())
     }
 }

@@ -29,6 +29,8 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
         val startsAt: Long?,
         val settings: Map<String, Any>,
         val members: List<Member>,
+        /** Seats with the current settings, at most the limit of the game. */
+        val maxPlayers: Int,
         val botCount: Int,
         val invites: List<InviteState>,
         val suggestions: List<Suggestion>,
