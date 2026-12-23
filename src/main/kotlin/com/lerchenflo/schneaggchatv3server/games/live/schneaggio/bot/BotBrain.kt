@@ -18,6 +18,11 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     private val corners = ArrayDeque<Int>()
     private var isGoingHome = false
     private var isCareless = false
+
+    /** Somebody is about to cut the trail. */
+    var isThreatened = false
+        private set
+
     private var path: List<Int> = emptyList()
     private var aimError = 0.0
     private var thinkAgainAt = 0L
@@ -34,6 +39,7 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     /** What to do next, most urgent first. */
     private fun choosePath(now: Long): List<Int> {
         if (snail.trail.isEmpty()) isGoingHome = false
+        isThreatened = false
         dropReachedCorners(now)
         return fleeFromZone(now)
             ?: hunt(STRIKE_RANGE, now)
@@ -68,7 +74,7 @@ class BotBrain(private val senses: BotSenses, private val snail: Snail, private 
     private fun goHome(now: Long): List<Int>? {
         if (snail.trail.isEmpty()) return null
         val wayHome = pathTo(now) { world.teamAt(it) == snail.team } ?: return null
-        val isThreatened = !isCareless && senses.nearestThreat(snail) < wayHome.size + caution
+        isThreatened = !isCareless && senses.nearestThreat(snail) < wayHome.size + caution
         if (isThreatened || corners.isEmpty()) isGoingHome = true
         if (!isGoingHome) return null
         corners.clear()

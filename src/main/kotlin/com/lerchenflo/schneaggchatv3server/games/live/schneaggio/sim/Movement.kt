@@ -24,10 +24,10 @@ object Movement {
      * One step toward [targetAngle]. At a blocking tile the snail slides along it: only the longer one of the two
      * directions counts (x when equal), else only the other one, else it just turns. The app predicts the same.
      */
-    fun step(map: IoMap, pose: Pose, targetAngle: Double, millis: Long): Step {
+    fun step(map: IoMap, pose: Pose, targetAngle: Double, millis: Long, speed: Double = IoTuning.SPEED): Step {
         val seconds = millis / 1000.0
         val angle = turn(pose.angle, targetAngle, maxTurn = IoTuning.TURN_RATE * seconds)
-        val distance = IoTuning.SPEED * seconds
+        val distance = speed * seconds
         val turned = pose.copy(angle = angle)
         val x = pose.x + cos(angle) * distance
         val y = pose.y + sin(angle) * distance

@@ -29,7 +29,9 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("teamAssignment", listOf(RANDOM, PICK), RANDOM, resetsReady = true),
         SettingSpec.choice("zone", ZoneMode.entries.map { it.name }, ZoneMode.SHRINK_AND_STOP.name, resetsReady = true),
         SettingSpec.choice("roundLength", listOf("120", ZONE_ROUND_SECONDS, "240", OPEN_ROUND_SECONDS), ZONE_ROUND_SECONDS, resetsReady = false),
+        SettingSpec.choice("bestOf", listOf("1", "3"), "1", resetsReady = false),
         SettingSpec.choice("respawn", RespawnMode.entries.map { it.name }, RespawnMode.OFF.name, resetsReady = false),
+        SettingSpec.bool("extras", default = true, resetsReady = false),
         SettingSpec.choice("mapSize", MapSize.entries.map { it.name }, MapSize.AUTO.name, resetsReady = true),
         SettingSpec.bool("fillWithBots", default = true, resetsReady = true),
     )
@@ -83,7 +85,9 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
             teamCount = text("teamCount").toIntOrNull() ?: AUTO_TEAMS,
             zone = ZoneMode.valueOf(text("zone")),
             roundSeconds = text("roundLength").toInt(),
+            bestOf = text("bestOf").toInt(),
             respawn = RespawnMode.valueOf(text("respawn")),
+            extras = settings.getValue("extras") as Boolean,
             mapSize = MapSize.valueOf(text("mapSize")),
             fillWithBots = settings.getValue("fillWithBots") as Boolean,
         )

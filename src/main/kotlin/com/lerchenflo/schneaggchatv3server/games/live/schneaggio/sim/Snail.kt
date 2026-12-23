@@ -1,5 +1,9 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim
 
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ExtraType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.HeldExtra
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
+
 /** One snail with everything that belongs to it, except its land (see [World]). */
 class Snail(val slot: Int, val team: Int, val slice: Int, var pose: Pose) {
     var targetAngle: Double = pose.angle
@@ -12,6 +16,14 @@ class Snail(val slot: Int, val team: Int, val slice: Int, var pose: Pose) {
 
     /** Tiles since the snail left its team's land, oldest first. Changed only by [World]. */
     val trail = mutableListOf<Int>()
+
+    var held: HeldExtra? = null
+
+    /** Extras in use, and until when. Expired ones are removed at the start of every tick. */
+    val effects = sortedMapOf<ExtraType, Long>()
+
+    val isBoosted: Boolean get() = ExtraType.BOOST in effects
+    val speed: Double get() = if (isBoosted) IoTuning.SPEED * IoTuning.BOOST_FACTOR else IoTuning.SPEED
 
     fun isProtected(now: Long): Boolean = now < protectedUntil
 

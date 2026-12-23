@@ -1,8 +1,10 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.EndReason
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ExtraType
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedEvent
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.HeldExtra
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.OwnerRun
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RegionOwner
@@ -16,6 +18,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.Ring
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.SliceGeometry
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.TileType
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Drive
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Extras
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Homes
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.LandClaim
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Lives
@@ -45,6 +48,7 @@ class SchneaggIoRulesTest {
         obstacles: Set<Int> = emptySet(),
         zone: ZoneMode = ZoneMode.OFF,
         respawn: RespawnMode = RespawnMode.OFF,
+        spots: Map<ExtraType, List<List<Int>>> = emptyMap(),
     ) {
         val map = flatMap(obstacles)
         val world = World(map, teams.mapIndexed { slot, team -> Snail(slot, team, slice = slot % 2, Pose(22.5, 35.5, 0.0)) }, teams.max() + 1)
@@ -52,7 +56,8 @@ class SchneaggIoRulesTest {
         val zoneKeeper = ZoneKeeper(world, zonePlan)
         val homes = Homes(world, zonePlan)
         val lives = Lives(world, homes, respawn)
-        private val drive = Drive(world, lives, zoneKeeper)
+        val extras = Extras(world, spots)
+        private val drive = Drive(world, lives, zoneKeeper, extras)
 
         fun snail(slot: Int) = world.snails[slot]
 
@@ -79,6 +84,10 @@ class SchneaggIoRulesTest {
         }
 
         fun step(now: Long = 50_000) = drive.moveAll(now, IoTuning.TICK_MILLIS)
+
+        fun hold(slot: Int, type: ExtraType) { snail(slot).held = HeldExtra(slot, type, expiresAt = 90_000) }
+
+        fun pickupTiles(): List<Int> = extras.state().pickups.map { it.tile }
 
         fun feed(): List<FeedEvent> = world.changes.drain().feed
     }
@@ -292,6 +301,117 @@ class SchneaggIoRulesTest {
         board.step()
         assertFalse(board.snail(0).isAlive)
         assertEquals(FeedType.SELF_CRASH, board.feed().first().type)
+    }
+
+    // Extras
+
+    /** A boost lies in row 15, the next one in row 25. */
+    private val boostSpots = mapOf(ExtraType.BOOST to listOf(listOf(tile(14, 15)), listOf(tile(14, 25))))
+
+    @Test
+    fun `driving over an extra takes it in place of the held one, the next comes later at another spot`() {
+        val board = Board(0, 1, spots = boostSpots)
+        board.extras.advance(50_000)
+        assertEquals(listOf(tile(14, 15)), board.pickupTiles())
+        board.hold(0, ExtraType.LANTERN)
+        board.aimRight(0, 13, 15)
+        board.step(now = 50_000)
+
+        assertEquals(HeldExtra(0, ExtraType.BOOST, expiresAt = 50_000 + IoTuning.HELD_MILLIS), board.snail(0).held)
+        board.extras.advance(50_000 + IoTuning.PICKUP_PAUSE_MILLIS - 1)
+        assertTrue(board.pickupTiles().isEmpty())
+        board.extras.advance(50_000 + IoTuning.PICKUP_PAUSE_MILLIS)
+        assertEquals(listOf(tile(14, 25)), board.pickupTiles())
+    }
+
+    @Test
+    fun `an extra nobody takes moves on, and none comes where the land is frozen`() {
+        val board = Board(0, 1, spots = boostSpots)
+        board.extras.advance(0)
+        board.extras.advance(IoTuning.PICKUP_MILLIS)
+        assertTrue(board.pickupTiles().isEmpty())
+        board.extras.advance(IoTuning.PICKUP_MILLIS + IoTuning.PICKUP_PAUSE_MILLIS)
+        assertEquals(listOf(tile(14, 25)), board.pickupTiles())
+
+        board.world.zoneRadius = 2.0
+        board.extras.advance(100_000)
+        board.extras.advance(200_000)
+        assertTrue(board.pickupTiles().isEmpty())
+    }
+
+    @Test
+    fun `when two reach an extra at once the nearer one gets it`() {
+        val board = Board(0, 1, spots = boostSpots)
+        board.extras.advance(50_000)
+        board.aimRight(0, 13, 15)
+        board.place(1, Pose(15.05, 15.5, PI))
+        board.step()
+
+        assertNull(board.snail(0).held)
+        assertEquals(ExtraType.BOOST, board.snail(1).held?.type)
+    }
+
+    @Test
+    fun `a boost makes faster for its time and is used up`() {
+        val board = Board(0, 1)
+        board.place(0, Pose(10.5, 15.5, 0.0))
+        board.hold(0, ExtraType.BOOST)
+        assertTrue(board.extras.use(board.snail(0), now = 50_000))
+        assertFalse(board.extras.use(board.snail(0), now = 50_000))
+        board.step()
+        assertEquals(10.5 + IoTuning.SPEED * IoTuning.BOOST_FACTOR * IoTuning.TICK_MILLIS / 1000, board.snail(0).pose.x, 1e-9)
+
+        board.extras.advance(50_000 + IoTuning.BOOST_MILLIS - 1)
+        assertTrue(board.snail(0).isBoosted)
+        board.extras.advance(50_000 + IoTuning.BOOST_MILLIS)
+        assertEquals(IoTuning.SPEED, board.snail(0).speed)
+    }
+
+    @Test
+    fun `an unused extra runs out`() {
+        val board = Board(0, 1)
+        board.hold(0, ExtraType.LANTERN)
+        board.extras.advance(89_999)
+        assertTrue(board.snail(0).held != null)
+        board.extras.advance(90_000)
+        assertNull(board.snail(0).held)
+    }
+
+    @Test
+    fun `an extra life costs only the trail, once`() {
+        val board = Board(0, 1)
+        fun cut() {
+            board.trail(1, 14..14, 10..20)
+            board.aimRight(0, 13, 15)
+            board.step()
+        }
+        board.hold(1, ExtraType.EXTRA_LIFE)
+        assertFalse(board.extras.use(board.snail(1), now = 50_000), "it works by itself")
+
+        cut()
+        assertTrue(board.snail(1).isAlive)
+        assertTrue(board.snail(1).trail.isEmpty())
+        assertEquals(0, board.snail(0).kills)
+        assertEquals(listOf(FeedEvent(FeedType.EXTRA_SAVED, slot = 1, by = 0)), board.feed())
+
+        cut()
+        assertFalse(board.snail(1).isAlive)
+    }
+
+    @Test
+    fun `who dies loses the effects and leaves the held extra behind`() {
+        val board = Board(0, 1)
+        board.trail(1, 14..14, 10..20)
+        board.hold(1, ExtraType.BOOST)
+        board.extras.use(board.snail(1), now = 50_000)
+        board.hold(1, ExtraType.LANTERN)
+        board.place(1, Pose(22.1, 35.5, 0.0))
+        board.aimRight(0, 13, 15)
+        board.step()
+
+        val state = board.extras.state()
+        assertEquals(listOf(ExtraType.LANTERN to tile(22, 35)), state.pickups.map { it.type to it.tile })
+        assertTrue(state.held.isEmpty() && state.effects.isEmpty())
     }
 
     // Zone

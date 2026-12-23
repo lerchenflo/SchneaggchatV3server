@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ExtraType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.ExtraSpots
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapGenerator
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.RegionType
@@ -8,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.TileType
 import org.junit.jupiter.api.Test
 import kotlin.io.encoding.Base64
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -62,6 +65,26 @@ class SchneaggIoMapTest {
         (0 until map.tileCount).filter { map.regionOf(it) in valuable }.forEach { index ->
             val touching = neighbours(map, index).map(map::regionOf).filter { it in valuable && it != map.regionOf(index) }
             assertTrue(touching.isEmpty(), "regions ${map.regionOf(index)} and $touching touch")
+        }
+    }
+
+    @Test
+    fun `every slice has the same extras on the right ground`() = maps.forEach { map ->
+        val ground = mapOf(
+            ExtraType.EXTRA_LIFE to setOf(RegionType.FIELD, RegionType.VILLAGE),
+            ExtraType.BOOST to setOf(RegionType.HILL),
+            ExtraType.LANTERN to setOf(RegionType.FOREST),
+        )
+        val spotsByType = ExtraSpots.choose(map, Random(1))
+        assertEquals(ground.keys, spotsByType.keys)
+        spotsByType.forEach { (type, spots) ->
+            assertTrue(spots.isNotEmpty(), "$type has a place")
+            spots.forEach { spot ->
+                assertEquals(map.geometry.sliceCount, spot.toSet().size)
+                assertTrue(spot.none(map::isBlocking))
+                assertTrue(spot.all { map.regions[map.regionOf(it)].type in ground.getValue(type) })
+                assertTrue(spot.maxOf(map::centerDistance) - spot.minOf(map::centerDistance) < 1.5, "as far from the middle for everybody")
+            }
         }
     }
 

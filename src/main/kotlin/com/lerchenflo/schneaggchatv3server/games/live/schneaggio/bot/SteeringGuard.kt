@@ -22,7 +22,7 @@ class SteeringGuard(private val world: World, private val snail: Snail) {
         var pose = snail.pose
         var openSteps = 0
         repeat(FORESIGHT_STEPS) {
-            val step = Movement.step(world.map, pose, angle, IoTuning.TICK_MILLIS)
+            val step = Movement.step(world.map, pose, angle, IoTuning.TICK_MILLIS, snail.speed)
             if (isOutsideZone(step.pose) || step.entered.any { world.isOwnTrailDeadly(snail, it) }) return openSteps
             if (step.entered.any { world.teamAt(it) == snail.team }) return FORESIGHT_STEPS
             if (!step.isBlocked) openSteps++

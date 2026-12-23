@@ -38,12 +38,18 @@ class SliceGeometry(val radius: Double, val sliceCount: Int) {
     /** The point on a slice's center line at this distance from the middle of the map. */
     fun onCenterLine(slice: Int, distance: Double): MapPoint = middle.moved(slice * sliceAngle, distance)
 
+    /** The tile at a place of a slice, the other way round than [slicePosition]. */
+    fun indexAt(place: SlicePosition): Int =
+        indexAt(middle.moved(place.slice * sliceAngle + mirrorOf(place.slice) * place.angle, place.distance))
+
+    /** Every second slice is mirrored. */
+    private fun mirrorOf(slice: Int): Int = if (slice % 2 == 1) -1 else 1
+
     fun slicePosition(index: Int): SlicePosition {
         val point = tileMiddle(index)
         val turns = (middle.angleTo(point) + 2 * PI) / sliceAngle
         val nearest = turns.roundToInt()
         val slice = nearest % sliceCount
-        val mirror = if (slice % 2 == 1) -1 else 1
-        return SlicePosition(slice, middle.distanceTo(point), (turns - nearest) * sliceAngle * mirror)
+        return SlicePosition(slice, middle.distanceTo(point), (turns - nearest) * sliceAngle * mirrorOf(slice))
     }
 }

@@ -8,13 +8,14 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
+import kotlin.random.Random
 
-/** Connects a [SchneaggIoRound] with the players: their steering goes in, what changed goes out. */
+/** Plays one [SchneaggIoRound] after the other: the steering of the players goes in, what changed goes out. */
 class SchneaggIoMatch(
     private val context: LiveGameContext,
     private val seats: List<IoSeat>,
     private val settings: IoSettings,
-    private val seed: Long,
+    seed: Long,
     private val now: () -> Long,
 ) : LiveGame {
 
@@ -23,23 +24,35 @@ class SchneaggIoMatch(
     /** Players without a connection: a bot steers for them. */
     private val gone = HashSet<String>()
 
-    /** Null until the map is made. */
+    /** Every round has its own map. */
+    private val seeds = Random(seed)
+    private val score = MatchScore(settings.bestOf)
+    private var roundNumber = 0
+
+    /** Null until the first map is made. After its end a round stays until the next one is there. */
     private var round: SchneaggIoRound? = null
+    private var roundEnd: IoFrame.RoundEnd? = null
     private var livingSlots: Set<Int> = emptySet()
-    private var endsAt: Long? = null
+
+    /** After a round: when the next one or the end of the match comes. */
+    private var goesOnAt: Long? = null
 
     override val tickMillis = IoTuning.TICK_MILLIS
 
+    override fun start() = prepareRound()
+
     /** Making the map takes a moment, so it doesn't happen under the lock. */
-    override fun start() = context.runInBackground(
-        work = { SchneaggIoRound(seats, settings, seed, startsAt = now() + LEAD_MS) },
-        then = ::begin,
-    )
+    private fun prepareRound() {
+        val seed = seeds.nextLong()
+        context.runInBackground(work = { SchneaggIoRound(seats, settings, seed, startsAt = now() + LEAD_MS) }, then = ::begin)
+    }
 
     private fun begin(created: SchneaggIoRound) {
         round = created
+        roundNumber++
+        roundEnd = null
         gone.forEach { created.setStandIn(created.slotOf(it), true) }
-        context.broadcast(created.toRoundStart(ROUND, ROUNDS_TO_WIN))
+        context.broadcast(created.toRoundStart(roundNumber, score))
         // The homes everybody starts with
         context.broadcast(created.snapshot().also(::rememberLiving).toFrame())
     }
@@ -51,6 +64,7 @@ class SchneaggIoMatch(
         when (fields.string("t")) {
             // Nothing happens when the snail is dead: the app may not know yet
             "steer" -> fields.double("angle").let { angle -> round?.let { it.steer(it.slotOf(player), angle) } }
+            "useExtra" -> if (round?.let { it.useExtra(it.slotOf(player), now()) } != true) context.sendError(userId, NO_EXTRA, "Nothing to use")
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
     }
@@ -60,9 +74,9 @@ class SchneaggIoMatch(
     override fun onArrive(userId: ObjectId) {
         setGone(userId, false)
         val current = round ?: return // roundStart reaches them as well
-        context.send(userId, current.toRoundStart(ROUND, ROUNDS_TO_WIN))
+        context.send(userId, current.toRoundStart(roundNumber, score))
         context.send(userId, current.snapshot().toFrame())
-        current.result?.let { context.send(userId, it.toRoundEnd(ROUND, current.slots)) }
+        roundEnd?.let { context.send(userId, it) }
     }
 
     private fun setGone(userId: ObjectId, isGone: Boolean) {
@@ -72,18 +86,19 @@ class SchneaggIoMatch(
         round?.let { it.setStandIn(it.slotOf(player), isGone) }
     }
 
+    /** In a best of three the next round brings everybody back. */
     override fun isOut(userId: ObjectId): Boolean {
         val current = round ?: return false
         val player = userId.toHexString()
-        return settings.respawn == RespawnMode.OFF && player in playerIds && current.slotOf(player) !in livingSlots
+        return settings.bestOf == 1 && settings.respawn == RespawnMode.OFF && player in playerIds && current.slotOf(player) !in livingSlots
     }
 
     override fun tick(nowMillis: Long) {
         val current = round ?: return
-        val result = current.result
+        val pauseEnd = goesOnAt
         when {
-            result != null -> if (nowMillis >= (endsAt ?: nowMillis)) finish(result, current.slots)
-            nowMillis >= current.startsAt -> move(current, nowMillis)
+            pauseEnd != null -> if (nowMillis >= pauseEnd) goOn(current)
+            current.result == null && nowMillis >= current.startsAt -> move(current, nowMillis)
         }
     }
 
@@ -91,15 +106,21 @@ class SchneaggIoMatch(
         val changes = current.tick(nowMillis)
         livingSlots = changes.snails.map { it.slot }.toSet()
         context.broadcast(changes.toFrame())
-        changes.roundEnd?.let {
-            endsAt = nowMillis + ROUND_END_MS
-            context.broadcast(it.toRoundEnd(ROUND, current.slots))
-        }
+        changes.roundEnd?.let { endRound(it, current.slots, nowMillis) }
     }
 
-    private fun finish(result: RoundResult, slots: List<IoSlot>) {
-        val matchEnd = result.toMatchEnd(slots)
-        context.finish(matchEnd)
+    private fun endRound(result: RoundResult, slots: List<IoSlot>, nowMillis: Long) {
+        score.add(result)
+        val nextAt = if (score.isDecided) null else nowMillis + BREAK_MS
+        goesOnAt = nextAt ?: (nowMillis + MATCH_END_MS)
+        val frame = result.toRoundEnd(roundNumber, slots, score, nextAt)
+        roundEnd = frame
+        context.broadcast(frame)
+    }
+
+    private fun goOn(ended: SchneaggIoRound) {
+        goesOnAt = null
+        if (score.isDecided) context.finish(score.toMatchEnd(ended.slots)) else prepareRound()
     }
 
     private fun rememberLiving(snapshot: RoundSnapshot) {
@@ -112,11 +133,11 @@ class SchneaggIoMatch(
         /** From roundStart to the first move: time to look at the map. */
         const val LEAD_MS = 3_000L
 
-        /** Time to see how the round ended. */
-        const val ROUND_END_MS = 2_000L
+        /** Time to see how the last round ended. */
+        const val MATCH_END_MS = 2_000L
+        /** Between two rounds. */
+        const val BREAK_MS = 5_000L
 
-        // Best of three comes later
-        private const val ROUND = 1
-        private const val ROUNDS_TO_WIN = 1
+        const val NO_EXTRA = "NO_EXTRA"
     }
 }
