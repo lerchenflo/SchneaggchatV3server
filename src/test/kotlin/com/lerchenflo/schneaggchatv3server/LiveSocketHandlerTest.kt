@@ -229,4 +229,20 @@ class LiveSocketHandlerTest {
         verify(exactly = 0) { session.sendMessage(any()) }
         verify(exactly = 1) { session.close(CloseStatus.SESSION_NOT_RELIABLE) }
     }
+
+    @Test
+    fun `only the newest of several waiting lobby states is sent, the order stays`() {
+        val sent = mutableListOf<String>()
+        val session = mockk<WebSocketSession>(relaxed = true) {
+            every { sendMessage(any()) } answers { sent += (firstArg<Any>() as TextMessage).payload }
+        }
+        val held = ArrayDeque<Runnable>()
+        val connection = LiveConnection(ObjectId.get(), null, session, { held += it }) { world.time }
+        val state = "x".repeat(10_000)
+        repeat(50) { connection.sendLobbyState("$it$state") }
+        connection.sendText("game")
+        repeat(50) { connection.sendLobbyState("again$it$state") }
+        held.toList().forEach { it.run() }
+        assertEquals(listOf("49$state", "game", "again49$state"), sent)
+    }
 }

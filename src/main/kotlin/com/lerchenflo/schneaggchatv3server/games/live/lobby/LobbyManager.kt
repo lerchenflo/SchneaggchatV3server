@@ -67,7 +67,7 @@ class LobbyManager(
             if (lobby.id !in lobbies) return@forEach
             lobby.version++
             val text = Json.mapper.writeValueAsString(lobby.toState())
-            lobby.members.keys.forEach { connections.of(it)?.sendText(text) }
+            lobby.members.keys.forEach { connections.of(it)?.sendLobbyState(text) }
         }
     }
 
@@ -208,7 +208,7 @@ class LobbyManager(
         val closing = if (lobbyByUser[userId]?.members?.size == 1) 1 else 0
         if (lobbies.size - closing >= LiveLimits.MAX_LOBBIES) refuse(ErrorCode.SERVER_FULL, "Too many lobbies right now")
         lobbyByUser[userId]?.let { leave(it, userId, LeaveReason.REPLACED) }
-        val lobby = Lobby(ObjectId.get(), game, frame.visibility, userId, now())
+        val lobby = Lobby(ObjectId.get(), game, frame.visibility, userId)
         lobbies[lobby.id] = lobby
         enter(lobby, connection, asSpectator = false)
     }

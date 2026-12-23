@@ -1,9 +1,9 @@
 package com.lerchenflo.schneaggchatv3server.games.live
 
-import com.lerchenflo.schneaggchatv3server.util.AppLogger
-import com.lerchenflo.schneaggchatv3server.util.Json
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyListItem
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
+import com.lerchenflo.schneaggchatv3server.util.AppLogger
+import com.lerchenflo.schneaggchatv3server.util.Json
 import org.bson.types.ObjectId
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.PingMessage
@@ -28,7 +28,7 @@ class LiveConnection(
     val connectedAt: Long = now()
     val rateLimit = FrameRateLimit(connectedAt)
 
-    /** Read again before every join and invite; the lobby list follows with that. */
+    /** Read again before every join and invite, and every minute for the lobby list. */
     @Volatile var contacts: LiveContacts = LiveContacts()
     @Volatile var greeted = false
     @Volatile var lastPongAt: Long = connectedAt
@@ -45,12 +45,15 @@ class LiveConnection(
     @Volatile private var writingSince: Long? = null
 
     private sealed interface Outgoing
-    private class Message(val message: WebSocketMessage<*>, val size: Int) : Outgoing
+    private class Message(val message: WebSocketMessage<*>, val size: Int, val isLobbyState: Boolean = false) : Outgoing
     private class Close(val status: CloseStatus) : Outgoing
 
     fun send(frame: ServerFrame) = sendText(Json.mapper.writeValueAsString(frame))
 
     fun sendText(text: String) = enqueue(Message(TextMessage(text), text.length))
+
+    /** Replaces the state before it when that one still waits: 50 members who get ready at once would fill the queue. */
+    fun sendLobbyState(text: String) = enqueue(Message(TextMessage(text), text.length, isLobbyState = true))
 
     fun ping() = enqueue(Message(PingMessage(), 0))
 
@@ -72,7 +75,10 @@ class LiveConnection(
         val tooSlow = synchronized(waiting) {
             if (closed) return
             if (item is Close) closed = true
-            if (item is Message) waitingChars += item.size
+            if (item is Message) {
+                if (item.isLobbyState) dropWaitingLobbyState()
+                waitingChars += item.size
+            }
             waiting.addLast(item)
             if (waitingChars <= LiveLimits.MAX_WAITING_CHARS && !writing) {
                 writing = true
@@ -80,7 +86,18 @@ class LiveConnection(
             }
             waitingChars > LiveLimits.MAX_WAITING_CHARS
         }
-        if (tooSlow) cutOff()
+        if (tooSlow) {
+            AppLogger.warn("Game socket cut off: the client reads too slowly", user = userId, tag = "live_too_slow")
+            cutOff()
+        }
+    }
+
+    /** Only the last in the queue, so the order of the other frames stays. */
+    private fun dropWaitingLobbyState() {
+        val last = waiting.lastOrNull() as? Message ?: return
+        if (!last.isLobbyState) return
+        waiting.removeLast()
+        waitingChars -= last.size
     }
 
     private fun write() {
