@@ -209,6 +209,41 @@ def lobby_rights(host, friend, stranger):
     equal(friend.wait_type('welcome')['lobbyId'], None, 'and has no lobby after a reconnect')
 
 
+def lobby_chat(host, second, outsider):
+    """Everybody in the lobby gets a chat message, also during a match; nobody else does, and it is kept nowhere."""
+    everybody = (host, second, outsider)
+    for player in everybody:
+        player.connect()
+    lobby_id = make_lobby(host, second)
+
+    def said(player):
+        return [f for f in player.socket.frames if f['type'] == 'chat']
+
+    def arrives(sender, text, where):
+        sender.socket.send(type='chat', text=text)
+        for player in (host, second):
+            got = player.wait_type('chat', 5, text=text)
+            equal(got, {'type': 'chat', 'lobbyId': lobby_id, 'userId': sender.id, 'text': text}, f'chat {where}: {player.name} gets the message of {sender.name}')
+
+    arrives(host, 'chatty text: who wants to play?', 'in the lobby')
+    arrives(second, 'chatty text ' + 'ä' * 188, 'with 200 characters')
+    count = len(said(host))
+    for text, what in (('', 'an empty text'), (' \n ', 'only spaces'), ('x' * 201, '201 characters'), (5, 'a number')):
+        equal(second.ask(type='chat', text=text), 'BAD_MESSAGE', f'chat: {what}')
+    equal(outsider.ask(type='chat', text='chatty text of an outsider'), 'NOT_MEMBER', 'chat: writing without a lobby')
+
+    check(all(start(host, second)), 'chat: the match starts')
+    host.wait_lobby(lambda l: l['phase'] == 'RUNNING')
+    arrives(second, 'chatty text during the match', 'during a match')
+    time.sleep(.5)
+    equal([len(said(p)) for p in (host, second)], [count + 1] * 2, 'chat: every message comes once, a refused one never')
+    equal(said(outsider), [], 'chat: nobody outside the lobby gets a message')
+    second.connect()
+    check(second.wait_type('lobby', 5) and not said(second), 'chat: old messages do not come again after a reconnect')
+    leaked = [line for line in open(LOG, errors='ignore') if 'chatty text' in line]
+    equal(leaked, [], 'chat: no text is in the server log')
+
+
 def odd_lobby(host, *others):
     """A lobby of Odd One Out with 10 rounds and everybody ready, started; the first roundStart of the host."""
     make_lobby(host, *others)
@@ -1504,14 +1539,14 @@ def main():
         time.sleep(1)
     else:
         sys.exit('server not up')
-    names = [f'live{i}' for i in range(1, 123)]
+    names = [f'live{i}' for i in range(1, 126)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
