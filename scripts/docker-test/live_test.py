@@ -14,6 +14,7 @@ LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.arg
 http = Http(PORT)
 results = []
 GUESS = 'SCHNEAGGGUESS_LIVE'
+JASS_MATCH_SECONDS = 500  # a round takes about 45 s, every trick lies on the table for 3.5 s
 # ERROR lines every local run has: no push keys in the container
 ALLOWED_ERRORS = ('init_apns', 'init_firebase', 'send_fcm', 'send_apns')
 
@@ -937,7 +938,7 @@ def jass(*everybody):
     ends = {}
     threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_jass_match(p, (0, .05))})) for p in players]
     [t.start() for t in threads]
-    [t.join(280) for t in threads]
+    [t.join(JASS_MATCH_SECONDS) for t in threads]
     end = watcher.wait_game('matchEnd', 10)
     check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for players and spectators', (end, ends))
     check(max(end['totals']) >= 500 > min(end['totals']), 'the first team with 500 points wins', end['totals'])
@@ -989,7 +990,7 @@ def jass_steigern(*everybody):
     ends = {}
     threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_jass_match(p, (0, .05))})) for p in players]
     [t.start() for t in threads]
-    [t.join(280) for t in threads]
+    [t.join(JASS_MATCH_SECONDS) for t in threads]
     end = watcher.wait_game('matchEnd', 10)
     check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for all', (end, ends))
     if not end:
@@ -1031,7 +1032,7 @@ def jass_steigern_five(*players):
     ends = {}
     threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_jass_match(p, (0, .05))})) for p in players]
     [t.start() for t in threads]
-    [t.join(280) for t in threads]
+    [t.join(JASS_MATCH_SECONDS) for t in threads]
     end = ends.get(host.name)
     check(end and all(ends.get(p.name) == end for p in players), 'the same matchEnd for all five', ends)
     states = host.games('state')
