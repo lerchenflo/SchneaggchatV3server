@@ -202,6 +202,25 @@ class LiveJassTest {
     }
 
     @Test
+    fun `a card led just too late for the pause still counts, once`() {
+        startMatch(humans = 4)
+        val callStep = step
+        current!!.call("EICHEL")
+        assertEquals("NOT_YOUR_TURN", current!!.play(current!!.hand.get("playable").get(0), at = callStep), "only after a trick")
+        repeat(4) { moveOn(Random(1)) }
+        val winner = trickWinner
+        val pause = step
+        world.pass(2_000)
+        assertEquals("PLAYING", phase)
+        val (card, other) = winner.hand.get("playable").toList()
+        assertTrue(players.filter { it !== winner }.all { it.play(it.hand.get("cards").get(0), at = pause) == "NOT_YOUR_TURN" })
+        assertEquals("NOT_YOUR_TURN", winner.play(card, at = pause - 1), "the step of the last trick")
+        assertNull(winner.play(card, at = pause))
+        assertEquals(listOf(card), state.get("table").toList().map { it.get("card") })
+        assertEquals("NOT_YOUR_TURN", winner.play(other, at = pause))
+    }
+
+    @Test
     fun `after the last trick of a round nobody may lead`() {
         startMatch(humans = 4)
         while (phase != "TRICK_DONE" || state.get("tricksOfTeams").sumOf { it.intValue() } < 9) moveOn(Random(1))

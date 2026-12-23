@@ -104,11 +104,17 @@ class JassMatch(
 
     /** [change] is null when the rules don't allow it. */
     private fun <T : Any> move(seat: Seat, userId: ObjectId, fields: FrameFields, change: () -> T?, onMoved: (T) -> Unit) {
-        if (fields.int("step") != step || seat !== (currentSeat() ?: earlyLeader())) return context.sendError(userId, NOT_YOUR_TURN, "Not your turn")
+        if (!isCurrent(fields.int("step")) || seat !== (currentSeat() ?: earlyLeader())) return context.sendError(userId, NOT_YOUR_TURN, "Not your turn")
         val next = change() ?: return context.sendError(userId, BAD_MOVE, "This is not allowed")
         seat.missedMoves = 0
         seat.isAway = false
         onMoved(next)
+    }
+
+    /** The step of the pause after a trick counts until the next card lies there: a card led early can arrive just after the pause. */
+    private fun isCurrent(sentStep: Int): Boolean {
+        val isFirstCard = phase == JassPhase.PLAYING && round?.let { it.table.isEmpty() && it.tricks.isNotEmpty() } == true
+        return sentStep == step || (isFirstCard && sentStep == step - 1)
     }
 
     private fun comeBack(seat: Seat) {
