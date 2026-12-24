@@ -22,7 +22,7 @@ import org.springframework.web.util.ServletRequestPathUtils
  *   page instead of a blank 401, and it can't tell which API routes exist.
  * - A file-like path (`/missing.html`) that no controller handles answers 404, so a missing
  *   website page is "not found" for browsers and search engines instead of "unauthorized".
- * - Everything else answers 401 as before. API routes, `/ws` and actuator have no file extension,
+ * - Everything else answers 401 as before. API routes and `/ws` have no file extension,
  *   and clients refresh their token on that 401, so it must stay. The apps never get the page:
  *   they ask for JSON, and a request with a token (an expired one too) is never a browser page.
  */

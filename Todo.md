@@ -133,15 +133,6 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 
 ---
 
-## Remove the last Prometheus leftovers
-
-Source: user 2026-12-24. The server code, the dependencies, both compose files and `.env.example` have been free of it since 2026-09-01 (security finding C-1).
-
-- [ ] Comment in `UnauthenticatedEntryPoint.kt` still names the actuator.
-- [ ] On both hosts: delete `PROMETHEUS_KEY` from `.env`, and a Prometheus or Grafana container with its volume if one still runs there (not checked).
-
----
-
 ## Admin website (chefdev)
 
 
