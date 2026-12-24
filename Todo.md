@@ -149,6 +149,7 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 ## Feedback seed (from the client changelog)
 - [ ] Seed update "image-messages": pictures (and voice messages, seedKey "voice-messages") stay on the device for good, also after the server deletes them after 60 days and across app updates; on Wi-Fi the whole chat history and the media of the last 60 days load by themselves while the app is open, on mobile data only the last 7 days (older ones with a tap); saving a picture says "Picture saved" or why it failed; on iPhone with full photo access pictures go into the album "Schneaggchat". Outdated now: nothing wrong, but the description does not say pictures are kept *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
+- [ ] Seed update "group-extensions": the description says the quotes collection is coming soon; it is built now: collect quotes with who said it, date and context, filter by person, show a random one *(client changelog 3.1.3, 2026-12-24)*
 
 ## GitHub issues
 
