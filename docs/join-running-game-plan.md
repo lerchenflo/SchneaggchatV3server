@@ -1,5 +1,5 @@
 # Join a running live game - Server plan
-Status: built, full test run still to do · Date: 2026-12-24
+Status: done · Date: 2026-12-24
 
 Behaviour and the user's decisions 1 to 8: `SchneaggchatV3/docs/join-running-game-plan.md`. This is the server side and the contract it built.
 
