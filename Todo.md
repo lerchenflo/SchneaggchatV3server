@@ -48,6 +48,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | New game `SCHNEAGGGUESS` (own routes, optional `regionId` / `dailyDay` on the score routes) | No | Never calls it, its own game scores work as before. The global ranking counts the new game too, so points and places in it can move |
 | New game `JASS_COUNTER` | No | Never calls it, not in the global ranking |
 | Online games (socket `/gamews`, `GET /games/live/overview`, invites) | No | Has no online games and never opens the socket |
+| New chat extension `GIFT_LIST` (settings `gift_list`, items `gift` and `gift_vote`) | No | Skips an extension of a type it does not know |
 | Error answers: only user mistakes keep their text, all others have an empty body | No | Shows its own text when the body is empty |
 | `WhatsApp` comparison gone from the website, 300 instead of 200 requests per minute per IP | No | Nothing changes for the app |
 | `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |

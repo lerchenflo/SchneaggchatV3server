@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.chat.extensions.model
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.springframework.data.annotation.TypeAlias
 
 /**
@@ -16,6 +17,7 @@ import org.springframework.data.annotation.TypeAlias
     JsonSubTypes.Type(value = ExtensionSettings.None::class,  name = "none"),
     JsonSubTypes.Type(value = ExtensionSettings.Split::class, name = "split"),
     JsonSubTypes.Type(value = ExtensionSettings.Route::class, name = "route"),
+    JsonSubTypes.Type(value = ExtensionSettings.GiftList::class, name = "gift_list"),
 )
 sealed class ExtensionSettings {
 
@@ -34,7 +36,7 @@ sealed class ExtensionSettings {
         val currency: String = "EUR",
     ) : ExtensionSettings() {
         override fun validate(): List<String> = buildList {
-            if (!currency.matches(Regex("^[A-Z]{3}$"))) add("currency: must be an ISO 4217 code")
+            if (!isCurrency(currency)) add("currency: must be an ISO 4217 code")
         }
     }
 
@@ -48,4 +50,18 @@ sealed class ExtensionSettings {
             transportMode?.let { if (it.length > 30) add("transportMode: length ${it.length} exceeds maximum 30") }
         }
     }
+
+    /** GIFT_LIST: presents for one person, prices in one ISO 4217 currency. */
+    @TypeAlias("gift_list")
+    data class GiftList(
+        val birthdayUserId: String,
+        val currency: String = "EUR",
+    ) : ExtensionSettings() {
+        override fun validate(): List<String> = buildList {
+            if (!ValidationUtils.validateObjectId(birthdayUserId)) add("birthdayUserId: invalid id")
+            if (!isCurrency(currency)) add("currency: must be an ISO 4217 code")
+        }
+    }
+
+    protected fun isCurrency(code: String): Boolean = code.matches(Regex("^[A-Z]{3}$"))
 }
