@@ -92,7 +92,7 @@ class LiveDrawGuessTest {
             assertEquals("ALL_GUESSED", turnEnd.text("reason"))
             assertEquals(word, turnEnd.text("word"))
             val gained = turnEnd.get("scores").toList().associate { it.text("userId") to it.number("gained") }
-            assertEquals(mapOf(first.hex to 120, second.hex to 75, drawer.hex to 98), gained)
+            assertEquals(mapOf<String?, Int>(first.hex to 120, second.hex to 75, drawer.hex to 98), gained)
             assertEquals(index == 2, turnEnd.get("nextAt").isNull)
             world.pass(6_000)
         }
