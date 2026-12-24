@@ -483,7 +483,7 @@ class ChatService(
                 pendingEvent = SystemEventType.GROUP_MEMBER_ADDED
             }
             ChatMemberAction.REMOVE_USER -> {
-                require(target != null) { "User is not in this group" }
+                requireAllowed(target != null) { "User is not in this group" }
 
                 // If someone else is removing the user, they must be admin
                 if (requestingUser != targetUserId && !isAdmin) chatError(ChatError.CHAT_ADMIN_ONLY)
@@ -540,8 +540,8 @@ class ChatService(
 
             ChatMemberAction.MAKE_ADMIN -> {
                 if (!isAdmin) chatError(ChatError.CHAT_ADMIN_ONLY)
-                require(target != null) { "User is not in this group" }
-                require(target.role != ChatRole.ADMIN) { "User is already admin" }
+                requireAllowed(target != null) { "User is not in this group" }
+                requireAllowed(target.role != ChatRole.ADMIN) { "User is already admin" }
 
                 updateMember(target, Update().set("role", ChatRole.ADMIN))
                 updateChat(chatId, Update(), now)
@@ -550,9 +550,9 @@ class ChatService(
             }
             ChatMemberAction.REMOVE_ADMIN -> {
                 if (!isAdmin) chatError(ChatError.CHAT_ADMIN_ONLY)
-                require(target != null) { "User is not in this group" }
-                require(target.role == ChatRole.ADMIN) { "User is not an admin" }
-                require(members.count { it.role == ChatRole.ADMIN } > 1) { "Cannot remove the last admin. Promote someone else first." }
+                requireAllowed(target != null) { "User is not in this group" }
+                requireAllowed(target.role == ChatRole.ADMIN) { "User is not an admin" }
+                requireAllowed(members.count { it.role == ChatRole.ADMIN } > 1) { "Cannot remove the last admin. Promote someone else first." }
 
                 updateMember(target, Update().set("role", ChatRole.MEMBER))
                 updateChat(chatId, Update(), now)
@@ -630,8 +630,8 @@ class ChatService(
         if (inviteeId == event.creatorId || inviteeId in event.invitedUsers) return
         if (event.chatId != null && chatLookupService.isMember(inviteeId, event.chatId)) return
 
-        require(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
-        require(!eventsLookupService.isFull(event)) { "Event is full" }
+        requireAllowed(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
+        requireAllowed(!eventsLookupService.isFull(event)) { "Event is full" }
 
         val invited = eventsLookupService.addInvitedUser(event.id, inviteeId) ?: return // invited meanwhile, or gone
 
@@ -657,8 +657,8 @@ class ChatService(
             if (chat.type != ChatType.GROUP) chatError(ChatError.CHAT_DIRECT_NOT_ALLOWED)
 
             val members = chatLookupService.getMembers(chatId)
-            require(members.none { it.userId == memberId }) { "User is already in this group" }
-            require(event == null || event.hasRoomFor(memberId, members.map { it.userId }.toSet(), timeStamp)) { "Event is full" }
+            requireAllowed(members.none { it.userId == memberId }) { "User is already in this group" }
+            requireAllowed(event == null || event.hasRoomFor(memberId, members.map { it.userId }.toSet(), timeStamp)) { "Event is full" }
 
             val newColor = ColorGenerator.generateUniqueColorsForGroup(members.mapNotNull { it.color }.toSet(), 1).first()
 
@@ -672,7 +672,7 @@ class ChatService(
                     color = newColor,
                 ))
             } catch (e: DuplicateKeyException) {
-                throw IllegalArgumentException("User is already in this group")
+                throw UserMistakeException("User is already in this group")
             }
             updateChat(chatId, Update(), timeStamp, membershipChanged = true)
 

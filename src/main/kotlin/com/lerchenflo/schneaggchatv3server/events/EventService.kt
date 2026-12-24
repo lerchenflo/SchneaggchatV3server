@@ -41,6 +41,8 @@ import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.UserService.IdTimeStamp
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
+import com.lerchenflo.schneaggchatv3server.util.refuse
+import com.lerchenflo.schneaggchatv3server.util.requireAllowed
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
 import org.bson.types.ObjectId
 import org.springframework.http.HttpStatus
@@ -168,7 +170,7 @@ class EventService(
         val groupExpiresAt = eventRequest.groupDeleteDelay.toDurationOrNull()?.let { (closeDate ?: startDate) + it }
         //A chat whose timer is already over would be deleted within a minute, a reconnected one with all its messages
         val getsGroup = eventRequest.createGroup && existing?.chatId == null
-        require(!getsGroup || groupExpiresAt == null || groupExpiresAt > now) { "The group's delete timer is already over" }
+        requireAllowed(!getsGroup || groupExpiresAt == null || groupExpiresAt > now) { "The group's delete timer is already over" }
 
         // Parsed before any group is created, so a bad id fails the request without leaving a chat behind
         val invitedUsers = eventRequest.invitedUsers.map { ObjectId(it) }
@@ -793,7 +795,7 @@ class EventService(
         ) { "You can not access this event" }
 
         val groupId = event.chatId
-            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "This event has no group to join")
+            ?: refuse(HttpStatus.BAD_REQUEST, "This event has no group to join")
 
         // A retried join that already went through is a no-op: same answer, no second system message or push
         if (chatLookupService.isMember(joiningUser, groupId)) {
@@ -804,7 +806,7 @@ class EventService(
         }
 
         //After the deadline nobody signs up any more. An admin can still add someone to the group chat
-        require(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
+        requireAllowed(!event.isSignupClosed(Clock.System.now())) { "Sign-up is closed" }
 
         //Add to group, under the optional participant cap (checked under the chat's lock)
         try {
@@ -874,7 +876,7 @@ class EventService(
 
         //After the deadline nobody signs up or answers maybe any more; stepping out (DISMISSED) and SEEN stay
         val signingUp = request.status == EventParticipationStatus.ACCEPTED || request.status == EventParticipationStatus.MAYBE
-        require(!(signingUp && event.isSignupClosed(Clock.System.now()))) { "Sign-up is closed" }
+        requireAllowed(!(signingUp && event.isSignupClosed(Clock.System.now()))) { "Sign-up is closed" }
 
         //Being in the event group IS the accept, so the group member list decides for a group event:
         //a member can not dismiss it or answer maybe (they have to leave the group), and anything weaker
@@ -883,14 +885,14 @@ class EventService(
         val isGroupMember = event.chatId != null && chatLookupService.isMember(requestingUser, event.chatId)
 
         //The creator counts as going for as long as the event exists, so a stored maybe would contradict that
-        require(!(request.status == EventParticipationStatus.MAYBE && event.creatorId == requestingUser)) {
+        requireAllowed(!(request.status == EventParticipationStatus.MAYBE && event.creatorId == requestingUser)) {
             "You created this event, you are always going"
         }
 
         //Refused explicitly: a member already marked ACCEPTED keeps the requested status below,
         //so without this a MAYBE would be stored for someone who is in the group
         val notGoing = request.status == EventParticipationStatus.DISMISSED || request.status == EventParticipationStatus.MAYBE
-        require(!(isGroupMember && notGoing)) {
+        requireAllowed(!(isGroupMember && notGoing)) {
             "You joined this event, leave the group chat first"
         }
 
@@ -904,7 +906,7 @@ class EventService(
         //joining would show the full event to someone without a place. Whoever holds a place keeps it,
         //and a maybe that is already stored stays when the event fills up
         if (status == EventParticipationStatus.ACCEPTED || status == EventParticipationStatus.MAYBE) {
-            require(!eventsLookupService.isFullFor(event, requestingUser)) { "Event is full" }
+            requireAllowed(!eventsLookupService.isFullFor(event, requestingUser)) { "Event is full" }
         }
 
         //null = the write was a no-op (SEEN on an already answered event); nothing changed, nothing to push

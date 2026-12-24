@@ -57,7 +57,7 @@ Texts that keep their body (each step's diff shows the final list):
 
 ## Steps
 1. ✅ New exceptions and helpers, `requireOrLog` and `chatError` use them, unit test for the handler. 3 files. Check: compile. No visible change.
-2. Mark the texts in `ChatService`, `EventService`, `MessageService`, `FriendsService`. 4 files. Check: compile. No visible change.
+2. ✅ Mark the texts in `ChatService`, `EventService`, `MessageService`, `FriendsService`. 4 files. Check: compile. No visible change.
 3. Mark the texts in `UserService`, `UserLookupService`, `AuthService`, `EmailService`, `SchneaggguessDailyService`. 5 files. Check: compile.
 4. Turn the default around: `GlobalExceptionHandler`, `application.properties`, handler unit test, `api_test.py`. 4 files. `api_test.py` then checks two things per refusal: the empty body, and the reason in the server log. Check: Docker tests (unit, api, e2e). Rollback: revert this one commit.
 
