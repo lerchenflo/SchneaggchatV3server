@@ -1,5 +1,5 @@
 # Free movement in Salt! and Schneaggman (server) - Plan
-Status: in progress · Date: 2026-12-24 · App plan: `docs/free-movement-plan.md` in the app repository
+Status: done · Date: 2026-12-24 · App plan: `docs/free-movement-plan.md` in the app repository
 
 ## Goal
 The app moves its own snail by itself and sends where it is; the server checks it. Until now the server moved everybody tile by tile, so every start, stop and turn came late.

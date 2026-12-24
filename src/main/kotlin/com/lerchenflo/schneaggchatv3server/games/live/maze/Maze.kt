@@ -1,6 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.games.live.maze
 
+import com.lerchenflo.schneaggchatv3server.games.live.walk.Spot
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class MazeDirection(val row: Int, val column: Int) {
     UP(-1, 0), DOWN(1, 0), LEFT(0, -1), RIGHT(0, 1);
@@ -59,6 +61,11 @@ object Maze {
     private val HOUSE_TILES: Set<Int> = HOUSE.toSet() + DOOR_TILE
 
     fun tileAt(row: Int, column: Int): Int = row * COLUMNS + column
+
+    fun spotOf(tile: Int) = Spot((tile % COLUMNS).toDouble(), (tile / COLUMNS).toDouble())
+
+    /** The one its middle is on. */
+    fun tileOf(spot: Spot): Int = tileAt(spot.y.roundToInt(), spot.x.roundToInt().mod(COLUMNS))
 
     fun charAt(tile: Int): Char = LAYOUT[tile / COLUMNS][tile % COLUMNS]
 

@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.salt
 
-import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeDirection
+import com.lerchenflo.schneaggchatv3server.games.live.walk.Spot
+import kotlin.math.roundToInt
 
 /**
  * The farm: the garden with the bell in the middle, above it kitchen, cheese cellar and barn, below it
@@ -49,6 +50,13 @@ object SaltMap {
 
     fun isWall(tile: Int): Boolean = TILES[tile] == WALL
 
-    /** Null: a wall. There are walls all around, so nobody gets out. */
-    fun neighbour(tile: Int, direction: MazeDirection): Int? = (tile + direction.row * COLUMNS + direction.column).takeUnless(::isWall)
+    fun tileAt(row: Int, column: Int): Int = row * COLUMNS + column
+
+    fun spotOf(tile: Int) = Spot((tile % COLUMNS).toDouble(), (tile / COLUMNS).toDouble())
+
+    /** The one the middle is on. */
+    fun tileOf(spot: Spot): Int = tileAt(spot.y.roundToInt(), spot.x.roundToInt())
+
+    /** Within the walls that are all around. */
+    fun contains(spot: Spot): Boolean = spot.x in 1.0..COLUMNS - 2.0 && spot.y in 1.0..LAYOUT.size - 2.0
 }

@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.salt
 
-import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeStep
+import com.lerchenflo.schneaggchatv3server.games.live.walk.SnailAt
 
 enum class SaltPhase { PLAY, MEETING, RESULT }
 
@@ -33,9 +33,7 @@ sealed class SaltFrame(val t: String) {
         val meetingSeconds: Int,
     ) : SaltFrame("start")
 
-    data class Steps(val steps: List<MazeStep>) : SaltFrame("steps")
-
-    /** Slime the receiver has not seen being made. */
+    /** Slime that is new for the receiver. */
     data class Trails(val pieces: List<TrailPiece>) : SaltFrame("trails")
 
     data class Gone(val ids: List<Int>) : SaltFrame("gone")
@@ -65,7 +63,7 @@ sealed class SaltFrame(val t: String) {
 
     data class VoteEnd(val votes: List<Vote>, val outId: Int?, val wasImpostor: Boolean?, val nextAt: Long) : SaltFrame("voteEnd")
 
-    data class Back(val startsAt: Long, val players: List<Place>, val outIds: List<Int>, val saltAt: Long?, val bellLeft: Int) : SaltFrame("back")
+    data class Back(val startsAt: Long, val players: List<SnailAt>, val outIds: List<Int>, val saltAt: Long?, val bellLeft: Int) : SaltFrame("back")
 
     /** [aliveIds] is what the receiver may know: the living only hear of a loss at the next meeting. */
     data class Snapshot(
@@ -83,7 +81,6 @@ sealed class SaltFrame(val t: String) {
         val sabotageAt: Long?,
         val bellLeft: Int,
         val meetingSeconds: Int,
-        val steps: List<MazeStep>,
         val busy: List<Busy>,
         val aliveIds: List<Int>,
         val puddles: List<Puddle>,
@@ -103,13 +100,11 @@ sealed class SaltFrame(val t: String) {
         val standings: List<Standing>,
     ) : SaltFrame("matchEnd")
 
-    /** [tile] is null for somebody the receiver does not see. */
-    data class Player(val id: Int, val userId: String, val tile: Int?)
+    /** [x] and [y] are null for somebody the receiver does not see. */
+    data class Player(val id: Int, val userId: String, val x: Double?, val y: Double?)
 
     /** Snail [id] has left [tile] towards [to]. */
     data class TrailPiece(val id: Int, val tile: Int, val to: Int, val at: Long)
-
-    data class Place(val id: Int, val tile: Int)
 
     data class Task(val station: Int, val isDone: Boolean)
 

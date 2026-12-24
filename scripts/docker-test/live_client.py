@@ -387,20 +387,76 @@ def play_who_match(player, think=(.5, 3)):
         player.game(t='assign', round=played, guesses=dict(zip(texts, random.sample(others, len(others)))), isDone=True)
 
 
-def play_maze_match(player, think=(.1, .5)):
-    """Turns at random in every round until the match ends; the matchEnd payload, None when it stopped."""
-    seen, played = match_frames(player), 0
-    while True:
-        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played)
-                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 60, seen)
-        if frame is None or frame['type'] == 'lobby':
-            return None
-        if frame['payload']['t'] == 'matchEnd':
-            return frame['payload']
-        played, ends_at = frame['payload']['round'], frame['payload']['endsAt'] / 1000
-        time.sleep(max(0, frame['payload']['startsAt'] / 1000 - time.time()))
-        while time.time() < ends_at and player.wait_game('roundEnd', random.uniform(*think), start=seen, round=played) is None:
-            player.game(t='turn', round=played, direction=random.choice(('UP', 'DOWN', 'LEFT', 'RIGHT')))
+class Feet:
+    """Walks from tile to tile like the app does, by itself, and reports where it is every 50 ms."""
+
+    def __init__(self, player, columns):
+        self.player, self.columns = player, columns
+        self.x = self.y = self.put = 0
+        self.free_at = float('inf')
+
+    def place(self, put):
+        self.x, self.y, self.put, self.free_at = put['x'], put['y'], put['number'], put['at'] / 1000
+
+    def tile(self):
+        return round(self.y) * self.columns + round(self.x) % self.columns
+
+    def step(self, tile, seconds_per_tile):
+        """To the middle of a neighbour, also through a tunnel."""
+        row, column = divmod(tile, self.columns)
+        if abs(column - self.x) > self.columns / 2:
+            column += self.columns if column < self.x else -self.columns
+        from_x, from_y = self.x, self.y
+        began, seconds = time.time(), math.hypot(column - from_x, row - from_y) * seconds_per_tile
+        while seconds:
+            time.sleep(.05)
+            part = min(1, (time.time() - began) / seconds)
+            x = from_x + (column - from_x) * part
+            self.x, self.y = (x + .5) % self.columns - .5, from_y + (row - from_y) * part
+            self.player.game(t='move', x=round(self.x, 2), y=round(self.y, 2), put=self.put)
+            if part == 1:
+                break
+
+
+def play_maze_match(player):
+    """Walks at random in every round until the match ends; the matchEnd payload, None when it stopped."""
+    read, feet, own, scared_until = match_frames(player), Feet(player, 19), None, 0
+    until = time.time() + 900
+
+    def look():
+        nonlocal read, own, scared_until
+        frames = player.socket.frames
+        while read < len(frames):
+            frame = frames[read]
+            read += 1
+            if frame['type'] == 'lobby' and frame['phase'] == 'LOBBY' and own:
+                return {'t': 'stopped'}
+            p = frame['payload'] if frame['type'] == 'game' else {'t': None}
+            if p['t'] in ('roundStart', 'snapshot'):
+                own = next(a for a in p['actors'] if a['userId'] == player.id)
+                look.maze, feet.free_at = ''.join(p['maze']), float('inf')
+            elif p['t'] == 'put':
+                feet.place(p)
+            elif p['t'] == 'power':
+                scared_until = p['until'] / 1000
+            elif p['t'] == 'roundEnd' or p['t'] == 'caught' and p['id'] == own['id']:
+                feet.free_at = float('inf')
+            elif p['t'] == 'matchEnd':
+                return p
+        return None
+
+    while time.time() < until:
+        end = look()
+        if end:
+            return end if end['t'] == 'matchEnd' else None
+        if time.time() < feet.free_at:
+            time.sleep(.05)
+            continue
+        row, column = divmod(feet.tile(), 19)
+        ways = [r * 19 + c % 19 for r, c in ((row - 1, column), (row + 1, column), (row, column - 1), (row, column + 1))]
+        is_open = lambda tile: look.maze[tile] not in '#=' or look.maze[tile] == '=' and not own['isRunner'] and tile < feet.tile()
+        feet.step(random.choice([tile for tile in ways if is_open(tile)]), .19 if own['isRunner'] else .32 if time.time() < scared_until else .2)
+    return None
 
 
 def play_chess_match(player, think=(.5, 3), max_moves=None):
@@ -432,10 +488,9 @@ def play_chess_match(player, think=(.5, 3), max_moves=None):
 class SaltEyes:
     """What one player of "Salz!" knows from the frames: the farm, who is where, the own tasks."""
     COLUMNS = 27
-    WAYS = {'UP': -COLUMNS, 'DOWN': COLUMNS, 'LEFT': -1, 'RIGHT': 1}
 
     def __init__(self, player, seen):
-        self.player, self.read = player, seen
+        self.player, self.read, self.feet = player, seen, Feet(player, self.COLUMNS)
         self.phase, self.places, self.end, self.start, self.voted = None, {}, None, None, False
         self.tasks, self.partners, self.alive, self.is_out, self.salt_at, self.starts_at = [], [], [], False, None, 0
 
@@ -453,15 +508,17 @@ class SaltEyes:
         if kind in ('start', 'snapshot'):
             self.start, self.phase, self.starts_at = p, p.get('phase', 'PLAY'), p['startsAt']
             self.me = next(x['id'] for x in p['players'] if x['userId'] == self.player.id)
-            self.places = {x['id']: x['tile'] for x in p['players'] if x['tile'] is not None}
+            self.places = {x['id']: (x['x'], x['y']) for x in p['players'] if x['x'] is not None}
             self.tasks = [t['station'] for t in p['tasks'] if not t['isDone']]
             self.partners, self.alive, self.salt_at = p['partnerIds'], [x['id'] for x in p['players']], p['saltAt']
         if kind == 'back':
             self.phase, self.starts_at, self.salt_at, self.voted = 'PLAY', p['startsAt'], p['saltAt'], False
-            self.places = {x['id']: x['tile'] for x in p['players']}
-        for step in p.get('steps', ()):
-            self.places[step['id']] = step['to']
-        if kind == 'gone':
+            self.places = {x['id']: (x['x'], x['y']) for x in p['players']}
+        for snail in p.get('snails', ()):
+            self.places[snail['id']] = (snail['x'], snail['y'])
+        if kind == 'put':
+            self.feet.place(p)
+        elif kind == 'gone':
             for i in p['ids']:
                 self.places.pop(i, None)
         elif kind == 'taskDone':
@@ -481,16 +538,15 @@ class SaltEyes:
         return ''.join(self.start['map']).index(str(char))
 
     def way_to(self, target):
-        """The next direction, None when already there."""
-        farm, here = ''.join(self.start['map']), self.places[self.me]
+        """The next tile, None when already there."""
+        farm, here = ''.join(self.start['map']), self.feet.tile()
         found, waiting = {target: None}, [target]
         for tile in waiting:
             if tile == here:
                 return found[here]
-            for name, back in (('UP', 'DOWN'), ('DOWN', 'UP'), ('LEFT', 'RIGHT'), ('RIGHT', 'LEFT')):
-                other = tile + self.WAYS[name]
+            for other in (tile - self.COLUMNS, tile + self.COLUMNS, tile - 1, tile + 1):
                 if farm[other] != '#' and other not in found:
-                    found[other] = back
+                    found[other] = tile
                     waiting.append(other)
 
     def go_to(self, target, seconds=20):
@@ -500,21 +556,21 @@ class SaltEyes:
             self.look()
             if self.end or self.phase != 'PLAY':
                 return False
+            if time.time() < self.feet.free_at:
+                time.sleep(.05)
+                continue
             way = self.way_to(target)
-            self.player.game(t='walk', direction=way)
             if way is None:
-                time.sleep(.4)
                 return True
-            time.sleep(.1)
+            self.feet.step(way, .21)
             self.salt_somebody()
         return False
 
     def salt_somebody(self):
         if self.salt_at is None or self.is_out or time.time() * 1000 < self.salt_at:
             return
-        row, column = divmod(self.places[self.me], self.COLUMNS)
-        for i, tile in self.places.items():
-            if i != self.me and i not in self.partners and math.hypot(tile // self.COLUMNS - row, tile % self.COLUMNS - column) <= 1:
+        for i, (x, y) in self.places.items():
+            if i != self.me and i not in self.partners and math.hypot(x - self.feet.x, y - self.feet.y) <= 1:
                 self.player.game(t='salt', id=i)
                 self.salt_at += 1000  # not again before the answer is there
                 return

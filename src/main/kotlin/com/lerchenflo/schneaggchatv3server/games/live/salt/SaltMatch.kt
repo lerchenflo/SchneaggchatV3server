@@ -4,12 +4,15 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
-import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeDirection
 import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeRound
-import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeStep
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import com.lerchenflo.schneaggchatv3server.games.live.walk.PositionsFrame
+import com.lerchenflo.schneaggchatv3server.games.live.walk.PutFrame
+import com.lerchenflo.schneaggchatv3server.games.live.walk.Spot
+import com.lerchenflo.schneaggchatv3server.games.live.walk.ofSnail
+import com.lerchenflo.schneaggchatv3server.games.live.walk.rounded
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
@@ -36,7 +39,6 @@ class SaltMatch(
         var seenIds = emptySet<Int>()
         val puddles = mutableSetOf<SaltFrame.Puddle>()
 
-        /** Seen being made, or found later. */
         val trails = mutableSetOf<SaltFrame.TrailPiece>()
     }
 
@@ -46,6 +48,7 @@ class SaltMatch(
     /** Everything on the farm has happened until then. */
     private var time = now()
     private val actors = cast(playerIds)
+    private var lastPutNumber = 0
     private val views = actors.map(::View) + View(null)
     private val puddles = mutableListOf<SaltFrame.Puddle>()
 
@@ -79,13 +82,44 @@ class SaltMatch(
         val homes = SaltMap.STARTS.shuffled(random)
         return ids.mapIndexed { id, userId ->
             val tasks = SaltMap.STATIONS.keys.shuffled(random).take(setup.tasks).map(::SaltTask)
-            SaltActor(id, userId, userId in impostors, tasks, homes[id], startsAt).also { if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS }
+            SaltActor(id, userId, userId in impostors, tasks, homes[id]).also { if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS }
         }
     }
 
-    override fun start() = views.forEach { view ->
-        view.seenIds = visibleTo(view).map { it.id }.toSet()
-        send(view, startFor(view))
+    override fun start() {
+        views.forEach { view ->
+            view.seenIds = visibleTo(view).map { it.id }.toSet()
+            send(view, startFor(view))
+        }
+        actors.forEach { put(it, startsAt) }
+    }
+
+    // ── Walking ──
+
+    /** Moves from before the newest [put] were still on the way. */
+    private fun move(actor: SaltActor, spot: Spot, putNumber: Int) {
+        val time = now()
+        if (phase != SaltPhase.PLAY || time < startsAt || putNumber != actor.putNumber) return
+        if (!actor.walker.goTo(spot, SaltActor.MILLIS_PER_TILE)) put(actor, time)
+    }
+
+    /** Tells the player that the server has decided where the snail is. */
+    private fun put(actor: SaltActor, at: Long) {
+        actor.putNumber = ++lastPutNumber
+        sendPut(actor, at)
+    }
+
+    private fun sendPut(actor: SaltActor, at: Long) {
+        val (x, y) = actor.walker.goal.rounded()
+        context.send(actor.userId, PutFrame(actor.putNumber, x, y, at))
+    }
+
+    private fun walk(actor: SaltActor) {
+        val (spot, tile) = actor.spot to actor.tile
+        actor.walker.walk(time, MazeRound.TICK_MS, SaltActor.MILLIS_PER_TILE, canCatchUp = true)
+        if (actor.tile != tile && !actor.isOut) trails += SaltFrame.TrailPiece(actor.id, tile, actor.tile, time)
+        actor.hasMoved = actor.spot != spot
+        actor.work?.let { if (!actor.isAt(SaltMap.STATIONS.getValue(it.station))) setWork(actor, null) }
     }
 
     // ── Input ──
@@ -94,7 +128,7 @@ class SaltMatch(
         val actor = actorOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
-            "walk" -> (if (fields.has("direction")) fields.enum<MazeDirection>("direction") else null).let { if (phase == SaltPhase.PLAY) actor.walk(it) }
+            "move" -> move(actor, Spot(fields.double("x"), fields.double("y")), fields.int("put"))
             "taskStart" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { startTask(actor, it) } }
             "taskDone" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { finishTask(actor, it) } }
             "salt" -> fields.int("id").let { inPhase(actor, SaltPhase.PLAY) { salt(actor, it) } }
@@ -117,7 +151,7 @@ class SaltMatch(
         val isOpen = actor.tasks.any { it.station == station && !it.isDone }
         when {
             !isOpen -> refuseTo(actor, BAD_TASK)
-            !actor.isStanding(now()) || actor.step.to != SaltMap.STATIONS[station] -> refuseTo(actor, TOO_FAR)
+            !actor.isAt(SaltMap.STATIONS.getValue(station)) -> refuseTo(actor, TOO_FAR)
             else -> setWork(actor, SaltWork(station, now()))
         }
     }
@@ -137,21 +171,24 @@ class SaltMatch(
         views.filter { actor.id in it.seenIds }.forEach { send(it, SaltFrame.Busy(actor.id, work?.station)) }
     }
 
+    /** The view of the impostor counts: the others are where the impostor's app shows them. */
     private fun salt(actor: SaltActor, id: Int) {
         val time = now()
         if (!actor.isImpostor || actor.isOut || time < actor.saltAt) return refuseTo(actor, NOT_READY)
-        val victim = living.find { it.id == id && !it.isImpostor && actor.distanceTo(it, time) <= SALT_TILES + LAG_TILES && SaltSight.canSee(actor, it, time) } ?: return refuseTo(actor, TOO_FAR)
+        val victim = living.find { it.id == id && !it.isImpostor && canReach(actor, it.walker.shownSpot(time)) } ?: return refuseTo(actor, TOO_FAR)
         actor.saltedCount++
         actor.saltAt = time + SALT_PAUSE_MS
-        puddles += SaltFrame.Puddle(victim.id, victim.step.to)
+        puddles += SaltFrame.Puddle(victim.id, victim.tile)
         lose(victim, SaltEndReason.SALTED)
         for (view in views) {
             val viewer = view.actor
             if (viewer == null || viewer.isOut || viewer === actor) send(view, SaltFrame.Salted(victim.id, actor.id.takeIf { viewer != null }))
         }
         context.send(actor.userId, SaltFrame.SaltAt(actor.saltAt))
-        showChanges(emptyList())
+        showChanges()
     }
+
+    private fun canReach(actor: SaltActor, place: Spot): Boolean = actor.distanceTo(place) <= SALT_TILES + LAG_TILES && SaltSight.canSee(actor.spot, place)
 
     private fun startSabotage(actor: SaltActor, kind: SaltSabotage) {
         val time = now()
@@ -166,13 +203,13 @@ class SaltMatch(
     private fun report(actor: SaltActor) {
         if (actor.isOut) return refuseTo(actor, NOT_READY)
         val known = views.first { it.actor === actor }.puddles
-        val puddle = known.filter { actor.distanceTo(it.tile, now()) <= REPORT_TILES + LAG_TILES && SaltSight.canSee(actor, it.tile) }.minByOrNull { actor.distanceTo(it.tile, now()) }
+        val puddle = known.filter { actor.distanceTo(it.tile) <= REPORT_TILES + LAG_TILES && SaltSight.canSee(actor.spot, it.tile) }.minByOrNull { actor.distanceTo(it.tile) }
         if (puddle == null) refuseTo(actor, TOO_FAR) else startMeeting(actor, puddle)
     }
 
     private fun ringBell(actor: SaltActor) {
         if (actor.isOut || actor.bellLeft == 0 || now() < startsAt + BELL_BLOCKED_MS) return refuseTo(actor, NOT_READY)
-        if (!actor.isStanding(now()) || actor.step.to != SaltMap.BELL) return refuseTo(actor, TOO_FAR)
+        if (!actor.isAt(SaltMap.BELL)) return refuseTo(actor, TOO_FAR)
         actor.bellLeft--
         startMeeting(actor, puddle = null)
     }
@@ -226,7 +263,7 @@ class SaltMatch(
         startsAt = time + LEAD_MS
         val homes = SaltMap.STARTS.shuffled(random)
         actors.forEach {
-            it.placeAt(homes[it.id], startsAt)
+            it.placeAt(homes[it.id])
             if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS
         }
         for (view in views) {
@@ -234,16 +271,15 @@ class SaltMatch(
             view.puddles.clear()
             view.trails.clear()
             view.seenIds = visible.map { it.id }.toSet()
-            send(view, SaltFrame.Back(startsAt, visible.map { SaltFrame.Place(it.id, it.step.to) }, knownOutIds.toList(), saltAtOf(view), view.actor?.bellLeft ?: 0))
+            send(view, SaltFrame.Back(startsAt, visible.map { it.spot.ofSnail(it.id) }, knownOutIds.toList(), saltAtOf(view), view.actor?.bellLeft ?: 0))
         }
+        actors.forEach { put(it, startsAt) }
     }
 
     // ── Connections ──
 
     override fun onDisconnect(userId: ObjectId) {
-        val actor = actorOf(userId) ?: return
-        actor.presence.lost(now())
-        actor.walk(null)
+        actorOf(userId)?.presence?.lost(now())
     }
 
     override fun onLeave(userId: ObjectId) {
@@ -254,6 +290,8 @@ class SaltMatch(
         val actor = actorOf(userId)
         actor?.presence?.back()
         context.send(userId, snapshotFor(views.first { it.actor === actor }))
+        // With the number it already has: an app that was there all the time goes on walking
+        if (actor != null && phase == SaltPhase.PLAY) sendPut(actor, maxOf(now(), startsAt))
     }
 
     /** Can watch as a ghost after coming back. */
@@ -293,10 +331,8 @@ class SaltMatch(
             time += MazeRound.TICK_MS
             if (sabotage.let { it != null && time >= it.until }) sabotage = null
             trails.removeIf { it.at <= time - TRAIL_MS }
-            val steps = actors.mapNotNull { it.advance(time) }
-            trails += piecesOf(steps)
-            showChanges(steps)
-            steps.filter { it.from != it.to }.forEach { setWork(actors[it.id], null) }
+            actors.forEach(::walk)
+            showChanges(actors.filter { it.hasMoved })
         }
     }
 
@@ -334,7 +370,7 @@ class SaltMatch(
     private fun visibleTo(view: View): List<SaltActor> {
         val viewer = view.actor
         if (viewer == null || viewer.isOut) return actors
-        return living.filter { it === viewer || viewer.distanceTo(it, time) <= sightOf(viewer) && SaltSight.canSee(viewer, it, time) }
+        return living.filter { it === viewer || viewer.distanceTo(it.spot) <= sightOf(viewer) && SaltSight.canSee(viewer.spot, it.spot) }
     }
 
     private fun sightOf(viewer: SaltActor): Double = when {
@@ -343,29 +379,24 @@ class SaltMatch(
         else -> SIGHT
     }
 
-    private fun showChanges(newSteps: List<MazeStep>) = views.forEach { view ->
+    private fun showChanges(moved: List<SaltActor> = emptyList()) = views.forEach { view ->
         val visible = visibleTo(view)
         val ids = visible.map { it.id }.toSet()
         val entered = visible.filter { it.id !in view.seenIds }
         val gone = view.seenIds - ids
-        val steps = entered.flatMap { listOfNotNull(it.step, it.next) } + newSteps.filter { it.id in ids && it.id in view.seenIds }
+        val shown = visible.filter { it in entered || it in moved }
         view.seenIds = ids
         if (gone.isNotEmpty()) send(view, SaltFrame.Gone(gone.toList()))
-        if (steps.isNotEmpty()) send(view, SaltFrame.Steps(steps))
+        if (shown.isNotEmpty()) send(view, PositionsFrame(time, shown.map { it.spot.ofSnail(it.id) }))
         entered.forEach { actor -> actor.work?.let { send(view, SaltFrame.Busy(actor.id, it.station)) } }
         findPuddles(view).forEach { send(view, it) }
-        view.trails += piecesOf(steps)
         findTrails(view).takeIf { it.isNotEmpty() }?.let { send(view, SaltFrame.Trails(it)) }
     }
 
     /** The new ones in sight. They stay known until the next meeting. */
     private fun findPuddles(view: View): List<SaltFrame.Puddle> = puddles.filter { isInSight(view, it.tile, it.tile) }.filter(view.puddles::add)
 
-    /** Ghosts leave none. */
-    private fun piecesOf(steps: List<MazeStep>): List<SaltFrame.TrailPiece> =
-        steps.filter { it.from != it.to && !actors[it.id].isOut }.map { SaltFrame.TrailPiece(it.id, it.from, it.to, it.at) }
-
-    /** The new ones in sight, without what was sent as a step. */
+    /** The new ones in sight, own ones too. */
     private fun findTrails(view: View): List<SaltFrame.TrailPiece> {
         view.trails.removeIf { it.at <= time - TRAIL_MS }
         return trails.filter { it !in view.trails && isInSight(view, it.tile, it.to) }.onEach(view.trails::add)
@@ -375,7 +406,7 @@ class SaltMatch(
     private fun isInSight(view: View, tile: Int, end: Int): Boolean {
         val viewer = view.actor
         if (viewer == null || viewer.isOut) return true
-        return viewer.distanceTo(tile, time) <= sightOf(viewer) && (SaltSight.canSee(viewer, tile) || SaltSight.canSee(viewer, end))
+        return viewer.distanceTo(tile) <= sightOf(viewer) && (SaltSight.canSee(viewer.spot, tile) || SaltSight.canSee(viewer.spot, end))
     }
 
     // ── Frames ──
@@ -384,7 +415,7 @@ class SaltMatch(
 
     private fun outIds(): Set<Int> = actors.filter { it.isOut }.map { it.id }.toSet()
 
-    private fun send(view: View, frame: SaltFrame) {
+    private fun send(view: View, frame: Any) {
         val actor = view.actor
         if (actor != null) context.send(actor.userId, frame) else context.broadcastTo(frame) { actorOf(it) == null }
     }
@@ -402,7 +433,10 @@ class SaltMatch(
         return actors.filter { it.isImpostor && it !== viewer }.map { it.id }
     }
 
-    private fun playersFor(view: View) = actors.map { SaltFrame.Player(it.id, it.hex, it.step.to.takeIf { _ -> it.id in view.seenIds }) }
+    private fun playersFor(view: View) = actors.map { actor ->
+        val spot = actor.spot.rounded().takeIf { actor.id in view.seenIds }
+        SaltFrame.Player(actor.id, actor.hex, spot?.x, spot?.y)
+    }
 
     private fun tasksOf(view: View) = view.actor?.tasks.orEmpty().map { SaltFrame.Task(it.station, it.isDone) }
 
@@ -427,9 +461,6 @@ class SaltMatch(
         view.seenIds = visible.map { it.id }.toSet()
         findPuddles(view)
         findTrails(view)
-        val steps = visible.flatMap { listOfNotNull(it.step, it.next) }
-        val shownBySteps = piecesOf(steps).toSet()
-        view.trails += shownBySteps
         val start = startFor(view)
         val seesAll = view.actor.let { it == null || it.isOut }
         return SaltFrame.Snapshot(
@@ -447,11 +478,10 @@ class SaltMatch(
             sabotageAt = start.sabotageAt,
             bellLeft = start.bellLeft,
             meetingSeconds = start.meetingSeconds,
-            steps = steps,
             busy = visible.mapNotNull { actor -> actor.work?.let { SaltFrame.Busy(actor.id, it.station) } },
             aliveIds = actors.map { it.id } - (if (seesAll) outIds() else knownOutIds),
             puddles = view.puddles.toList(),
-            trails = view.trails - shownBySteps,
+            trails = view.trails.toSet(),
             meeting = meeting?.frame,
             said = meeting?.said.orEmpty(),
             votedIds = meeting?.votedIds.orEmpty(),
@@ -480,7 +510,7 @@ class SaltMatch(
         const val SALT_TILES = 1.5
         const val REPORT_TILES = 2.0
 
-        /** The app shows everything a moment later, and what it sends takes a moment. */
+        /** What the app sends takes a moment. */
         const val LAG_TILES = 0.3
         const val LAG_MS = 300L
 

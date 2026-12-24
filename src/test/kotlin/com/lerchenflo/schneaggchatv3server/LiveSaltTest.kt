@@ -1,16 +1,18 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeDirection
-import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltActor
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltFrame
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltMap
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltMeeting
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltSight
-import org.bson.types.ObjectId
+import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltWays
+import com.lerchenflo.schneaggchatv3server.games.live.walk.Spot
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
-import kotlin.math.hypot
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -38,7 +40,7 @@ class LiveSaltTest {
     private val matchEnd: JsonNode get() = watcher.games("matchEnd").single()
 
     private fun LivePlayer.act(t: String, more: String = "") = game("""{"t":"$t"$more}""")
-    private fun LivePlayer.walk(direction: MazeDirection?) = act("walk", ""","direction":${direction?.let { "\"$it\"" }}""")
+    private fun LivePlayer.move(to: Spot, put: Int = games("put").last().int("number")!!) = act("move", ""","x":${to.x},"y":${to.y},"put":$put""")
     private fun LivePlayer.salt(victim: LivePlayer) = act("salt", ""","id":${victim.number}""")
     private fun LivePlayer.vote(target: LivePlayer?) = act("vote", ""","id":${target?.number}""")
     private fun LivePlayer.say(text: String) = act("say", ""","text":"$text"""")
@@ -52,30 +54,27 @@ class LiveSaltTest {
         world.pass(4_000)
     }
 
-    /** Where the player goes to right now, as spectators see it. */
-    private fun tileOf(player: LivePlayer): Int {
-        val id = player.number
-        val frames = watcher.all("game").map { it.get("payload") }
-        val back = frames.indexOfLast { it.text("t") == "back" }
-        val steps = frames.drop(back + 1).filter { it.text("t") == "steps" }.flatMap { it.get("steps").toList() }
-        return steps.lastOrNull { it.int("id") == id }?.int("to")
-            ?: (if (back >= 0) frames[back] else watcher.start).get("players").toList().first { it.int("id") == id }.int("tile")!!
-    }
-
+    private fun neighbour(tile: Int, direction: MazeDirection): Int? = (tile + direction.row * SaltMap.COLUMNS + direction.column).takeUnless(SaltMap::isWall)
+    private fun JsonNode.spot() = Spot(get("x").doubleValue(), get("y").doubleValue())
     private fun JsonNode.long(name: String): Long = get(name).longValue()
 
-    /** Snail, tile, next tile, time; null for standing still. */
-    private fun pieceOf(step: JsonNode): List<Long>? = listOf("id", "from", "to", "at").map { step.long(it) }.takeIf { it[1] != it[2] }
-
-    /** Row and column of everybody, on the way between two tiles. Only before the first meeting. */
-    private fun placesNow(): Map<Int, Pair<Double, Double>> {
-        val steps = watcher.games("steps").flatMap { it.get("steps").toList() }.filter { it.get("at").longValue() <= world.time }.associateBy { it.int("id") }
-        return watcher.start.get("players").toList().associate { player ->
-            val step = steps[player.int("id")]
-            val (from, to) = (step ?: player).let { if (step == null) it.int("tile")!! to it.int("tile")!! else it.int("from")!! to it.int("to")!! }
-            val part = if (step == null || from == to) 1.0 else ((world.time - step.get("at").longValue()) / 210.0).coerceAtMost(1.0)
-            player.int("id")!! to (from / 27 + (to / 27 - from / 27) * part to from % 27 + (to % 27 - from % 27) * part)
+    /** Where everybody is, as spectators see it. */
+    private fun placesNow(): Map<Int, Spot> {
+        val places = watcher.start.get("players").toList().associate { it.int("id")!! to it.spot() }.toMutableMap()
+        for (frame in watcher.all("game").map { it.get("payload") }) when (frame.text("t")) {
+            "back" -> frame.get("players").toList().forEach { places[it.int("id")!!] = it.spot() }
+            "positions" -> frame.get("snails").toList().forEach { places[it.int("id")!!] = it.spot() }
         }
+        return places
+    }
+
+    private fun spotOf(player: LivePlayer): Spot = placesNow().getValue(player.number)
+    private fun tileOf(player: LivePlayer): Int = SaltMap.tileOf(spotOf(player))
+
+    /** What an app walks in 100 ms, straight to [target]. */
+    private fun stepTo(from: Spot, target: Spot): Spot {
+        val part = (100 / 210.0 / SaltWays.distance(from, target)).coerceAtMost(1.0)
+        return if (from == target) from else Spot(from.x + (target.x - from.x) * part, from.y + (target.y - from.y) * part)
     }
 
     private fun distances(target: Int): Map<Int, Int> {
@@ -83,21 +82,30 @@ class LiveSaltTest {
         val waiting = ArrayDeque(listOf(target))
         while (waiting.isNotEmpty()) {
             val tile = waiting.removeFirst()
-            MazeDirection.entries.mapNotNull { SaltMap.neighbour(tile, it) }.filter { it !in found }.forEach { found[it] = found.getValue(tile) + 1; waiting += it }
+            MazeDirection.entries.mapNotNull { neighbour(tile, it) }.filter { it !in found }.forEach { found[it] = found.getValue(tile) + 1; waiting += it }
         }
         return found
     }
 
-    /** All at once, each to an own target. */
+    /** All at once, each to the middle of an own target, from tile to tile. */
     private fun walkTo(vararg ways: Pair<LivePlayer, Int>) {
-        val open = ways.associate { (player, target) -> player to distances(target) }.toMutableMap()
+        class Walk(val distances: Map<Int, Int>, var spot: Spot, var next: Int)
+        val places = placesNow()
+        val open = ways.associate { (player, target) ->
+            val spot = places.getValue(player.number)
+            player to Walk(distances(target), spot, SaltMap.tileOf(spot))
+        }.toMutableMap()
         repeat(400) {
-            for ((player, distance) in open.toMap()) {
-                val tile = tileOf(player)
-                if (distance.getValue(tile) == 0) {
-                    player.walk(null)
-                    open -= player
-                } else player.walk(MazeDirection.entries.first { direction -> SaltMap.neighbour(tile, direction)?.let { distance.getValue(it) < distance.getValue(tile) } == true })
+            for ((player, walk) in open.toMap()) {
+                if (walk.spot == SaltMap.spotOf(walk.next)) {
+                    if (walk.distances.getValue(walk.next) == 0) {
+                        open -= player
+                        continue
+                    }
+                    walk.next = MazeDirection.entries.mapNotNull { neighbour(walk.next, it) }.minBy(walk.distances::getValue)
+                }
+                walk.spot = stepTo(walk.spot, SaltMap.spotOf(walk.next))
+                assertNull(player.move(walk.spot))
             }
             if (open.isEmpty()) return world.pass(500)
             world.pass(100)
@@ -135,15 +143,57 @@ class LiveSaltTest {
         assertTrue(SaltMap.STARTS.size >= 10)
         val floor = (0 until 27 * 27).filterNot(SaltMap::isWall)
         assertEquals(floor.toSet(), distances(SaltMap.BELL).keys)
-        assertTrue(floor.all { tile -> MazeDirection.entries.count { SaltMap.neighbour(tile, it) != null } >= 2 })
+        assertTrue(floor.all { tile -> MazeDirection.entries.count { neighbour(tile, it) != null } >= 2 })
         // Closing one door of a room never locks it: from the station the bell can still be reached
-        val doors = floor.filter { tile -> listOf(MazeDirection.UP to MazeDirection.DOWN, MazeDirection.LEFT to MazeDirection.RIGHT).any { (a, b) -> SaltMap.neighbour(tile, a) == null && SaltMap.neighbour(tile, b) == null } }
+        val doors = floor.filter { tile -> listOf(MazeDirection.UP to MazeDirection.DOWN, MazeDirection.LEFT to MazeDirection.RIGHT).any { (a, b) -> neighbour(tile, a) == null && neighbour(tile, b) == null } }
         for (door in doors) for (station in SaltMap.STATIONS.values - door) {
             val reached = hashSetOf(station)
             val waiting = ArrayDeque(reached)
-            while (waiting.isNotEmpty()) waiting.removeFirst().let { tile -> MazeDirection.entries.mapNotNull { SaltMap.neighbour(tile, it) }.filter { it != door && reached.add(it) }.forEach(waiting::add) }
+            while (waiting.isNotEmpty()) waiting.removeFirst().let { tile -> MazeDirection.entries.mapNotNull { neighbour(tile, it) }.filter { it != door && reached.add(it) }.forEach(waiting::add) }
             assertTrue(SaltMap.BELL in reached, "door $door, station $station")
         }
+    }
+
+    // ── Walking ──
+
+    @Test
+    fun `in any direction and around corners, but not into a wall`() {
+        assertEquals(listOf(Spot(2.2, 10.6)), SaltWays.between(Spot(1.0, 9.0), Spot(2.2, 10.6)))
+        assertEquals(listOf(Spot(7.2, 9.0)), SaltWays.between(Spot(5.0, 9.0), Spot(7.2, 9.0)))
+        assertEquals(listOf(Spot(5.0, 9.0), Spot(5.0, 11.0)), SaltWays.between(Spot(2.0, 9.0), Spot(5.0, 11.0)), "around the corner of a block")
+        // With 0.35 around the middle, as close to a corner as the app gets
+        assertEquals(listOf(Spot(2.26, 9.26)), SaltWays.between(Spot(2.0, 9.0), Spot(2.26, 9.26)))
+        assertNull(SaltWays.between(Spot(2.0, 9.0), Spot(3.0, 10.0)), "into a block")
+        assertNull(SaltWays.between(Spot(2.0, 9.0), Spot(2.0, 7.0)), "through the wall of a room")
+        listOf(Spot(0.4, 9.0), Spot(-3.0, 9.0), Spot(40.0, 9.0), Spot(1e300, 9.0)).forEach { assertNull(SaltWays.between(Spot(2.0, 9.0), it), "$it") }
+    }
+
+    @Test
+    fun `everybody gets a place, a refused way puts the snail back`() {
+        startMatch()
+        val snail = snails.first()
+        val home = spotOf(snail)
+        val put = snail.games("put").single()
+        assertEquals(home to world.time, put.spot() to put.long("at"))
+        assertTrue(watcher.games("put").isEmpty())
+
+        val near = MazeDirection.entries.firstNotNullOf { neighbour(SaltMap.tileOf(home), it) }.let(SaltMap::spotOf)
+        val between = Spot((home.x + near.x) / 2, (home.y + near.y) / 2)
+        assertNull(snail.move(between))
+        world.pass(200)
+        assertEquals(between, spotOf(snail))
+        assertNull(snail.move(Spot(1.0, 1.0)))
+        val refused = snail.games("put").last()
+        assertEquals(between, refused.spot())
+        assertNull(snail.move(home, put = put.int("number")!!), "on the way before it was put back")
+        world.pass(200)
+        assertEquals(between, spotOf(snail))
+
+        snail.connect()
+        assertEquals(refused.int("number") to between, snail.games("put").last().let { it.int("number") to it.spot() })
+        assertEquals("NOT_PLAYER", watcher.act("move", ""","x":5,"y":9,"put":1"""))
+        assertEquals("BAD_MESSAGE", snail.act("move", ""","x":5,"put":1"""))
+        assertEquals("BAD_MESSAGE", snail.act("walk", ""","direction":"UP""""))
     }
 
     // ── Start and roles ──
@@ -161,7 +211,7 @@ class LiveSaltTest {
         assertTrue(!watcher.start.get("isImpostor").booleanValue() && watcher.start.get("tasks").isEmpty)
         assertEquals(setOf(4), players.map { it.stations.toSet().size }.toSet())
         assertEquals(5 * 4, watcher.start.int("total"), "those of the impostors don't count")
-        assertEquals(7, watcher.start.get("players").toList().map { it.int("tile") }.toSet().size)
+        assertEquals(7, watcher.start.get("players").toList().map { it.spot() }.toSet().size)
     }
 
     @Test
@@ -185,8 +235,7 @@ class LiveSaltTest {
         assertEquals(station, watcher.games("busy").last().int("station"))
         world.pass(3_000)
         assertEquals("NOT_READY", snail.act("taskDone", ""","station":$station"""))
-        snail.walk(MazeDirection.entries.first { SaltMap.neighbour(station(station), it) != null })
-        world.pass(400)
+        walkTo(snail to MazeDirection.entries.firstNotNullOf { neighbour(station(station), it) })
         assertNull(watcher.games("busy").last().int("station"), "walking away stops it")
         assertEquals("BAD_TASK", snail.act("taskDone", ""","station":$station"""))
         snail.doTask(station)
@@ -290,9 +339,9 @@ class LiveSaltTest {
         val before = snail.games("gone").size
         world.pass(100)
         assertTrue(snail.games("gone").size > before)
-        val steps = snail.games("steps").size
+        val steps = snail.games("positions").size
         world.pass(12_000)
-        assertTrue(snail.games("steps").size > steps, "they are back with the light")
+        assertTrue(snail.games("positions").size > steps, "they are back with the light")
     }
 
     // ── Meetings ──
@@ -313,6 +362,8 @@ class LiveSaltTest {
         assertTrue(meeting.get("puddleOfId").isNull)
         assertEquals(world.time + 30_000, meeting.get("endsAt").longValue())
         assertEquals("WRONG_PHASE", impostor.salt(snail))
+        assertNull(snail.move(Spot(1.0, 9.0)), "nobody walks now, and that is no reason to complain")
+        assertEquals(1, snail.games("put").size)
         assertEquals("NOT_PLAYER", watcher.say("hello"))
 
         assertNull(snail.say(" It was\\nplayer3! "))
@@ -328,6 +379,7 @@ class LiveSaltTest {
         assertEquals(0, back.int("bellLeft"))
         assertEquals(world.time + 4_000, back.get("startsAt").longValue())
         assertEquals(5, back.get("players").size())
+        assertEquals(back.long("startsAt"), snail.games("put").last().long("at"))
         assertEquals(back.get("startsAt").longValue() + 20_000, impostor.games("back").single().get("saltAt").longValue())
         assertTrue(back.get("saltAt").isNull)
         world.pass(20_000)
@@ -382,8 +434,8 @@ class LiveSaltTest {
     fun `walls block the sight, doors and corners don't`() {
         fun tile(row: Int, column: Int) = row * 27 + column
         fun sees(from: Int, to: Int): Boolean {
-            fun actorAt(tile: Int) = SaltActor(0, ObjectId.get(), isImpostor = false, tasks = emptyList(), home = tile, startsAt = 0)
-            return SaltSight.canSee(actorAt(from), to) && SaltSight.canSee(actorAt(from), actorAt(to), time = 0)
+            val (eye, place) = SaltMap.spotOf(from) to SaltMap.spotOf(to)
+            return SaltSight.canSee(eye, to) && SaltSight.canSee(eye, place)
         }
         assertFalse(sees(tile(1, 6), tile(1, 10)), "the next room")
         assertFalse(sees(tile(7, 7), tile(9, 7)), "right behind a wall, near enough to report")
@@ -398,60 +450,86 @@ class LiveSaltTest {
         for (seed in 1..8) LiveSaltTest().checkSight(Random(seed))
     }
 
+    /** Snail, tile, next tile, time. */
+    private fun pieceOf(piece: JsonNode): List<Long> = listOf("id", "tile", "to", "at").map { piece.long(it) }
+
+    /** Also when the rounded places are a little off. */
+    private fun isSurelyInSight(eye: Spot, place: Spot): Boolean = around(eye).all { from -> around(place).all { SaltSight.isAnySideInSight(from, it) } }
+
+    private fun around(spot: Spot): List<Spot> = listOf(-ROUNDED, 0.0, ROUNDED).let { offsets -> offsets.flatMap { right -> offsets.map { Spot(spot.x + right, spot.y + it) } } }
+
     private fun checkSight(random: Random) {
         startMatch(7, """"impostors":"2"""")
-        val known = players.associateWith { player -> player.start.get("players").toList().filter { it.int("tile") != null }.map { it.int("id")!! }.toMutableSet() }
-        val read = players.associateWith { 0 }.toMutableMap()
+        val known = players.associateWith { player -> player.start.get("players").toList().filterNot { it.get("x").isNull }.map { it.int("id")!! }.toMutableSet() }
+        val read = (players + watcher).associateWith { 0 }.toMutableMap()
+        fun newFrames(player: LivePlayer): List<JsonNode> = player.received.drop(read.getValue(player)).also { read[player] = player.received.size }
+            .filter { it.text("type") == "game" }.map { it.get("payload") }
+        val places = mutableMapOf<Int, Spot>()
+        var hasEnded = false
+        val spots = players.associateWith(::spotOf).toMutableMap()
+        // Looked up once, there are thousands of frames
+        val numbers = players.associateWith { it.number }
+        val puts = players.associateWith { it.games("put").last().int("number")!! }.toMutableMap()
+        val (impostors, victims) = players.partition { it.isImpostor }
+        val angles = players.associateWith { random.nextDouble() * 2 * PI }.toMutableMap()
         val out = mutableSetOf<Int>()
         val slime = mutableListOf<List<Long>>()
         val pieces = players.associateWith { mutableSetOf<List<Long>>() }
         repeat(500) {
-            if (watcher.games("matchEnd").isNotEmpty() || watcher.games("meeting").isNotEmpty()) return
-            players.filter { random.nextInt(4) == 0 }.forEach { it.walk(MazeDirection.entries.random(random)) }
-            players.filter { it.isImpostor }.forEach { killer -> snails.forEach { killer.salt(it) } }
-            out += watcher.games("salted").map { it.int("id")!! }
-            val stepFrames = watcher.games("steps").size
+            if (hasEnded) return
+            players.forEach { player ->
+                if (random.nextInt(8) == 0) angles[player] = random.nextDouble() * 2 * PI
+                val (from, angle) = spots.getValue(player) to angles.getValue(player)
+                val to = Spot(from.x + cos(angle) * .47, from.y + sin(angle) * .47)
+                if (SaltWays.between(from, to) == null) angles[player] = random.nextDouble() * 2 * PI
+                else {
+                    spots[player] = to
+                    player.move(to, puts.getValue(player))
+                }
+            }
+            impostors.forEach { killer -> victims.forEach { killer.act("salt", ""","id":${numbers.getValue(it)}""") } }
             world.pass(100)
-            slime += watcher.games("steps").drop(stepFrames).flatMap { it.get("steps").toList() }.filter { it.int("id") !in out }.mapNotNull(::pieceOf)
-            val places = placesNow()
+            for (frame in newFrames(watcher)) when (frame.text("t")) {
+                "start" -> frame.get("players").toList().forEach { places[it.int("id")!!] = it.spot() }
+                "positions" -> frame.get("snails").toList().forEach { places[it.int("id")!!] = it.spot() }
+                "salted" -> out += frame.int("id")!!
+                "trails" -> slime += frame.get("pieces").toList().map(::pieceOf)
+                "matchEnd" -> hasEnded = true
+            }
             for (player in players) {
                 val found = mutableListOf<List<Long>>()
-                val frames = player.all("game").map { it.get("payload") }
-                for (frame in frames.drop(read.getValue(player))) when (frame.text("t")) {
-                    "steps" -> {
-                        known.getValue(player) += frame.get("steps").toList().map { it.int("id")!! }
-                        pieces.getValue(player) += frame.get("steps").toList().mapNotNull(::pieceOf)
-                    }
-                    "trails" -> frame.get("pieces").toList().map { listOf(it.long("id"), it.long("tile"), it.long("to"), it.long("at")) }.forEach { piece ->
+                val frames = newFrames(player)
+                for (frame in frames) when (frame.text("t")) {
+                    "positions" -> known.getValue(player) += frame.get("snails").toList().map { it.int("id")!! }
+                    "trails" -> frame.get("pieces").toList().map(::pieceOf).forEach { piece ->
                         assertTrue(piece in slime && pieces.getValue(player).add(piece), "a real one, and not twice")
                         assertTrue(piece[3] > world.time - 15_100)
                         found += piece
                     }
                     "gone" -> known.getValue(player) -= frame.ints("ids")
+                    "put" -> puts[player] = frame.int("number")!!
                     "busy" -> assertTrue(frame.int("id") in known.getValue(player))
                 }
-                read[player] = frames.size
-                if (player.number in out) {
+                val number = numbers.getValue(player)
+                if (number in out) {
                     assertEquals(7, known.getValue(player).size, "a ghost sees everybody")
                     continue
                 }
-                val (row, column) = places.getValue(player.number)
-                fun distanceOf(id: Int) = places.getValue(id).let { hypot(it.first - row, it.second - column) }
-                val sight = if (player.isImpostor) 7 else 6
+                val own = places.getValue(number)
+                fun distanceOf(id: Int) = SaltWays.distance(own, places.getValue(id))
+                val sight = if (player in impostors) 7.0 else 6.0
                 assertTrue(known.getValue(player).none { it in out }, "nobody alive sees a ghost")
-                val near = places.keys.filter { it !in out && distanceOf(it) <= sight }.toSet()
-                assertTrue(known.getValue(player).all { it in near }, "nobody far away")
-                assertEquals(emptyList(), near.filter { SaltSight.isAnySideInSight(row to column, places.getValue(it)) && it !in known.getValue(player) }, "everybody the app can show")
-                fun distanceOf(piece: List<Long>) = hypot(piece[1] / 27 - row, piece[1] % 27 - column)
-                // Between two tiles a gap may open for less than a tick
-                val isOnTile = row % 1 == 0.0 && column % 1 == 0.0
-                val young = slime.filter { isOnTile && it[3] in world.time - 14_900..world.time }
-                assertEquals(emptyList(), young.filter { it !in pieces.getValue(player) && distanceOf(it) <= sight && SaltSight.isAnySideInSight(row to column, (it[1] / 27).toDouble() to (it[1] % 27).toDouble()) }, "all slime in sight")
-                // In the 50 ms between two looks nobody gets further than a quarter of a tile
-                assertTrue(found.all { distanceOf(it) <= sight + .25 }, "none far away")
+                assertTrue(known.getValue(player).all { distanceOf(it) <= sight + ROUNDED }, "nobody far away")
+                val near = places.keys.filter { it !in out && distanceOf(it) <= sight - ROUNDED }
+                assertEquals(emptyList(), near.filter { it !in known.getValue(player) && isSurelyInSight(own, places.getValue(it)) }, "everybody the app can show")
+                fun distanceOf(piece: List<Long>) = SaltWays.distance(own, SaltMap.spotOf(piece[1].toInt()))
+                val young = slime.filter { it[3] >= world.time - 14_900 && it !in pieces.getValue(player) && distanceOf(it) <= sight - ROUNDED }
+                assertEquals(emptyList(), young.filter { isSurelyInSight(own, SaltMap.spotOf(it[1].toInt())) }, "all slime in sight")
+                // Found up to 50 ms ago
+                assertTrue(found.all { distanceOf(it) <= sight + .5 }, "none far away")
             }
         }
-        for (snail in snails.filter { it.number !in out }) assertTrue(snail.all("game").none { it.get("payload").text("t") in listOf("salted", "saltAt") })
+        for (snail in victims.filter { numbers.getValue(it) !in out }) assertTrue(snail.all("game").none { it.get("payload").text("t") in listOf("salted", "saltAt") })
     }
 
     @Test
@@ -464,10 +542,9 @@ class LiveSaltTest {
         fun snapshot(player: LivePlayer) = player.games("snapshot").last()
         assertTrue(victim.number in snapshot(far).ints("aliveIds"), "far has not heard of it")
         assertTrue(snapshot(far).get("puddles").isEmpty)
-        assertEquals(setOf(far.number), snapshot(far).get("steps").toList().map { it.int("id") }.toSet())
-        assertEquals(setOf(far.number), snapshot(far).get("players").toList().filter { it.int("tile") != null }.map { it.int("id") }.toSet())
+        assertEquals(setOf(far.number), snapshot(far).get("players").toList().filterNot { it.get("x").isNull }.map { it.int("id") }.toSet())
         assertTrue(victim.number !in snapshot(victim).ints("aliveIds"))
-        assertEquals(6, snapshot(victim).get("steps").toList().map { it.int("id") }.toSet().size)
+        assertEquals(6, snapshot(victim).get("players").toList().count { !it.get("x").isNull })
         assertTrue(snapshot(impostor).get("isImpostor").booleanValue())
         assertEquals(impostor.stations, snapshot(impostor).get("tasks").toList().map { it.int("station") })
         for (player in listOf(victim, far, near, watcher)) {
@@ -482,13 +559,12 @@ class LiveSaltTest {
         val (first, second) = snails
         walkTo(first to station(1), second to station(5))
         assertTrue(second.games("trails").none { frame -> frame.get("pieces").toList().any { it.int("id") == first.number && it.int("tile") == station(1) } })
-        first.walk(MazeDirection.LEFT)
-        world.pass(500)
+        walkTo(first to station(1) - 1)
+        assertTrue(first.games("trails").flatMap { it.get("pieces").toList() }.any { it.int("id") == first.number && it.int("tile") == station(1) }, "own slime too")
         first.disconnect(); first.connect()
         val snapshot = first.games("snapshot").last()
         val left = snapshot.get("trails").toList().filter { it.int("id") == first.number }
         assertTrue(station(1) in left.map { it.int("tile") })
-        assertTrue(left.none { piece -> snapshot.get("steps").toList().any { it.long("at") == piece.long("at") && it.int("id") == first.number } }, "not twice")
         world.pass(15_500)
         first.disconnect(); first.connect()
         assertTrue(first.games("snapshot").last().get("trails").isEmpty, "gone after 15 s")
@@ -517,7 +593,7 @@ class LiveSaltTest {
     @Test
     fun `no frame of a client ends the match of the others`() = world.surviveHostileInput(
         "SALT_LIVE", everybody.take(6), watcher, "start", settings = """{"meetingSeconds":"30"}""",
-        HostileFrame("walk", "direction" to { MazeDirection.entries.map { "\"$it\"" } + "null" }),
+        HostileFrame("move", "x" to { (0..27).toList() + listOf(9.5, 1e300) }, "y" to { (0..27).toList() + listOf(12.3) }, "put" to { (1..40).toList() }),
         HostileFrame("taskStart", "station" to { listOf(1, 2) }),
         HostileFrame("taskDone", "station" to { listOf(1, 2) }),
         HostileFrame("salt", "id" to { listOf(0, 1) }),
@@ -541,5 +617,10 @@ class LiveSaltTest {
         living.forEach { assertEquals(listOf("all well" to false), it.chats) }
         listOf(victim, watcher).forEach { assertEquals(listOf("I know who it was" to true, "all well" to false), it.chats) }
         assertEquals(statesBefore, living.first().all("lobby").size)
+    }
+
+    private companion object {
+        /** Frames have two decimals. */
+        const val ROUNDED = .02
     }
 }

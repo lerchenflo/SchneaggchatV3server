@@ -506,15 +506,15 @@ def maze(*everybody):
     equal(first and [(a['isRunner'], a['userId'] is None) for a in first['actors']], [(True, False)] * 2 + [(False, False)] + [(False, True)] * 3, 'maze: two runners, a ghost and three computers')
     if not first:
         return
-    equal(watcher.ask_game(t='turn', round=1, direction='UP'), 'NOT_PLAYER', 'a spectator can not turn')
-    equal(host.ask_game(t='turn', round=2, direction='UP'), 'WRONG_ROUND', 'a turn in another round')
-    equal(host.ask_game(t='turn', round=1, direction='BACK'), 'BAD_MESSAGE', 'no such direction')
+    equal(watcher.ask_game(t='move', x=9, y=15, put=1), 'NOT_PLAYER', 'a spectator can not walk')
+    equal(host.ask_game(t='move', x='9', y=15, put=1), 'BAD_MESSAGE', 'a place that is no number')
+    equal(host.ask_game(t='turn', round=1, direction='UP'), 'BAD_MESSAGE', 'the old way to walk is gone')
     wait_for_round(first)
     time.sleep(6)
     late = everybody[1]
     late.connect()
     snap = late.wait_game('snapshot', 5)
-    check(snap and len(snap['actors']) == 6 and {s['id'] for s in snap['steps']} == set(range(6)), 'a reconnect brings back all actors', snap)
+    check(snap and len(snap['actors']) == 6 and all('x' in a and 'y' in a for a in snap['actors']), 'a reconnect brings back all actors', snap)
     [t.join(90) for t in threads]
     end = watcher.wait_game('matchEnd', 10)
     check(end and all(ends.get(p.name) == end for p in players), 'maze: the same matchEnd for players and spectators', (end, ends))
@@ -522,15 +522,29 @@ def maze(*everybody):
     if not end or not round_end:
         return
 
-    walls = {row * 19 + column for row, line in enumerate(first['maze']) for column, char in enumerate(line) if char == '#'}
-    where = {a['id']: (a['tile'], first['startsAt']) for a in first['actors']}
-    jumps, sent_home = [], [(f['id'], f['backAt']) for t in ('caught', 'ghostEaten') for f in watcher.games(t)]
-    for step in (s for f in watcher.games('steps') for s in f['steps']):
-        tile, free_at = where[step['id']]
-        if (step['id'], step['at']) not in sent_home and (step['from'] != tile or step['at'] < free_at or step['to'] in walls):
-            jumps.append((step, tile, free_at))
-        where[step['id']] = (step['to'], step['at'] + step['millis'])
-    equal(jumps, [], 'every step begins where and when the last one ended')
+    where = {a['id']: (a['x'], a['y'], first['startsAt']) for a in first['actors']}
+    homes = {i: place[:2] for i, place in where.items()}
+    sent_home = {(f['id'], f['backAt']) for t in ('caught', 'ghostEaten') for f in watcher.games(t)}
+    in_walls, too_fast = [], []
+    for frame in watcher.games('positions'):
+        for snail in frame['snails']:
+            x, y, at = where[snail['id']]
+            if (snail['id'], frame['at']) in sent_home:
+                x, y = homes[snail['id']]
+            across = abs(snail['x'] - x)
+            tiles = math.hypot(min(across, 19 - across), snail['y'] - y)
+            if first['maze'][round(snail['y'])][round(snail['x']) % 19] == '#':
+                in_walls.append((frame['at'], snail))
+            # Saved-up time is walked at twice the speed at most: 100 ms in a tick of 50 ms
+            if tiles > max(50, frame['at'] - at) * 2 / 190 + .03:
+                too_fast.append((frame['at'], snail, (x, y, at)))
+            where[snail['id']] = (snail['x'], snail['y'], frame['at'])
+    equal(in_walls, [], 'nobody is in a wall')
+    equal(too_fast, [], 'nobody jumps')
+    for player in set(players) - {late}:  # a new connection begins without the old frames
+        own = next(a['id'] for a in first['actors'] if a['userId'] == player.id)
+        placed = 1 + sum(own_id == own for own_id, back_at in sent_home if back_at)
+        equal(len(player.games('put')), placed, f'maze: {player.name} is never put back while walking')
     eaten = watcher.games('eaten')
     equal(len({f['tile'] for f in eaten}), len(eaten), 'no dot twice')
     dots = sum(line.count('.') + line.count('o') for line in first['maze'])
@@ -626,13 +640,14 @@ def salt(*everybody):
     check(len(impostors) == 1 and all((s['saltAt'] is None) == (p not in impostors) for p, s in starts.items()), 'salt: one impostor, and only they know when to salt')
     seen = watcher.wait_game('start', 5)
     check(seen and not seen['isImpostor'] and not seen['tasks'] and seen['saltAt'] is None, 'salt: a spectator gets no role', seen)
-    equal(watcher.ask_game(t='walk', direction='UP'), 'NOT_PLAYER', 'a spectator can not walk')
-    equal(host.ask_game(t='walk', direction='NORTH'), 'BAD_MESSAGE', 'no such direction to walk')
+    equal(watcher.ask_game(t='move', x=9, y=9, put=1), 'NOT_PLAYER', 'salt: a spectator can not walk')
+    equal(host.ask_game(t='move', x=9, put=1), 'BAD_MESSAGE', 'salt: half a place')
     equal(host.ask_game(t='say', text='hello'), 'WRONG_PHASE', 'nobody talks before a meeting')
     wait_for_round(starts[host])
     eyes = SaltEyes(host, mark)
     eyes.look()
     check(eyes.go_to(eyes.tile_of('B')), 'the host walks to the bell')
+    equal(len(host.games('put')), 1, 'salt: nobody is put back while walking')
     equal(host.ask_game(t='bell'), 'NOT_READY', 'no bell in the first 15 s')
     time.sleep(max(0, starts[host]['startsAt'] / 1000 + 15.1 - time.time()))
     host.game(t='bell')
@@ -1267,7 +1282,7 @@ def against_bots(*everybody):
     threads = [threading.Thread(target=job, daemon=True) for job in jobs]
     [t.start() for t in threads]
     [t.join(290) for t in threads]
-    equal({frame['gridSize'] for frame in boom.games('roundStart')}, {9}, 'boom grid: 16 seats on 9x9')
+    equal({frame['gridSize'] for frame in boom.games('turnStart')}, {9}, 'boom grid: 16 seats on 9x9')
 
 
 def crash_until_match_end(player):
@@ -1366,7 +1381,7 @@ def points_match(host, second, watcher, outsider):
     watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == 3)
     first, _ = start(host, second)
-    check(first and first['round'] == 1 and first['rounds'] == 5 and first['endsAt'] - first['startsAt'] == 60_000, 'round 1 starts', first)
+    check(first and first['round'] == 1 and first['rounds'] == 5 and first['endsAt'] - first['startsAt'] == 30_000, 'round 1 starts', first)
     equal(host.ask_game(t='guess', round=1, lat=47, long=9.7), 'WRONG_ROUND', 'a guess before the round starts')
     equal(outsider.ask_game(t='guess', round=1, lat=47, long=9.7), 'NOT_MEMBER', 'an outsider can not guess')
 

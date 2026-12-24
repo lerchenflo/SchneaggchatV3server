@@ -1,5 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.games.live.maze
 
+import com.lerchenflo.schneaggchatv3server.games.live.walk.SnailAt
+import com.lerchenflo.schneaggchatv3server.games.live.walk.Spot
+import com.lerchenflo.schneaggchatv3server.games.live.walk.ofSnail
 import kotlin.random.Random
 
 enum class MazeWinner { RUNNERS, GHOSTS }
@@ -7,7 +10,11 @@ enum class MazeWinner { RUNNERS, GHOSTS }
 enum class MazeEndReason { CLEARED, CAUGHT, TIME }
 
 sealed interface MazeEvent {
-    data class Stepped(val step: MazeStep) : MazeEvent
+    /** Everybody who was somewhere else before. */
+    data class Moved(val at: Long, val snails: List<SnailAt>) : MazeEvent
+
+    /** Appears at the start again at [at]. */
+    data class SentHome(val actor: MazeActor, val at: Long) : MazeEvent
     data class Eaten(val runner: MazeActor, val tile: Int, val isBig: Boolean, val dotsLeft: Int) : MazeEvent
     data class Power(val until: Long) : MazeEvent
 
@@ -20,16 +27,17 @@ sealed interface MazeEvent {
 
 /**
  * One round: who is where, what is eaten, who catches whom. It runs in fixed steps of [TICK_MS], so a late
- * timer changes nothing. Every step is planned [LEAD_MS] before the one before it ends, and never changed after.
+ * timer changes nothing. People walk where their apps say, as far as [MazeWays] and their speed allow.
  */
 class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Long, private val random: Random) {
     private val tiles = Maze.LAYOUT.joinToString("").toCharArray()
-    private var time = startsAt - LEAD_MS - TICK_MS
+    private var time = startsAt - TICK_MS
     private val events = mutableListOf<MazeEvent>()
     private var hasEnded = false
 
     private val runners = actors.filter { it.isRunner }
     private val ghosts = actors - runners.toSet()
+    private val ways = MazeWays(isRunner = true)
     private var dotsLeft = tiles.count { it == Maze.DOT || it == Maze.BIG_DOT }
 
     /** Until then all ghosts are scared. */
@@ -43,15 +51,18 @@ class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Lon
     fun advance(now: Long): List<MazeEvent> {
         while (!hasEnded && time + TICK_MS <= now) {
             time += TICK_MS
-            actors.filterNot { it.isOut }.forEach(::move)
-            if (time >= startsAt) touch()
+            actors.filter { it.isThere(time) }.forEach(::move)
+            tellMoves()
+            touch()
             checkEnd()
         }
         return events.toList().also { events.clear() }
     }
 
-    fun turn(actor: MazeActor, direction: MazeDirection) {
-        actor.wanted = direction
+    /** False: [spot] can't be reached, the snail stays where it is. Without an effect before the start and for whoever is away. */
+    fun report(actor: MazeActor, spot: Spot, now: Long): Boolean {
+        if (hasEnded || now < startsAt || !actor.isThere(now)) return true
+        return actor.walker.goTo(spot, millisPerTile(actor))
     }
 
     /** The player is gone: a runner is out, a ghost is played by the computer. */
@@ -68,43 +79,38 @@ class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Lon
     // ── Moves ──
 
     private fun move(actor: MazeActor) {
-        if (actor.next == null && time >= actor.step.endsAt - LEAD_MS) plan(actor)
-        val next = actor.next ?: return
-        if (time < next.at) return
-        actor.step = next
-        actor.next = null
-        if (actor.isRunner) eat(actor, next.from)
+        val isComputer = actor.userId == null
+        if (isComputer) planWay(actor)
+        actor.walker.walk(time, TICK_MS, millisPerTile(actor), canCatchUp = !isComputer)
+        if (actor.isRunner) eat(actor, actor.tile)
     }
 
-    /** Who stands still is only told once. */
-    private fun plan(actor: MazeActor) {
-        val tile = actor.step.to
-        val at = maxOf(actor.step.endsAt, time)
-        val direction = chooseDirection(actor, tile)
-        val target = direction?.let { Maze.neighbour(tile, it, actor.isRunner) }
-        val next = when {
-            target != null -> MazeStep(actor.id, tile, target, at, millisOf(actor, at), Maze.isWrap(tile, target))
-            actor.step.from != actor.step.to -> actor.standing(tile, at)
-            else -> return
-        }
-        direction?.let { actor.direction = it }
-        actor.next = next
-        events += MazeEvent.Stepped(next)
+    private fun tellMoves() {
+        val moved = actors.filter { it.isThere(time) && it.spot != it.toldSpot }
+        if (moved.isEmpty()) return
+        moved.forEach { it.toldSpot = it.spot }
+        events += MazeEvent.Moved(time, moved.map { it.spot.ofSnail(it.id) })
     }
 
-    private fun chooseDirection(actor: MazeActor, tile: Int): MazeDirection? {
-        if (actor.userId == null) {
-            val targets = runners.filter { it.isThere(time) && time >= it.safeUntil }.map { it.step.to }
-            return MazeGhostBot.chooseDirection(actor, tile, targets, isScared = time < powerUntil, random)
-        }
-        val wanted = actor.wanted?.takeIf { Maze.neighbour(tile, it, actor.isRunner) != null }
-        if (wanted != null) actor.wanted = null
-        return wanted ?: actor.direction.takeIf { Maze.neighbour(tile, it, actor.isRunner) != null }
+    /** The next tile, before the way to the last one is over. A ghost that was left between two tiles goes to the nearest one first. */
+    private fun planWay(ghost: MazeActor) {
+        if (ghost.walker.millisLeft(millisPerTile(ghost)) >= TICK_MS) return
+        val tile = ghost.nextTile
+        val target = if (tile == null) ghost.tile else neighbourFor(ghost, tile) ?: return
+        ghost.nextTile = target
+        check(ghost.walker.goTo(Maze.spotOf(target), millisPerTile(ghost))) { "The computer walked into a wall" }
     }
 
-    private fun millisOf(actor: MazeActor, at: Long): Long = when {
+    private fun neighbourFor(ghost: MazeActor, tile: Int): Int? {
+        val targets = runners.filter { it.isThere(time) && time >= it.safeUntil }.map { it.tile }
+        val direction = MazeGhostBot.chooseDirection(ghost, tile, targets, isScared = time < powerUntil, random) ?: return null
+        ghost.direction = direction
+        return Maze.neighbour(tile, direction, isRunner = false)
+    }
+
+    private fun millisPerTile(actor: MazeActor): Long = when {
         actor.isRunner -> RUNNER_MS
-        at < powerUntil -> SCARED_GHOST_MS
+        time < powerUntil -> SCARED_GHOST_MS
         else -> GHOST_MS
     }
 
@@ -121,9 +127,10 @@ class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Lon
 
     // ── Touches ──
 
+    /** The runner's view counts: a ghost is where the runner's app shows it. */
     private fun touch() {
         for (runner in runners) for (ghost in ghosts) {
-            val isTouching = runner.isThere(time) && ghost.isThere(time) && runner.distanceTo(ghost, time) < TOUCH_DISTANCE
+            val isTouching = runner.isThere(time) && ghost.isThere(time) && ways.distance(runner.spot, ghost.walker.shownSpot(time)) < TOUCH_DISTANCE
             when {
                 !isTouching -> Unit
                 time < powerUntil -> eatGhost(ghost, runner)
@@ -135,7 +142,7 @@ class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Lon
     private fun eatGhost(ghost: MazeActor, by: MazeActor) {
         val backAt = time + GHOST_AWAY_MS
         events += MazeEvent.GhostEaten(ghost, by, backAt)
-        events += MazeEvent.Stepped(ghost.sendHome(backAt))
+        sendHome(ghost, backAt)
     }
 
     private fun catch(runner: MazeActor, by: MazeActor) {
@@ -146,8 +153,13 @@ class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Lon
         }
         val backAt = time + RUNNER_AWAY_MS
         events += MazeEvent.Caught(runner, by, backAt)
-        events += MazeEvent.Stepped(runner.sendHome(backAt))
+        sendHome(runner, backAt)
         runner.safeUntil = backAt + SAFE_MS
+    }
+
+    private fun sendHome(actor: MazeActor, backAt: Long) {
+        actor.sendHome(backAt)
+        events += MazeEvent.SentHome(actor, backAt)
     }
 
     private fun checkEnd() {
@@ -163,7 +175,6 @@ class MazeRound(val actors: List<MazeActor>, val startsAt: Long, val endsAt: Lon
 
     companion object {
         const val TICK_MS = 50L
-        const val LEAD_MS = 100L
         const val LIVES = 3
         const val RUNNER_MS = 190L
         const val GHOST_MS = 200L

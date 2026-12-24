@@ -21,6 +21,9 @@ class Walker(start: Spot, private val ways: Ways) {
     var spot = start
         private set
     private val waiting = ArrayDeque<Spot>()
+
+    /** Where it is as soon as it has walked everything. */
+    val goal: Spot get() = waiting.lastOrNull() ?: spot
     private var spareMillis = 0L
 
     /** Where it was at which time, the newest last. */
@@ -39,7 +42,7 @@ class Walker(start: Spot, private val ways: Ways) {
 
     /** False: there is no way, or it is too far behind. Then nothing is left to walk. */
     fun goTo(target: Spot, millisPerTile: Long): Boolean {
-        val way = ways.between(waiting.lastOrNull() ?: spot, target)
+        val way = ways.between(goal, target)
         if (way != null) waiting += way
         val isPossible = way != null && millisLeft(millisPerTile) <= MAX_BEHIND_MILLIS
         if (!isPossible) stop()

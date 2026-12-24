@@ -9,6 +9,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import com.lerchenflo.schneaggchatv3server.games.live.walk.PositionsFrame
+import com.lerchenflo.schneaggchatv3server.games.live.walk.PutFrame
+import com.lerchenflo.schneaggchatv3server.games.live.walk.Spot
+import com.lerchenflo.schneaggchatv3server.games.live.walk.rounded
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
@@ -48,6 +52,7 @@ class MazeMatch(
     private val players = playerIds.shuffled(random).map(::Player).toMutableList()
     private lateinit var round: MazeRound
     private var roundNumber = 0
+    private var lastPutNumber = 0
     private var lastRoundEnd: MazeFrame.RoundEnd? = null
     private val isRoundOver: Boolean get() = lastRoundEnd?.round == roundNumber
 
@@ -61,15 +66,28 @@ class MazeMatch(
         val player = playerOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
         when (fields.string("t")) {
-            "turn" -> turn(player, fields.int("round"), fields.enum<MazeDirection>("direction"))
+            "move" -> move(player, Spot(fields.double("x"), fields.double("y")), fields.int("put"))
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
     }
 
-    /** Without an effect for whoever is out. */
-    private fun turn(player: Player, number: Int, direction: MazeDirection) {
-        if (number != roundNumber || isRoundOver) return context.sendError(player.id, WRONG_ROUND, "This round is not running")
-        player.actor?.let { round.turn(it, direction) }
+    /** Moves from before the newest [put] were still on the way. */
+    private fun move(player: Player, spot: Spot, putNumber: Int) {
+        val actor = player.actor ?: return
+        if (isRoundOver || putNumber != actor.putNumber) return
+        if (!round.report(actor, spot, now())) put(actor, now())
+    }
+
+    /** Tells the player that the server has decided where the snail is. */
+    private fun put(actor: MazeActor, at: Long) {
+        actor.putNumber = ++lastPutNumber
+        sendPut(actor, at)
+    }
+
+    private fun sendPut(actor: MazeActor, at: Long) {
+        val player = playerOf(actor) ?: return
+        val (x, y) = actor.walker.goal.rounded()
+        context.send(player.id, PutFrame(actor.putNumber, x, y, at))
     }
 
     // ── Connections ──
@@ -83,14 +101,18 @@ class MazeMatch(
     }
 
     override fun onArrive(userId: ObjectId) {
-        playerOf(userId)?.presence?.back()
+        val player = playerOf(userId)
+        player?.presence?.back()
         context.send(userId, snapshot())
+        // With the number it already has: an app that was there all the time goes on walking
+        player?.actor?.takeUnless { it.isOut || isRoundOver }?.let { sendPut(it, maxOf(now(), round.startsAt, it.awayUntil)) }
     }
 
     /** Computer ghosts have no points, so whoever takes one begins with none. */
     override val botSeats: List<BotSeat> get() = round.actors.filter { !it.isRunner && it.userId == null }.map { ghost ->
         BotSeat { userId ->
             ghost.takeOver(userId.toHexString())
+            ghost.putNumber = ++lastPutNumber
             players += Player(userId).also { it.actor = ghost }
         }
     }
@@ -109,22 +131,23 @@ class MazeMatch(
             player.actor?.let(round::leave)
             player.actor = null
         }
-        report(round.advance(nowMillis))
+        round.advance(nowMillis).forEach(::report)
     }
 
     private fun startRound() {
         roundNumber++
         val startsAt = now() + LEAD_MS
-        round = MazeRound(castActors(startsAt), startsAt, startsAt + setup.roundMillis, random)
+        round = MazeRound(castActors(), startsAt, startsAt + setup.roundMillis, random)
         context.broadcast(
             MazeFrame.RoundStart(
                 roundNumber, setup.rounds, round.startsAt, round.endsAt, Maze.COLUMNS, round.maze, MazeRound.LIVES, actorFrames(), scores(),
             ),
         )
+        round.actors.forEach { put(it, round.startsAt) }
     }
 
     /** Whoever has run the least runs. Players who are gone get no actor. */
-    private fun castActors(startsAt: Long): List<MazeActor> {
+    private fun castActors(): List<MazeActor> {
         players.forEach {
             it.gained = 0
             it.actor = null
@@ -134,23 +157,18 @@ class MazeMatch(
         runners.forEach { it.runs++ }
         val ghosts = present - runners.toSet()
         val bots = (if (setup.fillWithBots) GHOSTS_WITH_BOTS else 1) - ghosts.size
-        val runnerActors = runners.mapIndexed { index, player -> MazeActor(index, player.hex, isRunner = true, Maze.RUNNER_STARTS[index], startsAt).also { player.actor = it } }
+        val runnerActors = runners.mapIndexed { index, player -> MazeActor(index, player.hex, isRunner = true, Maze.RUNNER_STARTS[index]).also { player.actor = it } }
         val ghostActors = (ghosts + List(bots.coerceAtLeast(0)) { null }).mapIndexed { index, player ->
-            val actor = MazeActor(runners.size + index, player?.hex, isRunner = false, Maze.HOUSE[index % Maze.HOUSE.size], startsAt)
+            val actor = MazeActor(runners.size + index, player?.hex, isRunner = false, Maze.HOUSE[index % Maze.HOUSE.size])
             player?.actor = actor
             actor
         }
         return runnerActors + ghostActors
     }
 
-    private fun report(events: List<MazeEvent>) {
-        val steps = events.filterIsInstance<MazeEvent.Stepped>().map { it.step }
-        if (steps.isNotEmpty()) context.broadcast(MazeFrame.Steps(steps))
-        events.forEach(::report)
-    }
-
     private fun report(event: MazeEvent) = when (event) {
-        is MazeEvent.Stepped -> Unit
+        is MazeEvent.Moved -> context.broadcast(PositionsFrame(event.at, event.snails))
+        is MazeEvent.SentHome -> put(event.actor, event.at)
         is MazeEvent.Eaten -> {
             playerOf(event.runner)?.let {
                 it.dots++
@@ -205,7 +223,10 @@ class MazeMatch(
 
     private fun scores(): List<MazeFrame.Score> = players.map { MazeFrame.Score(it.hex, it.points) }
 
-    private fun actorFrames(): List<MazeFrame.Actor> = round.actors.map { MazeFrame.Actor(it.id, it.userId, it.isRunner, it.step.to, it.direction) }
+    private fun actorFrames(): List<MazeFrame.Actor> = round.actors.map { actor ->
+        val (x, y) = actor.spot.rounded()
+        MazeFrame.Actor(actor.id, actor.userId, actor.isRunner, x, y)
+    }
 
     private fun snapshot(): MazeFrame.Snapshot {
         val time = now()
@@ -220,7 +241,6 @@ class MazeMatch(
             lives = MazeRound.LIVES,
             actors = actorFrames(),
             scores = scores(),
-            steps = round.actors.flatMap { listOfNotNull(it.step, it.next) },
             powerUntil = round.powerUntil.takeIf { it > time },
             livesById = runners.associate { it.id to it.lives },
             outIds = runners.filter { it.isOut }.map { it.id },
@@ -241,7 +261,5 @@ class MazeMatch(
         const val GHOST_POINTS = 10
         const val CATCH_POINTS = 15
         const val WIN_POINTS = 20
-
-        const val WRONG_ROUND = "WRONG_ROUND"
     }
 }

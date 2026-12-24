@@ -1,7 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.maze.Maze
-import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeDirection
 import com.lerchenflo.schneaggchatv3server.games.live.maze.MazeLiveDefinition
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -27,26 +26,26 @@ class LiveMazeTest {
     private fun actorOf(player: LivePlayer): JsonNode = actors.first { it.text("userId") == player.hex }
     private val runners: List<LivePlayer> get() = playing.filter { actorOf(it).get("isRunner").booleanValue() }
 
-    private fun LivePlayer.turn(direction: String, number: Int = round) = game("""{"t":"turn","round":$number,"direction":"$direction"}""")
+    private var apps = emptyMap<LivePlayer, MazeTestApp>()
 
-    private fun startMatch(count: Int, settings: String = """"rounds":"3"""") {
+    /** Everybody who plays walks around like with a real app. */
+    private fun walk(millis: Long) = repeat((millis / 100).toInt()) {
+        world.pass(100)
+        playing.forEach { apps.getValue(it).walk(100) }
+    }
+
+    private fun startMatch(count: Int, settings: String = """"rounds":"3"""", random: Random = Random(1)) {
         playing = players.take(count)
+        apps = playing.associateWith { MazeTestApp(it, world, random) }
         val lobbyId = world.lobby("MAZE_LIVE", *playing.toTypedArray())
         assertNull(playing.first().send("""{"type":"setSettings","settings":{$settings}}"""))
         watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
         world.start(*playing.toTypedArray())
     }
 
-    private fun randomTurns(random: Random) = playing.filter { random.nextInt(3) == 0 }.forEach { it.turn(MazeDirection.entries.random(random).name) }
-
-    private fun toRoundEnd(random: Random = Random(1)) {
+    private fun toRoundEnd() {
         val before = watcher.games("roundEnd").size
-        repeat(1_300) {
-            if (watcher.games("roundEnd").size == before) {
-                randomTurns(random)
-                world.pass(100)
-            }
-        }
+        repeat(130) { if (watcher.games("roundEnd").size == before) walk(1_000) }
         assertEquals(before + 1, watcher.games("roundEnd").size)
     }
 
@@ -59,8 +58,13 @@ class LiveMazeTest {
         assertEquals((0..5).toList(), actors.map { it.number("id") }, "two runners, a ghost, three computers")
         assertEquals(listOf(true, true, false, false, false, false), actors.map { it.get("isRunner").booleanValue() })
         assertEquals(3, actors.count { it.text("userId") == null })
-        assertEquals(6, actors.map { it.number("tile") }.toSet().size)
+        assertEquals(6, actors.map { it.get("x") to it.get("y") }.toSet().size)
         assertTrue(playing.all { it.games("roundStart") == watcher.games("roundStart") })
+        playing.forEach { player ->
+            val put = player.games("put").single()
+            assertEquals(listOf(actorOf(player).get("x"), actorOf(player).get("y"), start.get("startsAt")), listOf(put.get("x"), put.get("y"), put.get("at")))
+        }
+        assertTrue(watcher.games("put").isEmpty())
     }
 
     @Test
@@ -91,12 +95,12 @@ class LiveMazeTest {
     }
 
     private fun playMatch(random: Random, count: Int) {
-        startMatch(count, """"runners":"${1 + random.nextInt(3)}","rounds":"3","roundSeconds":"60"""")
+        startMatch(count, """"runners":"${1 + random.nextInt(3)}","rounds":"3","roundSeconds":"60"""", random)
         val points = playing.associate { it.hex to 0 }.toMutableMap()
         fun give(actor: Int, gain: Int) = actors[actor].text("userId")?.let { points[it] = points.getValue(it) + gain }
         repeat(3) { index ->
             val from = watcher.all("game").size
-            toRoundEnd(random)
+            toRoundEnd()
             for (frame in watcher.all("game").drop(from).map { it.get("payload") }) when (frame.text("t")) {
                 "eaten" -> give(frame.number("id"), if (frame.get("isBig").booleanValue()) 5 else 1)
                 "ghostEaten" -> give(frame.number("byId"), 10)
@@ -108,19 +112,34 @@ class LiveMazeTest {
                     assertEquals(index == 2, frame.get("nextAt").isNull)
                 }
             }
-            world.pass(6_000)
+            walk(6_000)
         }
+        checkPuts()
         val end = watcher.games("matchEnd").single()
         val best = points.values.max()
         assertEquals(points.filterValues { it == best && it > 0 }.keys, end.get("winnerIds").toList().map { it.stringValue() }.toSet())
         assertEquals(end, watcher.lobby.get("results"))
     }
 
+    /** Nobody who walks at the right speed is ever put back. */
+    private fun checkPuts() = playing.forEach { player ->
+        val frames = player.all("game").map { it.get("payload") }
+        var ownId = -1
+        val expected = frames.count { frame ->
+            if (frame.text("t") == "roundStart") ownId = frame.get("actors").toList().find { it.text("userId") == player.hex }?.number("id") ?: -1
+            when (frame.text("t")) {
+                "roundStart" -> ownId >= 0
+                "caught", "ghostEaten" -> frame.number("id") == ownId && !frame.get("backAt").isNull
+                else -> false
+            }
+        }
+        assertEquals(expected, player.games("put").size, player.name)
+    }
+
     @Test
     fun `a snapshot shows the maze as it is now`() {
         startMatch(3)
-        val random = Random(3)
-        repeat(100) { randomTurns(random); world.pass(100) }
+        walk(10_000)
         val late = world.player("late")
         late.send("""{"type":"joinLobby","lobbyId":"${watcher.lobby.get("lobbyId").stringValue()}","asSpectator":true}""")
         val snapshot = late.games("snapshot").single()
@@ -128,9 +147,11 @@ class LiveMazeTest {
         assertTrue(eaten.isNotEmpty())
         val now = snapshot.get("maze").toList().joinToString("") { it.stringValue() }
         Maze.LAYOUT.joinToString("").forEachIndexed { tile, char -> assertEquals(if (tile in eaten) ' ' else char, now[tile]) }
-        val newest = watcher.games("steps").flatMap { it.get("steps").toList() }.groupBy { it.number("id") }.mapValues { it.value.last() }
-        val steps = snapshot.get("steps").toList().groupBy { it.number("id") }.mapValues { it.value.last() }
-        assertEquals(newest, steps)
+        val newest = watcher.games("positions").flatMap { it.get("snails").toList() }.associate { it.number("id") to (it.get("x") to it.get("y")) }
+        val away = snapshot.get("backAtById").properties().map { it.key.toInt() }
+        val shown = snapshot.get("actors").toList().associate { it.number("id") to (it.get("x") to it.get("y")) }
+        assertEquals(newest - away, shown - away)
+        assertTrue(late.games("put").isEmpty())
         assertEquals(start.get("actors").size(), snapshot.get("actors").size())
     }
 
@@ -170,22 +191,45 @@ class LiveMazeTest {
     }
 
     @Test
+    fun `a reconnect brings back the place, a refused way puts the snail back`() {
+        startMatch(2, """"fillWithBots":false,"rounds":"1"""")
+        world.pass(3_100)
+        val runner = runners.single()
+        val app = apps.getValue(runner)
+        app.readFrames()
+        assertNull(app.report(8.0, 15.0))
+        world.pass(500)
+        runner.connect()
+        val back = runner.games("put").last()
+        assertEquals(listOf(8.0, 15.0), listOf("x", "y").map { back.get(it).doubleValue() })
+        assertEquals(runner.games("put")[0].number("number"), back.number("number"), "an app that was there all the time ignores it")
+
+        val before = runner.games("put").size
+        assertNull(app.report(1.0, 1.0))
+        val refused = runner.games("put").last()
+        assertEquals(before + 1, runner.games("put").size)
+        assertEquals(listOf(8.0, 15.0), listOf("x", "y").map { refused.get(it).doubleValue() })
+        assertNull(app.report(1.0, 1.0), "still on the way, with the old number")
+        assertEquals(before + 1, runner.games("put").size)
+    }
+
+    @Test
     fun `refused frames`() {
         startMatch(2)
         val anna = playing.first()
-        assertNull(anna.turn("UP"), "also before the start")
-        assertEquals("NOT_PLAYER", watcher.turn("UP"))
-        listOf(0, 2).forEach { assertEquals("WRONG_ROUND", anna.turn("UP", number = it)) }
-        listOf("""{"t":"turn","round":1,"direction":"NORTH"}""", """{"t":"turn","direction":"UP"}""", """{"t":"jump"}""").forEach { assertEquals("BAD_MESSAGE", anna.game(it), it) }
-        toRoundEnd()
-        assertEquals("WRONG_ROUND", anna.turn("UP"), "the pause")
+        assertNull(apps.getValue(anna).report(1.0, 1.0), "before the start")
+        assertEquals("NOT_PLAYER", watcher.game("""{"t":"move","x":1,"y":1,"put":1}"""))
+        listOf("""{"t":"move","x":1,"y":1}""", """{"t":"move","x":"1","y":1,"put":1}""", """{"t":"move","x":1e999,"y":1,"put":1}""", """{"t":"turn","round":1,"direction":"UP"}""")
+            .forEach { assertEquals("BAD_MESSAGE", anna.game(it), it) }
+        assertEquals(1, anna.games("put").size)
     }
 
     @Test
     fun `no frame of a client ends the match of the others`() {
+        val places: (JsonNode) -> List<Any?> = { (-1..21).toList() + listOf(8.5, 9.02, 1e300) }
         world.surviveHostileInput(
             "MAZE_LIVE", players, watcher, "roundStart", settings = """{"roundSeconds":"60"}""",
-            HostileFrame("turn", "round" to { listOf(it.get("round")) }, "direction" to { MazeDirection.entries.map { direction -> "\"$direction\"" } }),
+            HostileFrame("move", "x" to places, "y" to places, "put" to { (1..40).toList() }),
         )
     }
 }
