@@ -892,6 +892,54 @@ def rodeo(host, second, third, watcher):
     check(len(seen) == 4, 'the computer player rides too', seen)
 
 
+def runner(host, second, watcher):
+    """Two people and a computer player over the whole time: the track, moves, a push, a lost connection."""
+    for player in (host, second, watcher):
+        player.connect()
+    make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='RUNNER_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'RUNNER_LIVE')
+    host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '90', 'botCount': '1'})
+    host.wait_lobby(lambda l: l['settings']['seconds'] == '90' and l['settings']['botCount'] == '1')
+    watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'], asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    first, _ = start(host, second, first='start')
+    check(first and first == watcher.wait_game('start', 5) and [r['lane'] for r in first['runners']] == [2, 1, 3], 'runner: the same start for everybody', first and first['runners'])
+    equal(host.ask_game(t='push', side='LEFT', at=0), 'NOT_RUNNING', 'nobody pushes before the start')
+    time.sleep(max(0, first['startsAt'] / 1000 + .3 - time.time()))
+
+    def now():
+        return int(time.time() * 1000) - 20
+    host.game(t='move', number=1, epoch=0, at=now(), kind='JUMP', lane=2)
+    seen = second.wait_game('moved', 5, userId=host.id)
+    check(seen and seen['kind'] == 'JUMP', 'the others see a jump', seen)
+    equal(host.ask_game(t='move', number=2, epoch=0, at=now(), kind='LANE', lane=4), 'BAD_MOVE', 'two lanes at once')
+    host.game(t='push', side='LEFT', at=now())
+    push = watcher.wait_game('push', 5, fromId=host.id)
+    check(push and push['toId'] == second.id and push['toLane'] == 0, 'a push moves the neighbor', push)
+    second.game(t='move', number=1, epoch=0, at=now(), kind='LANE', lane=1)
+    refused = second.wait_game('moveRefused', 5)
+    check(refused and (refused['lane'], refused['epoch']) == (0, 1), 'what the phone sent before the push counts no more', refused)
+    coins = [o['id'] for o in first['objects'] if o['kind'] == 'COIN'][:3]
+    time.sleep(max(0, first['startsAt'] / 1000 + 3.5 - time.time()))
+    host.game(t='coins', ids=coins)
+    got = watcher.wait_game('collected', 5, userId=host.id)
+    check(got and got['coins'] == 3, 'coins count', got)
+    second.socket.vanish()
+    time.sleep(15)
+    second.connect()
+    snapshot = second.wait_game('snapshot', 5)
+    check(snapshot and snapshot['epoch'] >= 1 and snapshot['objects'], 'a reconnect brings the track back', snapshot and len(snapshot['objects']))
+    end = watcher.wait_game('matchEnd', 100)
+    check(end and end == host.wait_game('matchEnd', 5) and len(end['standings']) == 3, 'it ends when the time is up', end)
+    pieces = watcher.games('track')
+    check(all(a['to'] == b['from'] for a, b in zip(pieces, pieces[1:])), 'no hole in the track')
+    late = [p['from'] for p in pieces if p['from'] < 80]
+    equal(late, [], 'the first pieces come with the start')
+    sizes = [len(json.dumps(p, separators=(',', ':'))) for p in pieces]
+    print(f'     runner: {len(pieces)} pieces of the track, {sum(sizes) // len(sizes)} characters on average, {max(sizes)} at most')
+
+
 def wordle(host, second, third, watcher):
     """A whole match, the players find the words from the colors; refused guesses, a reconnect, a spectator."""
     players = (host, second, third)
@@ -1950,14 +1998,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 162)]
+    names = [f'live{i}' for i in range(1, 165)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

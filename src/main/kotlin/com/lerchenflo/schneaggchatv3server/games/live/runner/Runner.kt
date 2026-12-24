@@ -1,0 +1,59 @@
+package com.lerchenflo.schneaggchatv3server.games.live.runner
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import org.bson.types.ObjectId
+
+/** One runner: the body and what the rules know about them. */
+class Runner(val id: ObjectId, lane: Int, pace: RunnerPace) {
+    val hex: String = id.toHexString()
+    val presence = Presence()
+    val body = RunnerBody(lane, pace)
+
+    var lives = LIVES
+    var points = 0
+        private set
+    var coins = 0
+    var pushes = 0
+    var outAt: Long? = null
+    val isRunning: Boolean get() = outAt == null
+
+    var protectedUntil = 0L
+    var shieldUntil = 0L
+    var magnetUntil = 0L
+    var highJumpUntil = 0L
+    var slowUntil = 0L
+
+    /** SLIME or STRONG_PUSH. */
+    var held: RunnerItem? = null
+    var pushReadyAt = 0L
+
+    /** Higher after every push that moved this runner: what the phone sent before counts no more. */
+    var epoch = 0
+    var lastMove: RunnerFrame.LastMove? = null
+
+    /** Coins and items this runner already has, and what they already crashed into. */
+    val used = HashSet<Int>()
+    var hasNewCoins = false
+
+    fun earn(gained: Int) {
+        points = maxOf(0, points + gained)
+    }
+
+    /** Uses the shield up. */
+    fun isShielded(at: Long): Boolean = (at < shieldUntil).also { if (it) shieldUntil = 0 }
+
+    /** Times of the match in server time: [startsAt] plus those of the body. */
+    fun toFrame(startsAt: Long, now: Long) = RunnerFrame.Runner(
+        userId = hex, lane = body.lane, lives = lives, points = points, coins = coins,
+        stumbles = body.stumbles.map { startsAt + it }.filter { now - it < CATCH_UP_MS },
+        protectedUntil = protectedUntil.takeIf { it > now },
+        shieldUntil = shieldUntil.takeIf { it > now },
+        magnetUntil = magnetUntil.takeIf { it > now },
+        highJumpUntil = highJumpUntil.takeIf { it > now },
+        held = held, outAt = outAt, lastMove = lastMove,
+    )
+
+    companion object {
+        const val LIVES = 3
+    }
+}

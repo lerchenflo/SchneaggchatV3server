@@ -58,5 +58,15 @@ program that tries the whole list.
 LOW, left as it is: the run happens on the phone, so a changed app can claim points, distance and charges within the rough limits, never report `out`, and
 ignore attacks. Nothing of it counts for a highscore.
 
+## Runner online (2026-12-24)
+
+| Input | Checked | Verdict |
+|---|---|---|
+| `move` | time, number, epoch, one lane at most; a time in the future counts as now | secure |
+| `hit`, `slip`, `coins`, `take` | the object is there and roughly where the runner is, each counts once; at most 60 ids in a frame | secure |
+| `push`, `use` | pause, reach and the held item are the server's | secure |
+
+LOW, left as it is: a changed app can never report a crash and claim coins up to 24 m away. The 5 minutes limit the match, nothing counts for a highscore.
+
 Also seen, older than the live games: comments in `SecurityConfig` explain why `/chefdev.html` and some dispatcher types are open.
 Listed because every opening that needs a comment should be looked at once by the owner.
