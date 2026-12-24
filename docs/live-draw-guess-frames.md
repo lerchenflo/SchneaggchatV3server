@@ -71,7 +71,7 @@ Score      { userId, points, gained }
 - First turn 3 s after the match. CHOOSE 12 s, then the middle word. REVEAL 6 s.
 - DRAW ends when everybody connected has guessed, 300 ms after `endsAt`, or when the drawer left or is offline for 10 s. Then the drawer gets nothing, the guessers keep their points. Whoever is offline that long is skipped as drawer.
 - One player left for 30 s: `matchEnd` with the points so far.
-- Guesses: capitals, accents, spaces and punctuation don't count, `ä` is `a` or `ae`, `ß` is `ss`. The word with more around it is right too; a word of up to 3 letters only on its own. Close: one wrong letter, two from 8 letters on.
+- Guesses: capitals, accents, spaces and punctuation don't count, `ä` is `a` or `ae`, `ß` is `ss`. Other words around it don't matter ("die Hand"), but it has to stand on its own: "Handschuh" is wrong for "Hand", "Schneemann" for "Schnee", and everybody sees it like any wrong guess. Close: one wrong letter, two from 8 letters on.
 - Points: 50 + 50 x the share of the time that is left, times 1 / 1.25 / 1.5 for level 1 / 2 / 3, +20 for the first one. The drawer gets the average of everybody who could guess.
 - Hints: one letter at 50 % and one at 25 % of the time left, never more than a third of the letters, none up to 3 letters.
 - ONE_COLOR: the first element sets the color, the eraser stays allowed, free again on an empty paper. ONE_LINE: one PEN element, no undo, no clear. The paper color is always free. MIRROR and FADING only concern the app.

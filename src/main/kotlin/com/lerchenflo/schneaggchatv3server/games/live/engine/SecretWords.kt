@@ -8,7 +8,12 @@ import java.text.Normalizer
  */
 fun givesAway(text: String, word: String): Boolean {
     val secret = plainText(word)
-    if (secret.length > SHORT_WORD) return secret in plainText(text)
+    return if (secret.length > SHORT_WORD) secret in plainText(text) else standsAlone(text, word)
+}
+
+/** Whether [word] is in [text] on its own, not only as a part of a longer one like "Hand" in "Handschuh". */
+fun standsAlone(text: String, word: String): Boolean {
+    val secret = plainText(word)
     val parts = text.split(NOT_IN_WORD).map(::plainText)
     // Several parts together, because of words like "H&M"
     return parts.indices.any { start -> parts.drop(start).runningReduce(String::plus).any { it == secret } }
