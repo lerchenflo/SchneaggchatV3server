@@ -24,10 +24,13 @@ class TarockSeatView(private val round: TarockRound) {
     /** The declarer has them, or laid them away. */
     private val takenCards: Set<TarockCard> = if (round.isTalonOpen && round.chosenHalf != null) round.talon[round.chosenHalf].toSet() else emptySet()
 
-    private val knownLaidAway: List<TarockCard> = if (isDeclarer) round.laidAway else round.laidAwayOpen
+    val knownLaidAway: List<TarockCard> = if (isDeclarer) round.laidAway else round.laidAwayOpen
+
+    /** In an Ouvert game everybody lays the cards open after the first trick. */
+    private val areHandsOpen: Boolean = contract?.isOuvert == true && round.tricks.isNotEmpty()
 
     private val unseen: List<TarockCard> = TAROCK_DECK - (
-        hand + round.tricks.flatMap { it.allCards } + round.table + (knownTalon.values - takenCards) + knownLaidAway
+        (if (areHandsOpen) round.hands.flatten() else hand) + round.tricks.flatMap { it.allCards } + round.table + (knownTalon.values - takenCards) + knownLaidAway
         ).toSet()
 
     /** Suits a seat has shown not to hold. */
@@ -51,13 +54,49 @@ class TarockSeatView(private val round: TarockRound) {
     private fun canBePartner(place: Int): Boolean =
         if (round.isPartnerKnown) place == round.partner else place != round.declarer && place !in round.outspoken
 
+    /** Nobody has to say which king the fourth one is, the declarer and its partner see it in their own cards. */
+    val knowsCalledCard: Boolean = !round.isFourthKing || isDeclarer || seat == round.partner || round.isPartnerKnown || round.isKnownToBeAlone
+
+    /** Cards some other player holds, or that lie face down. */
+    val hidden: List<TarockCard> = if (areHandsOpen) unseen + (round.hands - setOf(hand)).flatten() else unseen
+
+    /** Whether the seat [other] can hold one of the [hidden] cards. */
+    fun canHold(other: Int, card: TarockCard): Boolean = when {
+        areHandsOpen -> card in round.hands[other]
+        card == round.calledCard && !knowsCalledCard -> card.suit !in missingSuits[other]
+        else -> isPossible(other, card)
+    }
+
+    /** Whether one of the [hidden] cards can lie face down in the talon or among those laid away. */
+    fun canBeGone(card: TarockCard): Boolean =
+        card in unseen && ((round.talon.flatten().size > knownTalon.size && contract?.talon != TalonUse.WHOLE && isPossible(TALON, card)) || (round.laidAway.size > knownLaidAway.size && isPossible(LAID_AWAY, card)))
+
+    fun isMissing(other: Int, suit: TarockSuit): Boolean = suit in missingSuits[other]
+
+    /** Whether [other] can be the secret partner. */
+    fun mayBePartner(other: Int): Boolean =
+        round.calledCard != null && !round.isPartnerKnown && !round.isKnownToBeAlone && other != seat && seat != round.partner && other != round.declarer && canHold(other, checkNotNull(round.calledCard))
+
+    /** Whether everybody, or this seat alone, knows that [other] plays on the same side. In Trischaken nobody does. */
+    fun isKnownFriend(other: Int): Boolean = !round.isTrischaken && (sideOf(other) ?: return false) == sideOf(seat)
+
+    fun isKnownEnemy(other: Int): Boolean = round.isTrischaken || (sideOf(other) ?: return false) != sideOf(seat)
+
+    /** True: with the declarer. Null: not known here. */
+    private fun sideOf(other: Int): Boolean? = when {
+        other == round.declarer -> true
+        other == seat || seat == round.partner || round.isPartnerKnown -> round.isOnDeclarersSide(other)
+        round.isKnownToBeAlone || other in round.outspoken -> false
+        else -> null
+    }
+
     /** The round as it could be: every hidden card somewhere it may be. */
     fun imagine(random: Random): TarockRound {
         val hiddenTalon = round.talon.flatten().indices - knownTalon.keys
         val talonRoom = if (contract?.talon == TalonUse.WHOLE) 0 else hiddenTalon.size
-        val room = round.hands.mapIndexed { place, cards -> if (place == seat) 0 else cards.size } + talonRoom + (round.laidAway.size - knownLaidAway.size)
+        val room = round.hands.mapIndexed { place, cards -> if (place == seat || areHandsOpen) 0 else cards.size } + talonRoom + (round.laidAway.size - knownLaidAway.size)
         val dealt = (1..DEAL_TRIES).firstNotNullOfOrNull { dealHidden(unseen, room, random, ::isPossible) } ?: checkNotNull(dealHidden(unseen, room, random) { place, card -> card != round.calledCard || isPossible(place, card) }) { "The called card has a place" }
-        val hands = round.hands.indices.map { if (it == seat) hand else dealt[it].inHandOrder() }
+        val hands = round.hands.indices.map { if (it == seat || areHandsOpen) round.hands[it] else dealt[it].inHandOrder() }
         val talon = if (talonRoom == 0) round.talon.flatten() else {
             val filled = hiddenTalon.zip(dealt[TALON]).toMap()
             round.talon.flatten().indices.map { knownTalon[it] ?: filled.getValue(it) }
