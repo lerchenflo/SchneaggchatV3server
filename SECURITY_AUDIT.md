@@ -257,6 +257,8 @@ C-2 and M-1 escalate to full compromise if these host ports are reachable from o
 host firewall blocks them, or (better) remove the `ports:` mappings so they're never published. If this box
 has a public IP with no firewall, treat C-2 as actively exploitable.
 
+> Answer 2026-12-24: closed by firewall/router according to the owner. Not tested from outside.
+
 ### NV-2 — Is `PROMETHEUS_KEY` actually set to a strong value in production?
 C-1 is critical only if the key is empty/weak. Verify the real production `.env` sets a strong random value.
 
