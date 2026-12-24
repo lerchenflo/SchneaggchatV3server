@@ -15,10 +15,11 @@ Game id `JASS_LIVE`, 1 to 4 people (5 in Steigern for five), two teams (0 and 1)
 | `noTrump` | BOOL | Bock, Geiss and Slalom may be called; only Kreuzjass | `true` |
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"` | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
+| `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well all computer players play, also the one for somebody who is away | `"MEDIUM"` |
 
 All reset ready. Steigern has `seats` seats: `lobby.members` beyond that become spectators when the variant changes, and get their seat back with Kreuzjass; `maxPlayers` in the lobby list follows. It has no lobby teams (`setTeam` = `NOT_ALLOWED`), the seats go clockwise in join order.
 
-Kreuzjass: partners are the lobby teams: `setTeam`, `assignTeam`, `shuffleTeams`. Whoever has no team gets a free seat clockwise in join order. `start` is refused with `TOO_FEW_PLAYERS` (an empty seat without `bots`) and `TOO_MANY_PLAYERS` (more than 2 in a team).
+Kreuzjass: partners are the lobby teams: `setTeam`, `assignTeam`, `shuffleTeams`. Whoever has no team gets a free seat clockwise in join order. Exactly two people play together against two computer players, unless both picked a team. `start` is refused with `TOO_FEW_PLAYERS` (an empty seat without `bots`) and `TOO_MANY_PLAYERS` (more than 2 in a team).
 
 ## Cards
 

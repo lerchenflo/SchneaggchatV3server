@@ -3,9 +3,10 @@ package com.lerchenflo.schneaggchatv3server.games.live.boomgrid
 /** Payloads of the `game` frames (docs/live-boom-grid-frames.md). What somebody has chosen is in no frame to anybody else before [Reveal]. */
 sealed class BoomGridFrame(val t: String) {
 
-    /** [rings]: outer rings already gone. [fallsAfter]: the next one falls after this round. */
+    /** [gridSize]: tiles per side, the same in the whole match. [rings]: outer rings already gone. [fallsAfter]: the next one falls after this round. */
     data class RoundStart(
         val round: Int,
+        val gridSize: Int,
         val rings: Int,
         val fallsAfter: Boolean,
         val startsAt: Long,
@@ -32,6 +33,7 @@ sealed class BoomGridFrame(val t: String) {
     /** [myMove] and [myBomb] are the receiver's own. With [lastReveal] of the same [round] it is over, [rings] and [players] are how it is now. */
     data class Snapshot(
         val round: Int,
+        val gridSize: Int,
         val rings: Int,
         val fallsAfter: Boolean,
         val startsAt: Long,

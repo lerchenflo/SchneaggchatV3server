@@ -142,15 +142,15 @@ class LiveTowerTest {
     }
 
     @Test
-    fun `where the bar was on the own screen counts, for 300 ms at most`() {
+    fun `where the bar was on the own screen counts, for 800 ms at most`() {
         startMatch()
         val slide = slideTo()
-        world.time = bar.get("startsAt").longValue() + slide + 250
+        world.time = bar.get("startsAt").longValue() + slide + 750
         assertNull(current.drop(slide))
         assertTrue(watcher.games("placed").last().get("block").get("isPerfect").booleanValue())
 
         val late = slideTo()
-        world.time = bar.get("startsAt").longValue() + late + 400
+        world.time = bar.get("startsAt").longValue() + late + 900
         assertNull(current.drop(late))
         val off = abs(watcher.games("placed").last().number("droppedX") - 110.0)
         assertEquals(12.0, off, 0.2)
@@ -172,7 +172,7 @@ class LiveTowerTest {
     fun `whoever does not let go in time drops it where it is`() {
         startMatch(""""towers":"1","turnSeconds":"5"""")
         val slow = current
-        world.pass(3_000 + 5_200)
+        world.pass(3_000 + 5_700)
         assertTrue(watcher.games("placed").isEmpty() && watcher.games("fallen").isEmpty(), "a drop may still be on its way")
         world.pass(200)
         // 600 units: twice over the field and 160 back

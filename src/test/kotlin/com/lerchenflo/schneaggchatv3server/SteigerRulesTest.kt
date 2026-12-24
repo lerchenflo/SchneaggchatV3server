@@ -1,17 +1,18 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_DECK
-import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBot
-import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerBot
-import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerCourse
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBotLevel
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBrain
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
-import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
-import com.lerchenflo.schneaggchatv3server.games.live.jass.WELI
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassPhase
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
 import com.lerchenflo.schneaggchatv3server.games.live.jass.SOLO_TEAM
 import com.lerchenflo.schneaggchatv3server.games.live.jass.ScoreReason
 import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerAuction
+import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerBot
+import com.lerchenflo.schneaggchatv3server.games.live.jass.SteigerCourse
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Suit
+import com.lerchenflo.schneaggchatv3server.games.live.jass.WELI
 import com.lerchenflo.schneaggchatv3server.games.live.jass.dealSteigernRound
 import com.lerchenflo.schneaggchatv3server.games.live.jass.steigernTeams
 import org.junit.jupiter.api.Test
@@ -112,13 +113,15 @@ class SteigerRulesTest {
     fun `the computer bids so that both sides can win`() {
         checkBotMatches(seatCount = 3, listOf(500 to 500, 850 to 1000, 1000 to 1200, 2000 to 500))
         checkBotMatches(seatCount = 5, listOf(500 to 500, 1000 to 1000, 1100 to 1200, 2000 to 500))
+        checkBotMatches(seatCount = 3, listOf(850 to 1000), JassBotLevel.MEDIUM)
+        checkBotMatches(seatCount = 5, listOf(1100 to 1200), JassBotLevel.MEDIUM)
     }
 
-    private fun checkBotMatches(seatCount: Int, goals: List<Pair<Int, Int>>) {
+    private fun checkBotMatches(seatCount: Int, goals: List<Pair<Int, Int>>, level: JassBotLevel = JassBotLevel.EASY) {
         for ((minBid, target) in goals) {
-            val matches = (1..400).map { playBotMatch(Random(it), minBid, target, seatCount) }
+            val matches = (1..400).toList().parallelStream().map { playBotMatch(Random(it), minBid, target, seatCount, level) }.toList()
             val wins = matches.count { it.hasSoloWon }
-            println("$seatCount seats, minimum $minBid, others $target: solo wins $wins of 400, deals ${matches.map { it.deals }.average()}, bid ${matches.map { it.bid }.average()}, rounds ${matches.map { it.rounds }.average()}")
+            println("$level $seatCount seats, minimum $minBid, others $target: solo wins $wins of 400, deals ${matches.map { it.deals }.average()}, bid ${matches.map { it.bid }.average()}, rounds ${matches.map { it.rounds }.average()}")
             assertTrue(matches.maxOf { it.deals } < 60, "somebody always dares at last")
             if (minBid <= target) assertTrue(wins in 80..280, "minimum $minBid: solo won $wins of 400")
         }
@@ -126,7 +129,8 @@ class SteigerRulesTest {
 
     private class BotMatch(val hasSoloWon: Boolean, val bid: Int, val deals: Int, val rounds: Int)
 
-    private fun playBotMatch(random: Random, minBid: Int, target: Int, seatCount: Int): BotMatch {
+    private fun playBotMatch(random: Random, minBid: Int, target: Int, seatCount: Int, level: JassBotLevel): BotMatch {
+        val brain = JassBrain(level, random)
         val course = SteigerCourse(minBid, random, seatCount)
         while (!course.auction.isDecided) {
             val auction = course.auction
@@ -135,10 +139,10 @@ class SteigerRulesTest {
         val goals = listOf(course.bid!!, target)
         val totals = IntArray(2)
         var number = 1
-        var round = botFirstRound(course)
+        var round = botFirstRound(course, brain)
         while (true) {
             while (!round.isOver) {
-                round = assertNotNull(if (round.call == null) round.name(JassBot.chooseCall(round)!!) else round.play(JassBot.chooseCard(round)))
+                round = assertNotNull(if (round.call == null) round.name(brain.chooseCall(round)!!) else round.play(brain.chooseCard(round)))
                 course.named(round.call!!)
                 round.scores.forEach { score ->
                     totals[score.team] += score.points
@@ -149,8 +153,8 @@ class SteigerRulesTest {
         }
     }
 
-    private fun botFirstRound(course: SteigerCourse): JassRound {
-        if (course.auction.phase == JassPhase.LAYING_AWAY) return assertNotNull(course.auction.layAway(SteigerBot.chooseAway(course.auction)))
+    private fun botFirstRound(course: SteigerCourse, brain: JassBrain = JassBrain(JassBotLevel.EASY, Random(1))): JassRound {
+        if (course.auction.phase == JassPhase.LAYING_AWAY) return assertNotNull(course.auction.layAway(brain.chooseAway(course.auction)))
         val (wished, given) = SteigerBot.chooseSwap(course.auction)
         course.auction = assertNotNull(course.auction.swap(wished, given))
         val call = assertNotNull(course.auction.callPartner(SteigerBot.choosePartnerCard(course.auction)))

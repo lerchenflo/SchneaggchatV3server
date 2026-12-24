@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
@@ -51,6 +52,7 @@ class SchneaggguessLiveDefinition(
             SettingSpec.choice("roundSeconds", listOf("30", "60", "90", "120"), "60", resetsReady = false),
             SettingSpec.bool("rush", default = false, resetsReady = false),
             SettingSpec.bool("livePins", default = true, resetsReady = false),
+            botCountSetting(maxPlayers),
         )
     }
 

@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
@@ -14,6 +15,9 @@ import org.bson.types.ObjectId
 class LobbyMember(val userId: ObjectId, var role: MemberRole, var choseToWatch: Boolean, val joinedAt: Long) {
     var ready = false
     var team: Int? = null
+
+    /** Of the app that is or was connected last. */
+    var features: Set<String> = emptySet()
 
     /** Null while connected. */
     var disconnectedAt: Long? = null
@@ -59,6 +63,9 @@ class Lobby(
     /** Those of them who can only watch until the end, as of the last [refreshOutPlayers]. */
     private var outPlayers: Set<ObjectId> = emptySet()
 
+    /** With bots, from the countdown to the end of the results. */
+    private var seatsOfMatch = 0
+
     /** Since when no player of the running match is connected. */
     private var abandonedSince: Long? = null
 
@@ -74,7 +81,13 @@ class Lobby(
     val rematch = LinkedHashSet<ObjectId>()
 
     val players: List<LobbyMember> get() = members.values.filter { it.isPlayer }
-    val seatLimit: Int get() = definition.seatLimit(settings)
+    val seatLimit: Int get() = definition.seatLimit(settings).let { all ->
+        if (members.values.all { definition.canShowAllSeats(it.features) }) all else minOf(all, definition.seatsWithoutFeature)
+    }
+    val botCount: Int get() = lobbyPlayers().let { people ->
+        val wanted = definition.botCount(people, settings)
+        if (definition.haveBotsSeats) minOf(wanted, seatLimit - people.size).coerceAtLeast(0) else wanted
+    }
     val hasFreeSeat: Boolean get() = players.size < seatLimit
     val isFull: Boolean get() = members.size >= LiveLimits.MAX_MEMBERS
     val isBusy: Boolean get() = phase == LobbyPhase.STARTING || phase == LobbyPhase.RUNNING
@@ -85,6 +98,22 @@ class Lobby(
         invites[userId]?.takeIf { !it.declined && it.expiresAt > now }
 
     fun lobbyPlayers(): List<LobbyPlayer> = players.map { LobbyPlayer(it.userId, it.team) }
+
+    /** Everybody who sits in the next match, bots last. */
+    fun matchPlayers(): List<LobbyPlayer> {
+        val people = lobbyPlayers()
+        if (!definition.haveBotsSeats) return people
+        return people + List(botCount) { LobbyPlayer(BotIds.of(it + 1), team = null) }
+    }
+
+    /** The app is too old for the number of seats that are taken, also for watching. */
+    fun isTooBigFor(features: Set<String>): Boolean {
+        if (definition.canShowAllSeats(features)) return false
+        val taken = if (isBusy || phase == LobbyPhase.ENDED) seatsOfMatch else players.size
+        return taken > definition.seatsWithoutFeature
+    }
+
+    private fun LiveGameDefinition.canShowAllSeats(features: Set<String>): Boolean = featureForAllSeats.let { it == null || it in features }
 
     fun requireHost(userId: ObjectId) {
         if (userId != hostId) refuse(ErrorCode.NOT_HOST, "Only the host can do that")
@@ -99,7 +128,7 @@ class Lobby(
 
     // ── Members ──
 
-    fun add(userId: ObjectId, asSpectator: Boolean, now: Long) {
+    fun add(userId: ObjectId, asSpectator: Boolean, now: Long, features: Set<String> = emptySet()) {
         val takesSeat = when {
             phase == LobbyPhase.RUNNING -> userId in seatHolders
             else -> phase == LobbyPhase.LOBBY && hasFreeSeat && !asSpectator
@@ -109,7 +138,8 @@ class Lobby(
             role = if (takesSeat) MemberRole.PLAYER else MemberRole.SPECTATOR,
             choseToWatch = asSpectator && !takesSeat,
             joinedAt = now,
-        )
+        ).also { it.features = features }
+        if (phase == LobbyPhase.LOBBY) fillSeats()
         invites.remove(userId)
     }
 
@@ -152,8 +182,11 @@ class Lobby(
         if (member.isPlayer) cancelCountdown()
     }
 
-    fun connectionBack(userId: ObjectId) {
-        members[userId]?.disconnectedAt = null
+    fun connectionBack(userId: ObjectId, features: Set<String> = emptySet()) {
+        val member = members[userId] ?: return
+        member.disconnectedAt = null
+        member.features = features
+        if (phase == LobbyPhase.LOBBY) fillSeats()
     }
 
     fun setRole(userId: ObjectId, role: MemberRole) {
@@ -248,7 +281,10 @@ class Lobby(
         requireHost(userId)
         requirePhase(LobbyPhase.LOBBY)
         val current = players
-        if (current.size < definition.minPlayers) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least ${definition.minPlayers} players needed")
+        val needed = definition.peopleNeeded(settings)
+        // From here on other settings would help as well, so the game says what is wrong
+        if (current.size in definition.minPlayers until needed) requireStartable()
+        if (current.size < needed) refuse(ErrorCode.TOO_FEW_PLAYERS, "At least $needed players needed")
         if (current.size > seatLimit) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most $seatLimit players allowed")
         if (current.any { !it.ready || !it.connected }) refuse(ErrorCode.NOT_ALL_READY, "Not every player is ready")
         requireStartable()
@@ -262,6 +298,7 @@ class Lobby(
     private fun beginCountdown(now: Long) {
         phase = LobbyPhase.STARTING
         startsAt = now + LiveLimits.COUNTDOWN_MS
+        seatsOfMatch = matchPlayers().size
     }
 
     fun wantRematch(userId: ObjectId) {
@@ -276,7 +313,7 @@ class Lobby(
     fun isRematchAgreed(now: Long): Boolean {
         if (phase != LobbyPhase.ENDED) return false
         val awaited = players.filter { player -> player.disconnectedAt.let { it == null || now - it < LiveLimits.REMATCH_GRACE_MS } }
-        return awaited.size >= definition.minPlayers && awaited.all { it.connected && it.userId in rematch }
+        return awaited.size >= definition.peopleNeeded(settings) && awaited.all { it.connected && it.userId in rematch }
     }
 
     /** Same settings, seats and teams. The caller removes members who are not connected first. */

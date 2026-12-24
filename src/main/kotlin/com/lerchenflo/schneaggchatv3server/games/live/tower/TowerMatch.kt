@@ -1,8 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.games.live.tower
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.gaussian
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -11,6 +14,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import com.lerchenflo.schneaggchatv3server.games.live.tower.TowerFrame.Standing
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
+import kotlin.random.Random
 
 /**
  * Everybody builds the same tower, one block each in turn. Whoever misses knocks it over, and
@@ -51,6 +55,7 @@ class TowerMatch(
     private val results = mutableListOf<TowerFrame.TowerResult>()
 
     override val tickMillis = 50L
+    override val botPlayer = Bots()
 
     override fun start() = startTower(FIRST_TURN_MS)
 
@@ -173,6 +178,24 @@ class TowerMatch(
         context.finish(matchEnd)
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? = turn?.takeIf { it.player.id == botId }?.number
+
+        /** Waits until the bar is over the tower for the second or third time, and lets go a bit too early or too late. */
+        override fun plan(botId: ObjectId, random: Random): BotMove? {
+            val current = turn ?: return null
+            val top = tower.blocks.last()
+            val chances = (0..turnMillis - BOT_STEP_MS step BOT_STEP_MS).filter { slide ->
+                (current.bar.xAt(slide) - top.x) * (current.bar.xAt(slide + BOT_STEP_MS) - top.x) <= 0
+            }
+            val aim = chances.filter { it >= BOT_FIRST_LOOK_MS }.take(BOT_CHANCES).ifEmpty { chances }.ifEmpty { listOf(turnMillis / 2) }.random(random)
+            val slide = (aim + (random.gaussian() * BOT_MISS_MS).toLong()).coerceIn(0, turnMillis)
+            return BotMove(current.startsAt + slide) { mapOf("t" to "drop", "turn" to current.number, "slideMillis" to slide) }
+        }
+    }
+
     // ── Frames ──
 
     private fun order(): List<String> = players.map { it.hex }
@@ -198,9 +221,16 @@ class TowerMatch(
 
         /** Time to look at the fallen tower and at whose fault it was. */
         const val FALLEN_MS = 4_000L
-        const val LINE_CREDIT_MS = 300L
+        const val LINE_CREDIT_MS = 800L
 
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
+
+        private const val BOT_STEP_MS = 10L
+        private const val BOT_FIRST_LOOK_MS = 700L
+        private const val BOT_CHANCES = 2
+
+        /** How far off a bot lets go, two times out of three. */
+        private const val BOT_MISS_MS = 45.0
 
         private val ORDER = compareBy<Player> { it.falls }.thenByDescending { it.perfects }.thenByDescending { it.blocks }
     }

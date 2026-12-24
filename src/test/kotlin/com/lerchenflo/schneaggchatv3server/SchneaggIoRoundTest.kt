@@ -152,7 +152,7 @@ class SchneaggIoRoundTest {
     @Test
     fun `the round ends at the timer when more teams live`() {
         val humans = List(2) { IoSeat("user$it", it) }
-        val round = round(humans, IoSettings(mode = IoMode.SOLO, zone = ZoneMode.OFF, roundSeconds = 10, fillWithBots = false))
+        val round = round(humans, IoSettings(mode = IoMode.SOLO, zone = ZoneMode.OFF, roundSeconds = 10, bots = 0))
         round.snapshot().snails.forEach { round.steer(it.slot, it.angle + PI) } // away from each other, up to the edge
 
         val last = playToEnd(round).last()

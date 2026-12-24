@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 /** One snail with everything that belongs to it, except its land (see [World]). */
 class Snail(val slot: Int, val team: Int, val slice: Int, var pose: Pose) {
     var targetAngle: Double = pose.angle
+    val reportedPath = ReportedPath()
     var isAlive: Boolean = true
     /** Set while dead when the snail comes back. */
     var respawnAt: Long? = null

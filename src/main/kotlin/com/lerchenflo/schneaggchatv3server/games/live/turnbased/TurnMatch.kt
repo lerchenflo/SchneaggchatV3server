@@ -1,9 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.games.live.turnbased
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -43,6 +46,7 @@ class TurnMatch<Position : Any>(
     private lateinit var position: Position
 
     override val tickMillis = 100L
+    override val botPlayer = Bots()
 
     init {
         require(seats.size == 2) { "A turn-based match needs two players" }
@@ -171,6 +175,25 @@ class TurnMatch<Position : Any>(
         context.finish(matchEnd)
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? {
+            val seat = seatOf(botId) ?: return null
+            return when {
+                roundOver != null -> "round $round"
+                rules.currentSeat(position) == seat.index -> turn
+                else -> null
+            }
+        }
+
+        override fun plan(botId: ObjectId, random: Random): BotMove? {
+            if (roundOver != null) return BotMove(now() + BOT_LOOKS_MS) { mapOf("t" to "continue", "round" to round) }
+            val move = rules.botMove(position, random) ?: return null
+            return BotMove(now() + random.humanMillis(BOT_THINKS_MS).coerceAtMost(moveMillis / 2)) { mapOf("t" to "move", "round" to round, "turn" to turn) + move }
+        }
+    }
+
     // ── State ──
 
     private fun seatOf(userId: ObjectId): Seat? = seats.find { it.userId == userId }
@@ -196,6 +219,10 @@ class TurnMatch<Position : Any>(
     companion object {
         const val BREAK_MS = 6_000L
         const val MAX_MISSED_TURNS = 3
+        const val BOT_THINKS_MS = 1_600L
+
+        /** At the board after a round, before a bot is ready for the next one. */
+        const val BOT_LOOKS_MS = 1_500L
 
         /** Draws count for nobody, so a match may take this many rounds more. */
         const val EXTRA_ROUNDS = 2

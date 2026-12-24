@@ -334,6 +334,17 @@ class LiveJassTest {
     }
 
     @Test
+    fun `two people play together against the computer unless both picked a team`() {
+        val (a, b, c) = List(3) { ObjectId.get() }
+        fun seats(vararg players: Pair<ObjectId, Int?>) = definition.seatPlayers(definition.pairedUp(players.map { (id, team) -> LobbyPlayer(id, team) }))
+        assertEquals(listOf(a, null, b, null), seats(a to null, b to null))
+        assertEquals(listOf(null, a, null, b), seats(a to null, b to 1))
+        assertEquals(listOf(a, null, b, null), seats(a to 0, b to null))
+        assertEquals(listOf(b, a, null, null), seats(a to 1, b to 0))
+        assertEquals(listOf(a, b, c, null), seats(a to null, b to null, c to null))
+    }
+
+    @Test
     fun `a start needs four players without computer players, and two per team`() {
         val (anna, ben, cleo) = players
         world.lobby("JASS_LIVE", anna, ben, cleo)

@@ -22,7 +22,7 @@ class LiveWordleTest {
     private val words = listOf("KATZE", "BLUME", "STEIN", "VOGEL", "APFEL")
     private val definition = object : WordleLiveDefinition() {
         override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long) = WordleMatch(
-            context, players.map { it.userId }, words.take((settings.getValue("rounds") as String).toInt()), (settings.getValue("roundSeconds") as String).toLong() * 1000, Random(seed),
+            context, players.map { it.userId }, words.take((settings.getValue("rounds") as String).toInt()), words, (settings.getValue("roundSeconds") as String).toLong() * 1000, Random(seed),
         ) { world.time }
     }
     private val world: LiveWorld = LiveWorld(definition)

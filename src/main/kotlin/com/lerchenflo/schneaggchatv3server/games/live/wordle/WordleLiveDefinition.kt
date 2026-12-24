@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -25,6 +26,7 @@ class WordleLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("language", WordleLanguage.entries.map { it.name }, WordleLanguage.DE.name, resetsReady = true),
         SettingSpec.choice("rounds", listOf("1", "3", "5"), "3", resetsReady = true),
         SettingSpec.choice("roundSeconds", listOf("60", "120", "180", "300"), "120", resetsReady = true),
+        botCountSetting(maxPlayers),
     )
 
     override fun settings(): List<SettingSpec> = specs
@@ -32,10 +34,12 @@ class WordleLiveDefinition : LiveGameDefinition {
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame {
         fun text(key: String) = settings.getValue(key) as String
         val random = Random(seed)
+        val language = WordleLanguage.valueOf(text("language"))
         return WordleMatch(
             context = context,
             playerIds = players.map { it.userId },
-            solutions = WordleWords.pick(WordleLanguage.valueOf(text("language")), text("rounds").toInt(), random),
+            solutions = WordleWords.pick(language, text("rounds").toInt(), random),
+            vocabulary = WordleWords.all(language),
             roundMillis = text("roundSeconds").toLong() * 1000,
             random = random,
             now = now,

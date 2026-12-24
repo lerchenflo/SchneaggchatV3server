@@ -1,11 +1,14 @@
 package com.lerchenflo.schneaggchatv3server.games.live.turnbased.fourinarow
 
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
+import com.lerchenflo.schneaggchatv3server.games.live.turnbased.BoardBot
+import com.lerchenflo.schneaggchatv3server.games.live.turnbased.BoardBotRules
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.RoundOutcome
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.TurnGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.TurnRules
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
+import kotlin.math.abs
 import kotlin.random.Random
 
 @Component
@@ -53,4 +56,41 @@ class FourInARowTurnRules(private val config: FourInARowConfig, private val engi
     override fun outcome(position: FourInARowRound): RoundOutcome? = if (position.isOver) RoundOutcome(position.winnerSide) else null
 
     override fun board(position: FourInARowRound): FourInARowBoard = position.toBoard()
+
+    private val bot = BoardBot(object : BoardBotRules<FourInARowRound, FourInARowMove> {
+        // An engine of its own: the bot can't know how the board twists next
+        private val guessing = FourInARowEngine()
+
+        override fun moves(position: FourInARowRound): List<FourInARowMove> {
+            val player = position.currentPlayer
+            val columns = 0 until config.columns
+            val free = columns.filterNot(position::isColumnFull)
+            val powers = PowerDisc.entries.filter { position.canUsePower(player, it) }
+            return free.map { FourInARowMove.Drop(it) } +
+                powers.flatMap { power -> (if (power == PowerDisc.ANVIL) columns.toList() else free).map { FourInARowMove.Drop(it, power) } } +
+                columns.filter { position.canPopOut(player, it) }.map(FourInARowMove::PopOut)
+        }
+
+        override fun play(position: FourInARowRound, move: FourInARowMove) = guessing.apply(position, move)
+        override fun winner(position: FourInARowRound): Int? = position.winnerSide
+        override fun currentSeat(position: FourInARowRound): Int = position.currentPlayer
+        override fun asIfOnTurn(position: FourInARowRound, seat: Int) = position.copy(currentPlayer = seat)
+
+        override fun placeValue(position: FourInARowRound, move: FourInARowMove): Double = when (move) {
+            is FourInARowMove.Drop -> (if (move.power == null) 0.0 else SPECIAL_VALUE) - abs(move.column - config.columns / 2) * COLUMN_VALUE
+            else -> SPECIAL_VALUE
+        }
+    })
+
+    override fun botMove(position: FourInARowRound, random: Random): Map<String, Any?>? = when (val move = bot.choose(position, random)) {
+        is FourInARowMove.Drop -> mapOf("kind" to MoveKind.DROP, "column" to move.column, "power" to move.power)
+        is FourInARowMove.PopOut -> mapOf("kind" to MoveKind.POP_OUT, "column" to move.column)
+        FourInARowMove.Skip, null -> null
+    }
+
+    private companion object {
+        /** Power discs and pop-outs: rather kept for a move that needs them. */
+        const val SPECIAL_VALUE = -2.0
+        const val COLUMN_VALUE = 0.35
+    }
 }

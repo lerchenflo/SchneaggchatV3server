@@ -12,6 +12,9 @@ interface LiveGame {
     /** Time between two [tick] calls. */
     val tickMillis: Long
 
+    /** Plays the bots of this match, null for a game without bots in normal seats. */
+    val botPlayer: BotPlayer? get() = null
+
     fun start() {}
 
     /** [userId] is a member of the lobby, but not always a player. The payload is unchecked. */

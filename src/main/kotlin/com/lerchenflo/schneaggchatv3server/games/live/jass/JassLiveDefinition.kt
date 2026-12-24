@@ -33,6 +33,7 @@ class JassLiveDefinition : LiveGameDefinition {
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
+        SettingSpec.choice("botLevel", JassBotLevel.entries.map { it.name }, JassBotLevel.MEDIUM.name, resetsReady = true),
     )
 
     override fun settings(): List<SettingSpec> = specs
@@ -52,6 +53,8 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override fun playersPickTeams(settings: Map<String, Any>): Boolean = teamCount(settings) > 0
 
+    override fun peopleNeeded(settings: Map<String, Any>): Int = if (hasBots(settings)) 1 else seatLimit(settings)
+
     override fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int =
         if (hasBots(settings)) (seatLimit(settings) - players.size).coerceAtLeast(0) else 0
 
@@ -63,16 +66,24 @@ class JassLiveDefinition : LiveGameDefinition {
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = JassMatch(
         context = context,
-        seatedPlayers = seatPlayers(players, seatLimit(settings)),
+        seatedPlayers = seatPlayers(if (variantOf(settings) == JassVariant.KREUZJASS) pairedUp(players) else players, seatLimit(settings)),
         rules = JassRules(
             target = (settings.getValue("target") as String).toInt(),
             isNoTrumpAllowed = settings.getValue("noTrump") as Boolean,
             moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
+            botLevel = JassBotLevel.valueOf(settings.getValue("botLevel") as String),
             minBid = (settings.getValue("minBid") as String).toInt().takeIf { variantOf(settings) == JassVariant.STEIGERN },
         ),
         random = Random(seed),
         now = now,
     )
+
+    /** Two people play together against two computer players, unless both picked a team. */
+    internal fun pairedUp(players: List<LobbyPlayer>): List<LobbyPlayer> {
+        if (players.size != 2) return players
+        val team = players.firstNotNullOfOrNull { it.team } ?: 0
+        return players.map { it.copy(team = it.team ?: team) }
+    }
 
     /** Whoever picked a team sits in it, the others take the free seats clockwise. Null is a computer player. */
     internal fun seatPlayers(players: List<LobbyPlayer>, seatCount: Int = JASS_SEATS): List<ObjectId?> {

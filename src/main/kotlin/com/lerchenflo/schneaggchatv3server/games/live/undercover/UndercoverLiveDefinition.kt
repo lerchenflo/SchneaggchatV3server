@@ -33,6 +33,9 @@ class UndercoverLiveDefinition : LiveGameDefinition {
 
     override fun settings(): List<SettingSpec> = specs
 
+    override fun peopleNeeded(settings: Map<String, Any>): Int =
+        maxOf(minPlayers, setupOf(settings).let { it.undercovers + it.mrWhites } + MIN_CIVILIANS)
+
     /** With only one civilian the match would be over at once. */
     override fun startCheck(players: List<LobbyPlayer>, settings: Map<String, Any>): ErrorCode? {
         val special = setupOf(settings).let { it.undercovers + it.mrWhites }

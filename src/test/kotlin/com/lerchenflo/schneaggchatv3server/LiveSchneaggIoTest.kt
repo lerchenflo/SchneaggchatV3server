@@ -121,7 +121,7 @@ class LiveSchneaggIoTest {
         world.pass(1_000)
         assertEquals(target, abs(angleOf(anna)), 0.01)
         assertEquals("NOT_PLAYER", watcher.run { send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}"""); steer(1.0) })
-        listOf("""{"t":"steer"}""", """{"t":"steer","angle":"1"}""", """{"t":"steer","angle":1e999}""", """{"t":"x"}""", "{}").forEach { assertEquals("BAD_MESSAGE", anna.game(it), it) }
+        listOf("""{"t":"steer"}""", """{"t":"steer","angle":"1"}""", """{"t":"steer","angle":1e999}""", """{"t":"steer","angle":1,"x":5}""", """{"t":"steer","angle":1,"x":5,"y":"5"}""", """{"t":"steer","angle":1,"x":1e999,"y":5}""", """{"t":"x"}""", "{}").forEach { assertEquals("BAD_MESSAGE", anna.game(it), it) }
     }
 
     @Test
@@ -271,18 +271,23 @@ class LiveSchneaggIoTest {
         fun bots() = anna.lobby.get("botCount").intValue()
         assertEquals(2, bots())
         anna.set("""{"teamCount":"4"}""")
-        assertEquals(6, bots())
-        anna.set("""{"mode":"SOLO"}""")
         assertEquals(2, bots())
+        anna.set("""{"botCount":"7"}""")
+        assertEquals(6, bots())
+        anna.set("""{"botCount":"3"}""")
+        anna.set("""{"mode":"SOLO"}""")
+        assertEquals(3, bots())
         assertEquals("NOT_ALLOWED", anna.send("""{"type":"setTeam","team":1}"""))
-        anna.set("""{"mode":"TEAMS","teamCount":"2","teamAssignment":"PICK","fillWithBots":false}""")
+        anna.set("""{"mode":"TEAMS","teamCount":"2","teamAssignment":"PICK","botCount":"0"}""")
         assertEquals(0, bots())
+        assertEquals(2, anna.lobby.get("minPlayers").intValue())
         listOf(anna, ben).forEach {
             assertNull(it.send("""{"type":"setTeam","team":1}"""))
             it.send("""{"type":"setReady","ready":true}""")
         }
         assertEquals("TOO_FEW_PLAYERS", anna.send("""{"type":"start"}"""), "a team without anybody")
-        anna.set("""{"fillWithBots":true}""")
+        anna.set("""{"botCount":"1"}""")
+        assertEquals(listOf(2, 1), listOf(bots(), anna.lobby.get("minPlayers").intValue()))
         world.start(anna, ben)
         assertEquals(listOf(1, 1), listOf(anna, ben).map { player -> roundStart.get("slots").get(slotOf(player)).get("team").intValue() })
     }

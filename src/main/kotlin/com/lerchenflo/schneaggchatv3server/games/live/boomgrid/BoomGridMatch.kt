@@ -1,7 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.boomgrid
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -40,6 +43,7 @@ class BoomGridMatch(
     private var lastReveal: BoomGridFrame.Reveal? = null
 
     override val tickMillis = 50L
+    override val botPlayer = Bots()
 
     override fun start() = context.broadcast(roundStart())
 
@@ -122,10 +126,24 @@ class BoomGridMatch(
         context.finish(matchEnd)
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? = round.takeIf { it.outcome == null }?.grid?.round
+
+        override fun plan(botId: ObjectId, random: Random): BotMove {
+            val grid = round.grid
+            val choice = BoomGridBot.choose(grid, botId.toHexString(), random)
+            val at = round.startsAt + random.humanMillis(BOT_THINKS_MS).coerceAtMost(ROUND_MS)
+            return BotMove(at) { mapOf("t" to "choose", "round" to grid.round, "move" to choice.move, "bomb" to choice.bomb) }
+        }
+    }
+
     // ── Frames ──
 
     private fun roundStart() = BoomGridFrame.RoundStart(
         round = round.grid.round,
+        gridSize = round.grid.size,
         rings = round.grid.rings,
         fallsAfter = round.grid.fallsAfter,
         startsAt = round.startsAt,
@@ -139,6 +157,7 @@ class BoomGridMatch(
         val own = current.choices[userId]
         return BoomGridFrame.Snapshot(
             round = current.grid.round,
+            gridSize = grid.size,
             rings = grid.rings,
             fallsAfter = current.grid.fallsAfter,
             startsAt = current.startsAt,
@@ -156,6 +175,7 @@ class BoomGridMatch(
     companion object {
         const val FIRST_ROUND_MS = 3_000L
         const val ROUND_MS = 5_000L
+        const val BOT_THINKS_MS = 2_200L
 
         /** What was chosen in the last moment still has to arrive. */
         const val LATE_CHOICE_MS = 300L

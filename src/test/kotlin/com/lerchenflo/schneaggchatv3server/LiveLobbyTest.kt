@@ -656,7 +656,7 @@ class LiveLobbyTest {
     fun `every broken frame is refused as BAD_MESSAGE`() {
         val id = ObjectId.get().toHexString()
         val valid = listOf(
-            """{"type":"hello","protocol":1}""", """{"type":"createLobby","gameId":"TEST","visibility":"PUBLIC"}""",
+            """{"type":"hello","protocol":1}""", """{"type":"time","id":7}""", """{"type":"createLobby","gameId":"TEST","visibility":"PUBLIC"}""",
             """{"type":"joinLobby","lobbyId":"$id"}""", """{"type":"setVisibility","visibility":"FRIENDS"}""",
             """{"type":"setGame","gameId":"TEST"}""", """{"type":"setSettings","settings":{"a":"b"}}""",
             """{"type":"assignTeam","userId":"$id"}""", """{"type":"setReady","ready":true}""", """{"type":"setRole","role":"PLAYER"}""",

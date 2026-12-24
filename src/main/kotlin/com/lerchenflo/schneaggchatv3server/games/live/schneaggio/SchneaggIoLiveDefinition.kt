@@ -6,6 +6,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.wantedBots
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
@@ -33,7 +35,7 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("respawn", RespawnMode.entries.map { it.name }, RespawnMode.OFF.name, resetsReady = false),
         SettingSpec.bool("extras", default = true, resetsReady = false),
         SettingSpec.choice("mapSize", MapSize.entries.map { it.name }, MapSize.AUTO.name, resetsReady = true),
-        SettingSpec.bool("fillWithBots", default = true, resetsReady = true),
+        botCountSetting(IoTuning.MAX_SLOTS, default = 3),
     )
 
     override fun settings(): List<SettingSpec> = specs
@@ -55,6 +57,14 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
     override fun teamCount(settings: Map<String, Any>): Int = ioSettings(settings).let { if (it.mode == IoMode.TEAMS) it.teamCount else 0 }
 
     override fun playersPickTeams(settings: Map<String, Any>): Boolean = teamCount(settings) > 0 && settings["teamAssignment"] == PICK
+
+    /** A null in a seat is a bot here, and a stand-in may take over any other seat. */
+    override val haveBotsSeats = false
+
+    override fun peopleNeeded(settings: Map<String, Any>): Int = when {
+        wantedBots(settings) > 0 -> 1
+        else -> ioSettings(settings).let { if (it.mode == IoMode.SOLO) IoTuning.MIN_SLOTS else it.teamCount }
+    }
 
     override fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int =
         SeatPlanner.botCount(humans(players, settings), ioSettings(settings)).coerceAtLeast(0)
@@ -89,7 +99,7 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
             respawn = RespawnMode.valueOf(text("respawn")),
             extras = settings.getValue("extras") as Boolean,
             mapSize = MapSize.valueOf(text("mapSize")),
-            fillWithBots = settings.getValue("fillWithBots") as Boolean,
+            bots = wantedBots(settings),
         )
     }
 

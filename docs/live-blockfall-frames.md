@@ -2,7 +2,7 @@
 
 Built 2026-12-23 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/blockfall/`.
 
-Game id `BLOCKFALL_LIVE`, 2 to 8 players, no teams, no bots, no highscores. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
+Game id `BLOCKFALL_LIVE`, 2 to 8 players, no teams, no highscores. Computer players: [LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), "Computer players". Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
 
 **The piece falls on the phone.** The app plays its own field with its existing engine and only tells the server where a piece landed. The server owns the order of the pieces, the fields, the garbage and who is out. It does not check whether the way to a landing place was free; that is accepted because nothing counts for a highscore.
 
@@ -50,7 +50,7 @@ player    { userId, next, cells, score, lines, pending: [{number, rows, hole}]?,
 - **When it rises:** with the first landed piece from `number` on that clears nothing, all due garbage at once, in the order of the list, after the piece was put in place. `number` is always the piece after the one that falls now, because that one may already have landed on the phone.
 - **Out:** a square is pushed out at the top, or the next piece has no room at its start place.
 - **Too slow:** a piece that didn't land within 20 rows of falling + 3 s is dropped straight down from its start place by the server. That also goes on without a connection; after 30 s without one the player is out.
-- The last one in wins. When the time is up the best score of those still in wins, with an equal score all of them.
+- The last one in wins. When only computer players are left in, the match ends at once. When the time is up the best score of those still in wins, with an equal score all of them.
 
 ## Error codes (`error.code`)
 

@@ -31,6 +31,9 @@ class LiveConnection(
     /** Read again before every join and invite, and every minute for the lobby list. */
     @Volatile var contacts: LiveContacts = LiveContacts()
     @Volatile var greeted = false
+
+    /** Told by the app in its `hello`. */
+    @Volatile var features: Set<String> = emptySet()
     @Volatile var lastPongAt: Long = connectedAt
 
     /** What the client was told last, so unchanged lists are not sent again. Guarded by the lobby lock. */

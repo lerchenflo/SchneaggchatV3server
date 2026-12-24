@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapPoint
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
@@ -63,11 +64,17 @@ class SchneaggIoMatch(
         val fields = FrameFields(payload)
         when (fields.string("t")) {
             // Nothing happens when the snail is dead: the app may not know yet
-            "steer" -> fields.double("angle").let { angle -> round?.let { it.steer(it.slotOf(player), angle) } }
+            "steer" -> steer(player, fields.double("angle"), fields.positionOrNull())
             "useExtra" -> if (round?.let { it.useExtra(it.slotOf(player), now()) } != true) context.sendError(userId, NO_EXTRA, "Nothing to use")
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
     }
+
+    private fun steer(player: String, angle: Double, position: MapPoint?) {
+        round?.let { it.steer(it.slotOf(player), angle, position) }
+    }
+
+    private fun FrameFields.positionOrNull(): MapPoint? = if (has("x") || has("y")) MapPoint(double("x"), double("y")) else null
 
     override fun onDisconnect(userId: ObjectId) = setGone(userId, true)
 

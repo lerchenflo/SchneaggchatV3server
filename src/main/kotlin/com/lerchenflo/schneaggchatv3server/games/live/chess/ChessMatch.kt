@@ -1,8 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.games.live.chess
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -53,6 +56,7 @@ class ChessMatch(
     private val current: Seat get() = seatOf(game.position.turn)
 
     override val tickMillis = 100L
+    override val botPlayer = Bots()
 
     init {
         require(seats.size == 2) { "Chess needs two players" }
@@ -210,6 +214,41 @@ class ChessMatch(
         context.finish(matchEnd)
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        /** Found in the background for this turn. */
+        private var found: Pair<Int, ChessMove?>? = null
+
+        override fun task(botId: ObjectId): Any? {
+            val seat = seatOf(botId) ?: return null
+            return when {
+                roundOver != null -> "round $round"
+                drawOfferedBy === other(seat) -> "offer $turn"
+                seat === current -> turn
+                else -> null
+            }
+        }
+
+        override fun plan(botId: ObjectId, random: Random): BotMove {
+            val seat = checkNotNull(seatOf(botId))
+            val (askedRound, askedTurn) = round to turn
+            fun action(t: String) = mapOf("t" to t, "round" to askedRound, "turn" to askedTurn)
+            if (roundOver != null) return BotMove(now() + TurnMatch.BOT_LOOKS_MS) { action("continue") }
+            if (drawOfferedBy === other(seat)) {
+                val isLosing = ChessBot.material(game.position, colorOf(seat)) <= BOT_TAKES_DRAW
+                return BotMove(now() + random.humanMillis(BOT_THINKS_MS / 2)) { action(if (isLosing) "acceptDraw" else "declineDraw") }
+            }
+            val position = game.position
+            context.runInBackground(work = { ChessBot.choose(position, random) }, then = { found = askedTurn to it })
+            val thinking = random.humanMillis(BOT_THINKS_MS).coerceAtMost(clockOf(seat) / BOT_MOVES_LEFT)
+            return BotMove(now() + thinking) {
+                val move = found?.takeIf { it.first == askedTurn }?.second ?: position.legalMoves.random(random)
+                action("move") + mapOf("from" to cellOf(move.from), "to" to cellOf(move.to), "promoteTo" to move.promoteTo)
+            }
+        }
+    }
+
     // ── State ──
 
     private fun seatOf(userId: ObjectId): Seat? = seats.find { it.userId == userId }
@@ -259,5 +298,13 @@ class ChessMatch(
     companion object {
         const val WRONG_TURN = "WRONG_TURN"
         const val BAD_OFFER = "BAD_OFFER"
+
+        private const val BOT_THINKS_MS = 3_500L
+
+        /** A bot always keeps time for this many moves more. */
+        private const val BOT_MOVES_LEFT = 25
+
+        /** A bot this far behind, in hundredths of a pawn, takes a draw. */
+        private const val BOT_TAKES_DRAW = -200
     }
 }

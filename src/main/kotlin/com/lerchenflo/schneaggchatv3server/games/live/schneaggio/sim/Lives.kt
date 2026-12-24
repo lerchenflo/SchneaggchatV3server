@@ -30,6 +30,7 @@ class Lives(private val world: World, private val homes: Homes, private val resp
         val towardMiddle = start.angleTo(map.geometry.middle)
         snail.pose = Pose(start.x, start.y, towardMiddle)
         snail.targetAngle = towardMiddle
+        snail.reportedPath.reset()
         snail.isAlive = true
         snail.respawnAt = null
         snail.protectedUntil = now + IoTuning.RESPAWN_PROTECTION_MILLIS

@@ -1,16 +1,25 @@
 package com.lerchenflo.schneaggchatv3server.games.live.boomgrid
 
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveFeatures
 import kotlin.math.abs
 import kotlin.random.Random
 
-const val GRID_SIZE = 6
-const val TILES = GRID_SIZE * GRID_SIZE
+/** For up to [PLAYERS_ON_SMALLEST_GRID] players, and all that apps without [LiveFeatures.BOOM_GRID_SIZE] can draw. */
+const val SMALLEST_GRID = 6
+const val PLAYERS_ON_SMALLEST_GRID = 8
+
+/** About one player on five tiles. A phone can't show more tiles that are big enough to tap. */
+private val BIGGER_GRIDS = listOf(10 to 7, 13 to 8, 16 to 9)
+const val MOST_PLAYERS = 16
+
+fun gridSizeFor(players: Int): Int =
+    if (players <= PLAYERS_ON_SMALLEST_GRID) SMALLEST_GRID else BIGGER_GRIDS.first { (most, _) -> players <= most }.second
 
 /** After this many rounds nobody has won. */
 const val MAX_ROUNDS = 20
 
-/** The outer ring falls after these rounds; the 2x2 tiles in the middle stay. */
-private val FALL_ROUNDS = setOf(3, 6)
+/** After every third round the outer ring falls, until only 2x2 or 3x3 tiles in the middle are left. */
+private const val ROUNDS_PER_RING = 3
 
 /** More is not needed, and with less the same corners would come every time. */
 private const val START_DISTANCE = 5
@@ -48,21 +57,26 @@ data class BoomGrid(
     val round: Int = 1,
     /** Outer rings that are gone. */
     val rings: Int = 0,
+    /** Tiles per side. */
+    val size: Int = SMALLEST_GRID,
 ) {
     private val alive: List<BoomPlayer> get() = players.filter { it.isAlive }
 
-    val fallsAfter: Boolean get() = round in FALL_ROUNDS
+    val fallsAfter: Boolean get() = round % ROUNDS_PER_RING == 0 && round / ROUNDS_PER_RING <= (size - 2) / 2
 
     /** Null for a draw, and as long as nobody has won. */
     val winnerId: String? get() = alive.singleOrNull()?.userId
 
     fun isAllowed(userId: String, choice: BoomChoice): Boolean {
         val player = players.first { it.userId == userId }
-        val canMove = choice.move == null || player.isAlive && isStanding(choice.move) && areNeighbours(player.tile, choice.move)
+        val canMove = choice.move == null || player.isAlive && isStanding(choice.move) && distanceOf(player.tile, choice.move, size) == 1
         return canMove && (choice.bomb == null || isStanding(choice.bomb))
     }
 
-    private fun isStanding(tile: Int): Boolean = tile in 0 until TILES && ringOf(tile) >= rings
+    private fun isStanding(tile: Int): Boolean = tile in 0 until size * size && ringOf(tile, size) >= rings
+
+    /** That still stand. */
+    fun neighbours(tile: Int): List<Int> = (0 until size * size).filter { isStanding(it) && distanceOf(it, tile, size) == 1 }
 
     /** [choices] have to be allowed; who has none stays. [leftIds] have left the lobby: they stand still and are out afterwards. */
     fun reveal(choices: Map<String, BoomChoice>, leftIds: Set<String>): BoomOutcome {
@@ -74,7 +88,7 @@ data class BoomGrid(
 
         val afterBombs = moves.filter { it.userId !in left && it.userId !in hit }
         val ringFalls = fallsAfter && afterBombs.size > 1
-        val fallen = afterBombs.filter { ringFalls && ringOf(it.to) == rings }.map { it.userId }
+        val fallen = afterBombs.filter { ringFalls && ringOf(it.to, size) == rings }.map { it.userId }
         val out = left + hit + fallen
         return BoomOutcome(
             moves = moves,
@@ -83,7 +97,7 @@ data class BoomGrid(
             ringFalls = ringFalls,
             fallenIds = fallen,
             leftIds = left,
-            next = BoomGrid(playersAfter(moves, out), round + 1, if (ringFalls) rings + 1 else rings),
+            next = copy(players = playersAfter(moves, out), round = round + 1, rings = if (ringFalls) rings + 1 else rings),
             isOver = moves.size - out.size <= 1 || round == MAX_ROUNDS,
         )
     }
@@ -96,13 +110,14 @@ data class BoomGrid(
     companion object {
         /** On random tiles, as far apart as the number of players allows. */
         fun start(random: Random, userIds: List<String>): BoomGrid {
-            val tiles = (0 until TILES).shuffled(random)
-            val spread = (START_DISTANCE downTo 1).map { distance -> tilesApart(tiles, distance) }.first { it.size >= userIds.size }
-            return BoomGrid(userIds.zip(spread, ::BoomPlayer))
+            val size = gridSizeFor(userIds.size)
+            val tiles = (0 until size * size).shuffled(random)
+            val spread = (START_DISTANCE downTo 1).map { distance -> tilesApart(tiles, distance, size) }.first { it.size >= userIds.size }
+            return BoomGrid(userIds.zip(spread) { userId, tile -> BoomPlayer(userId, tile) }, size = size)
         }
 
-        private fun tilesApart(tiles: List<Int>, distance: Int): List<Int> =
-            tiles.fold(emptyList()) { chosen, tile -> if (chosen.all { distanceOf(it, tile) >= distance }) chosen + tile else chosen }
+        private fun tilesApart(tiles: List<Int>, distance: Int, size: Int): List<Int> =
+            tiles.fold(emptyList()) { chosen, tile -> if (chosen.all { distanceOf(it, tile, size) >= distance }) chosen + tile else chosen }
     }
 }
 
@@ -127,12 +142,10 @@ private fun String.isBlocked(from: Map<String, Int>, to: Map<String, Int>): Bool
 }
 
 /** 0 is the outer one. */
-internal fun ringOf(tile: Int): Int {
-    val (row, column) = tile / GRID_SIZE to tile % GRID_SIZE
-    return minOf(minOf(row, GRID_SIZE - 1 - row), minOf(column, GRID_SIZE - 1 - column))
+internal fun ringOf(tile: Int, size: Int = SMALLEST_GRID): Int {
+    val (row, column) = tile / size to tile % size
+    return minOf(row, size - 1 - row, column, size - 1 - column)
 }
 
-private fun areNeighbours(tile: Int, other: Int): Boolean = distanceOf(tile, other) == 1
-
 /** In steps. */
-internal fun distanceOf(tile: Int, other: Int): Int = abs(tile / GRID_SIZE - other / GRID_SIZE) + abs(tile % GRID_SIZE - other % GRID_SIZE)
+internal fun distanceOf(tile: Int, other: Int, size: Int = SMALLEST_GRID): Int = abs(tile / size - other / size) + abs(tile % size - other % size)

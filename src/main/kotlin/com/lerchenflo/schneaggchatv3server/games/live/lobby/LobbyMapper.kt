@@ -10,10 +10,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.Suggestion
 import org.bson.types.ObjectId
 
-fun LiveGameDefinition.toGameInfo() = GameInfo(
+fun LiveGameDefinition.toGameInfo(features: Set<String>) = GameInfo(
     gameId = gameId,
     minPlayers = minPlayers,
-    maxPlayers = maxPlayers,
+    maxPlayers = if (featureForAllSeats.let { it == null || it in features }) maxPlayers else seatsWithoutFeature,
     supportsTeams = supportsTeams,
     settings = settings(),
 )
@@ -37,8 +37,9 @@ fun Lobby.toState() = ServerFrame.LobbyState(
             joinedAt = it.joinedAt,
         )
     },
+    minPlayers = definition.peopleNeeded(settings),
     maxPlayers = seatLimit,
-    botCount = definition.botCount(lobbyPlayers(), settings),
+    botCount = botCount,
     invites = invites.values.map {
         InviteState(it.userId.toHexString(), it.invitedBy.toHexString(), it.expiresAt, it.declined)
     },
@@ -47,7 +48,7 @@ fun Lobby.toState() = ServerFrame.LobbyState(
     rematch = rematch.map { it.toHexString() },
 )
 
-fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, now: Long) = LobbyListItem(
+fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, features: Set<String>, now: Long) = LobbyListItem(
     lobbyId = id.toHexString(),
     gameId = definition.gameId,
     hostId = hostId.toHexString(),
@@ -56,6 +57,6 @@ fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, now: Long) = Lo
     players = players.size,
     maxPlayers = seatLimit,
     spectators = members.size - players.size,
-    joinAs = LobbyRules.joinAs(this, viewerId, contacts, now),
+    joinAs = LobbyRules.joinAs(this, viewerId, contacts, features, now),
     invited = validInvite(viewerId, now) != null,
 )

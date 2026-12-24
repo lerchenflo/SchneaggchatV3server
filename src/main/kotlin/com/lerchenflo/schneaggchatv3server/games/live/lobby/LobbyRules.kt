@@ -23,18 +23,18 @@ object LobbyRules {
     }
 
     /** Null when the user may join. */
-    fun joinRefusal(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, now: Long): ErrorCode? = when {
+    fun joinRefusal(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, features: Set<String>, now: Long): ErrorCode? = when {
         userId in lobby.members -> ErrorCode.ALREADY_MEMBER
         // Same answer as for an unknown lobby: nobody learns about the block
         lobby.hostId in contacts.blocked -> ErrorCode.LOBBY_NOT_FOUND
         lobby.isKicked(userId) -> ErrorCode.KICKED
         !isOpenFor(lobby, userId, contacts, now) -> ErrorCode.NOT_ALLOWED
-        lobby.isFull -> ErrorCode.LOBBY_FULL
+        lobby.isFull || lobby.isTooBigFor(features) -> ErrorCode.LOBBY_FULL
         else -> null
     }
 
-    fun joinAs(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, now: Long): JoinAs = when {
-        joinRefusal(lobby, userId, contacts, now) != null -> JoinAs.NONE
+    fun joinAs(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, features: Set<String>, now: Long): JoinAs = when {
+        joinRefusal(lobby, userId, contacts, features, now) != null -> JoinAs.NONE
         lobby.wouldPlay(userId) -> JoinAs.PLAYER
         else -> JoinAs.SPECTATOR
     }
