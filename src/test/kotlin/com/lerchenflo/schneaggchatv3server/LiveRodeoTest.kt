@@ -103,8 +103,6 @@ class LiveRodeoTest {
         anna.charge(1)
         assertTrue(anna.games("charges").isEmpty(), "too early for three snails")
         ridingOn(8_000, anna, ben, cleo)
-        anna.charge(2)
-        assertTrue(anna.games("charges").isEmpty(), "number 1 is missing")
         (1..3).forEach { anna.charge(it) }
         anna.charge(3)
         assertEquals(listOf(1, 2, 3), anna.games("charges").map { it.get("charges").intValue() })
@@ -129,6 +127,19 @@ class LiveRodeoTest {
         val standings = end.get("standings").toList().associateBy { it.get("userId").stringValue() }
         assertEquals(2, standings.getValue(anna.hex).get("sent").intValue())
         assertEquals(1, standings.getValue(ben.hex).get("received").intValue())
+    }
+
+    @Test
+    fun `a charge that got lost on the way comes with the next one`() {
+        startMatch()
+        ridingOn(15_000, anna, ben, cleo)
+        anna.charge(2)
+        assertEquals(2, anna.games("charges").single().get("charges").intValue())
+        listOf(1, 2, 0, -1, 7, Int.MAX_VALUE).forEach { anna.charge(it) }
+        assertEquals(1, anna.games("charges").size, "old ones and too many for the time are ignored")
+        anna.attack(ben)
+        anna.charge(6)
+        assertEquals(listOf(2, 1, 3), anna.games("charges").map { it.get("charges").intValue() })
     }
 
     @Test
