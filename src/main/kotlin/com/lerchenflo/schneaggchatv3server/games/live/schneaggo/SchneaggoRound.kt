@@ -95,14 +95,14 @@ class SchneaggoRound(
         return true
     }
 
-    /** One card, or the whole sum, which costs the turn. */
-    fun draw(seat: Int): Boolean {
+    /** One card, or the whole sum, which costs the turn. [mayPlayIt] false: the turn is over in any case. */
+    fun draw(seat: Int, mayPlayIt: Boolean = true): Boolean {
         if (seat != currentSeat || !canDraw) return false
         val count = drawSum.coerceAtLeast(1)
         val isSum = drawSum > 0
         drawSum = 0
         giveCards(seat, count)
-        drawnCard = hands[seat].last().takeIf { !isSum && fits(it) }
+        drawnCard = hands[seat].last().takeIf { mayPlayIt && !isSum && fits(it) }
         if (drawnCard == null) currentSeat = seatAfter(seat)
         moved(SchneaggoMove(seat, SchneaggoMoveKind.DREW, drawnCount = count))
         return true

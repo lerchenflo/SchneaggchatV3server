@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessPhotos
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.SchneaggguessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.swipe.SwipeLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.tower.TowerLiveDefinition
@@ -75,6 +76,7 @@ class LiveJoinMatchTest {
         MazeLiveDefinition().also { it.now = { world.time } },
         SchneaggIoLiveDefinition().also { it.now = { world.time } },
         SaltLiveDefinition().also { it.now = { world.time } },
+        SchneaggoLiveDefinition().also { it.now = { world.time } },
     )
 
     init {
@@ -118,6 +120,7 @@ class LiveJoinMatchTest {
         "BLOCKFALL_LIVE" to """"botCount":"3","minutes":"3"""", "BOOM_GRID_LIVE" to """"botCount":"3","mustMove":true""", "WORDLE_LIVE" to """"botCount":"3","rounds":"3","roundSeconds":"60"""",
         "ODD_ONE_OUT_LIVE" to """"botCount":"3","rounds":"10"""", "SWIPE_LIVE" to """"botCount":"9"""", "SCHNEAGGGUESS_LIVE" to """"botCount":"3","roundSeconds":"30"""",
         "JASS_LIVE" to """"target":"500"""", "TAROCK_LIVE" to """"rounds":"4"""", "MAZE_LIVE" to """"rounds":"1","roundSeconds":"60"""", "SCHNEAGG_IO" to """"botCount":"5"""",
+        "SCHNEAGGO_LIVE" to """"botCount":"3","rounds":"1"""",
     )
 
     @Test
