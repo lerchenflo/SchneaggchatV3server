@@ -9,7 +9,7 @@ enum class JassBotLevel { EASY, MEDIUM, HARD }
  * Decides for a computer player. Above [JassBotLevel.EASY] it deals the cards it can't see at random, plays
  * the round to its end and takes what was best on average. Slow, so it must not run under a lock.
  */
-class JassBrain(private val level: JassBotLevel, private val random: Random) {
+class JassBrain(private val level: JassBotLevel, private val random: Random, private val tactics: JassTactics = JassTactics()) {
 
     /** Null: push to the partner. */
     fun chooseCall(round: JassRound): JassCall? {
@@ -22,7 +22,7 @@ class JassBrain(private val level: JassBotLevel, private val random: Random) {
 
     fun chooseCard(round: JassRound): JassCard = when (level) {
         JassBotLevel.EASY -> JassBot.chooseCard(round)
-        JassBotLevel.MEDIUM -> JassTactics.chooseCard(round)
+        JassBotLevel.MEDIUM -> tactics.chooseCard(round)
         JassBotLevel.HARD -> bestOf(round.playableCards, round, HARD_CARD_DEALS) { deal, card -> deal.play(card) }
     }
 
@@ -58,7 +58,7 @@ class JassBrain(private val level: JassBotLevel, private val random: Random) {
         while (true) {
             ahead += round.scores.sumOf { if (it.team == team) it.points else -it.points }
             if (round.isOver) return ahead
-            round = checkNotNull(round.play(JassTactics.chooseCard(round))) { "Tactics only play what is allowed" }
+            round = checkNotNull(round.play(tactics.chooseCard(round))) { "Tactics only play what is allowed" }
         }
     }
 

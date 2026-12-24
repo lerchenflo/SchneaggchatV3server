@@ -2,15 +2,19 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.jass.AnnouncedWeis
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_DECK
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_SEATS
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBot
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBrain
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCard
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassHabit
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRules
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassScore
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassSeatView
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassTactics
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassTrick
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Rank
 import com.lerchenflo.schneaggchatv3server.games.live.jass.ScoreReason
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Suit
@@ -291,6 +295,64 @@ class JassRulesTest {
         println("jass bots: medium against easy $medium, hard against medium $hard")
         assertTrue(medium[0] > medium[1] * 1.15, "medium against easy $medium")
         assertTrue(hard[0] > hard[1] * 1.1, "hard against medium $hard")
+    }
+
+    /** Seat 0 with [hand] is next, its partner is seat 2. Without a [table] it leads, else the others hold what is left. */
+    private fun choice(call: JassCall, hand: String, tricks: List<JassTrick> = emptyList(), table: String = "", without: JassHabit? = null): JassCard {
+        val own = cards(hand)
+        val onTable = cards(table)
+        val rest = JASS_DECK - own.toSet() - onTable.toSet() - tricks.flatMap { it.cards }.toSet()
+        val leader = (JASS_SEATS - onTable.size) % JASS_SEATS
+        var next = 0
+        val hands = List(JASS_SEATS) { seat ->
+            if (seat == 0) own else (own.size - if (seat >= leader && onTable.isNotEmpty()) 1 else 0).let { size -> rest.subList(next, next + size).also { next += size } }
+        }
+        assertEquals(rest.size, next, "every card is somewhere")
+        val round = JassRound(hands, starter = 0, call = call, leader = leader, table = onTable, tricks = tricks)
+        return JassTactics(JassHabit.entries.toSet() - setOfNotNull(without)).chooseCard(round)
+    }
+
+    @Test
+    fun `computer players lead the partner's suit back, not the one of an opponent`() {
+        val sauFell = listOf(JassTrick(leader = 2, cards("E-7 E-8 E-A E-6"), winner = 0))
+        val hand = "E-U L-7 L-O S-7 S-K H-O H-U H-7"
+        assertEquals(card("E-U"), choice(JassCall.BOCK, hand, sauFell))
+        assertEquals(card("L-7"), choice(JassCall.BOCK, hand, sauFell, without = JassHabit.LEADS_BACK))
+        assertEquals(card("L-7"), choice(JassCall.SLALOM_BOCK, hand, sauFell), "low cards win the next trick, so the sign means nothing")
+
+        val sixFell = listOf(JassTrick(leader = 2, cards("E-K E-O E-6 E-A"), winner = 0))
+        assertEquals(card("E-U"), choice(JassCall.GEISS, "E-U L-9 L-K S-9 S-A H-O H-K H-9", sixFell), "mirrored")
+
+        val byOpponent = listOf(JassTrick(leader = 3, cards("E-7 E-A E-6 E-8"), winner = 0))
+        val low = "E-9 L-7 L-O S-7 S-K H-O H-U H-7"
+        assertEquals(card("L-7"), choice(JassCall.BOCK, low, byOpponent))
+        assertEquals(card("E-9"), choice(JassCall.BOCK, low, byOpponent, without = JassHabit.AVOIDS_OPPONENTS_SUIT))
+    }
+
+    @Test
+    fun `computer players leave the partner's trumps alone`() {
+        val onlyPartnerFollowed = listOf(JassTrick(leader = 0, cards("H-O E-6 H-7 E-8"), winner = 0))
+        val hand = "H-A H-K H-9 H-10 E-7 E-O L-7 S-7"
+        assertEquals(Suit.HERZ, choice(JassCall.HERZ, hand, onlyPartnerFollowed, without = JassHabit.LEAVES_PARTNERS_TRUMPS).suit)
+        assertTrue(choice(JassCall.HERZ, hand, onlyPartnerFollowed).suit != Suit.HERZ)
+    }
+
+    @Test
+    fun `computer players give the partner points, but keep the high cards`() {
+        val partnerWins = "E-7 E-A E-8"
+        assertEquals(card("L-10"), choice(JassCall.BOCK, "S-A H-K L-O L-10 L-7 S-7 S-8 H-7 H-8", table = partnerWins), "the 10 first")
+        assertEquals(card("L-O"), choice(JassCall.BOCK, "S-A H-K L-O L-9 L-7 S-7 S-6 H-7 H-6", table = partnerWins))
+        assertEquals(card("S-A"), choice(JassCall.BOCK, "S-A H-K L-O L-9 L-7 S-7 S-6 H-7 H-6", table = partnerWins, without = JassHabit.KEEPS_HIGH_CARDS))
+        assertEquals(card("L-10"), choice(JassCall.BOCK, "S-A H-K L-O L-10 L-7 S-7 S-8 H-7 H-8", table = "E-A E-8"), "the last one can't beat the Sau")
+        assertEquals(card("S-A"), choice(JassCall.GEISS, "S-A H-K L-O L-9 L-7 S-7 S-8 H-7 H-8", table = "E-7 E-6 E-8"), "worth nothing but points when low cards win")
+    }
+
+    @Test
+    fun `in Slalom computer players keep what wins the next trick`() {
+        val opponentWins = "E-A E-7 E-8"
+        val hand = "L-6 L-9 S-7 S-9 S-O H-7 H-9 H-O H-U"
+        assertEquals(card("L-9"), choice(JassCall.SLALOM_BOCK, hand, table = opponentWins))
+        assertEquals(card("L-6"), choice(JassCall.SLALOM_BOCK, hand, table = opponentWins, without = JassHabit.LOOKS_AT_NEXT_DIRECTION))
     }
 
     @Test
