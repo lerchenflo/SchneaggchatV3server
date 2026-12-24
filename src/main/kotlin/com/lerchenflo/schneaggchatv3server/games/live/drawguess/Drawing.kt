@@ -49,7 +49,7 @@ class Drawing(private val twist: DrawTwist) {
     private fun isValid(piece: Element): Boolean {
         val points = piece.points.chunked(2)
         val isShape = piece.kind != DrawKind.PEN
-        return piece.color in COLORS && piece.width in WIDTHS &&
+        return (piece.color in COLORS || piece.color == PAPER_COLOR) && piece.width in WIDTHS &&
             points.isNotEmpty() && points.all { it.size == 2 && it[0] in 0..PAPER_WIDTH && it[1] in 0..PAPER_HEIGHT } &&
             (!isShape || points.size == 2) &&
             (!piece.isFilled || piece.kind == DrawKind.RECT || piece.kind == DrawKind.OVAL)
@@ -64,12 +64,10 @@ class Drawing(private val twist: DrawTwist) {
         if (piece.id <= highestId || drawn.size >= MAX_ELEMENTS) return false
         return when (twist) {
             DrawTwist.ONE_LINE -> drawn.isEmpty() && piece.kind == DrawKind.PEN
-            DrawTwist.ONE_COLOR -> isEraser(piece) || drawn.find { !isEraser(it) }.let { it == null || it.color == piece.color }
+            DrawTwist.ONE_COLOR -> piece.color == PAPER_COLOR || drawn.all { it.color == PAPER_COLOR || it.color == piece.color }
             DrawTwist.NONE, DrawTwist.MIRROR, DrawTwist.FADING -> true
         }
     }
-
-    private fun isEraser(element: Element): Boolean = element.kind == DrawKind.PEN && element.color == WHITE
 
     companion object {
         const val PAPER_WIDTH = 1000
@@ -80,6 +78,9 @@ class Drawing(private val twist: DrawTwist) {
         /** Places in the palette of the app. */
         val COLORS = 0..11
         const val WHITE = 1
+
+        /** Only of elements: always looks like the paper, also when its color changes later, so what is erased stays erased. */
+        const val PAPER_COLOR = 12
         private val WIDTHS = setOf(6, 12, 24, 48)
     }
 }

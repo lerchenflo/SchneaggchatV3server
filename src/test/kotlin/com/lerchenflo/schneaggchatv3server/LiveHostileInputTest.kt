@@ -93,7 +93,7 @@ class LiveHostileInputTest {
             game, { game.now = it }, 3, "turnStart",
             HostileFrame("choose", field("turn"), numbers("index", 0..2)),
             HostileFrame(
-                "draw", field("turn"), numbers("id", 1..40), texts("kind", "PEN", "PEN", "LINE", "OVAL"), color, "width" to { listOf(6, 12, 24, 48) },
+                "draw", field("turn"), numbers("id", 1..40), texts("kind", "PEN", "PEN", "LINE", "OVAL"), numbers("color", 0..12), "width" to { listOf(6, 12, 24, 48) },
                 "isFilled" to { listOf(false, false, true) }, "points" to { listOf("[1,2,3,4]", "[0,0,1000,750]", "[5,5]") },
             ),
             HostileFrame("undo", field("turn")), HostileFrame("clear", field("turn")), HostileFrame("paper", field("turn"), color),
