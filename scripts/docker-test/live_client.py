@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, SALT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, SALT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE, SCHNEAGGO_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -912,6 +912,37 @@ def play_swipe_match(player, react=lambda: random.uniform(.3, .6), last_right_ro
             player.game(t='swipe', round=played, directions=swipes, reactionMillis=int(reaction * 1000))
 
 
+def play_schneaggo_match(player, think=(.3, 1)):
+    """Plays Schneaggo with random cards, mostly calls out the last one, throws in and catches when it can; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+
+    def is_mine(hand):
+        return hand['step'] > played and (hand['playable'] or hand['throwable'] or hand['canDraw'] or hand['canPass'])
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'hand' and is_mine(f['payload'])))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 300, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        hand = frame['payload']
+        if hand['t'] == 'matchEnd':
+            return hand
+        played = hand['step']
+        time.sleep(random.uniform(*think))
+        seats = next(s['seats'] for s in reversed(player.games('state')) if s['step'] == played)
+        for seat in seats:
+            if seat['isCatchable'] and seat['userId'] != player.id:
+                player.game(t='catch', seat=seat['seat'])
+        if hand['canCall'] and random.random() < .8:
+            player.game(t='call')
+        others = [s['seat'] for s in seats if s['userId'] != player.id]
+        if hand['playable']:
+            player.game(t='play', step=played, cardId=random.choice(hand['playable']), color=random.choice(['ORANGE', 'TEAL', 'PURPLE', 'PINK']), targetSeat=random.choice(others))
+        elif hand['throwable']:
+            player.game(t='throwIn', step=played, cardId=hand['throwable'][0])
+        else:
+            player.game(t='draw' if hand['canDraw'] else 'pass', step=played)
+
+
 def play_io_match(player, think=(.3, 1.2), extra_chance=0):
     """Drives around in Schneagg.io until the match ends: small loops, so some land is won; the matchEnd payload, None when it stopped.
     With [extra_chance] it tries to use an extra after a turn, whether it holds one or not."""
@@ -1027,6 +1058,8 @@ def main():
             ends[player.name] = play_tarock_match(player)
         elif player.lobby()['gameId'] == 'SWIPE_LIVE':
             ends[player.name] = play_swipe_match(player)
+        elif player.lobby()['gameId'] == 'SCHNEAGGO_LIVE':
+            ends[player.name] = play_schneaggo_match(player)
         elif player.lobby()['gameId'] == 'SCHNEAGG_IO':
             ends[player.name] = play_io_match(player)
         else:
