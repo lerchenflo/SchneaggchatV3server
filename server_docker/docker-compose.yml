@@ -1,6 +1,8 @@
 services:
   schneaggchat_db:
-    image: mongo:latest
+    # Never "latest", and never skip a version: the database does not start on the data of a version that is too old.
+    # A server that still runs 8.x: README, "MongoDB version", before taking this line over
+    image: mongo:9.0
     restart: unless-stopped
     logging:
       driver: json-file

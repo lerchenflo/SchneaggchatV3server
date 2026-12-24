@@ -1,6 +1,6 @@
 services:
   schneaggchat_db:
-    image: mongo:latest
+    image: mongo:9.0
     #restart: unless-stopped
     logging:
       driver: none

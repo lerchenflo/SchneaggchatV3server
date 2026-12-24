@@ -33,7 +33,7 @@ The result is in `update.log` next to the script, including whether the app answ
 The app logs in to MongoDB with its own user that may only use the database `db`. It has to be created once per server, before the app uses it:
 1. Make a backup: `bash backup.sh`
 2. Add `MONGODB_APP_USERNAME=schneaggchat_app` and `MONGODB_APP_PASSWORD=` (from `openssl rand -hex 32`) to `.env`
-3. Take over `docker-compose.yml`. Its outside port `8083` must be the one Nginx forwards to on this server, else change it. Then restart only the database: `docker compose up -d schneaggchat_db`
+3. Take over `docker-compose.yml`. Its outside port `8083` must be the one Nginx forwards to on this server, else change it. Keep the `image:` line of the database this server has now (see "MongoDB version"). Then restart only the database: `docker compose up -d schneaggchat_db`
 4. Create the user, it prints `{ ok: 1 }`:
 ```bash
 docker compose exec schneaggchat_db sh -c 'mongosh --quiet admin -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --eval "db.createUser({ user: process.env.MONGODB_APP_USERNAME, pwd: process.env.MONGODB_APP_PASSWORD, roles: [{ role: \"readWrite\", db: \"db\" }] })"'
@@ -41,6 +41,19 @@ docker compose exec schneaggchat_db sh -c 'mongosh --quiet admin -u "$MONGO_INIT
 5. Start the rest: `docker compose up -d --remove-orphans`
 
 If the app does not start, put the old `docker-compose.yml` back and run `docker compose up -d`. The root user stays as it was, `backup.sh` uses it.
+
+## MongoDB version (remote server)
+Servers, tests and the local setup use the same version. The database only starts on data of the version right before it, so 8.2 goes to 9.0 through 8.3. Show the running version: `docker compose exec schneaggchat_db mongod --version | head -1`
+
+From 8.2 to 9.0, one server after the other:
+1. Make a backup: `bash backup.sh`. After step 3 it is the way back to 8.2
+2. Set `image: mongo:8.3` under `schneaggchat_db`, then `docker compose up -d`
+3. Switch the data to 8.3, it prints `{ ok: 1 }`. Do not go on without it:
+```bash
+docker compose exec schneaggchat_db sh -c 'mongosh --quiet admin -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --eval "db.adminCommand({ setFeatureCompatibilityVersion: \"8.3\", confirm: true })"'
+```
+4. Set `image: mongo:9.0`, then `docker compose up -d`, and check the app
+5. Only after some weeks without problems, because it makes going back harder: the command of step 3 with `9.0` instead of `8.3`
 
 ## Fast build without docker (Just for compile errors)
 * On the right side click on Gradle -> Tasks -> application -> bootRun

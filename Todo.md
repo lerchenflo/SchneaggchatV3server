@@ -67,6 +67,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess photo pools finished / incomplete / FAILED" checked (which regions stay below 50 photos). Then production.
 - [ ] Set `MAPILLARY_TOKEN` in the `.env` of the production server, else Schneaggguess lists no region.
 - [ ] Both servers: the app gets its own MongoDB user, the database page is off (`docs/compose-hardening-plan.md`). Steps in the README, "MongoDB user of the app"; the test server first.
+- [ ] Both servers: MongoDB 8.2 (no security fixes since 2026-07-31) to 9.0 through 8.3. Steps in the README, "MongoDB version"; the test server first. Some weeks later its step 5.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
 ### Release 3.1.2 (shipped 2026-12-20)
