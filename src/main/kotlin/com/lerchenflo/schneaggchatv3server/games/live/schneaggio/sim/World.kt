@@ -3,6 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.OwnerRun
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
+import java.util.BitSet
+import java.util.stream.IntStream
 
 /** The board of a running round: who owns which tile, where the trails are and how far the zone reaches. */
 class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
@@ -12,6 +14,8 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
     var zoneRadius: Double = Double.POSITIVE_INFINITY
 
     private val owners = IntArray(map.tileCount) { NOBODY }
+    /** The same land once more by team, so nobody has to search the whole map for it. */
+    private val teamLand = Array(teamCount) { BitSet(map.tileCount) }
     /** One bit per slot: teammates' and protected snails' trails may cross. */
     private val trailBits = IntArray(map.tileCount)
     private val landTiles = IntArray(snails.size)
@@ -31,7 +35,10 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
 
     fun tileOf(snail: Snail): Int = map.geometry.indexAt(snail.pose.point)
 
-    fun hasUsableLand(team: Int): Boolean = owners.indices.any { isUsableLandOf(team, it) }
+    /** All tiles of a team that are not frozen, in the order of the map. */
+    fun usableLandOf(team: Int): IntStream = teamLand[team].stream().filter { !isFrozen(it) }
+
+    fun hasUsableLand(team: Int): Boolean = usableLandOf(team).findFirst().isPresent
 
     fun landOf(slot: Int): Int = landTiles[slot]
 
@@ -45,8 +52,10 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
         if (before != NOBODY) {
             landTiles[before]--
             region[before]--
+            teamLand[snails[before].team].clear(index)
         }
         owners[index] = slot
+        teamLand[snails[slot].team].set(index)
         landTiles[slot]++
         region[slot]++
         changes.ownerChanged(index)
