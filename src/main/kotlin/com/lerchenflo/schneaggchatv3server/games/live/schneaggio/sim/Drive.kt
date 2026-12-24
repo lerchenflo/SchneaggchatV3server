@@ -6,14 +6,16 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 
 /**
  * Moves all snails by one step and settles what they ran into. All snails move first and deaths are decided on the
- * trails from before the step, so the order of the slots never decides a fight.
+ * trails from before the step, so the order of the slots never decides a fight. An enemy on the trail cuts it, also
+ * when the trail came to the tile the enemy was already on.
  */
 class Drive(private val world: World, private val lives: Lives, private val zone: ZoneKeeper, private val extras: Extras) {
     private val landClaim = LandClaim(world)
 
     fun moveAll(now: Long, millis: Long) {
-        val entered = world.snails.filter { it.isAlive }.associateWith { move(it, millis) }
-        val (saved, deaths) = findDeaths(entered, now).entries.partition { (snail, cause) -> cause.type == FeedType.TRAIL_CUT && extras.saves(snail) }
+        val alreadyOn = world.snails.filter { it.isAlive }.associateWith(world::tileOf)
+        val entered = alreadyOn.keys.associateWith { move(it, millis) }
+        val (saved, deaths) = findDeaths(alreadyOn, entered, now).entries.partition { (snail, cause) -> cause.type == FeedType.TRAIL_CUT && extras.saves(snail) }
         saved.forEach { (_, cause) -> world.changes.happened(cause.copy(type = FeedType.EXTRA_SAVED)) }
         entered.keys.forEach { snail -> payForKills(snail, deaths.map { it.value }) }
         deaths.forEach { (snail, cause) ->
@@ -32,10 +34,10 @@ class Drive(private val world: World, private val lives: Lives, private val zone
     }
 
     /** At most one cause per snail; being cut counts before own mistakes. */
-    private fun findDeaths(entered: Map<Snail, List<Int>>, now: Long): Map<Snail, FeedEvent> {
+    private fun findDeaths(alreadyOn: Map<Snail, Int>, entered: Map<Snail, List<Int>>, now: Long): Map<Snail, FeedEvent> {
         val deaths = linkedMapOf<Snail, FeedEvent>()
         entered.forEach { (snail, tiles) ->
-            tiles.flatMap { world.enemyTrailsAt(it, snail.team) }.forEach { victim ->
+            (tiles + alreadyOn.getValue(snail)).flatMap { world.enemyTrailsAt(it, snail.team) }.forEach { victim ->
                 deaths.putIfAbsent(victim, FeedEvent(FeedType.TRAIL_CUT, slot = victim.slot, by = snail.slot))
             }
         }

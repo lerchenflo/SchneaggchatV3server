@@ -26,6 +26,11 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
     /** Land that can still be claimed, lost or used as a home. */
     fun isUsableLandOf(team: Int, index: Int): Boolean = teamAt(index) == team && !isFrozen(index)
 
+    /** Nobody's, and somebody could own it. */
+    fun isFree(index: Int): Boolean = owners[index] == NOBODY && !map.isBlocking(index) && !isFrozen(index)
+
+    fun tileOf(snail: Snail): Int = map.geometry.indexAt(snail.pose.point)
+
     fun hasUsableLand(team: Int): Boolean = owners.indices.any { isUsableLandOf(team, it) }
 
     fun landOf(slot: Int): Int = landTiles[slot]
@@ -45,6 +50,13 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
         landTiles[slot]++
         region[slot]++
         changes.ownerChanged(index)
+        if (before != NOBODY) startTrailsOn(index, lostBy = snails[before].team)
+    }
+
+    /** Whoever stands on land their team just lost is outside from this tile on, else their trail would have a hole there. */
+    private fun startTrailsOn(index: Int, lostBy: Int) {
+        if (teamAt(index) == lostBy) return
+        snails.filter { it.isAlive && it.team == lostBy && tileOf(it) == index }.forEach { extendTrail(it, index) }
     }
 
     fun hasTrail(index: Int, slot: Int): Boolean = trailBits[index] and (1 shl slot) != 0

@@ -245,6 +245,113 @@ class SchneaggIoRulesTest {
     }
 
     @Test
+    fun `a trail is cut on the cutter's own land too`() {
+        val board = Board(0, 1)
+        board.give(0, 5..15, 10..20)
+        board.trail(1, 10..10, 8..22)
+        board.aimRight(0, 9, 15)
+        board.step()
+        assertFalse(board.snail(1).isAlive)
+        assertEquals(1, board.snail(0).kills)
+    }
+
+    @Test
+    fun `who drives over the tile an enemy is on dies, on the enemy's land and beside it`() {
+        for (hasLand in listOf(true, false)) {
+            val board = Board(0, 1)
+            if (hasLand) board.give(0, 5..15, 10..20)
+            board.trail(1, 10..10, 8..14)
+            board.place(0, Pose(10.1, 15.5, 0.0))
+            board.place(1, Pose(10.5, 14.95, PI / 2))
+            repeat(2) { board.step() }
+            assertEquals(listOf(true, false), listOf(0, 1).map { board.snail(it).isAlive }, "land: $hasLand")
+        }
+    }
+
+    @Test
+    fun `with two trails the one who was there first dies, both when they came at once`() {
+        val first = Board(0, 1)
+        first.trail(0, 9..10, 15..15)
+        first.place(0, Pose(10.1, 15.5, 0.0))
+        first.place(1, Pose(10.5, 14.95, PI / 2))
+        repeat(2) { first.step() }
+        assertEquals(listOf(false, true), listOf(0, 1).map { first.snail(it).isAlive })
+
+        val both = Board(0, 1)
+        both.aimRight(0, 9, 15)
+        both.aimLeft(1, 11, 15)
+        repeat(2) { both.step() }
+        assertEquals(listOf(false, false), listOf(0, 1).map { both.snail(it).isAlive })
+    }
+
+    @Test
+    fun `a teammate or a protected snail may drive over the tile somebody is on`() {
+        val team = Board(0, 0)
+        team.place(0, Pose(10.1, 15.5, 0.0))
+        team.place(1, Pose(10.5, 14.95, PI / 2))
+        repeat(8) { team.step() }
+        assertTrue(team.world.snails.all { it.isAlive })
+
+        val protected = Board(0, 1)
+        protected.give(0, 5..15, 10..20)
+        protected.place(0, Pose(10.1, 15.5, 0.0))
+        protected.place(1, Pose(10.5, 14.95, PI / 2))
+        protected.snail(1).protectedUntil = 60_000
+        repeat(2) { protected.step() }
+        assertTrue(protected.snail(1).isAlive)
+    }
+
+    @Test
+    fun `land claimed under a snail - its trail begins right there`() {
+        val board = Board(0, 1)
+        board.give(1, 5..15, 10..20)
+        board.place(1, Pose(10.5, 15.5, 0.0))
+        board.give(0, 5..15, 10..20)
+        assertEquals(listOf(tile(10, 15)), board.snail(1).trail)
+        repeat(8) { board.step() }
+        assertEquals((10..13).map { tile(it, 15) }, board.snail(1).trail)
+    }
+
+    @Test
+    fun `closing a loop fills free gaps of one or two tiles beside it, not of three`() {
+        for ((width, isFilled) in listOf(1 to true, 2 to true, 3 to false)) {
+            val board = Board(0, 1)
+            board.openLoop()
+            val land = 21 + width
+            board.give(0, land..land + 1, 14..22)
+            LandClaim(board.world).claim(board.snail(0))
+            val gap = tiles(21 until land, 15..19)
+            assertEquals(isFilled, gap.all { board.world.ownerAt(it) == 0 }, "$width")
+            assertTrue(tiles(21 until land, 13..14).none { board.world.ownerAt(it) == 0 }, "only beside the new land")
+            if (!isFilled) assertTrue(gap.none { board.world.ownerAt(it) == 0 })
+        }
+    }
+
+    @Test
+    fun `a gap is only free ground, and nobody in it is harmed`() {
+        val water = tile(21, 16)
+        val board = Board(0, 1, 0, obstacles = setOf(water))
+        board.openLoop()
+        board.give(2, 22..23, 14..22) // a teammate's land
+        board.give(1, 21..21, 17..17)
+        board.trail(1, 21..21, 18..19)
+        board.place(1, Pose(21.5, 19.5, PI / 2))
+        LandClaim(board.world).claim(board.snail(0))
+        assertEquals(World.NOBODY, board.world.ownerAt(water))
+        assertEquals(1, board.world.ownerAt(tile(21, 17)), "enemy land stays")
+        assertEquals(listOf(0, 0, 0), listOf(15, 18, 19).map { board.world.ownerAt(tile(21, it)) })
+        assertTrue(board.snail(1).isAlive && board.world.hasTrail(tile(21, 18), 1))
+        assertEquals(2, board.world.ownerAt(tile(22, 16)), "the teammate keeps the land")
+
+        val frozen = Board(0, 1)
+        frozen.openLoop()
+        frozen.give(0, 22..23, 14..22)
+        frozen.world.zoneRadius = 1.0
+        LandClaim(frozen.world).claim(frozen.snail(0))
+        assertEquals(World.NOBODY, frozen.world.ownerAt(tile(21, 16)))
+    }
+
+    @Test
     fun `a teammate's trail is harmless`() {
         val board = Board(0, 0, 1)
         board.trail(1, 14..14, 10..20)

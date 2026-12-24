@@ -411,14 +411,15 @@ All numbers live in `IoTuning` and are starting values for playtests.
 - Each time the head enters a new tile:
   - own team land and trail not empty -> **claim** (8.4);
   - outside team land -> tile joins the trail; a tile already in the own trail -> **SELF_CRASH**;
-  - an enemy trail on that tile -> that enemy dies (**TRAIL_CUT**, +1 kill). Teammate trails are harmless.
+  - an enemy trail on that tile, or (2026-12-24) on the tile the head was already on -> that enemy dies (**TRAIL_CUT**, +1 kill). So driving over an enemy's head while outside kills the one with the trail; when both have one there, the one who was there first dies, both when they came in the same step. Teammate trails are harmless.
+  - Land taken away under a snail (2026-12-24): its trail begins on the tile it stands on.
 - Mutual cuts in the same tick: both die. Snails never collide with each other.
 - First 5 s of a round: nobody can die (`protectionUntil`). Respawned snails are protected 2 s (they can still cut).
 - Death: trail removed, held extra dropped (night 2), **land stays** with its owner.
 
 ### 8.4 Claim
 
-Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay (no kill by claiming).
+Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay (no kill by claiming). Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap.
 
 ### 8.5 Zone
 

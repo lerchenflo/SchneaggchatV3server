@@ -25,6 +25,10 @@ object IoTuning {
     /** The server's snail waits for a slow app at most this often. */
     const val WAIT_PAUSE_MILLIS = 5_000L
 
+    // Land
+    /** Closing a loop also fills free gaps up to this wide between the new land and the team's land. */
+    const val SMALL_GAP_TILES = 2
+
     // Life and death
     const val START_PROTECTION_MILLIS = 5_000L
     const val RESPAWN_MILLIS = 3_000L
