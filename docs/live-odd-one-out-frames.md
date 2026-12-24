@@ -2,7 +2,7 @@
 
 Built 2026-12-23 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/oddoneout/`.
 
-Game id `ODD_ONE_OUT_LIVE`, 2 to 50 players, no teams, no bots. No highscores: the app has to know the odd tile to draw it, so a changed app could always win. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
+Game id `ODD_ONE_OUT_LIVE`, 2 to 50 players, no teams. Computer players: [LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), "Computer players". No highscores: the app has to know the odd tile to draw it, so a changed app could always win. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
 
 ## Settings
 

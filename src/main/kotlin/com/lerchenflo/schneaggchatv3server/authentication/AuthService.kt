@@ -116,7 +116,7 @@ class AuthService(
         } catch (e: DuplicateKeyException) {
             // A second registration got past checkExistingUser at the same moment
             imageManager.deleteProfilePic(user.id.toHexString(), group = false)
-            throw ResponseStatusException(HttpStatus.CONFLICT, "A user with this username or email already exists")
+            refuse(HttpStatus.CONFLICT, "A user with this username or email already exists")
         }
     }
 
@@ -241,7 +241,8 @@ class AuthService(
      * rather than an error.
      *
      * The session to end is identified by the refresh token itself - it is signed by this server,
-     * so presenting it is proof enough to kill it. [authenticatedUserId] only carries an
+     * so presenting it is proof enough to kill it (one signed with the old secret also has to be in the
+     * database, see JwtService.readRefreshToken). [authenticatedUserId] only carries an
      * [allDevices] logout whose client no longer has a usable refresh token. The access token
      * already issued stays valid until it expires (see JwtService.accessTokenValidityMs); there is
      * no access token blacklist.
@@ -257,8 +258,13 @@ class AuthService(
         isAndroid: Boolean?,
         authenticatedUserId: ObjectId?,
     ) {
-        val validRefreshToken = refreshToken?.takeIf { jwtService.validateRefreshToken(it) }
-        val tokenUserId = validRefreshToken?.let { ObjectId(jwtService.getUserIdFromToken(it)) }
+        val claims = refreshToken?.let { jwtService.readRefreshToken(it) }
+            ?.takeIf { (val userId, val signedWithOldSecret) ->
+                !signedWithOldSecret || deviceSessions.hasRefreshToken(ObjectId(
+                    userId
+                ), hashToken(refreshToken)) }
+        val validRefreshToken = refreshToken?.takeIf { claims != null }
+        val tokenUserId = claims?.let { ObjectId(it.userId) }
 
         //No credential left: a device whose session already ended, its push target went with it
         val userId = tokenUserId ?: authenticatedUserId ?: return
@@ -336,10 +342,7 @@ class AuthService(
                         "(more than ${limit.capacity} failed logins per ${limit.refillPeriod})",
                 tag = "exceed_login_rate_limit",
             )
-            throw ResponseStatusException(
-                HttpStatusCode.valueOf(429),
-                "Too many failed login attempts for this account. Please try again later."
-            )
+            refuse(HttpStatus.TOO_MANY_REQUESTS, "Too many failed login attempts for this account. Please try again later.")
         }
 
         if (rateLimitProperties.debugLogging) {
@@ -377,13 +380,10 @@ class AuthService(
 
     fun refresh(refreshToken: String, deviceName: String, devicetype: AuthController.DEVICETYPE) : TokenPair {
 
-        //Check if the token is in a correct format and issued by this server
-        if (!jwtService.validateRefreshToken(refreshToken)) {
-            throw ResponseStatusException(HttpStatusCode.valueOf(401) ,"Invalid refresh token")
-        }
-
-        //Get the userid contained in the token (User this token was issued to)
-        val userId = jwtService.getUserIdFromToken(refreshToken)
+        //Check if the token is in a correct format and issued by this server, and get the user it was
+        //issued to. Below it only counts when a session row holds its hash, also with the old secret.
+        val userId = jwtService.readRefreshToken(refreshToken)?.userId
+            ?: throw ResponseStatusException(HttpStatusCode.valueOf(401) ,"Invalid refresh token")
 
         //find the user to the userid (If no user is found exception is thrown)
         val user = userLookupService.findById(userId)

@@ -18,26 +18,29 @@ class SchneaggIoSeatPlannerTest {
         SeatPlanner.plan(humans, settings, seed = 1).groupingBy { it.team }.eachCount().toSortedMap().values.toList()
 
     @Test
-    fun `teams are filled with bots to the size of the largest`() {
+    fun `teams stay even, also when the wanted number of bots does not fit`() {
         assertEquals(listOf(2, 2), teamSizes(humans(1), IoSettings()))
-        assertEquals(listOf(3, 3), teamSizes(humans(5), IoSettings()))
-        assertEquals(listOf(2, 2, 2, 2), teamSizes(humans(3), IoSettings(teamCount = 4)))
-        assertEquals(3, SeatPlanner.botCount(humans(1), IoSettings()))
+        assertEquals(listOf(4, 4), teamSizes(humans(1), IoSettings(bots = 7)))
+        assertEquals(listOf(3, 3), teamSizes(humans(5), IoSettings(bots = 1)))
+        assertEquals(listOf(4, 4), teamSizes(humans(6), IoSettings(bots = 7)))
+        assertEquals(listOf(1, 1, 1, 1), teamSizes(humans(3), IoSettings(teamCount = 4)))
+        assertEquals(listOf(1, 3), teamSizes(List(3) { IoHuman("user$it", team = 1) } + IoHuman("anna", team = 0), IoSettings(bots = 0)))
+        assertEquals(listOf(3, 2, 3), listOf(1, 2, 3).map { SeatPlanner.botCount(humans(it), IoSettings()) })
     }
 
     @Test
-    fun `solo has at least four snails, each in its own team`() {
+    fun `solo gets the wanted bots as long as there are seats, each in its own team`() {
         val solo = IoSettings(mode = IoMode.SOLO)
 
-        assertEquals(listOf(1, 1, 1, 1), teamSizes(humans(2), solo))
-        assertEquals(6, SeatPlanner.plan(humans(6), solo, seed = 1).size)
-        assertEquals(0, SeatPlanner.botCount(humans(6), solo))
+        assertEquals(listOf(1, 1, 1, 1, 1), teamSizes(humans(2), solo))
+        assertEquals(8, SeatPlanner.plan(humans(6), solo, seed = 1).size)
+        assertEquals(listOf(7, 2, 0), listOf(1, 6, 8).map { SeatPlanner.botCount(humans(it), solo.copy(bots = 7)) })
     }
 
     @Test
     fun `picked teams stay, the others go where there is room`() {
         val humans = listOf(IoHuman("anna", team = 1), IoHuman("ben", team = 1), IoHuman("cleo"))
-        val seats = SeatPlanner.plan(humans, IoSettings(), seed = 1)
+        val seats = SeatPlanner.plan(humans, IoSettings(bots = 1), seed = 1)
 
         assertEquals(listOf(0, 0, 1, 1), seats.map { it.team })
         assertEquals(setOf<String?>("anna", "ben"), seats.filter { it.team == 1 }.map { it.userId }.toSet())
@@ -54,7 +57,7 @@ class SchneaggIoSeatPlannerTest {
 
     @Test
     fun `players that don't fit are refused`() {
-        val noBots = IoSettings(fillWithBots = false)
+        val noBots = IoSettings(bots = 0)
 
         assertEquals(SeatProblem.TOO_MANY_PLAYERS, SeatPlanner.problem(humans(9), IoSettings()))
         assertEquals(SeatProblem.TOO_MANY_PLAYERS, SeatPlanner.problem(humans(7), IoSettings(teamCount = 3)))

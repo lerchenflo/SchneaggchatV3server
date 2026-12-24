@@ -2,7 +2,7 @@
 
 Built 2026-12-23 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/turnbased/`.
 
-Game ids `TIC_TAC_TOE_LIVE` and `FOUR_IN_A_ROW_LIVE`. Exactly 2 players, everybody else watches. No teams, no bots, no highscores.
+Game ids `TIC_TAC_TOE_LIVE` and `FOUR_IN_A_ROW_LIVE`. Exactly 2 players, everybody else watches. No teams, no highscores. Computer players: [LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), "Computer players".
 
 ## Settings
 

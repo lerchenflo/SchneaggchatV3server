@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.notifications.websocket.SocketConnect
 import com.lerchenflo.schneaggchatv3server.repository.RefreshTokenRepository
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.findAllAndRemove
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
@@ -39,17 +40,21 @@ class DeviceSessions(
      * instead of leaving the rotated row alive.
      */
     fun endByRefreshToken(userId: ObjectId, hashedToken: String): Long {
-        val query = Query().addCriteria(
-            Criteria.where("userId").`is`(userId).orOperator(
-                Criteria.where("hashedToken").`is`(hashedToken),
-                Criteria.where("previousHashedToken").`is`(hashedToken),
-            )
-        )
-
-        val rows = mongoTemplate.findAllAndRemove(query, RefreshToken::class.java)
+        val rows = mongoTemplate.findAllAndRemove<RefreshToken>(byRefreshToken(userId, hashedToken))
         closeSockets(rows)
         return rows.size.toLong()
     }
+
+    /** Whether a session of [userId] holds [hashedToken] as its current or previous token. */
+    fun hasRefreshToken(userId: ObjectId, hashedToken: String): Boolean =
+        mongoTemplate.exists(byRefreshToken(userId, hashedToken), RefreshToken::class.java)
+
+    private fun byRefreshToken(userId: ObjectId, hashedToken: String) = Query().addCriteria(
+        Criteria.where("userId").`is`(userId).orOperator(
+            Criteria.where("hashedToken").`is`(hashedToken),
+            Criteria.where("previousHashedToken").`is`(hashedToken),
+        )
+    )
 
     /** @return the number of sessions ended */
     fun endAll(userId: ObjectId): Long {

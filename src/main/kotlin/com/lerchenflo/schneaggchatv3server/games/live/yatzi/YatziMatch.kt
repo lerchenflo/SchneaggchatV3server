@@ -1,9 +1,12 @@
 package com.lerchenflo.schneaggchatv3server.games.live.yatzi
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -45,6 +48,7 @@ class YatziMatch(
     private val current: Player get() = players[game.currentPlayer]
 
     override val tickMillis = 100L
+    override val botPlayer = Bots()
 
     override fun start() = startTurn(players.first())
 
@@ -163,6 +167,20 @@ class YatziMatch(
         return players.ranked(order) { player, place -> YatziFrame.Standing(player.hex, place, totalOf(player)) }
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? = turn.takeIf { current.userId == botId }
+
+        override fun plan(botId: ObjectId, random: Random): BotMove {
+            val action = when (val decision = YatziBot.decide(game, random)) {
+                is YatziDecision.Roll -> mapOf("t" to "roll", "turn" to turn, "keep" to decision.keep)
+                is YatziDecision.Score -> mapOf("t" to "score", "turn" to turn, "category" to decision.category)
+            }
+            return BotMove(now() + random.humanMillis(BOT_THINKS_MS).coerceAtMost(turnMillis / 5)) { action }
+        }
+    }
+
     // ── State ──
 
     private fun playerOf(userId: ObjectId): Player? = players.find { it.userId == userId }
@@ -186,6 +204,9 @@ class YatziMatch(
 
     companion object {
         const val MAX_MISSED_TURNS = 3
+
+        /** Also the time for the others to see the dice. */
+        const val BOT_THINKS_MS = 2_000L
 
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"

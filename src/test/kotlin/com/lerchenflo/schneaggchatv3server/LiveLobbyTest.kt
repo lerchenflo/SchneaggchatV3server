@@ -185,17 +185,18 @@ class LiveLobbyTest {
     }
 
     @Test
-    fun `players can't be kicked during a match, spectators can`() {
+    fun `during a match the host kicks nobody alone`() {
         val lobbyId = world.lobby("TEST", anna, ben, cleo)
         fun kick(who: LivePlayer) = anna.send("""{"type":"kick","userId":"${who.hex}"}""")
         world.start(anna, ben)
         assertEquals("RUNNING", anna.phase)
         assertEquals("WRONG_PHASE", kick(ben))
         assertEquals("PLAYER", anna.role(ben))
-        assertNull(kick(cleo))
-        assertEquals("KICKED", cleo.join(lobbyId))
+        assertEquals("WRONG_PHASE", kick(cleo))
         anna.game("""{"t":"finish"}""")
         assertNull(kick(ben), "after the match")
+        assertNull(kick(cleo))
+        assertEquals("KICKED", cleo.join(lobbyId))
     }
 
     @Test
@@ -209,6 +210,117 @@ class LiveLobbyTest {
         assertEquals("KICKED", ben.join(lobbyId))
         world.pass(600)
         assertEquals(0, ben.last("lobbies").get("items").size())
+    }
+
+    // ── Vote to kick ──
+
+    private fun LivePlayer.voteKick(target: LivePlayer, vote: Boolean = true) = send("""{"type":"voteKick","userId":"${target.hex}","vote":$vote}""")
+    private val LivePlayer.kickVotes: List<JsonNode> get() = lobby.get("kickVotes").toList()
+    private val LivePlayer.voters: List<String> get() = kickVotes.single().get("voters").toList().map { it.stringValue() }
+    private val LivePlayer.needed: Int get() = kickVotes.single().get("needed").intValue()
+    private val LivePlayer.endedVotes: List<String> get() = all("kickVoteEnded").map { it.get("result").stringValue() }
+
+    @Test
+    fun `two thirds of the others kick, also the host`() {
+        val (dora, emil) = listOf("dora", "emil").map { world.player(it) }
+        val lobbyId = world.lobby("BIG", anna, ben, cleo, dora, emil)
+        assertNull(ben.voteKick(anna))
+        val vote = emil.kickVotes.single()
+        assertEquals(anna.hex, vote.get("userId").stringValue())
+        assertEquals(ben.hex, vote.get("startedBy").stringValue())
+        assertEquals(world.time + 60_000, vote.get("expiresAt").longValue())
+        assertEquals(3, emil.needed)
+        assertNull(ben.voteKick(anna))
+        assertNull(cleo.voteKick(anna))
+        assertEquals(listOf(ben.hex, cleo.hex), emil.voters, "one vote per person")
+
+        assertNull(dora.voteKick(anna))
+        assertEquals("KICKED", anna.last("lobbyLeft").get("reason").stringValue())
+        assertEquals("KICKED", anna.join(lobbyId))
+        assertEquals(ben.hex, emil.host)
+        assertEquals(listOf("KICKED"), emil.endedVotes)
+        assertEquals(0, emil.kickVotes.size)
+    }
+
+    @Test
+    fun `who can't vote, and against whom`() {
+        val dora = world.player("dora")
+        val lobbyId = world.lobby("BIG", anna, ben)
+        assertEquals("TOO_FEW_PLAYERS", anna.voteKick(ben))
+        cleo.join(lobbyId, asSpectator = true)
+        assertEquals("TOO_FEW_PLAYERS", anna.voteKick(ben), "watchers don't count")
+        assertEquals("NOT_ALLOWED", cleo.voteKick(ben))
+        assertEquals("NOT_ALLOWED", anna.voteKick(anna))
+        assertEquals("NOT_MEMBER", anna.voteKick(dora))
+        assertEquals("NOT_MEMBER", dora.voteKick(anna))
+
+        assertNull(anna.voteKick(cleo))
+        assertNull(ben.voteKick(cleo))
+        assertEquals("KICKED", cleo.last("lobbyLeft").get("reason").stringValue(), "a watcher")
+    }
+
+    @Test
+    fun `a vote can be taken back and runs out after a minute`() {
+        val dora = world.player("dora")
+        world.lobby("BIG", anna, ben, cleo, dora)
+        ben.voteKick(anna)
+        cleo.voteKick(anna, vote = false)
+        cleo.voteKick(dora)
+        assertNull(ben.voteKick(anna, vote = false))
+        assertEquals(listOf("WITHDRAWN"), dora.endedVotes)
+        assertEquals(dora.hex, dora.kickVotes.single().get("userId").stringValue())
+
+        world.pass(59_000)
+        assertEquals(1, dora.kickVotes.size)
+        world.pass(1_000)
+        assertEquals(0, dora.kickVotes.size)
+        assertEquals(listOf("WITHDRAWN", "EXPIRED"), dora.endedVotes)
+        assertNull(cleo.voteKick(dora), "a new one can start at once")
+    }
+
+    @Test
+    fun `whoever is away doesn't count, and leaving ends the vote`() {
+        val (dora, emil) = listOf("dora", "emil").map { world.player(it) }
+        world.lobby("BIG", anna, ben, cleo, dora, emil)
+        ben.voteKick(anna)
+        ben.disconnect()
+        assertEquals(emptyList(), emil.voters)
+        assertEquals(2, emil.needed)
+        ben.connect()
+        assertEquals(listOf(ben.hex), ben.voters, "still there after a reconnect")
+        anna.send("""{"type":"leaveLobby"}""")
+        assertEquals(listOf("LEFT"), emil.endedVotes)
+    }
+
+    @Test
+    fun `fewer votes are enough after somebody lost the connection`() {
+        val (dora, emil) = listOf("dora", "emil").map { world.player(it) }
+        world.lobby("BIG", anna, ben, cleo, dora, emil)
+        listOf(ben, cleo).forEach { it.voteKick(anna) }
+        assertEquals(2, emil.voters.size)
+        emil.disconnect()
+        world.pass(100)
+        assertEquals("KICKED", anna.last("lobbyLeft").get("reason").stringValue())
+    }
+
+    @Test
+    fun `voted out during a match is like leaving, and votes don't outlive a match`() {
+        val dora = world.player("dora")
+        val lobbyId = world.lobby("BIG", anna, ben, cleo, dora)
+        ben.voteKick(dora)
+        world.start(anna, ben, cleo, dora)
+        assertEquals("RUNNING", ben.phase)
+        assertEquals(listOf("CLEARED"), ben.endedVotes)
+
+        listOf(ben, cleo).forEach { assertNull(it.voteKick(anna)) }
+        assertEquals("KICKED", anna.last("lobbyLeft").get("reason").stringValue())
+        assertEquals("KICKED", anna.join(lobbyId))
+        assertEquals("RUNNING", ben.phase)
+
+        ben.voteKick(dora)
+        cleo.game("""{"t":"finish"}""")
+        assertEquals(listOf("CLEARED", "KICKED", "CLEARED"), ben.endedVotes)
+        assertEquals(0, ben.kickVotes.size)
     }
 
     // ── Host ──
@@ -656,12 +768,12 @@ class LiveLobbyTest {
     fun `every broken frame is refused as BAD_MESSAGE`() {
         val id = ObjectId.get().toHexString()
         val valid = listOf(
-            """{"type":"hello","protocol":1}""", """{"type":"createLobby","gameId":"TEST","visibility":"PUBLIC"}""",
+            """{"type":"hello","protocol":1}""", """{"type":"time","id":7}""", """{"type":"createLobby","gameId":"TEST","visibility":"PUBLIC"}""",
             """{"type":"joinLobby","lobbyId":"$id"}""", """{"type":"setVisibility","visibility":"FRIENDS"}""",
             """{"type":"setGame","gameId":"TEST"}""", """{"type":"setSettings","settings":{"a":"b"}}""",
             """{"type":"assignTeam","userId":"$id"}""", """{"type":"setReady","ready":true}""", """{"type":"setRole","role":"PLAYER"}""",
             """{"type":"invite","userId":"$id"}""", """{"type":"answerInvite","lobbyId":"$id","accept":true}""",
-            """{"type":"kick","userId":"$id"}""", """{"type":"game","payload":{"t":"x"}}""",
+            """{"type":"kick","userId":"$id"}""", """{"type":"voteKick","userId":"$id","vote":true}""", """{"type":"game","payload":{"t":"x"}}""",
         )
         val wrong = listOf("null", "[]", "[1]", "{}", "1.5", "99999999999999999999", "\"\"", "\"nope nope\"", "\"${"x".repeat(500)}\"", "\"1\"", "\"true\"")
         valid.forEach { text ->

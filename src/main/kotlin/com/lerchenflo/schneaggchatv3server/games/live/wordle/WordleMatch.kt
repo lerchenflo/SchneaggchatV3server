@@ -1,9 +1,13 @@
 package com.lerchenflo.schneaggchatv3server.games.live.wordle
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.chance
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -22,6 +26,8 @@ class WordleMatch(
     playerIds: List<ObjectId>,
     /** One per round. */
     private val solutions: List<String>,
+    /** The words a bot can think of. */
+    private val vocabulary: List<String>,
     private val roundMillis: Long,
     private val random: Random,
     private val now: () -> Long,
@@ -66,6 +72,7 @@ class WordleMatch(
     private val solution: String get() = solutions[round - 1]
 
     override val tickMillis = 100L
+    override val botPlayer = Bots()
 
     override fun start() = startRound(FIRST_ROUND_MS)
 
@@ -202,6 +209,38 @@ class WordleMatch(
         return players.ranked(order) { player, place -> WordleFrame.Standing(player.hex, place, player.points, player.totalMillis) }
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? {
+            val player = playerOf(botId) ?: return null
+            return if (isRoundOver || player.isDone) null else round to player.rows.size
+        }
+
+        override fun plan(botId: ObjectId, random: Random): BotMove? {
+            val player = playerOf(botId) ?: return null
+            val thinking = random.humanMillis(roundMillis / BOT_GUESSES_PER_ROUND)
+            return BotMove(maxOf(now(), startsAt) + thinking) {
+                mapOf("t" to "guess", "round" to round, "row" to player.rows.size, "word" to thinkOf(player, random))
+            }
+        }
+
+        /** A word that fits what the bot looks at right now: often not all own rows, and seldom what the others found. */
+        private fun thinkOf(player: Player, random: Random): String {
+            val rows = if (random.chance(BOT_CARELESS)) player.rows.takeLast(1) else player.rows
+            val shown = if (random.chance(BOT_WATCHES_OTHERS)) foundLetters.map { it.letter.single() } else emptyList()
+            val mixed = mixedLetters?.takeIf { random.chance(BOT_WATCHES_OTHERS) }?.toList()?.sorted()
+            val used = player.rows.map { it.word }.toSet()
+            val fitting = vocabulary.filter { word ->
+                word !in used &&
+                    rows.all { markGuess(it.word, word) == it.states } &&
+                    shown.groupingBy { it }.eachCount().all { (letter, count) -> word.count { it == letter } >= count } &&
+                    (mixed == null || word.toList().sorted() == mixed)
+            }
+            return fitting.ifEmpty { vocabulary }.random(random)
+        }
+    }
+
     // ── State ──
 
     private fun playerOf(userId: ObjectId): Player? = players.find { it.id == userId }
@@ -221,6 +260,10 @@ class WordleMatch(
         /** Time to look at the solution. */
         const val RESULT_MS = 6_000L
         const val AFTER_FIRST_SOLVED_MS = 30_000L
+
+        private const val BOT_GUESSES_PER_ROUND = 7
+        private const val BOT_CARELESS = 0.45
+        private const val BOT_WATCHES_OTHERS = 0.12
 
         private val SPEED_BONUS = listOf(3, 2, 1)
         private val FIVE_LETTERS = Regex("[A-Z]{$WORDLE_LETTERS}")

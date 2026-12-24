@@ -20,6 +20,7 @@ import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
+import com.lerchenflo.schneaggchatv3server.util.refuse
 import org.bson.types.ObjectId
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.data.mongodb.core.MongoTemplate
@@ -125,7 +126,7 @@ class GamesService(
                 )
             )
         } catch (e: DuplicateKeyException) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "The daily score of that day is already submitted")
+            refuse(HttpStatus.CONFLICT, "The daily score of that day is already submitted")
         }
         loggingService.log(userId = requesterId, logType = LogType.GAME_SCORE_SUBMITTED, message = "${game.name} (${difficulty.name})")
         return saved

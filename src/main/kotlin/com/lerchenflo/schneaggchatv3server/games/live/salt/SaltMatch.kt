@@ -140,7 +140,7 @@ class SaltMatch(
     private fun salt(actor: SaltActor, id: Int) {
         val time = now()
         if (!actor.isImpostor || actor.isOut || time < actor.saltAt) return refuseTo(actor, NOT_READY)
-        val victim = living.find { it.id == id && !it.isImpostor && actor.distanceTo(it, time) <= SALT_TILES + LAG_TILES } ?: return refuseTo(actor, TOO_FAR)
+        val victim = living.find { it.id == id && !it.isImpostor && actor.distanceTo(it, time) <= SALT_TILES + LAG_TILES && SaltSight.canSee(actor, it, time) } ?: return refuseTo(actor, TOO_FAR)
         actor.saltedCount++
         actor.saltAt = time + SALT_PAUSE_MS
         puddles += SaltFrame.Puddle(victim.id, victim.step.to)
@@ -166,7 +166,7 @@ class SaltMatch(
     private fun report(actor: SaltActor) {
         if (actor.isOut) return refuseTo(actor, NOT_READY)
         val known = views.first { it.actor === actor }.puddles
-        val puddle = known.filter { actor.distanceTo(it.tile, now()) <= REPORT_TILES + LAG_TILES }.minByOrNull { actor.distanceTo(it.tile, now()) }
+        val puddle = known.filter { actor.distanceTo(it.tile, now()) <= REPORT_TILES + LAG_TILES && SaltSight.canSee(actor, it.tile) }.minByOrNull { actor.distanceTo(it.tile, now()) }
         if (puddle == null) refuseTo(actor, TOO_FAR) else startMeeting(actor, puddle)
     }
 
@@ -259,6 +259,8 @@ class SaltMatch(
     /** Can watch as a ghost after coming back. */
     override fun isOut(userId: ObjectId): Boolean = actorOf(userId)?.hasLeft == true
 
+    override fun chatInsiders(): Set<ObjectId> = living.map { it.userId }.toSet()
+
     private fun removeGone(nowMillis: Long) {
         val gone = actors.filter { !it.hasLeft && !it.presence.isAwaited(nowMillis) }
         if (gone.isEmpty()) return
@@ -332,7 +334,7 @@ class SaltMatch(
     private fun visibleTo(view: View): List<SaltActor> {
         val viewer = view.actor
         if (viewer == null || viewer.isOut) return actors
-        return living.filter { it === viewer || viewer.distanceTo(it, time) <= sightOf(viewer) }
+        return living.filter { it === viewer || viewer.distanceTo(it, time) <= sightOf(viewer) && SaltSight.canSee(viewer, it, time) }
     }
 
     private fun sightOf(viewer: SaltActor): Double = when {
@@ -357,7 +359,7 @@ class SaltMatch(
     }
 
     /** The new ones in sight. They stay known until the next meeting. */
-    private fun findPuddles(view: View): List<SaltFrame.Puddle> = puddles.filter { isInSight(view, it.tile) }.filter(view.puddles::add)
+    private fun findPuddles(view: View): List<SaltFrame.Puddle> = puddles.filter { isInSight(view, it.tile, it.tile) }.filter(view.puddles::add)
 
     /** Ghosts leave none. */
     private fun piecesOf(steps: List<MazeStep>): List<SaltFrame.TrailPiece> =
@@ -366,12 +368,14 @@ class SaltMatch(
     /** The new ones in sight, without what was sent as a step. */
     private fun findTrails(view: View): List<SaltFrame.TrailPiece> {
         view.trails.removeIf { it.at <= time - TRAIL_MS }
-        return trails.filter { it !in view.trails && isInSight(view, it.tile) }.onEach(view.trails::add)
+        return trails.filter { it !in view.trails && isInSight(view, it.tile, it.to) }.onEach(view.trails::add)
     }
 
-    private fun isInSight(view: View, tile: Int): Boolean {
+    /** Something that lies from [tile] to [end]. */
+    private fun isInSight(view: View, tile: Int, end: Int): Boolean {
         val viewer = view.actor
-        return viewer == null || viewer.isOut || viewer.distanceTo(tile, time) <= sightOf(viewer)
+        if (viewer == null || viewer.isOut) return true
+        return viewer.distanceTo(tile, time) <= sightOf(viewer) && (SaltSight.canSee(viewer, tile) || SaltSight.canSee(viewer, end))
     }
 
     // ── Frames ──

@@ -72,7 +72,7 @@ class LiveGameSocketHandler(
             val envelope = ClientFrameParser.open(message.payload)
             ref = envelope.ref
             val frame = ClientFrameParser.parse(envelope.node)
-            if (frame !is ClientFrame.Game) connection.rateLimit.chargeLobbyFrame()
+            if (frame !is ClientFrame.Game && frame !is ClientFrame.Time) connection.rateLimit.chargeLobbyFrame()
             when {
                 connection.greeted -> if (connections.of(connection.userId) === connection) handle(connection, frame, ref)
                 frame is ClientFrame.Hello -> hello(connection, frame)
@@ -86,6 +86,7 @@ class LiveGameSocketHandler(
     }
 
     private fun handle(connection: LiveConnection, frame: ClientFrame, ref: String?) {
+        if (frame is ClientFrame.Time) return connection.send(ServerFrame.Time(frame.id, serverTime = now()))
         if (frame is ClientFrame.JoinLobby || frame is ClientFrame.Invite) connection.contacts = friends.of(connection.userId)
         lobbyManager.handle(connection, frame, ref)
     }
@@ -106,6 +107,7 @@ class LiveGameSocketHandler(
 
     private fun hello(connection: LiveConnection, frame: ClientFrame.Hello) {
         if (frame.protocol != LiveLimits.PROTOCOL) return connection.close(LiveConnections.WRONG_PROTOCOL)
+        connection.features = frame.features
         connection.contacts = friends.of(connection.userId)
         lobbyManager.refreshCatalog()
         lobbyManager.connected(connection)

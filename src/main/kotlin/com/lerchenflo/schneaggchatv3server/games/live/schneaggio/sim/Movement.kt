@@ -26,7 +26,7 @@ object Movement {
      */
     fun step(map: IoMap, pose: Pose, targetAngle: Double, millis: Long, speed: Double = IoTuning.SPEED): Step {
         val seconds = millis / 1000.0
-        val angle = turn(pose.angle, targetAngle, maxTurn = IoTuning.TURN_RATE * seconds)
+        val angle = turn(pose.angle, targetAngle, millis)
         val distance = speed * seconds
         val turned = pose.copy(angle = angle)
         val x = pose.x + cos(angle) * distance
@@ -41,14 +41,17 @@ object Movement {
     }
 
     /** Null when a blocking tile is in the way. */
-    private fun freeStep(map: IoMap, from: Pose, to: Pose): Step? =
+    fun freeStep(map: IoMap, from: Pose, to: Pose): Step? =
         enteredTiles(map.size, from, to).takeIf { it.none(map::isBlocking) }?.let { Step(to, it) }
 
     /** Signed turn from one heading to another, the short way round. */
     fun angleBetween(from: Double, to: Double): Double = (to - from).IEEErem(2 * PI)
 
-    private fun turn(angle: Double, target: Double, maxTurn: Double): Double =
-        (angle + angleBetween(angle, target).coerceIn(-maxTurn, maxTurn)).IEEErem(2 * PI)
+    /** As far toward [target] as a snail turns in [millis]. */
+    fun turn(angle: Double, target: Double, millis: Long): Double {
+        val maxTurn = IoTuning.TURN_RATE * millis / 1000.0
+        return (angle + angleBetween(angle, target).coerceIn(-maxTurn, maxTurn)).IEEErem(2 * PI)
+    }
 
     /** Up to two tiles: driving over a corner also enters the tile beside it, so nobody slips through a diagonal trail. */
     private fun enteredTiles(size: Int, from: Pose, to: Pose): List<Int> {

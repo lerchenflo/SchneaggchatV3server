@@ -48,6 +48,12 @@ class FrameFields(private val node: JsonNode) {
         return value.toList().map { if (it.isIntegralNumber && it.canConvertToInt()) it.intValue() else bad("$name must only have whole numbers") }
     }
 
+    fun strings(name: String, maxSize: Int): List<String> {
+        val value = required(name)
+        if (!value.isArray || value.size() > maxSize) bad("$name must be a list of at most $maxSize texts")
+        return value.toList().map { if (it.isString && it.stringValue().length <= MAX_ID_LENGTH) it.stringValue() else bad("$name must only have short texts") }
+    }
+
     fun objects(name: String, maxSize: Int): List<FrameFields> {
         val value = required(name)
         if (!value.isArray || value.size() > maxSize) bad("$name must be a list of at most $maxSize objects")

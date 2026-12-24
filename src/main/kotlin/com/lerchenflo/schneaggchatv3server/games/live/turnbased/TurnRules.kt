@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.turnbased
 
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
+import kotlin.random.Random
 
 /** Row 0 is the top row, column 0 the left column. */
 data class Cell(val row: Int, val column: Int)
@@ -19,6 +20,9 @@ interface TurnRules<Position : Any> {
 
     /** Null while the round goes on. */
     fun outcome(position: Position): RoundOutcome?
+
+    /** A move for the current seat as the app would send it, without `t`, `round` and `turn`. Null when there is none. */
+    fun botMove(position: Position, random: Random): Map<String, Any?>?
 
     /** What the app draws. */
     fun board(position: Position): Any

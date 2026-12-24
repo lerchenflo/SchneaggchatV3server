@@ -1,12 +1,20 @@
 services:
   schneaggchat_db:
-    image: mongo:latest
+    # Never "latest", and never skip a version: the database does not start on the data of a version that is too old.
+    # A server that still runs 8.x: README, "MongoDB version", before taking this line over
+    image: mongo:9.0
     restart: unless-stopped
-    ports:
-      - "27017:27017"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
+      # Only for the command in the README that creates the app's user
+      MONGODB_APP_USERNAME: ${MONGODB_APP_USERNAME}
+      MONGODB_APP_PASSWORD: ${MONGODB_APP_PASSWORD}
     volumes:
       - ./mongodb_data:/data/db
     networks:
@@ -18,28 +26,26 @@ services:
       retries: 5
       start_period: 40s
 
-  # DEPLOYMENT NOTE (security audits, see SECURITY_AUDIT.md C-2): ME_CONFIG_BASICAUTH=false below is
-  # the local-development setting only. The production host runs mongo-express with basic auth
-  # enabled (ME_CONFIG_BASICAUTH=true plus its own credentials), so the GUI is NOT open in
-  # production. Do not flag this file as an unauthenticated production DB GUI.
-  schneaggchat_db_gui:
-    image: mongo-express:latest
-    restart: unless-stopped
-    ports:
-      - "8081:8081"
-    environment:
-      ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGODB_ROOT_USERNAME}
-      ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGODB_ROOT_PASSWORD}
-      ME_CONFIG_MONGODB_URL: mongodb://${MONGODB_ROOT_USERNAME}:${MONGODB_ROOT_PASSWORD}@schneaggchat_db:27017/
-      ME_CONFIG_BASICAUTH: false   # local dev only - production runs with basic auth enabled (see note above)
-    depends_on:
-      - schneaggchat_db
-    networks:
-      - spring-mongo-network
+  # Database page (mongo-express), off: it has full access to MongoDB. To use it for a while, remove the "#" and run
+  # docker compose up -d, and comment it out again afterwards (docker compose up -d --remove-orphans).
+  #schneaggchat_db_gui:
+  #  image: mongo-express:latest
+  #  ports:
+  #    - "127.0.0.1:8082:8081"   # only through an SSH tunnel: ssh -L 8082:127.0.0.1:8082 <server>
+  #  environment:
+  #    ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGODB_ROOT_USERNAME}
+  #    ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGODB_ROOT_PASSWORD}
+  #    ME_CONFIG_MONGODB_URL: mongodb://${MONGODB_ROOT_USERNAME}:${MONGODB_ROOT_PASSWORD}@schneaggchat_db:27017/
+  #    ME_CONFIG_BASICAUTH: true
+  #    ME_CONFIG_BASICAUTH_USERNAME: admin
+  #    ME_CONFIG_BASICAUTH_PASSWORD: ${MONGODB_ADMIN_PASSWORD}
+  #  depends_on:
+  #    - schneaggchat_db
+  #  networks:
+  #    - spring-mongo-network
 
   schneaggchat_redis:
     image: redis:7-alpine
-    container_name: schneaggchat_redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -63,10 +69,12 @@ services:
       schneaggchat_redis:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "8083:8080"
     environment:
-      SPRING_DATA_MONGODB_URI: mongodb://${MONGODB_ROOT_USERNAME}:${MONGODB_ROOT_PASSWORD}@schneaggchat_db:27017/db?authSource=admin
+      # A user that may only use "db". It has to exist before the app starts, see README
+      SPRING_DATA_MONGODB_URI: mongodb://${MONGODB_APP_USERNAME}:${MONGODB_APP_PASSWORD}@schneaggchat_db:27017/db?authSource=admin
       JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET_OLD: ${JWT_SECRET_OLD:-}
       DEFAULTACCOUNT_PASSWORD: ${DEFAULTACCOUNT_PASSWORD}
       EMAIL: ${EMAIL}
       EMAIL_PASSWORD: ${EMAIL_PASSWORD}
@@ -89,12 +97,11 @@ services:
       # Rate limiting (both have safe defaults if omitted)
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
-
+      RATE_LIMIT_DEBUG_LOGGING: ${RATE_LIMIT_DEBUG_LOGGING:-false}
 
     networks:
       - spring-mongo-network
     volumes:
-      - gradle-cache:/root/.gradle
       - app-images:/app/images
       - app-images-messages:/app/images_messages
       - app-audio-messages:/app/audio_messages
@@ -106,7 +113,6 @@ networks:
     driver: bridge
 
 volumes:
-  gradle-cache:
   app-images:
   app-images-messages:
   app-audio-messages:

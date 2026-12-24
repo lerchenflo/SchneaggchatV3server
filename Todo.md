@@ -66,6 +66,8 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 - [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess photo pools finished / incomplete / FAILED" checked (which regions stay below 50 photos). Then production.
 - [ ] Set `MAPILLARY_TOKEN` in the `.env` of the production server, else Schneaggguess lists no region.
+- [ ] Both servers: the app gets its own MongoDB user, the database page is off (`docs/compose-hardening-plan.md`). Steps in the README, "MongoDB user of the app"; the test server first.
+- [ ] Both servers: MongoDB 8.2 (no security fixes since 2026-07-31) to 9.0 through 8.3. Steps in the README, "MongoDB version"; the test server first. Some weeks later its step 5.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
 ### Release 3.1.2 (shipped 2026-12-20)
@@ -121,6 +123,15 @@ Source: user 2026-12-20.
 ## Recap: group extensions next year
 
 Source: user 2026-11-26, while extending the recap. Group extensions (shared text, split, quotes, route planner) only just shipped, so the 2026 recap leaves them out. Add them for the 2027 recap: times the user was quoted (`Quote.saidByUserId`) and their best quote, who they quote most, money paid and their share in split expenses (`SplitExpense.paidBy`/`shares`) with the biggest expense, characters written in shared texts (`SharedText.writers`), route stops planned.
+
+---
+
+## Auth checks: one central place instead of a call per endpoint
+
+Source: user 2026-12-24 (security review), for later. Today every handler calls `requireAuth()` / `requireAdmin()` itself; a forgotten admin call opens the route to every logged-in user.
+
+- [ ] Admin: one rule for `/chefdev/api/**` in `SecurityConfig` that checks the role in the database (a removed admin right must still count at once), and an `@AdminOnly` annotation for admin routes elsewhere (announcements, feedback). Non-admins must still get 404, not 403. The live stream of connected users must keep working.
+- [ ] User id: a `@CurrentUser userId: ObjectId` controller parameter, filled from the token, replaces `val requestingUserId = requireAuth()`. Same answers as today (401 without a valid token).
 
 ---
 

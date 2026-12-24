@@ -116,7 +116,7 @@ start_containers() {
     docker rm -f "$SERVER_CONTAINER" "$MONGO_CONTAINER" "$REDIS_CONTAINER" "$MAPILLARY_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
     docker network create "$TEST_NETWORK" >/dev/null
-    docker run -d --name "$MONGO_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$MONGO_PORT:27017" mongo:latest >/dev/null
+    docker run -d --name "$MONGO_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$MONGO_PORT:27017" mongo:9.0 >/dev/null
     docker run -d --name "$REDIS_CONTAINER" --network "$TEST_NETWORK" -p "127.0.0.1:$REDIS_PORT:6379" redis:7-alpine >/dev/null
     # Schneaggguess photo pools fill from this fake, so the tests never call the real Mapillary API
     docker run -d --name "$MAPILLARY_CONTAINER" --network "$TEST_NETWORK" \

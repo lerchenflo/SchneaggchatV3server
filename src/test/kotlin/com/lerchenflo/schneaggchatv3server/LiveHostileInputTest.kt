@@ -68,7 +68,7 @@ class LiveHostileInputTest {
 
     @Test
     fun `schneagg io`() = SchneaggIoLiveDefinition().let { game ->
-        attack(game, { game.now = it }, 2, "tick", HostileFrame("steer", numbers("angle", -4..4)))
+        attack(game, { game.now = it }, 2, "tick", HostileFrame("steer", numbers("angle", -4..4)), HostileFrame("steer", numbers("angle", -4..4), numbers("x", 0..80), numbers("y", 0..80)))
     }
 
     @Test
@@ -104,7 +104,7 @@ class LiveHostileInputTest {
             "setSettings" to listOf("settings" to { listOf("{\"zone\":\"OFF\"}", "{\"zone\":true}", "{\"rounds\":\"10\"}", "{\"x\":\"y\"}", "{\"teams\":\"\"}") }),
             "setTeam" to listOf(team), "assignTeam" to listOf(id, team), "shuffleTeams" to emptyList(), "setReady" to listOf("ready" to { listOf("true", "false") }),
             "setRole" to listOf("role" to { listOf("\"PLAYER\"", "\"SPECTATOR\"") }), "invite" to listOf(id, "message" to { listOf("\"hi\"") }),
-            "answerInvite" to listOf(lobby, "accept" to { listOf("true", "false") }), "kick" to listOf(id), "suggestGame" to listOf(game), "chat" to listOf("text" to { listOf("\"hi\"", "\"\"") }),
+            "answerInvite" to listOf(lobby, "accept" to { listOf("true", "false") }), "kick" to listOf(id), "voteKick" to listOf(id, "vote" to { listOf("true", "false") }), "suggestGame" to listOf(game), "chat" to listOf("text" to { listOf("\"hi\"", "\"\"") }),
             "start" to emptyList(), "cancelStart" to emptyList(), "toLobby" to emptyList(), "rematch" to emptyList(), "hello" to listOf("protocol" to { listOf("1") }),
             "game" to listOf("payload" to { listOf("{}", "{\"t\":\"steer\",\"angle\":1}") }),
         )

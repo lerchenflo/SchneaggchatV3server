@@ -10,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.Friendsh
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
+import com.lerchenflo.schneaggchatv3server.util.refuse
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
 import com.lerchenflo.schneaggchatv3server.chat.ChatLookupService
 import org.bson.types.ObjectId
@@ -63,7 +64,7 @@ class FriendsService(
         val saved = friendsLookupService.insertIfNew(friendship)
             ?: return answerExisting(
                 friendsLookupService.findFriendship(fromUserId, toUserId)
-                    ?: throw ResponseStatusException(HttpStatus.CONFLICT, "The friendship changed at the same moment"),
+                    ?: refuse(HttpStatus.CONFLICT, "The friendship changed at the same moment"),
                 fromUserId,
                 toUserId,
             )
@@ -107,7 +108,7 @@ class FriendsService(
             }
             // A client error, not a server one (an IllegalStateException would end as a 500)
             FriendshipStatus.BLOCKED ->
-                throw ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot send friend request - user is blocked")
+                refuse(HttpStatus.FORBIDDEN, "Cannot send friend request - user is blocked")
         }
 
     /**
@@ -139,7 +140,7 @@ class FriendsService(
             ?: return friendsLookupService.findFriendship(acceptingUserId, requesterId)
                 ?.takeIf { it.status == FriendshipStatus.ACCEPTED }
                 ?.also { notificationService.notifyRelationChange(recipientId = acceptingUserId, otherUserId = requesterId) }
-                ?: throw ResponseStatusException(HttpStatus.CONFLICT, "The friendship changed at the same moment")
+                ?: refuse(HttpStatus.CONFLICT, "The friendship changed at the same moment")
 
         AppLogger.info("New friendship saved")
 
@@ -190,7 +191,7 @@ class FriendsService(
         if (!friendsLookupService.deleteIfPending(friendship.id)) {
             val now = friendsLookupService.findFriendship(decliningUserId, requesterId)
             if (now?.status == FriendshipStatus.PENDING) {
-                throw ResponseStatusException(HttpStatus.CONFLICT, "The friendship changed at the same moment")
+                refuse(HttpStatus.CONFLICT, "The friendship changed at the same moment")
             }
             return refuseUnlessNoRequest(now)
         }
@@ -206,7 +207,7 @@ class FriendsService(
     private fun refuseUnlessNoRequest(friendship: Friendship?) {
         when (friendship?.status) {
             null, FriendshipStatus.DECLINED, FriendshipStatus.PENDING -> Unit
-            FriendshipStatus.ACCEPTED -> throw ResponseStatusException(HttpStatus.CONFLICT, "Already friends")
+            FriendshipStatus.ACCEPTED -> refuse(HttpStatus.CONFLICT, "Already friends")
             FriendshipStatus.BLOCKED -> throw IllegalArgumentException("Cannot decline - friendship status is BLOCKED")
         }
     }

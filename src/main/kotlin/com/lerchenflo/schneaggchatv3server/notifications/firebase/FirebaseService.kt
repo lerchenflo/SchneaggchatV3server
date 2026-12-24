@@ -95,20 +95,20 @@ class FirebaseService(
                     MessagingErrorCode.UNREGISTERED,
                     MessagingErrorCode.SENDER_ID_MISMATCH
                 ) -> {
-                    AppLogger.warn("[Firebase] Removing invalid token (Code: $errorCode): $token", user = target.userId)
+                    AppLogger.warn("[Firebase] Removing invalid token (Code: $errorCode)", user = target.userId)
                     deviceDirectory.clearPushToken(token)
                     false
                 }
 
                 MessagingErrorCode.INVALID_ARGUMENT if isInvalidTokenError(e) -> {
-                    AppLogger.warn("[Firebase] Removing invalid token (Code: $errorCode): $token", user = target.userId)
+                    AppLogger.warn("[Firebase] Removing invalid token (Code: $errorCode)", user = target.userId)
                     deviceDirectory.clearPushToken(token)
                     false
                 }
 
                 // A bad payload, not a bad token - the token stays
                 MessagingErrorCode.INVALID_ARGUMENT -> {
-                    AppLogger.warn("[Firebase] Invalid argument, token kept (${e.message}): $token", user = target.userId)
+                    AppLogger.warn("[Firebase] Invalid argument, token kept (${e.message})", user = target.userId)
                     false
                 }
 
@@ -116,14 +116,14 @@ class FirebaseService(
                 // The iOS app is gone from the Firebase project, so these can never be delivered again. The
                 // ApnsError detail proves the token went to Apple, so an Android token is never removed here.
                 MessagingErrorCode.THIRD_PARTY_AUTH_ERROR if e.httpResponse?.content?.contains("ApnsError") == true -> {
-                    AppLogger.warn("[Firebase] Removing leftover iOS token (Code: $errorCode): $token", user = target.userId)
+                    AppLogger.warn("[Firebase] Removing leftover iOS token (Code: $errorCode)", user = target.userId)
                     deviceDirectory.clearPushToken(token)
                     false
                 }
 
                 // Without the APNs detail it is unclear which push service failed, so the token stays
                 MessagingErrorCode.THIRD_PARTY_AUTH_ERROR -> {
-                    AppLogger.warn("[Firebase] Third party auth error (Code: $errorCode, HTTP: ${e.httpResponse?.statusCode}): $token", user = target.userId)
+                    AppLogger.warn("[Firebase] Third party auth error (Code: $errorCode, HTTP: ${e.httpResponse?.statusCode})", user = target.userId)
                     false
                 }
 
@@ -131,7 +131,7 @@ class FirebaseService(
                 null if (rawErrorCode in invalidTokenRawCodes || (rawErrorCode == "INVALID_ARGUMENT" && isInvalidTokenError(
                     e
                 ))) -> {
-                    AppLogger.warn("[Firebase] Removing invalid token via raw error code '$rawErrorCode': $token", user = target.userId, tag = "remove_fcm_invalid_token")
+                    AppLogger.warn("[Firebase] Removing invalid token via raw error code '$rawErrorCode'", user = target.userId, tag = "remove_fcm_invalid_token")
                     deviceDirectory.clearPushToken(token)
                     false
                 }
@@ -142,13 +142,13 @@ class FirebaseService(
                     MessagingErrorCode.INTERNAL,
                     MessagingErrorCode.QUOTA_EXCEEDED
                 ) -> {
-                    AppLogger.warn("[Firebase] Transient error for token: $token (Code: $errorCode)", user = target.userId, tag = "send_fcm_transient_error")
+                    AppLogger.warn("[Firebase] Transient error (Code: $errorCode)", user = target.userId, tag = "send_fcm_transient_error")
                     false
                 }
 
                 // Everything else (including null with unknown raw code) — log both codes
                 else -> {
-                    AppLogger.warn("[Firebase] Unhandled error for token: $token (Code: $errorCode, Raw: $rawErrorCode, HTTP: ${e.httpResponse?.statusCode})", user = target.userId, tag = "send_fcm_unhandled_error")
+                    AppLogger.warn("[Firebase] Unhandled error (Code: $errorCode, Raw: $rawErrorCode, HTTP: ${e.httpResponse?.statusCode})", user = target.userId, tag = "send_fcm_unhandled_error")
                     false
                 }
             }

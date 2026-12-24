@@ -22,7 +22,7 @@ RUN ./gradlew dependencies --no-daemon
 COPY src src
 
 # Build the application
-RUN ./gradlew clean build -x test --no-daemon
+RUN ./gradlew clean build -x test --no-daemon -Pkotlin.daemon.jvmargs=-Xmx2g
 
 
 # Runtime stage (Alpine)

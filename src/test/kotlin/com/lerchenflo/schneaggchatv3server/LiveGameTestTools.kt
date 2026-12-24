@@ -49,6 +49,9 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
     var closedWith: CloseStatus? = null
     lateinit var connection: LiveConnection
 
+    /** What the app tells in its `hello`. */
+    var features: Set<String> = emptySet()
+
     fun connect(friends: Set<ObjectId> = emptySet(), blocked: Set<ObjectId> = emptySet()): LivePlayer {
         // Only the rest is a mock: it would keep every frame together with a stack trace, too much for whole matches
         val session = object : WebSocketSession by mockk() {
@@ -63,6 +66,7 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
         closedWith = null
         connection = LiveConnection(id, null, session, DirectExecutor()) { world.time }
         connection.contacts = LiveContacts(friends, blocked)
+        connection.features = features
         world.connections.add(connection)
         world.manager.connected(connection)
         return this
@@ -86,6 +90,11 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
     fun all(type: String): List<JsonNode> = received.filter { it.type == type }
 
     fun last(type: String): JsonNode = all(type).last()
+
+    fun chat(text: String): String? = send("""{"type":"chat","text":"$text"}""")
+
+    /** Text and `outOnly` of every chat message that arrived. */
+    val chats: List<Pair<String, Boolean>> get() = all("chat").map { it.get("text").stringValue() to it.get("outOnly").booleanValue() }
 
     fun games(t: String): List<JsonNode> = all("game").map { it.get("payload") }.filter { it.get("t").stringValue() == t }
 
@@ -119,7 +128,8 @@ internal class LiveWorld(vararg definitions: LiveGameDefinition) {
 
     val runningTimers: Int get() = ticks.size
 
-    fun player(name: String, friends: Set<ObjectId> = emptySet()) = LivePlayer(name, this).connect(friends)
+    fun player(name: String, friends: Set<ObjectId> = emptySet(), features: Set<String> = emptySet()) =
+        LivePlayer(name, this).also { it.features = features }.connect(friends)
 
     /** Moves the clock in steps of 100 ms, with a lobby sweep and a game tick each. */
     fun pass(millis: Long) {

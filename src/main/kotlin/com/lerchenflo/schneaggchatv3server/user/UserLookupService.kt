@@ -14,6 +14,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.UserAreas
 import com.lerchenflo.schneaggchatv3server.user.usermodel.UserRole
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
+import com.lerchenflo.schneaggchatv3server.util.refuse
 import org.bson.types.ObjectId
 import java.util.regex.Pattern
 import org.springframework.data.mongodb.core.MongoTemplate
@@ -42,11 +43,11 @@ class UserLookupService(
     fun checkExistingUser(username: String, email: String) {
         val usernameexists = userRepository.findByUsername(username)
         if (usernameexists != null) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "A user with this username ($username) already exists")
+            refuse(HttpStatus.CONFLICT, "A user with this username already exists")
         }
 
         if (isEmailTaken(email)) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "A user with this email ($email) already exists")
+            refuse(HttpStatus.CONFLICT, "A user with this email already exists")
         }
     }
 

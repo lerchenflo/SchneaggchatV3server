@@ -10,11 +10,14 @@ import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 import java.security.MessageDigest
 import java.util.*
+import javax.crypto.SecretKey
 
 @Service
 class JwtService(
     //Inject jwt secret from .env -> docker-compose.yaml -> application.properties -> here
     @Value($$"${jwt.secret}") private val jwtSecret: String,
+    /** The secret before the last change, blank when there is none. See [readRefreshToken]. */
+    @Value($$"${jwt.secret-old:}") private val oldJwtSecret: String,
     @Value("\${apns.debug}") private val apnsDebug: Boolean,
 
     ) {
@@ -24,9 +27,18 @@ class JwtService(
 
         /** Fingerprint of the password hash a reset token was made for. */
         const val PASSWORD_CLAIM = "pw"
+
+        const val MIN_SECRET_BYTES = 32
+    }
+
+    // The secret signs every token: whoever guesses it can log in as any user
+    init {
+        check(jwtSecret.toByteArray().size >= MIN_SECRET_BYTES) { "JWT_SECRET is too short, create one with: openssl rand -hex 64" }
+        check(oldJwtSecret != jwtSecret) { "JWT_SECRET_OLD and JWT_SECRET are the same" }
     }
 
     private val secretKey = Keys.hmacShaKeyFor(jwtSecret.toByteArray())
+    private val oldSecretKey = oldJwtSecret.takeIf { it.isNotBlank() }?.let { Keys.hmacShaKeyFor(it.toByteArray()) }
     private val accessTokenValidityMs = 15L /*min*/ * 60L * 1000L    //How long a user can use his access token
     private val debugAccessTokenValidityMs = 15L /*min*/ * 60L * 1000L    //Debug same as release
 
@@ -85,14 +97,21 @@ class JwtService(
         return tokentype == "access_token"
     }
 
-    fun validateRefreshToken(refreshToken: String): Boolean {
-        val claims = parseAllClaims(refreshToken) ?: run {
-            return false
-        }
-        val tokentype = claims["type"] as? String ?: run {
-            return false
-        }
-        return tokentype == "refresh_token"
+    /** @property signedWithOldSecret see [readRefreshToken] */
+    data class RefreshTokenClaims(val userId: String, val signedWithOldSecret: Boolean)
+
+    /**
+     * The content of a valid refresh token, or null. The only place that also accepts the old secret, so
+     * after a change of the secret every device gets new tokens with its next refresh instead of a logout.
+     *
+     * The old secret may be known to others, so with [RefreshTokenClaims.signedWithOldSecret] the signature
+     * proves nothing: the caller has to find the token's hash in the database before it acts on it.
+     */
+    fun readRefreshToken(refreshToken: String): RefreshTokenClaims? {
+        val currentClaims = parseAllClaims(refreshToken)
+        val claims = currentClaims ?: oldSecretKey?.let { parseAllClaims(refreshToken, it) } ?: return null
+        if (claims["type"] != "refresh_token") return null
+        return RefreshTokenClaims(claims.subject, signedWithOldSecret = currentClaims == null)
     }
 
     /**
@@ -117,7 +136,7 @@ class JwtService(
 
 
 
-    private fun parseAllClaims(token: String): Claims? {
+    private fun parseAllClaims(token: String, key: SecretKey = secretKey): Claims? {
         val rawToken = token.replace("Bearer ", "")
 
         if (rawToken.isBlank()) {
@@ -126,7 +145,7 @@ class JwtService(
 
         return try {
             Jwts.parser()
-                .verifyWith(secretKey)
+                .verifyWith(key)
                 .build()
                 .parseSignedClaims(rawToken)
                 .payload

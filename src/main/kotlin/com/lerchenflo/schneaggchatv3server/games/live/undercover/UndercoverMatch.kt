@@ -149,6 +149,8 @@ class UndercoverMatch(
 
     override fun isOut(userId: ObjectId): Boolean = playerOf(userId)?.isAlive == false
 
+    override fun chatInsiders(): Set<ObjectId> = alive.map { it.userId }.toSet()
+
     // ── Phases ──
 
     override fun tick(nowMillis: Long) {

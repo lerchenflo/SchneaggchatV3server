@@ -37,10 +37,16 @@ object SteigerBot {
     private fun bestCall(cards: List<JassCard>): JassCall = JassCall.WITH_TRUMP.maxBy { JassBot.trumpValue(cards, it) }
 
     /** Keeps the trumps and the Säu; of the rest the most points go away, where nobody can take them. */
-    fun chooseAway(auction: SteigerAuction): Set<JassCard> {
-        val call = bestCall(auction.soloCards)
-        return auction.soloCards
+    fun chooseAway(auction: SteigerAuction, call: JassCall = bestCall(auction.soloCards)): Set<JassCard> =
+        auction.soloCards
             .sortedWith(compareBy<JassCard>({ call.isTrump(it) }, { it.rank == Rank.SAU }).thenByDescending { call.pointsOf(it) }.thenBy { it.rank })
+            .take(MIDDLE_CARDS).toSet()
+
+    /** Keeps the trumps and the Säu too, but gets rid of short suits first, to trump them later. */
+    fun chooseAwayWholeSuits(auction: SteigerAuction, call: JassCall): Set<JassCard> {
+        val bySuit = auction.soloCards.groupBy { it.suit }
+        return auction.soloCards
+            .sortedWith(compareBy<JassCard>({ call.isTrump(it) }, { it.rank == Rank.SAU }, { bySuit.getValue(it.suit).size }, { it.suit }).thenByDescending { call.pointsOf(it) })
             .take(MIDDLE_CARDS).toSet()
     }
 

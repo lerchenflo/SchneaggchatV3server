@@ -5,7 +5,10 @@ import tools.jackson.databind.JsonNode
 
 /** Everything a client may send on `/gamews` (plan section 4.1), checked for types and lengths by [ClientFrameParser]. */
 sealed interface ClientFrame {
-    data class Hello(val protocol: Int) : ClientFrame
+    /** Asks for the server's clock; [id] comes back with the answer. */
+    data class Time(val id: Int) : ClientFrame
+    /** [features]: what the app can do beyond the first version, see [LiveFeatures]. */
+    data class Hello(val protocol: Int, val features: Set<String>) : ClientFrame
     data class CreateLobby(val gameId: String, val visibility: Visibility) : ClientFrame
     data class JoinLobby(val lobbyId: ObjectId, val asSpectator: Boolean) : ClientFrame
     data object LeaveLobby : ClientFrame
@@ -23,6 +26,8 @@ sealed interface ClientFrame {
     data class Invite(val userId: ObjectId, val message: String) : ClientFrame
     data class AnswerInvite(val lobbyId: ObjectId, val accept: Boolean) : ClientFrame
     data class Kick(val userId: ObjectId) : ClientFrame
+    /** [vote] false takes the own vote back. */
+    data class VoteKick(val userId: ObjectId, val vote: Boolean) : ClientFrame
     data class SuggestGame(val gameId: String?) : ClientFrame
     data class Chat(val text: String) : ClientFrame
     data object Start : ClientFrame

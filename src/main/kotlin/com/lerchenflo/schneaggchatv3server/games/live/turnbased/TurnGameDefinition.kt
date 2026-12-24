@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
 import kotlin.random.Random
 import kotlin.time.Clock
 
@@ -20,7 +21,7 @@ abstract class TurnGameDefinition<Position : Any>(final override val gameId: Str
     private val specs = listOf(
         SettingSpec.choice("bestOf", listOf("1", "3", "5"), "3", resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("10", "20", "30", "60"), "30", resetsReady = true),
-    ) + twists.map { SettingSpec.bool(it, default = false, resetsReady = true) }
+    ) + twists.map { SettingSpec.bool(it, default = false, resetsReady = true) } + botCountSetting(maxPlayers)
 
     final override fun settings(): List<SettingSpec> = specs
 

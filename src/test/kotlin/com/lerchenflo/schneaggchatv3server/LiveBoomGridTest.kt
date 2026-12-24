@@ -286,6 +286,50 @@ class LiveBoomGridTest {
     }
 
     @Test
+    fun `more than eight play on a bigger grid when every app can draw it`() {
+        val able = List(9) { world.player("able$it", features = setOf("boomGridSize")) }
+        val lobbyId = world.lobby("BOOM_GRID_LIVE", *able.toTypedArray())
+        assertEquals(16, able[0].lobby.get("maxPlayers").intValue())
+        world.pass(2_000)
+        assertEquals("NONE", watcher.joinAs)
+        assertEquals("LOBBY_FULL", watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}"""))
+        world.start(*able.toTypedArray())
+        world.pass(3_000)
+        assertEquals(7, able[0].games("roundStart").last().get("gridSize").intValue())
+        assertEquals("LOBBY_FULL", watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}"""))
+
+        able[8].disconnect()
+        able[8].connect()
+        assertEquals(7, able[8].games("snapshot").last().get("gridSize").intValue())
+        able[8].disconnect()
+        able[8].features = emptySet()
+        able[8].connect()
+        assertEquals("CLOSED", able[8].last("lobbyLeft").get("reason").stringValue())
+    }
+
+    @Test
+    fun `an older app in the lobby keeps it at eight seats, bots included`() {
+        val able = world.player("able", features = setOf("boomGridSize"))
+        val lobbyId = world.lobby("BOOM_GRID_LIVE", able)
+        fun seats() = listOf("maxPlayers", "botCount").map { able.lobby.get(it).intValue() }
+        assertNull(able.send("""{"type":"setSettings","settings":{"botCount":"15"}}"""))
+        assertEquals(listOf(16, 15), seats())
+        assertNull(watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}"""))
+        assertEquals(listOf(8, 7), seats())
+        watcher.send("""{"type":"leaveLobby"}""")
+        assertEquals(listOf(16, 15), seats())
+        assertEquals(listOf(8, 16), listOf(watcher, able).map { player ->
+            player.last("welcome").get("games").toList().first { it.get("gameId").stringValue() == "BOOM_GRID_LIVE" }.get("maxPlayers").intValue()
+        })
+
+        world.start(able)
+        assertEquals("LOBBY_FULL", watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}"""))
+        repeat(120) { if (able.games("matchEnd").isEmpty()) world.pass(2_000) }
+        assertEquals(16, able.games("matchEnd").single().get("standings").size())
+        assertEquals(9, able.games("roundStart").last().get("gridSize").intValue())
+    }
+
+    @Test
     fun `no frame of a client ends the match of the others`() {
         world.surviveHostileInput(
             "BOOM_GRID_LIVE", players, watcher, "roundStart", settings = null,

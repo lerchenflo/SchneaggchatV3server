@@ -12,32 +12,6 @@ deployment/network setup, which isn't visible in the repo.
 
 ## CRITICAL
 
-### C-1 — Actuator auth bypass when `PROMETHEUS_KEY` is empty → heap dump leaks every secret  ✅ FIXED (2026-09-01)
-> Resolved by removing the entire actuator/Prometheus/micrometer stack: dropped the deps in
-> `build.gradle.kts`, the `management.*` + `prometheus.key` lines in `application.properties`, the
-> actuator guard in `JwtAuthFilter`, the `/actuator/**` permitAll in `SecurityConfig`, and
-> `PROMETHEUS_KEY` from `.env.example` and both compose files. No metrics endpoint is exposed anymore.
-
-- **Location**: `core/security/JwtAuthFilter.kt:28-34`, `application.properties` (`prometheus.key`, `management.endpoints.web.exposure.include=*`), `.env.example` (`PROMETHEUS_KEY=`)
-- **Confidence**: High (logic), conditional on empty key — and empty is the shipped default in `.env.example`.
-- **Issue**: The actuator guard is:
-  ```kotlin
-  val providedKey = request.getHeader("Authorization")?.removePrefix("Bearer ")
-  if (providedKey == null || providedKey != prometheusKey) { 401; return }
-  ```
-  If `PROMETHEUS_KEY` is unset/empty (the `.env.example` default), `prometheusKey == ""`. An attacker who
-  sends header `Authorization: Bearer ` (nothing after the space) produces `providedKey == ""`, so
-  `"" != ""` is false → the check passes and all actuator endpoints are reachable.
-- **Impact**: `management.endpoints.web.exposure.include=*` exposes everything. `env` is disabled, but
-  `heapdump` and `threaddump` are **enabled** (their `access=none` lines are commented out). A heap dump
-  leaks `JWT_SECRET` (forge any user's tokens), the Mongo connection string + password, the Gmail app
-  password, and every in-flight message. Full server + data compromise.
-- **Fix**:
-  1. Set a strong random `PROMETHEUS_KEY` in every environment and refuse to boot on empty (fail fast).
-  2. `management.endpoints.web.exposure.include=health,prometheus` (allowlist, not `*`).
-  3. Explicitly disable heapdump/threaddump: `management.endpoint.heapdump.access=none`, `management.endpoint.threaddump.access=none`.
-  4. Reject a blank bearer key regardless of config; use `MessageDigest.isEqual`/constant-time compare.
-
 ### C-2 — mongo-express DB admin GUI exposed with authentication disabled  ⚠️ LOCAL-DEV ONLY (deployment verified 2026-09-07)
 > Deployment note: the production host runs mongo-express with basic auth enabled
 > (`ME_CONFIG_BASICAUTH=true` + credentials). The `false` in both checked-in compose files is the
@@ -185,7 +159,7 @@ deployment/network setup, which isn't visible in the repo.
 - **Confidence**: High.
 - **Issue**: Anyone can view log-type counts and active-device counts — low-grade operational/usage
   disclosure (message volume, login counts, user activity trends).
-- **Fix**: Put `/stats.html` behind auth (or the actuator-style key), or drop the sensitive counters.
+- **Fix**: Put `/stats.html` behind auth, or drop the sensitive counters.
 
 ### L-3 — Password reset allowed for unverified emails
 - **Location**: `authentication/EmailService.kt:168-197` (comment: "Allow unverified email passwort resets", the `return` is commented out)
@@ -257,8 +231,7 @@ C-2 and M-1 escalate to full compromise if these host ports are reachable from o
 host firewall blocks them, or (better) remove the `ports:` mappings so they're never published. If this box
 has a public IP with no firewall, treat C-2 as actively exploitable.
 
-### NV-2 — Is `PROMETHEUS_KEY` actually set to a strong value in production?
-C-1 is critical only if the key is empty/weak. Verify the real production `.env` sets a strong random value.
+> Answer 2026-12-24: closed by firewall/router according to the owner. Not tested from outside.
 
 ---
 

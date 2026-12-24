@@ -2,7 +2,7 @@
 
 Built 2026-12-23 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/chess/`.
 
-Game id `CHESS_LIVE`, exactly 2 players, everybody else watches. No bots, no highscores. The server decides everything. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
+Game id `CHESS_LIVE`, exactly 2 players, everybody else watches. No highscores. Computer players: [LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), "Computer players". A bot answers an offered draw: it only takes it when it is at least two pawns behind. The server decides everything. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
 
 ## Settings
 

@@ -9,10 +9,14 @@ data class LobbyPlayer(val userId: ObjectId, val team: Int?)
 interface LiveGameDefinition {
     val gameId: String
 
-    /** Humans. */
+    /** Without any bots; [peopleNeeded] is what counts for a lobby. */
     val minPlayers: Int
     val maxPlayers: Int
     val supportsTeams: Boolean get() = false
+
+    /** Older apps can't show a match with more than [seatsWithoutFeature] seats, neither as players nor as watchers. Null: all apps can. */
+    val featureForAllSeats: String? get() = null
+    val seatsWithoutFeature: Int get() = maxPlayers
 
     /** Called often and under the lobby lock, so it must not wait for anything. */
     fun settings(): List<SettingSpec>
@@ -32,8 +36,15 @@ interface LiveGameDefinition {
 
     fun playersPickTeams(settings: Map<String, Any>): Boolean = false
 
-    /** Bots the game would add for these players, shown in the lobby. */
-    fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int = 0
+    /** How many people have to play with these settings, bots fill the other seats. */
+    fun peopleNeeded(settings: Map<String, Any>): Int = (minPlayers - wantedBots(settings)).coerceAtLeast(1)
+
+    /** Bots that would play along with these players, shown in the lobby. */
+    fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int =
+        minOf(wantedBots(settings), seatLimit(settings) - players.size).coerceAtLeast(0)
+
+    /** True: bots are normal players of the match with an id from [BotIds]. False: the game seats them by itself. */
+    val haveBotsSeats: Boolean get() = settings().any { it.key == BOT_COUNT_SETTING }
 
     /** Null when the match can start. The number of players is already checked. */
     fun startCheck(players: List<LobbyPlayer>, settings: Map<String, Any>): ErrorCode? = null

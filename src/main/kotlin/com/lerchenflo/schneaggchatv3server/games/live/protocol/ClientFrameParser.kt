@@ -9,6 +9,7 @@ object ClientFrameParser {
 
     private const val MAX_REF_LENGTH = 32
     private const val MAX_SETTINGS = 20
+    private const val MAX_FEATURES = 50
 
     /** [ref] is echoed in an error this frame causes. */
     class Envelope(val node: JsonNode, val ref: String?)
@@ -27,7 +28,8 @@ object ClientFrameParser {
     fun parse(node: JsonNode): ClientFrame {
         val fields = FrameFields(node)
         return when (val type = fields.string("type")) {
-            "hello" -> ClientFrame.Hello(fields.int("protocol"))
+            "hello" -> ClientFrame.Hello(fields.int("protocol"), if (fields.has("features")) fields.strings("features", MAX_FEATURES).toSet() else emptySet())
+            "time" -> ClientFrame.Time(fields.int("id"))
             "createLobby" -> ClientFrame.CreateLobby(fields.string("gameId"), fields.enum("visibility"))
             "joinLobby" -> ClientFrame.JoinLobby(
                 lobbyId = fields.id("lobbyId"),
@@ -45,6 +47,7 @@ object ClientFrameParser {
             "invite" -> ClientFrame.Invite(fields.id("userId"), fields.optionalLine("message", LiveLimits.MAX_INVITE_MESSAGE))
             "answerInvite" -> ClientFrame.AnswerInvite(fields.id("lobbyId"), fields.boolean("accept"))
             "kick" -> ClientFrame.Kick(fields.id("userId"))
+            "voteKick" -> ClientFrame.VoteKick(fields.id("userId"), fields.boolean("vote"))
             "suggestGame" -> ClientFrame.SuggestGame(if (fields.has("gameId")) fields.string("gameId") else null)
             "chat" -> ClientFrame.Chat(fields.optionalLine("text", LiveLimits.MAX_CHAT_TEXT))
             "start" -> ClientFrame.Start

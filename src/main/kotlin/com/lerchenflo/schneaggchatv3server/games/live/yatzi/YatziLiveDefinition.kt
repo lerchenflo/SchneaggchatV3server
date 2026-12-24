@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -22,7 +23,10 @@ class YatziLiveDefinition : LiveGameDefinition {
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 
     /** For the whole turn, with all its rolls. */
-    private val specs = listOf(SettingSpec.choice("moveSeconds", listOf("30", "60", "90"), "60", resetsReady = true))
+    private val specs = listOf(
+        SettingSpec.choice("moveSeconds", listOf("30", "60", "90"), "60", resetsReady = true),
+        botCountSetting(maxPlayers),
+    )
 
     override fun settings(): List<SettingSpec> = specs
 

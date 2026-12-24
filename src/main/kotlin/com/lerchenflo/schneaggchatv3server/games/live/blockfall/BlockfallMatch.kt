@@ -1,7 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.games.live.blockfall
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -38,7 +42,10 @@ class BlockfallMatch(
     private var startsAt = 0L
     private var endsAt = 0L
 
+    private val people = players.filterNot { BotIds.isBot(it.id) }
+
     override val tickMillis = 100L
+    override val botPlayer = Bots()
 
     override fun start() {
         startsAt = now() + LEAD_MS
@@ -152,10 +159,25 @@ class BlockfallMatch(
         context.broadcast(BlockfallFrame.Out(player.hex))
     }
 
+    // ── Bots ──
+
+    inner class Bots : BotPlayer {
+        override fun task(botId: ObjectId): Any? = playerOf(botId)?.takeIf { it.isPlaying }?.next
+
+        override fun plan(botId: ObjectId, random: Random): BotMove? {
+            val player = playerOf(botId) ?: return null
+            return BotMove(player.fallingSince + random.humanMillis(BOT_PIECE_MS).coerceAtMost(longestFall(player) - LATE_LOCK_MS)) {
+                val place = player.botPlacement(pieceAt(player.next), random)
+                mapOf("t" to "lock", "number" to player.next, "rotation" to place.rotation, "row" to place.row, "col" to place.col)
+            }
+        }
+    }
+
     // ── End ──
 
     private fun finishWhenDecided() {
-        if (players.count { it.isPlaying } <= 1) finish()
+        // Nobody has to watch bots play it out
+        if (players.count { it.isPlaying } <= 1 || people.none { it.isPlaying }) finish()
     }
 
     private fun finish() {
@@ -183,6 +205,7 @@ class BlockfallMatch(
         /** Nobody lands more than ten pieces per second on average. */
         const val MIN_PIECE_MS = 100L
         const val LATE_LOCK_MS = 3_000L
+        const val BOT_PIECE_MS = 1_700L
 
         /** The app's speed (games/domain/tetris/TetrisEngine.kt). */
         const val FASTER_EVERY_MS = 30_000L

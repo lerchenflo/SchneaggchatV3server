@@ -19,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyAttemptR
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessDailyRepository
 import com.lerchenflo.schneaggchatv3server.repository.SchneaggguessPhotoRepository
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
+import com.lerchenflo.schneaggchatv3server.util.refuse
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
@@ -83,20 +84,20 @@ class SchneaggguessDailyService(
         timeMillis: Long,
     ): SchneaggguessDailyGuessResponse {
         val now = clock.now()
-        if (day < dayOf(now)) throw ResponseStatusException(HttpStatus.CONFLICT, "The day is over")
+        if (day < dayOf(now)) refuse(HttpStatus.CONFLICT, "The day is over")
         val attempt = attemptRepository.findByUserIdAndDay(requesterId, day)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No daily started for that day")
         val guess = SchneaggguessDailyGuess(round, lat, long, points, timeMillis, guessedAt = now)
 
         attempt.guesses.find { it.round == round }?.let { return sameOrConflict(it, guess) }
         if (round != attempt.guesses.size + 1) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "Guess round ${attempt.guesses.size + 1} first")
+            refuse(HttpStatus.CONFLICT, "Guess round ${attempt.guesses.size + 1} first")
         }
         if (pushAsNextGuess(attempt.id, guess)) return guess.toResponse()
 
         // Another request of the player saved a guess between the read and the write
         val saved = attemptRepository.findByUserIdAndDay(requesterId, day)?.guesses?.find { it.round == round }
-            ?: throw ResponseStatusException(HttpStatus.CONFLICT, "Guess the rounds in order")
+            ?: refuse(HttpStatus.CONFLICT, "Guess the rounds in order")
         return sameOrConflict(saved, guess)
     }
 
@@ -107,7 +108,7 @@ class SchneaggguessDailyService(
      */
     fun othersGuesses(requesterId: ObjectId, day: Long, round: Int): List<SchneaggguessPlayerGuessResponse> {
         val ownGuess = attemptRepository.findByUserIdAndDay(requesterId, day)?.guessOf(round)
-        if (ownGuess == null) throw ResponseStatusException(HttpStatus.FORBIDDEN, "Guess this round first")
+        if (ownGuess == null) refuse(HttpStatus.FORBIDDEN, "Guess this round first")
 
         val friends = friendsLookupService.getFriends(requesterId).toSet()
         val [ofFriends, ofStrangers] = attemptRepository.findByDay(day)
@@ -132,7 +133,7 @@ class SchneaggguessDailyService(
 
     private fun sameOrConflict(saved: SchneaggguessDailyGuess, sent: SchneaggguessDailyGuess): SchneaggguessDailyGuessResponse {
         if (saved.copy(guessedAt = sent.guessedAt) != sent) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "Round ${sent.round} is already guessed")
+            refuse(HttpStatus.CONFLICT, "Round ${sent.round} is already guessed")
         }
         return saved.toResponse()
     }

@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.user.usermodel.User
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
+import com.lerchenflo.schneaggchatv3server.util.refuse
 import org.bson.types.ObjectId
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
@@ -65,7 +66,7 @@ class EmailService(
         val lastLog = loggingService.getLastLogByLogtype(logType = LogType.EMAIL_VERIFICATION_EMAIL_SENT, userId = userId)
         val emailChanged = lastLog?.message != user.email
         if (!emailChanged && (lastLog.timestamp.plus(Duration.parse("5m")) > Clock.System.now())) {
-            throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "You need to wait 5 minutes before sending the next mail")
+            refuse(HttpStatus.TOO_MANY_REQUESTS, "You need to wait 5 minutes before sending the next mail")
         }
 
         val token = jwtService.generateEmailToken(userId.toHexString(), user.email)

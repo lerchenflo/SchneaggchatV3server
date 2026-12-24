@@ -1,11 +1,11 @@
 package com.lerchenflo.schneaggchatv3server.chat
 
+import com.lerchenflo.schneaggchatv3server.util.refuse
 import org.springframework.http.HttpStatus
-import org.springframework.web.server.ResponseStatusException
 
 /**
  * Refused chat actions. The response body is exactly the code ([name]): the
- * `ResponseStatusException` handler sends the reason as plain text. The client matches on these
+ * exception handler sends the text of a `UserMistake` as plain text. The client matches on these
  * strings, so never rename them (wire contract, docs/E2E_ROADMAP_SERVER_PLAN.md section 2).
  */
 enum class ChatError(val status: HttpStatus) {
@@ -25,4 +25,4 @@ enum class ChatError(val status: HttpStatus) {
     CHAT_ADMIN_ONLY(HttpStatus.FORBIDDEN),
 }
 
-fun chatError(error: ChatError): Nothing = throw ResponseStatusException(error.status, error.name)
+fun chatError(error: ChatError): Nothing = refuse(error.status, error.name)

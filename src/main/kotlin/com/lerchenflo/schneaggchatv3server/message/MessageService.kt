@@ -272,7 +272,7 @@ class MessageService(
 
             //Throw if the message is not a poll
             require(message.msgType == MessageType.POLL && message.poll != null) { "This is not a poll message" }
-            require(!message.deleted) { "This poll was deleted" }
+            requireAllowed(!message.deleted) { "This poll was deleted" }
 
             //Validate pollrequest
 
@@ -303,18 +303,18 @@ class MessageService(
             } ?: rootPoll
 
             //A sub poll only takes answers from users who picked every option leading to it
-            require(parentPath.all { it.hasVoter(requestingUserId) }) { "Pick the parent option first" }
+            requireAllowed(parentPath.all { it.hasVoter(requestingUserId) }) { "Pick the parent option first" }
 
             val timeStamp = Clock.System.now()
 
             //Block custom answers if not allowed
             if (pollVoteRequest.id == null || poll.voteOptions.none { it.id == pollVoteRequest.id }) {
-                require(poll.customAnswersEnabled) { "Custom answers are not allowed for this poll" }
+                requireAllowed(poll.customAnswersEnabled) { "Custom answers are not allowed for this poll" }
             }
 
             //A list-mode poll (no checkboxes) only accepts new custom options, never a vote on an existing one
             if (!poll.showCheckboxes) {
-                require(pollVoteRequest.id == null) { "This poll does not accept votes" }
+                requireAllowed(pollVoteRequest.id == null) { "This poll does not accept votes" }
             }
 
             val targetOption = poll.voteOptions.find { it.id == pollVoteRequest.id }
@@ -329,13 +329,13 @@ class MessageService(
 
             //Block answers after expiry - sub polls share the root poll's close date
             if (rootPoll.closeDate != null) {
-                require(Clock.System.now() < rootPoll.closeDate) { "Poll is closed" }
+                requireAllowed(Clock.System.now() < rootPoll.closeDate) { "Poll is closed" }
             }
 
             //Block new selections on a full entry (unselecting your own claim is always allowed)
             if (pollVoteRequest.selected && targetOption?.maxVoters != null) {
                 val claimedByOthers = targetOption.voters.count { it.userId != requestingUserId }
-                require(claimedByOthers < targetOption.maxVoters) { "This entry is full" }
+                requireAllowed(claimedByOthers < targetOption.maxVoters) { "This entry is full" }
             }
 
             //Check max answer limit for this poll
@@ -373,12 +373,12 @@ class MessageService(
 
                 //Not unlimited custom answers allowed
                 if (poll.maxAllowedCustomAnswers != null) {
-                    require(userCreatedCustomPollCount < poll.maxAllowedCustomAnswers) { "You already made the max amount of custom answers allowed" }
+                    requireAllowed(userCreatedCustomPollCount < poll.maxAllowedCustomAnswers) { "You already made the max amount of custom answers allowed" }
                 }
 
                 //Hard cap on total options regardless of per-user limits
-                require(poll.voteOptions.size < POLL_MAX_TOTAL_OPTIONS) { "This poll has reached the maximum number of options" }
-                require(rootPoll.totalOptionCount() < POLL_MAX_TREE_OPTIONS) { "This poll has reached the maximum number of options" }
+                requireAllowed(poll.voteOptions.size < POLL_MAX_TOTAL_OPTIONS) { "This poll has reached the maximum number of options" }
+                requireAllowed(rootPoll.totalOptionCount() < POLL_MAX_TREE_OPTIONS) { "This poll has reached the maximum number of options" }
 
                 //If atleast one of the options has a limit set, the user can set a limit for voters on his custom entry
                 val newPollOptionMaxAnswers = if (poll.voteOptions.any { it.maxVoters != null }) {
@@ -477,7 +477,7 @@ class MessageService(
             )
 
             require(message.msgType == MessageType.POLL && message.poll != null) { "This is not a poll message" }
-            require(!message.deleted) { "This poll was deleted" }
+            requireAllowed(!message.deleted) { "This poll was deleted" }
 
             val rootPoll = message.poll
 
@@ -488,10 +488,10 @@ class MessageService(
             val parentOptionId = path.dropLast(1).lastOrNull()?.id
             val poll = path.dropLast(1).lastOrNull()?.subPoll ?: rootPoll
 
-            require(poll.allowDeleteOptions) { "Deleting options is not allowed for this poll" }
+            requireAllowed(poll.allowDeleteOptions) { "Deleting options is not allowed for this poll" }
 
             if (rootPoll.closeDate != null) {
-                require(Clock.System.now() < rootPoll.closeDate) { "Poll is closed" }
+                requireAllowed(Clock.System.now() < rootPoll.closeDate) { "Poll is closed" }
             }
 
             requireOrLog(
@@ -551,7 +551,7 @@ class MessageService(
             val message = requireWritable(ObjectId(request.messageId), editingUserId)
 
             require(message.msgType == MessageType.POLL && message.poll != null) { "This is not a poll message" }
-            require(!message.deleted) { "This poll was deleted" }
+            requireAllowed(!message.deleted) { "This poll was deleted" }
             requireOrLog(
                 "edit_poll_not_creator",
                 message.poll.creatorId == editingUserId,
@@ -595,7 +595,7 @@ class MessageService(
             val message = requireWritable(messageId, editingUserId)
 
             require(message.msgType == MessageType.TEXT || message.msgType == IMAGE) { "You can not edit a ${message.msgType} message" }
-            require(!message.deleted) { "You can not edit a deleted message" }
+            requireAllowed(!message.deleted) { "You can not edit a deleted message" }
             requireOrLog(
                 "edit_message_not_sender",
                 message.senderId == editingUserId,
@@ -652,7 +652,7 @@ class MessageService(
             val reaction = content.trim()
 
             val message = requireWritable(messageId, reactingUserId)
-            require(!message.deleted) { "Cannot react to deleted message" }
+            requireAllowed(!message.deleted) { "Cannot react to deleted message" }
             require(message.msgType != MessageType.SYSTEM) { "Cannot react to a system message" }
 
             val existing = message.reactions.firstOrNull {

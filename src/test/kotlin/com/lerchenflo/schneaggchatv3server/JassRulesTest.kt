@@ -3,10 +3,14 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.live.jass.AnnouncedWeis
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_DECK
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBot
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBotLevel
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBrain
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCard
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRules
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassScore
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassSeatView
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Rank
 import com.lerchenflo.schneaggchatv3server.games.live.jass.ScoreReason
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Suit
@@ -183,8 +187,17 @@ class JassRulesTest {
     }
 
     @Test
+    fun `the first round only allows a suit, unless the lobby wants it otherwise`() {
+        fun rules(noTrump: Boolean, firstRoundTrumpOnly: Boolean) =
+            JassRules(target = 1000, noTrump, moveMillis = 30_000, minBid = null, isFirstRoundTrumpOnly = firstRoundTrumpOnly)
+        assertEquals(listOf(false, true), listOf(1, 2).map(rules(noTrump = true, firstRoundTrumpOnly = true)::isNoTrumpAllowedIn))
+        assertEquals(listOf(true, true), listOf(1, 2).map(rules(noTrump = true, firstRoundTrumpOnly = false)::isNoTrumpAllowedIn))
+        assertEquals(listOf(false, false), listOf(1, 2).map(rules(noTrump = false, firstRoundTrumpOnly = false)::isNoTrumpAllowedIn))
+    }
+
+    @Test
     fun `first round - the Weli names a suit, no pushing, no Bock`() {
-        val round = JassRound.deal(Random(1), previousStarter = null, isNoTrumpAllowed = true)
+        val round = JassRound.deal(Random(1), previousStarter = null, isNoTrumpAllowed = false)
         assertTrue(WELI in round.hands[round.starter])
         assertNull(round.push())
         assertNull(round.name(JassCall.BOCK))
@@ -252,5 +265,72 @@ class JassRulesTest {
         }
         println("Bot against chance: ${points[0]} to ${points[1]}")
         assertTrue(points[0] > points[1] * 1.3, "bot ${points[0]}, chance ${points[1]}")
+    }
+
+    /** Average points per round of the team that [first] plays for, and of the other one. */
+    private fun duel(first: JassBotLevel, second: JassBotLevel, rounds: Int): List<Int> {
+        val points = (1..rounds).toList().parallelStream().map { seed ->
+            val random = Random(seed)
+            val brains = listOf(first, second).map { JassBrain(it, random) }
+            var round = JassRound.deal(random, previousStarter = seed % 4, isNoTrumpAllowed = true)
+            val scores = IntArray(2)
+            while (!round.isOver) {
+                val brain = brains[teamOf(round.currentSeat)]
+                round = checkNotNull(if (round.call == null) brain.chooseCall(round)?.let(round::name) ?: round.push() else round.play(brain.chooseCard(round)))
+                round.scores.forEach { scores[it.team] += it.points }
+            }
+            scores.toList()
+        }.toList()
+        return (0..1).map { team -> points.sumOf { it[team] } / rounds }
+    }
+
+    @Test
+    fun `every level plays better than the one below`() {
+        val medium = duel(JassBotLevel.MEDIUM, JassBotLevel.EASY, rounds = 1_000)
+        val hard = duel(JassBotLevel.HARD, JassBotLevel.MEDIUM, rounds = 150)
+        println("jass bots: medium against easy $medium, hard against medium $hard")
+        assertTrue(medium[0] > medium[1] * 1.15, "medium against easy $medium")
+        assertTrue(hard[0] > hard[1] * 1.1, "hard against medium $hard")
+    }
+
+    @Test
+    fun `no level looks at hidden cards, and none thinks too long`() {
+        val random = Random(5)
+        val slowest = LongArray(3)
+        repeat(30) { number ->
+            var round = JassRound.deal(random, previousStarter = number % 4, isNoTrumpAllowed = true)
+            while (!round.isOver) {
+                val other = JassSeatView(round).imagine(random)
+                val seat = round.currentSeat
+                assertEquals(round.hands[seat], other.hands[seat])
+                assertEquals(round.hands.map { it.size }, other.hands.map { it.size })
+                val seed = random.nextInt()
+                val choices = JassBotLevel.entries.map { level ->
+                    fun choose(at: JassRound): Any? = JassBrain(level, Random(seed)).let { if (at.call == null) it.chooseCall(at) else it.chooseCard(at) }
+                    val before = System.nanoTime()
+                    val choice = choose(round)
+                    slowest[level.ordinal] = maxOf(slowest[level.ordinal], (System.nanoTime() - before) / 1_000_000)
+                    assertEquals(choice, choose(other), "$level")
+                    choice
+                }
+                round = checkNotNull(if (round.call == null) (choices.random(random) as JassCall?)?.let(round::name) ?: round.push() else round.play(choices.random(random) as JassCard))
+            }
+        }
+        println("jass bots: slowest decision per level in ms ${slowest.toList()}")
+        assertTrue(slowest.max() < 3_000, "${slowest.toList()}")
+    }
+
+    @Test
+    fun `what somebody could not follow is remembered`() {
+        val random = Random(9)
+        repeat(200) {
+            var round = JassRound.deal(random, previousStarter = 0, isNoTrumpAllowed = false)
+            round = checkNotNull(round.name(JassCall.WITH_TRUMP.random(random)))
+            while (!round.isOver) {
+                val view = JassSeatView(round)
+                for (seat in 0..3) if (seat != view.seat) round.hands[seat].forEach { assertTrue(view.canHold(seat, it), "$it is really there") }
+                round = checkNotNull(round.play(round.playableCards.random(random)))
+            }
+        }
     }
 }

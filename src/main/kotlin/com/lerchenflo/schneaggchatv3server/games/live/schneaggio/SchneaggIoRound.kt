@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot.BotSkill
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.ExtraSpots
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapGenerator
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapPoint
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Drive
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Extras
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Homes
@@ -69,11 +70,12 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
         world.changes.drain()
     }
 
-    /** Heading a human wants, in radians. False when the snail is dead, a bot steers it or the angle is no number. */
-    fun steer(slot: Int, angle: Double): Boolean {
+    /** Heading a human wants, in radians, and where their app has the snail (null: it doesn't tell). False when the snail is dead, a bot steers it or the angle is no number. */
+    fun steer(slot: Int, angle: Double, position: MapPoint? = null): Boolean {
         val snail = world.snails.getOrNull(slot) ?: return false
         if (!snail.isAlive || isSteeredByBot(slots[slot]) || !angle.isFinite()) return false
         snail.targetAngle = angle
+        if (position != null && lastTickAt > startsAt) snail.reportedPath.report(snail.pose, position)
         return true
     }
 
@@ -85,6 +87,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
         val current = slots[slot]
         if (current.isBot || current.standIn == isStandIn) return
         slots = slots.map { if (it.slot == slot) it.copy(standIn = isStandIn) else it }
+        world.snails[slot].reportedPath.reset()
         haveSlotsChanged = true
     }
 
@@ -116,7 +119,9 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
         lives.respawnDueSnails(now)
         extras.advance(now)
         steerBots(now)
+        val steeredByPlayers = slots.filter { !isSteeredByBot(it) && world.snails[it.slot].isAlive }
         drive.moveAll(now, millis = (now - lastTickAt).coerceIn(0, IoTuning.MAX_STEP_MILLIS))
+        if (settings.respawn == RespawnMode.BOT) steeredByPlayers.filter { !world.snails[it.slot].isAlive }.forEach { takeOverBot(it, now) }
         homes.replaceLostHomes(now, isPhaseEnd)
         lastTickAt = now
         regionChanges = scoring.updateRegionOwners()
@@ -130,6 +135,25 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
             snail.targetAngle = brain.steer(now)
             if (brain.isThreatened && snail.held?.type == ExtraType.BOOST) extras.use(snail, now)
         }
+    }
+
+    /** The player of the dead snail [lost] goes on as a bot, with everything that bot has. Without a bot left they are out. */
+    private fun takeOverBot(lost: IoSlot, now: Long) {
+        val bot = slots.filter { it.isBot && (settings.mode == IoMode.SOLO || it.team == lost.team) && world.snails[it.slot].isAlive }.randomOrNull(random) ?: return
+        slots = slots.map {
+            when (it.slot) {
+                bot.slot -> it.copy(userId = lost.userId)
+                lost.slot -> it.copy(userId = null)
+                else -> it
+            }
+        }
+        haveSlotsChanged = true
+        world.snails[bot.slot].apply {
+            targetAngle = pose.angle
+            reportedPath.reset()
+            protectedUntil = maxOf(protectedUntil, now + IoTuning.RESPAWN_PROTECTION_MILLIS)
+        }
+        world.changes.happened(FeedEvent(FeedType.BOT_TAKEN, slot = bot.slot, by = lost.slot))
     }
 
     /** Null while the round goes on. When the last teams die together, the best of them wins. */

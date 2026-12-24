@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.blockfall
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
+import kotlin.random.Random
 
 /** Field, points and garbage of one player. */
 class BlockfallPlayer(val id: ObjectId) {
@@ -32,6 +33,8 @@ class BlockfallPlayer(val id: ObjectId) {
 
     /** Where the falling piece lands when nobody moves it. */
     fun straightDown(piece: Piece): Placement = board.dropped(Placement.spawn(piece))
+
+    fun botPlacement(piece: Piece, random: Random): Placement = BlockfallBot.choose(board, piece, random) ?: straightDown(piece)
 
     fun hasRoomFor(piece: Piece): Boolean = board.fits(Placement.spawn(piece))
 

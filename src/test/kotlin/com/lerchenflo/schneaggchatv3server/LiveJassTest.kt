@@ -334,6 +334,17 @@ class LiveJassTest {
     }
 
     @Test
+    fun `two people play together against the computer unless both picked a team`() {
+        val (a, b, c) = List(3) { ObjectId.get() }
+        fun seats(vararg players: Pair<ObjectId, Int?>) = definition.seatPlayers(definition.pairedUp(players.map { (id, team) -> LobbyPlayer(id, team) }))
+        assertEquals(listOf(a, null, b, null), seats(a to null, b to null))
+        assertEquals(listOf(null, a, null, b), seats(a to null, b to 1))
+        assertEquals(listOf(a, null, b, null), seats(a to 0, b to null))
+        assertEquals(listOf(b, a, null, null), seats(a to 1, b to 0))
+        assertEquals(listOf(a, b, c, null), seats(a to null, b to null, c to null))
+    }
+
+    @Test
     fun `a start needs four players without computer players, and two per team`() {
         val (anna, ben, cleo) = players
         world.lobby("JASS_LIVE", anna, ben, cleo)
@@ -349,5 +360,23 @@ class LiveJassTest {
         assertEquals("TOO_MANY_PLAYERS", tryStart())
         assertNull(cleo.send("""{"type":"setTeam","team":null}"""))
         assertNull(tryStart())
+    }
+
+    private fun firstCalls(): Set<String> = state.get("possibleCalls").toList().map { it.stringValue() }.toSet()
+
+    @Test
+    fun `in the first round only a suit can be called`() {
+        startMatch(humans = 4)
+        assertEquals(JassCall.WITH_TRUMP.map { it.name }.toSet(), firstCalls())
+        assertEquals("BAD_MOVE", current!!.call("GEISS"))
+    }
+
+    @Test
+    fun `the lobby can allow every mode from the first round on`() {
+        startMatch(humans = 4, settings = """"firstRoundTrumpOnly":false""")
+        assertEquals(JassCall.entries.map { it.name }.toSet(), firstCalls())
+        assertEquals(false, state.get("canPush").booleanValue())
+        assertNull(current!!.call("GEISS"))
+        assertEquals("PLAYING", phase)
     }
 }

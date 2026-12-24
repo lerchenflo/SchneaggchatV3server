@@ -12,6 +12,9 @@ interface LiveGame {
     /** Time between two [tick] calls. */
     val tickMillis: Long
 
+    /** Plays the bots of this match, null for a game without bots in normal seats. */
+    val botPlayer: BotPlayer? get() = null
+
     fun start() {}
 
     /** [userId] is a member of the lobby, but not always a player. The payload is unchecked. */
@@ -30,6 +33,12 @@ interface LiveGame {
 
     /** A player who can only watch until the end. */
     fun isOut(userId: ObjectId): Boolean = false
+
+    /**
+     * Whose chat messages reach everybody. Whoever else writes, players who are out and watchers, only reaches
+     * the others outside: they know secrets. Null when this game has no such secrets.
+     */
+    fun chatInsiders(): Set<ObjectId>? = null
 }
 
 interface LiveGameContext {
