@@ -21,7 +21,7 @@ All reset ready. `botCount` as in every game.
 | t | fields | |
 |---|---|---|
 | `ride` | `score`, `distance`, `height`, `ride`, `wounds`, `gap` | the own state, 5 times a second. Whole numbers in the engine's units. `ride`: `HORSE`, `FOOT` or the name of a vehicle (capitals, digits, `_`, at most 40). `wounds` 0 to 4. `gap` is not used yet |
-| `charge` | `number` | the run earned attack `number` (from 1, without a gap): every third lassoed snail |
+| `charge` | `number` | the run has earned `number` attacks (counts up from 1): one for every third lassoed snail |
 | `attack` | `targetId`? | spends a charge |
 | `struck` | `id` | attack `id` has reached the own run |
 | `out` | `score`, `seconds` | the ravens got the cowboy. The server takes its own time, `seconds` is not used |
@@ -49,7 +49,7 @@ rider     { userId, score, distance, height, ride, wounds, isOut, outAt }
 ## Rules
 
 - **Attack:** the ravens of the target come `strength` units closer: 11, one more per full minute of the match, at most 15. The app keeps it while the target can't be struck (vehicle, on foot, protected) and sends `struck` when it did. At most 2 are on their way to one rider. Without a `targetId`: the best opponent who was not attacked in the last 8 s, else the best one with room.
-- **Charges:** at most 3 at a time, a further one is lost. One needs three snails, so attack `number` is not possible before `number` x 2.4 s; an impossible `charge` is ignored without an error.
+- **Charges:** at most 3 at a time, a further one is lost. One needs three snails, so attack `number` is not possible before `number` x 2.4 s; an impossible or repeated `charge` is ignored without an error. A `charge` that got lost with the connection comes with the next one: 4 after 2 brings two attacks.
 - **LAST_RIDER:** ends when one rider is left. Places by the time of going out, within 300 ms by the score. When the time is up, the score decides among those still in.
 - **POINTS:** who is out keeps the points. Ends when nobody rides any more or the time is up.
 - Both end as soon as no person rides any more, and 500 ms late: the `out` of somebody who fell at the same moment still counts.

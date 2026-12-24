@@ -87,12 +87,15 @@ class RodeoMatch(
         if (isPossible) rider.report(place, time)
     }
 
-    /** Attack number [number] of this run; more than [MAX_CHARGES] can't be held. */
+    /**
+     * The run has earned [number] attacks by now; more than [MAX_CHARGES] can't be held. A report can get lost
+     * with the connection, so the next one brings the missing ones too.
+     */
     private fun charge(rider: RodeoRider, number: Int) {
-        val isPossible = isAttackOn && number == rider.chargesEarned + 1 && now() - startsAt >= number * MIN_CHARGE_MS
+        val isPossible = isAttackOn && number > rider.chargesEarned && now() - startsAt >= number * MIN_CHARGE_MS
         if (!isPossible) return
+        rider.charges = minOf(MAX_CHARGES, rider.charges + number - rider.chargesEarned)
         rider.chargesEarned = number
-        rider.charges = minOf(MAX_CHARGES, rider.charges + 1)
         context.send(rider.id, RodeoFrame.Charges(rider.charges))
     }
 
