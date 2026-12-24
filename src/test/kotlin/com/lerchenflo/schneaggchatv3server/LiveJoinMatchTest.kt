@@ -115,7 +115,7 @@ class LiveJoinMatchTest {
     private val botSettings = mapOf(
         "TIC_TAC_TOE_LIVE" to """"botCount":"1","moveSeconds":"10"""", "FOUR_IN_A_ROW_LIVE" to """"botCount":"1","moveSeconds":"10"""",
         "CHESS_LIVE" to """"botCount":"1","clock":"3"""", "YATZI_LIVE" to """"botCount":"3","moveSeconds":"30"""", "TOWER_LIVE" to """"botCount":"3","towers":"1"""",
-        "BLOCKFALL_LIVE" to """"botCount":"3","minutes":"3"""", "BOOM_GRID_LIVE" to """"botCount":"3"""", "WORDLE_LIVE" to """"botCount":"3","rounds":"3","roundSeconds":"60"""",
+        "BLOCKFALL_LIVE" to """"botCount":"3","minutes":"3"""", "BOOM_GRID_LIVE" to """"botCount":"3","mustMove":true""", "WORDLE_LIVE" to """"botCount":"3","rounds":"3","roundSeconds":"60"""",
         "ODD_ONE_OUT_LIVE" to """"botCount":"3","rounds":"10"""", "SWIPE_LIVE" to """"botCount":"9"""", "SCHNEAGGGUESS_LIVE" to """"botCount":"3","roundSeconds":"30"""",
         "JASS_LIVE" to """"target":"500"""", "TAROCK_LIVE" to """"rounds":"4"""", "MAZE_LIVE" to """"rounds":"1","roundSeconds":"60"""", "SCHNEAGG_IO" to """"botCount":"5"""",
     )
@@ -310,7 +310,7 @@ class LiveJoinMatchTest {
 
     @Test
     fun `after the match a viewer joins the rematch, in every game and also in its countdown`() {
-        watchMatch("BOOM_GRID_LIVE", """"botCount":"3","joinRunning":"NOBODY"""", ben, cleo)
+        watchMatch("BOOM_GRID_LIVE", """"botCount":"3","rounds":"1","joinRunning":"NOBODY"""", ben, cleo)
         passUntil("the match ends") { anna.phase == "ENDED" }
         assertEquals(setOf(ben.hex, cleo.hex), ben.lobby.ids("canJoin").toSet(), "the setting is only for a running match")
         assertEquals("WRONG_PHASE", ben.join(false))
@@ -326,7 +326,7 @@ class LiveJoinMatchTest {
         assertEquals("STARTING", anna.phase)
         world.pass(4_000)
         assertEquals("RUNNING", anna.phase)
-        val players = anna.games("roundStart").last().get("players").toList().map { it.get("userId").stringValue() }
+        val players = anna.games("turnStart").last().get("players").toList().map { it.get("userId").stringValue() }
         assertEquals((1..3).map(::bot).toSet() + listOf(anna, ben, cleo).map { it.hex }, players.toSet())
     }
 

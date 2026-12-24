@@ -320,22 +320,22 @@ def boom_ring(tile):
 
 def play_boom_match(player):
     """Chooses random allowed moves and bombs, sometimes twice, until the match ends; the matchEnd payload, None when it stopped."""
-    seen, played = match_frames(player), 0
+    seen, played = match_frames(player), (0, 0)
     while True:
-        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played)
-                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 60, seen)
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'turnStart' and (f['payload']['round'], f['payload']['turn']) > played)
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > (0, 0), 60, seen)
         if frame is None or frame['type'] == 'lobby':
             return None
         start = frame['payload']
         if start['t'] == 'matchEnd':
             return start
-        played = start['round']
+        played = start['round'], start['turn']
         me = next(p for p in start['players'] if p['userId'] == player.id)
         tiles = [tile for tile in range(36) if boom_ring(tile) >= start['rings']]
         moves = [t for t in tiles if abs(t // 6 - me['tile'] // 6) + abs(t % 6 - me['tile'] % 6) == 1] if me['isAlive'] else []
         time.sleep(max(0, start['startsAt'] / 1000 - time.time()) + random.uniform(.05, 1))
         for _ in range(random.randint(1, 2)):
-            player.game(t='choose', round=played, move=random.choice(moves + [None]), bomb=random.choice(tiles))
+            player.game(t='choose', round=played[0], turn=played[1], move=random.choice(moves + [None]), bomb=random.choice(tiles))
 
 
 def play_tower_match(player, off=lambda: random.uniform(-14, 14), line=0.0):

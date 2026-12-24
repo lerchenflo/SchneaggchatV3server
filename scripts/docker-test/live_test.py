@@ -336,20 +336,22 @@ def boom_grid(*everybody):
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == len(everybody))
     equal(host.lobby()['maxPlayers'], 8, 'boom grid: apps that did not say they can draw more get eight seats')
-    first = start(*players)[0]
+    host.socket.send(type='setSettings', settings={'rounds': '1'})
+    host.wait_lobby(lambda l: l['settings']['rounds'] == '1')
+    first = start(*players, first='turnStart')[0]
     check(first and first['gridSize'] == 6 and len({p['tile'] for p in first['players']}) == len(players) and first['rings'] == 0, 'boom grid: everybody starts on another tile', first)
     if not first:
         return
-    equal(host.ask_game(t='choose', round=1, move=None, bomb=0), 'WRONG_ROUND', 'a choice before the round starts')
+    equal(host.ask_game(t='choose', round=1, turn=1, move=None, bomb=0), 'WRONG_ROUND', 'a choice before the round starts')
     wait_for_round(first)
     own = next(p['tile'] for p in first['players'] if p['userId'] == host.id)
-    equal(watcher.ask_game(t='choose', round=1, move=None, bomb=0), 'NOT_PLAYER', 'a spectator can not choose')
-    equal(host.ask_game(t='choose', round=1, move=own, bomb=0), 'BAD_MOVE', 'the own tile is no move')
-    equal(host.ask_game(t='choose', round=1, move=None, bomb=36), 'BAD_MOVE', 'a bomb beside the grid')
-    equal(host.ask_game(t='choose', round=1, move='1', bomb=0), 'BAD_MESSAGE', 'a text as move')
-    host.game(t='choose', round=1, move=None, bomb=7)
+    equal(watcher.ask_game(t='choose', round=1, turn=1, move=None, bomb=0), 'NOT_PLAYER', 'a spectator can not choose')
+    equal(host.ask_game(t='choose', round=1, turn=1, move=own, bomb=0), 'BAD_MOVE', 'the own tile is no move')
+    equal(host.ask_game(t='choose', round=1, turn=1, move=None, bomb=36), 'BAD_MOVE', 'a bomb beside the grid')
+    equal(host.ask_game(t='choose', round=1, turn=1, move='1', bomb=0), 'BAD_MESSAGE', 'a text as move')
+    host.game(t='choose', round=1, turn=1, move=None, bomb=7)
     heard = watcher.wait_game('chosen', 5, round=1, userId=host.id)
-    equal(sorted(heard or {}), ['round', 't', 'userId'], 'the others only hear that somebody has chosen')
+    equal(sorted(heard or {}), ['round', 't', 'turn', 'userId'], 'the others only hear that somebody has chosen')
     host.connect()
     snap = host.wait_game('snapshot', 5)
     check(snap and (snap['myMove'], snap['myBomb']) == (None, 7) and host.id in snap['chosenIds'], 'a reconnect brings back the own choice', snap)
@@ -371,10 +373,10 @@ def boom_grid(*everybody):
     for r in reveals:
         bombed, left = {b['tile'] for b in r['bombs']}, [m for m in r['moves'] if m['userId'] not in r['leftIds']]
         check(sorted(r['hitIds']) == sorted(m['userId'] for m in left if m['to'] in bombed) and len({m['to'] for m in r['moves']}) == len(r['moves']),
-              f"round {r['round']}: bombs hit after the moves, nobody shares a tile", r)
-    check(all(r['round'] in (3, 6) for r in reveals if r['ringFalls']), 'rings only fall after rounds 3 and 6')
+              f"turn {r['turn']}: bombs hit after the moves, nobody shares a tile", r)
+    check(all(r['turn'] in (3, 6) for r in reveals if r['ringFalls']), 'rings only fall after turns 3 and 6')
     alive = [p for p in reveals[-1]['players'] if p['isAlive']]
-    equal(end['winnerId'], alive[0]['userId'] if len(alive) == 1 else None, 'the last one wins, else it is a draw')
+    check(len(alive) != 1 or end['winnerIds'] == [alive[0]['userId']], 'the last one wins', end)
     check(all(boom_ring(p['tile']) >= sum(r['ringFalls'] for r in reveals) for p in alive), 'nobody alive stands on a ring that is gone', alive)
 
 
