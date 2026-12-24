@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.blockfall.BlockfallLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.drawguess.DrawGuessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
@@ -81,6 +82,21 @@ class LiveHostileInputTest {
         attack(
             game, { game.now = it }, 3, "board",
             HostileFrame("lock", "number" to { state -> listOf(state.get("player").get("next")) }, numbers("rotation", 0..3), numbers("row", 16..19), numbers("col", 0..9)),
+        )
+    }
+
+    @Test
+    fun `draw and guess`() = DrawGuessLiveDefinition().let { game ->
+        val color = numbers("color", 0..11)
+        attack(
+            game, { game.now = it }, 3, "turnStart",
+            HostileFrame("choose", field("turn"), numbers("index", 0..2)),
+            HostileFrame(
+                "draw", field("turn"), numbers("id", 1..40), texts("kind", "PEN", "PEN", "LINE", "OVAL"), color, "width" to { listOf(6, 12, 24, 48) },
+                "isFilled" to { listOf(false, false, true) }, "points" to { listOf("[1,2,3,4]", "[0,0,1000,750]", "[5,5]") },
+            ),
+            HostileFrame("undo", field("turn")), HostileFrame("clear", field("turn")), HostileFrame("paper", field("turn"), color),
+            HostileFrame("guess", field("turn"), texts("text", "a", "ßßß", "\\uD83D\\uDE00")), HostileFrame("like", field("turn")),
         )
     }
 

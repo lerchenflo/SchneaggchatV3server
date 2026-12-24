@@ -42,7 +42,7 @@ interface LiveGame {
 
     // ── Joining a running match ──
 
-    /** Computer players who are still in, best first. */
+    /** Computer players who are still in, best first, or free seats of a game without computer players. */
     val botSeats: List<BotSeat> get() = emptyList()
 
     /** False while a round runs in which a viewer knows more than the players: they wait for its end. */
@@ -78,8 +78,8 @@ interface LiveGameContext {
     /** [work] runs without the match lock, [then] under it, unless the match is over by then. */
     fun <T> runInBackground(work: () -> T, then: (T) -> Unit)
 
-    /** Sends [matchEnd] to everybody and ends the match. The lobby keeps it as `results`, [scores] go to the highscore boards. */
-    fun finish(matchEnd: Any, scores: List<ServerScore> = emptyList())
+    /** Sends [matchEnd] to everybody and ends the match. The lobby keeps [summary] as `results`, [scores] go to the highscore boards. */
+    fun finish(matchEnd: Any, scores: List<ServerScore> = emptyList(), summary: Any = matchEnd)
 
     /** Ends the match without results; every member gets [code]. */
     fun abort(code: String, message: String)

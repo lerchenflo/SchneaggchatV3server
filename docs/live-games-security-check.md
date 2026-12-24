@@ -37,5 +37,16 @@ No frame carries the id of the person who acts. An ended login or deleted device
 The server has a block function, but no route calls it: until one exists nobody can block anybody, so the rule above only works on rows
 set by hand. A friend of both can still invite a blocked person into the lobby: the invite arrives, joining answers `LOBBY_NOT_FOUND`.
 
+## Draw and guess (2026-12-24)
+
+| Input | Checked | Verdict |
+|---|---|---|
+| `choose`, `draw`, `undo`, `paper`, `clear` | the sender is the drawer of this turn and phase; ids, colors, widths, points and the size of the drawing have limits | secure |
+| `guess`, `like` | a player other than the drawer, this turn and phase, 60 characters, each right guess and like once | secure |
+| the word | only in frames made for one person until the turn is over; a nearly right guess goes back to its author only; chat of those who know it reaches no guesser; nothing in errors or logs | secure |
+
+LOW, left as it is: a guess that contains the word is right, so somebody can write up to nine short words in one guess, and only the frame limit stops a
+program that tries the whole list.
+
 Also seen, older than the live games: comments in `SecurityConfig` explain why `/chefdev.html` and some dispatcher types are open.
 Listed because every opening that needs a comment should be looked at once by the owner.

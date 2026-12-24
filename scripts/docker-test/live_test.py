@@ -516,6 +516,73 @@ def who_wrote_it(*everybody):
     equal(leaked, [], 'no text is in the server log')
 
 
+def draw_guess(*everybody):
+    """A whole round: refused frames, a reconnect and a viewer who joins in the middle of a turn, and nobody gets the word too early."""
+    *players, watcher = everybody
+    for player in everybody:
+        player.connect()
+    host = players[0]
+    lobby_id = make_lobby(*players)
+    host.socket.send(type='setGame', gameId='DRAW_GUESS_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'DRAW_GUESS_LIVE')
+    host.socket.send(type='setSettings', settings={'rounds': '1', 'drawSeconds': '45', 'twists': False, 'hints': False})
+    host.wait_lobby(lambda l: l['settings']['rounds'] == '1')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == len(everybody))
+    words, turn = [], start(*players, first='turnStart')[0]
+    check(turn, 'draw: the first turn')
+    while turn:
+        number = turn['turn']
+        drawer = next(p for p in everybody if p.id == turn['drawerId'])
+        guessers = [p for p in players if p is not drawer]
+        choices = drawer.wait_game('choices', 5, turn=number)
+        if number == 1:
+            equal(guessers[0].ask_game(t='choose', turn=1, index=0), 'NOT_DRAWER', 'draw: only the drawer chooses')
+            equal(drawer.ask_game(t='choose', turn=1, index=3), 'BAD_CHOICE', 'draw: a fourth word')
+        drawer.game(t='choose', turn=number, index=0)
+        word = drawer.wait_game('word', 5, turn=number)['word']
+        words.append(word)
+        equal(word, choices['words'][0]['word'], 'draw: the drawer gets the chosen word')
+        for piece in ([10, 10, 20, 20], [30, 40]):
+            drawer.game(t='draw', turn=number, id=1, kind='PEN', color=2, width=12, isFilled=False, points=piece)
+        drawer.game(t='draw', turn=number, id=2, kind='OVAL', color=3, width=6, isFilled=True, points=[100, 100, 900, 700])
+        check(watcher.wait_game('draw', 5, turn=number, id=2), 'draw: a viewer sees the drawing')
+        if number == 1:
+            equal(drawer.ask_game(t='draw', turn=1, id=3, kind='PEN', color=2, width=12, isFilled=False, points=[1001, 0]), 'BAD_DRAWING', 'draw: beside the paper')
+            equal(guessers[0].ask_game(t='clear', turn=1), 'NOT_DRAWER', 'draw: only the drawer clears')
+            equal(drawer.ask_game(t='guess', turn=1, text=word), 'NOT_ALLOWED', 'draw: the drawer does not guess')
+            equal(watcher.ask_game(t='guess', turn=1, text=word), 'NOT_PLAYER', 'draw: a viewer does not guess')
+            guessers[0].game(t='guess', turn=1, text='qqqqqqqqqqqq')
+            check(watcher.wait_game('guess', 5, turn=1, text='qqqqqqqqqqqq'), 'draw: everybody reads a wrong guess')
+            guessers[0].connect()
+            snap = guessers[0].wait_game('snapshot', 5)
+            check(snap and snap['phase'] == 'DRAW' and [e['points'] for e in snap['elements']] == [[10, 10, 20, 20, 30, 40], [100, 100, 900, 700]]
+                  and snap['word'] is None and snap['choices'] is None, 'draw: a reconnect brings back the drawing, not the word', snap)
+            watcher.socket.send(type='joinMatch', join=True)
+            check(watcher.wait_lobby(lambda l: l['waitsToJoin'] == [watcher.id], 5), 'draw: a viewer waits for the end of the turn')
+        still_guessing = [p for p in everybody if p is not drawer]
+        leaks = [p.name for p in still_guessing for f in p.socket.frames if f['type'] == 'game' and f['payload'].get('word') == word]
+        equal(leaks, [], 'draw: nobody has the word too early')
+        if watcher.lobby() and {m['userId']: m['role'] for m in watcher.lobby()['members']}[watcher.id] == 'PLAYER' and watcher is not drawer:
+            guessers.append(watcher)
+        for player in guessers:
+            player.game(t='guess', turn=number, text=f'a {word.upper()}')
+            check(player.wait_game('word', 5, turn=number, word=word), 'draw: right, also with more around the word')
+        guessers[0].game(t='like', turn=number)
+        end = watcher.wait_game('turnEnd', 5, turn=number)
+        check(end and end['word'] == word and end['reason'] == 'ALL_GUESSED', 'draw: the turn ends when everybody has it', end)
+        if not end or end['nextAt'] is None:
+            break
+        turn = watcher.wait_game('turnStart', 10, turn=number + 1)
+    equal(len(words), len(everybody), 'draw: everybody drew once, the viewer who joined too')
+    ends = [p.wait_game('matchEnd', 10) for p in everybody]
+    check(ends[0] and all(e == ends[0] for e in ends), 'draw: the same matchEnd for everybody', ends)
+    equal(ends[0] and ends[0]['mostLiked']['word'], words[0], 'draw: the most liked drawing')
+    check(host.wait_lobby(lambda l: l['results'] and l['results']['mostLiked'] is None and l['results']['standings'] == ends[0]['standings'], 5), 'draw: the results without the drawing')
+    leaked = [line for line in open(LOG, errors='ignore') if 'qqqqqqqqqqqq' in line]
+    equal(leaked, [], 'draw: no guess is in the server log')
+
+
 def maze(*everybody):
     """Two rounds with computer ghosts: refused frames, a reconnect, and an own count of steps, dots and points."""
     *players, watcher = everybody
@@ -1834,14 +1901,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 154)]
+    names = [f'live{i}' for i in range(1, 158)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
