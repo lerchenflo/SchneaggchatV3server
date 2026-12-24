@@ -54,7 +54,7 @@ rider     { userId, score, distance, height, ride, wounds, isOut, outAt }
 - **POINTS:** who is out keeps the points. Ends when nobody rides any more or the time is up.
 - Both end as soon as no person rides any more, and 500 ms late: the `out` of somebody who fell at the same moment still counts.
 - **Connection lost:** the run goes on on the phone. 30 s without a `ride` is out with the last score. Leaving the lobby is out at once.
-- **Rough check:** a falling `score` or `distance`, more than 6000 points per second since the last report that counted (at least one second), or other `wounds`: that `ride` is ignored. An `out` with such a score counts with the last good one.
+- **Rough check:** a falling `score` or `distance`, more than 6000 points per second since the last report that counted (at least one second), or other `wounds`: that `ride` is ignored. An `out` with such a score counts with the last good one. `height` is limited to 0 to 400.
 - **Computer players** ride at the pace of the app's horse and fall after 100 to 200 s (`LOW`), 80 to 160 s (`MEDIUM`) or 60 to 130 s (`HIGH`), 0.6 s earlier for every unit of an attack.
 
 ## Error codes (`error.code`)

@@ -1,12 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.rodeo
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
 /** What the server knows of one rider, whose run happens on the own phone. */
 class RodeoRider(val id: ObjectId) {
     val hex: String = id.toHexString()
-    val presence = Presence()
 
     var score = 0
         private set

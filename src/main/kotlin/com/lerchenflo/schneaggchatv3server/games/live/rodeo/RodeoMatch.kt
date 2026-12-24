@@ -77,7 +77,7 @@ class RodeoMatch(
     private fun FrameFields.placeOf(rider: RodeoRider): RodeoFrame.Place {
         val ride = string("ride")
         if (!ride.matches(RIDE_NAME)) bad("ride must be a name in capitals")
-        return RodeoFrame.Place(rider.hex, int("score"), int("distance"), int("height"), ride, int("wounds"))
+        return RodeoFrame.Place(rider.hex, int("score"), int("distance"), int("height").coerceIn(0, MAX_HEIGHT), ride, int("wounds"))
     }
 
     /** What can't be true is only ignored: the run goes on on the phone anyway. */
@@ -231,6 +231,9 @@ class RodeoMatch(
         /** Three snails, at most one lasso in 0.8 seconds. */
         const val MIN_CHARGE_MS = 2_400L
         private const val MAX_WOUNDS = 4
+
+        /** Far above everything in the app's engine. */
+        const val MAX_HEIGHT = 400
         private const val BOT_ATTACKS_PER_TICK = 0.05
         private val RIDE_NAME = Regex("[A-Z][A-Z0-9_]*")
 
