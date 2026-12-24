@@ -70,6 +70,10 @@ class LobbyManager(
             lobby.version++
             val text = Json.mapper.writeValueAsString(lobby.toState())
             lobby.members.keys.forEach { connections.of(it)?.sendLobbyState(text) }
+            lobby.kickVotes.drainEnded().forEach { ended ->
+                val frame = ServerFrame.KickVoteEnded(lobby.id.toHexString(), ended.targetId.toHexString(), ended.result)
+                lobby.members.keys.forEach { connections.send(it, frame) }
+            }
         }
     }
 
@@ -171,6 +175,7 @@ class LobbyManager(
                 is ClientFrame.Game, is ClientFrame.Time -> Unit
                 is ClientFrame.LeaveLobby -> leave(lobbyOf(userId), userId, LeaveReason.LEFT)
                 is ClientFrame.Kick -> kick(lobbyOf(userId), userId, frame.userId)
+                is ClientFrame.VoteKick -> voteKick(lobbyOf(userId), userId, frame)
                 is ClientFrame.Invite -> invite(lobbyOf(userId), connection, frame)
                 is ClientFrame.Start -> start(lobbyOf(userId), userId)
                 is ClientFrame.ToLobby -> lobbyOf(userId).let {
@@ -204,8 +209,10 @@ class LobbyManager(
 
     private fun chat(lobby: Lobby, userId: ObjectId, text: String) {
         if (text.isBlank()) refuse(ErrorCode.BAD_MESSAGE, "text is empty")
-        val message = ServerFrame.Chat(lobby.id.toHexString(), userId.toHexString(), text)
-        lobby.members.keys.forEach { connections.send(it, message) }
+        val insiders = lobby.match?.chatInsiders
+        val isOutOnly = insiders != null && userId !in insiders
+        val message = ServerFrame.Chat(lobby.id.toHexString(), userId.toHexString(), text, isOutOnly)
+        lobby.members.keys.filter { !isOutOnly || it !in insiders.orEmpty() }.forEach { connections.send(it, message) }
     }
 
     private fun Step.change(userId: ObjectId, action: Lobby.() -> Unit) {
@@ -263,6 +270,21 @@ class LobbyManager(
     private fun Step.kick(lobby: Lobby, by: ObjectId, userId: ObjectId) {
         lobby.kick(userId, by)
         left(lobby, userId, LeaveReason.KICKED)
+    }
+
+    private fun Step.voteKick(lobby: Lobby, by: ObjectId, frame: ClientFrame.VoteKick) {
+        lobby.voteKick(by, frame.userId, frame.vote, now())
+        changed(lobby)
+        kickOutvoted(lobby)
+    }
+
+    /** One after the other: with a kicked person their votes against others go too. */
+    private fun Step.kickOutvoted(lobby: Lobby) {
+        while (true) {
+            val userId = lobby.kickVotes.decided().firstOrNull() ?: return
+            lobby.expel(userId)
+            left(lobby, userId, LeaveReason.KICKED)
+        }
     }
 
     private fun Step.left(lobby: Lobby, userId: ObjectId, reason: LeaveReason) {
@@ -395,6 +417,9 @@ class LobbyManager(
         inviteLimits.forgetOld(time)
         lobbies.values.toList().forEach { lobby ->
             sweepInvites(lobby, time)
+            if (lobby.kickVotes.endExpired(time)) changed(lobby)
+            // Fewer votes are enough after somebody went
+            kickOutvoted(lobby)
             when (lobby.phase) {
                 LobbyPhase.LOBBY -> lobby.members.values
                     .filter { member -> member.disconnectedAt?.let { time - it >= LiveLimits.DISCONNECT_GRACE_MS } ?: false }

@@ -361,4 +361,22 @@ class LiveJassTest {
         assertNull(cleo.send("""{"type":"setTeam","team":null}"""))
         assertNull(tryStart())
     }
+
+    private fun firstCalls(): Set<String> = state.get("possibleCalls").toList().map { it.stringValue() }.toSet()
+
+    @Test
+    fun `in the first round only a suit can be called`() {
+        startMatch(humans = 4)
+        assertEquals(JassCall.WITH_TRUMP.map { it.name }.toSet(), firstCalls())
+        assertEquals("BAD_MOVE", current!!.call("GEISS"))
+    }
+
+    @Test
+    fun `the lobby can allow every mode from the first round on`() {
+        startMatch(humans = 4, settings = """"firstRoundTrumpOnly":false""")
+        assertEquals(JassCall.entries.map { it.name }.toSet(), firstCalls())
+        assertEquals(false, state.get("canPush").booleanValue())
+        assertNull(current!!.call("GEISS"))
+        assertEquals("PLAYING", phase)
+    }
 }

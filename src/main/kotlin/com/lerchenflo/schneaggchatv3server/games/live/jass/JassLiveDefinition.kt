@@ -31,6 +31,7 @@ class JassLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("minBid", GOALS.map { it.toString() }, GOALS_BY_SEATS.getValue(STEIGERN_SEATS.toString()).getValue("minBid"), resetsReady = true),
         SettingSpec.choice("target", GOALS.map { it.toString() }, GOALS_BY_SEATS.getValue(STEIGERN_SEATS.toString()).getValue("target"), resetsReady = true),
         SettingSpec.bool("noTrump", default = true, resetsReady = true),
+        SettingSpec.bool("firstRoundTrumpOnly", default = true, resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
         SettingSpec.choice("botLevel", JassBotLevel.entries.map { it.name }, JassBotLevel.MEDIUM.name, resetsReady = true),
@@ -70,6 +71,7 @@ class JassLiveDefinition : LiveGameDefinition {
         rules = JassRules(
             target = (settings.getValue("target") as String).toInt(),
             isNoTrumpAllowed = settings.getValue("noTrump") as Boolean,
+            isFirstRoundTrumpOnly = settings.getValue("firstRoundTrumpOnly") as Boolean,
             moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
             botLevel = JassBotLevel.valueOf(settings.getValue("botLevel") as String),
             minBid = (settings.getValue("minBid") as String).toInt().takeIf { variantOf(settings) == JassVariant.STEIGERN },

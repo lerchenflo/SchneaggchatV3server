@@ -141,7 +141,7 @@ data class JassRound(
             return JassRound(
                 hands = hands,
                 starter = previousStarter?.let { (it + 1) % JASS_SEATS } ?: hands.indexOfFirst { WELI in it },
-                allowedCalls = if (previousStarter == null || !isNoTrumpAllowed) JassCall.WITH_TRUMP else JassCall.entries,
+                allowedCalls = if (isNoTrumpAllowed) JassCall.entries else JassCall.WITH_TRUMP,
                 mayPush = previousStarter != null,
             )
         }

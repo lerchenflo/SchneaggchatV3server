@@ -224,7 +224,7 @@ def lobby_chat(host, second, outsider):
         sender.socket.send(type='chat', text=text)
         for player in (host, second):
             got = player.wait_type('chat', 5, text=text)
-            equal(got, {'type': 'chat', 'lobbyId': lobby_id, 'userId': sender.id, 'text': text}, f'chat {where}: {player.name} gets the message of {sender.name}')
+            equal(got, {'type': 'chat', 'lobbyId': lobby_id, 'userId': sender.id, 'text': text, 'outOnly': False}, f'chat {where}: {player.name} gets the message of {sender.name}')
 
     arrives(host, 'chatty text: who wants to play?', 'in the lobby')
     arrives(second, 'chatty text ' + 'ä' * 188, 'with 200 characters')
@@ -857,6 +857,11 @@ def undercover(*everybody):
     check(all(s['isMrWhite'] == (s['word'] is None) == (s['tip'] is not None) for s in secrets.values()), 'only Mr. White gets the tip', secrets)
 
     first = watcher.wait_game('state', 15, phase='CLUES')
+    watcher.socket.send(type='chat', text='secret of a watcher')
+    check(watcher.wait_type('chat', 5, outOnly=True), 'a spectator writes to nobody who plays')
+    host.socket.send(type='chat', text='hello from a player')
+    check(all(p.wait_type('chat', 5, text='hello from a player', outOnly=False) for p in everybody), 'a player writes to everybody')
+    check(not any(f['type'] == 'chat' and f['outOnly'] for p in players for f in p.socket.frames), 'no player got the message of the spectator')
     mover = next(p for p in players if p.id == first['currentPlayerId'])
     other = next(p for p in players if p is not mover)
     own = secrets[mover.id]['word']
@@ -1644,6 +1649,42 @@ def churn(*players):
         check(versions == sorted(versions), f'churn: {player.name} gets lobby states in order', versions)
 
 
+def vote_kick(host, second, third, watcher):
+    """Two thirds of the others vote somebody out, in the lobby and during a match; a running vote survives a reconnect."""
+    everybody = (host, second, third, watcher)
+    for player in everybody:
+        player.connect()
+    lobby_id = make_lobby(host, second, third)
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 4)
+
+    def votes(lobby):
+        return [(v['userId'], v['startedBy'], v['voters'], v['needed']) for v in lobby['kickVotes']]
+
+    equal(watcher.ask(type='voteKick', userId=host.id, vote=True), 'NOT_ALLOWED', 'vote: not as a spectator')
+    equal(host.ask(type='voteKick', userId=host.id, vote=True), 'NOT_ALLOWED', 'vote: not against oneself')
+    equal(host.ask(type='voteKick', userId='f' * 24, vote=True), 'NOT_MEMBER', 'vote: not against somebody outside')
+    second.socket.send(type='voteKick', userId=third.id, vote=True)
+    running = [(third.id, second.id, [second.id], 2)]
+    check(all(p.wait_lobby(lambda l: votes(l) == running, 5) for p in everybody), 'vote: everybody sees it')
+    host.connect()
+    check(host.wait_lobby(lambda l: votes(l) == running, 5), 'vote: still there after a reconnect')
+    second.socket.send(type='voteKick', userId=third.id, vote=False)
+    check(host.wait_type('kickVoteEnded', 5, userId=third.id, result='WITHDRAWN'), 'vote: taken back')
+
+    check(all(start(host, second, third)), 'vote: the match starts')
+    host.wait_lobby(lambda l: l['phase'] == 'RUNNING')
+    for target in (third, watcher):
+        equal(host.ask(type='kick', userId=target.id), 'WRONG_PHASE', 'vote: the host kicks nobody alone during a match')
+    for player in (host, second):
+        player.socket.send(type='voteKick', userId=third.id, vote=True)
+    check(third.wait_type('lobbyLeft', 5, reason='KICKED'), 'vote: kicked during the match')
+    check(watcher.wait_type('kickVoteEnded', 5, userId=third.id, result='KICKED'), 'vote: the others learn how it ended')
+    equal(third.ask(type='joinLobby', lobbyId=lobby_id), 'KICKED', 'vote: no way back')
+    equal(host.lobby()['phase'], 'RUNNING', 'vote: the match goes on')
+    equal(host.ask(type='voteKick', userId=second.id, vote=True), 'TOO_FEW_PLAYERS', 'vote: not with two players')
+
+
 def main():
     for _ in range(180):
         try:
@@ -1658,14 +1699,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 139)]
+    names = [f'live{i}' for i in range(1, 143)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

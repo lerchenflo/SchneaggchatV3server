@@ -12,7 +12,16 @@ import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
 /** What the host chose. [minBid] is null in Kreuzjass. */
-data class JassRules(val target: Int, val isNoTrumpAllowed: Boolean, val moveMillis: Long, val minBid: Int?, val botLevel: JassBotLevel = JassBotLevel.MEDIUM)
+data class JassRules(
+    val target: Int,
+    val isNoTrumpAllowed: Boolean,
+    val moveMillis: Long,
+    val minBid: Int?,
+    val botLevel: JassBotLevel = JassBotLevel.MEDIUM,
+    val isFirstRoundTrumpOnly: Boolean = true,
+) {
+    fun isNoTrumpAllowedIn(roundNumber: Int): Boolean = isNoTrumpAllowed && (roundNumber > 1 || !isFirstRoundTrumpOnly)
+}
 
 /**
  * Rounds of Kreuzjass or Steigern until a team has its goal. The rules are in [JassRound] and
@@ -128,7 +137,7 @@ class JassMatch(
         roundNumber++
         roundScores.clear()
         when {
-            steigern == null -> beginRound(JassRound.deal(random, previousStarter = round?.starter, rules.isNoTrumpAllowed))
+            steigern == null -> beginRound(JassRound.deal(random, previousStarter = round?.starter, rules.isNoTrumpAllowedIn(roundNumber)))
             roundNumber == 1 -> enter(JassPhase.BIDDING, rules.moveMillis)
             else -> beginRound(steigern.dealRound(roundNumber))
         }

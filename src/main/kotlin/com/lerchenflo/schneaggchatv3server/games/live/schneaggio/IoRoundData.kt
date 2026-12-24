@@ -37,9 +37,9 @@ data class ExtraState(val pickups: List<Pickup>, val held: List<HeldExtra>, val 
 // The enum names are the values on the wire.
 enum class ExtraType { EXTRA_LIFE, BOOST, LANTERN }
 
-enum class FeedType { TRAIL_CUT, EXTRA_SAVED, SELF_CRASH, ZONE_DEATH, ZONE_WARNING, ZONE_PHASE, REGION_TAKEN, TEAM_OUT, NEW_HOME, RESPAWN }
+enum class FeedType { TRAIL_CUT, EXTRA_SAVED, SELF_CRASH, ZONE_DEATH, ZONE_WARNING, ZONE_PHASE, REGION_TAKEN, TEAM_OUT, NEW_HOME, RESPAWN, BOT_TAKEN }
 
-/** [slot] is who it happened to, [by] who did it. [phase] counts from 1. */
+/** [slot] is who it happened to, [by] who did it; for [FeedType.BOT_TAKEN] the bot's slot and the one the player had before. [phase] counts from 1. */
 data class FeedEvent(
     val type: FeedType,
     val slot: Int? = null,

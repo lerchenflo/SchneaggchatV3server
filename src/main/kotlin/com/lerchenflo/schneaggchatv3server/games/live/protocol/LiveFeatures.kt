@@ -11,5 +11,17 @@ object LiveFeatures {
     /** Also in the `hello` of an app: it draws Boom Grid in any size. */
     const val BOOM_GRID_SIZE = "boomGridSize"
 
-    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE)
+    /** `outOnly` in the `chat` frame. */
+    const val OUT_CHAT = "outChat"
+
+    /** The value `BOT` of the setting `respawn` in Schneagg.io. */
+    const val BOT_TAKEOVER = "botTakeover"
+
+    /** The setting `firstRoundTrumpOnly` in Jass. */
+    const val FIRST_ROUND_TRUMP = "firstRoundTrump"
+
+    /** The client frame `voteKick`, `kickVotes` in the lobby and the frame `kickVoteEnded`. */
+    const val VOTE_KICK = "voteKick"
+
+    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE, OUT_CHAT, BOT_TAKEOVER, FIRST_ROUND_TRUMP, VOTE_KICK)
 }

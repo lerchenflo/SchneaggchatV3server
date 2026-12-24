@@ -43,6 +43,7 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
         val results: Any?,
         /** Players who want to play again, only in phase ENDED. */
         val rematch: List<String>,
+        val kickVotes: List<KickVoteState>,
     ) : ServerFrame("lobby")
 
     data class LobbyLeft(val lobbyId: String, val reason: LeaveReason) : ServerFrame("lobbyLeft")
@@ -52,8 +53,11 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
 
     data class InviteGone(val lobbyId: String) : ServerFrame("inviteGone")
 
-    /** Goes to everybody in the lobby once and is not kept anywhere. */
-    data class Chat(val lobbyId: String, val userId: String, val text: String) : ServerFrame("chat")
+    /** To everybody who is still in the lobby; the vote is no longer in [LobbyState.kickVotes]. */
+    data class KickVoteEnded(val lobbyId: String, val userId: String, val result: KickVoteResult) : ServerFrame("kickVoteEnded")
+
+    /** Goes out once and is not kept anywhere. [outOnly]: only players who are out and watchers got it. */
+    data class Chat(val lobbyId: String, val userId: String, val text: String, val outOnly: Boolean) : ServerFrame("chat")
 
     data class Game(val lobbyId: String, val payload: Any) : ServerFrame("game")
 
@@ -94,6 +98,12 @@ data class Member(
 )
 
 data class InviteState(val userId: String, val invitedBy: String, val expiresAt: Long, val declined: Boolean)
+
+/** A running vote against [userId]. [voters] are the votes that count right now, [needed] of them kick. */
+data class KickVoteState(val userId: String, val startedBy: String, val voters: List<String>, val needed: Int, val expiresAt: Long)
+
+/** [WITHDRAWN]: no vote is left. [LEFT]: the person went by themselves. [CLEARED]: a match started or ended. */
+enum class KickVoteResult { KICKED, EXPIRED, WITHDRAWN, LEFT, CLEARED }
 
 data class Suggestion(val userId: String, val gameId: String)
 

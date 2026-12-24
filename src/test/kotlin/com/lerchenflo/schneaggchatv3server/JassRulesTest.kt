@@ -8,6 +8,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBrain
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCard
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRules
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassScore
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassSeatView
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Rank
@@ -186,8 +187,17 @@ class JassRulesTest {
     }
 
     @Test
+    fun `the first round only allows a suit, unless the lobby wants it otherwise`() {
+        fun rules(noTrump: Boolean, firstRoundTrumpOnly: Boolean) =
+            JassRules(target = 1000, noTrump, moveMillis = 30_000, minBid = null, isFirstRoundTrumpOnly = firstRoundTrumpOnly)
+        assertEquals(listOf(false, true), listOf(1, 2).map(rules(noTrump = true, firstRoundTrumpOnly = true)::isNoTrumpAllowedIn))
+        assertEquals(listOf(true, true), listOf(1, 2).map(rules(noTrump = true, firstRoundTrumpOnly = false)::isNoTrumpAllowedIn))
+        assertEquals(listOf(false, false), listOf(1, 2).map(rules(noTrump = false, firstRoundTrumpOnly = false)::isNoTrumpAllowedIn))
+    }
+
+    @Test
     fun `first round - the Weli names a suit, no pushing, no Bock`() {
-        val round = JassRound.deal(Random(1), previousStarter = null, isNoTrumpAllowed = true)
+        val round = JassRound.deal(Random(1), previousStarter = null, isNoTrumpAllowed = false)
         assertTrue(WELI in round.hands[round.starter])
         assertNull(round.push())
         assertNull(round.name(JassCall.BOCK))

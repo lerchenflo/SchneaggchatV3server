@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.GameInfo
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.InviteState
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.KickVoteState
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyListItem
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.Member
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
@@ -46,6 +47,15 @@ fun Lobby.toState() = ServerFrame.LobbyState(
     suggestions = suggestions.map { (userId, gameId) -> Suggestion(userId.toHexString(), gameId) },
     results = results,
     rematch = rematch.map { it.toHexString() },
+    kickVotes = kickVotes.running.map { vote ->
+        KickVoteState(
+            userId = vote.targetId.toHexString(),
+            startedBy = vote.startedBy.toHexString(),
+            voters = kickVotes.countedVoters(vote).map { it.toHexString() },
+            needed = kickVotes.needed(vote.targetId),
+            expiresAt = vote.expiresAt,
+        )
+    },
 )
 
 fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, features: Set<String>, now: Long) = LobbyListItem(

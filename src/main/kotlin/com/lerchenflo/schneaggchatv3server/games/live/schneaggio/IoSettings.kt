@@ -5,7 +5,8 @@ enum class IoMode { TEAMS, SOLO }
 
 enum class ZoneMode { SHRINK_AND_STOP, CLOSE_COMPLETELY, OFF }
 
-enum class RespawnMode { OFF, FREE }
+/** [BOT]: a player who dies goes on as a living bot of the own team. */
+enum class RespawnMode { OFF, FREE, BOT }
 
 enum class MapSize(val sizeModifier: Double) { AUTO(1.0), SMALL(0.8), LARGE(1.25) }
 

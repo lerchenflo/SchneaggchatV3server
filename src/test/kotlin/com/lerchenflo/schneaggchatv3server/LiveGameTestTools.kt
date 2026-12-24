@@ -91,6 +91,11 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
 
     fun last(type: String): JsonNode = all(type).last()
 
+    fun chat(text: String): String? = send("""{"type":"chat","text":"$text"}""")
+
+    /** Text and `outOnly` of every chat message that arrived. */
+    val chats: List<Pair<String, Boolean>> get() = all("chat").map { it.get("text").stringValue() to it.get("outOnly").booleanValue() }
+
     fun games(t: String): List<JsonNode> = all("game").map { it.get("payload") }.filter { it.get("t").stringValue() == t }
 
     val lobby: JsonNode get() = last("lobby")

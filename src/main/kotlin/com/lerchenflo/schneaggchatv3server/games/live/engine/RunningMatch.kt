@@ -45,6 +45,11 @@ class RunningMatch(
     var outPlayers: Set<ObjectId> = emptySet()
         private set
 
+    /** See [LiveGame.chatInsiders]. Read without the lock. */
+    @Volatile
+    var chatInsiders: Set<ObjectId>? = null
+        private set
+
     /** Connections that have the current state. Others get no broadcasts: they could not make sense of them. */
     private val receivers = HashMap<ObjectId, LiveConnection>()
 
@@ -112,7 +117,10 @@ class RunningMatch(
             currentRef = ref
             try {
                 action()
-                game?.let { running -> outPlayers = players.map { it.userId }.filter(running::isOut).toSet() }
+                game?.let { running ->
+                    outPlayers = players.map { it.userId }.filter(running::isOut).toSet()
+                    chatInsiders = running.chatInsiders()
+                }
             } catch (e: LiveRefusal) {
                 sender?.send(ServerFrame.Error(e.code.name, e.message.orEmpty(), ref))
             } catch (e: Exception) {

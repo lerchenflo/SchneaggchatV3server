@@ -22,6 +22,7 @@ Changes while building:
 - **Schneaggguess live pins** (setting `livePins`, BOOL, default true): a player sends `pin { round, lat, long }` while choosing a place. Spectators and players who are out get `pin { round, userId, lat, long }`, at most one per player every 200 ms, the newest place wins; `snapshot.pins: [{ userId, lat, long }]` for those who come later. Whoever still plays never gets one, also not after the own guess. A pin that comes too late or with the setting off is ignored without an error.
 - **`GET /games/live/overview`** (login token) -> `{ playersOnline, openLobbies, runningMatches }`: connected people in a lobby or match, lobbies the user may see and whose match has not started, all matches of the server.
 - **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. `hillFactor` is 1 (slower hills are not built).
+- **Out players, bot takeover, votes (2026-12-24).** Contract in [live-lobby-rules-plan.md](live-lobby-rules-plan.md): `chat.outOnly`, `respawn` = `BOT` with the feed event `BOT_TAKEN`, `firstRoundTrumpOnly` in Jass, `voteKick` with `LobbyState.kickVotes` and `kickVoteEnded`.
 - **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`, `boomGridSize`. An app does the same in `hello.features` (optional, at most 50 short texts), so far only `boomGridSize`. Client frame `time { id }` is answered with `time { id, serverTime }`.
 - `steer` takes optional `x` and `y` (tile units, both or none): where the app has its own snail. The server's snail then follows these positions instead of driving by itself. It never gets faster, enters every tile on the way and stays out of rocks. Reports more than 5 tiles apart, an app more than 500 ms behind or one that stands still: the server drives on by `angle`, until a report is ahead of its snail and near it. All numbers: `IoTuning`.
 - **Computer players (2026-12-23).** Setting `botCount`, CHOICE `"0"` to `"<maxPlayers - 1>"`, resets ready, default `"0"`, Schneagg.io `"3"` (replaces `fillWithBots`). In Schneagg.io, Tic Tac Toe, Four in a Row, Stack Tower, Odd One Out, Wordle, Yatzi, Boom Grid, Schneaggguess, chess, Blockfall and Swipe. Jass, Tarock and Maze keep their own setting; Undercover, Who wrote it? and Salt! have none.
@@ -33,7 +34,7 @@ Changes while building:
 - `steer` of a dead or stood-in snail does nothing and is no error. A round starts 3 s after `roundStart`.
 - Schneagg.io writes no wins for now (user 2026-12-23: online wins count on no board yet), so `countsForHighscore` is always false; D13, D14 and 8.10 wait.
 - All people gone: bots steer on, after 60 s the lobby ends the match (`MATCH_ABORTED`) as in every game.
-- The host can't kick a player while the match runs (`WRONG_PHASE`), so nobody wins by kicking. Spectators can be kicked at any time.
+- The host kicks nobody alone while the match runs (`WRONG_PHASE`), so nobody wins by kicking. Then only a vote can.
 
 Source: client notes `SchneaggchatV3/plans/game-session-lobby-plan.md` and `SchneaggchatV3/plans/schneagg-io-game-plan.md` (both untracked drafts written without project context). This plan replaces their server parts; the client agent rewrites both drafts from the contract here.
 
@@ -152,9 +153,10 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `setRole` | `role: PLAYER \| SPECTATOR` | self, phase LOBBY | PLAYER only with a free seat |
 | `invite` | `userId` | member | own friend, on the game screen, not a member |
 | `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
-| `kick` | `userId` | host | kicked user can't rejoin this lobby; no players in phase RUNNING |
+| `kick` | `userId` | host | kicked user can't rejoin this lobby; not in phase RUNNING |
+| `voteKick` | `userId`, `vote: Boolean` | player | vote against a member, or take the own vote back |
 | `suggestGame` | `gameId: String?` | member | null clears own suggestion |
-| `chat` | `text` (1 to 200 characters, one line) | member, in every phase | everybody in the lobby gets `chat` with `lobbyId`, `userId`, `text`; not stored |
+| `chat` | `text` (1 to 200 characters, one line) | member, in every phase | everybody in the lobby gets `chat` with `lobbyId`, `userId`, `text`, `outOnly`; not stored |
 | `start` | - | host, all humans ready | -> STARTING |
 | `cancelStart` | - | host, phase STARTING | |
 | `toLobby` | - | host, phase ENDED | otherwise automatic after 60 s |
@@ -306,7 +308,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 | `teamAssignment` | CHOICE | `RANDOM`, `PICK` | `RANDOM` | yes | 1 |
 | `zone` | CHOICE | `SHRINK_AND_STOP`, `CLOSE_COMPLETELY`, `OFF` | `SHRINK_AND_STOP` | yes | 1 |
 | `roundLength` | CHOICE | `120`, `180`, `240`, `300` (seconds) | `180` | no | 1 |
-| `respawn` | CHOICE | `OFF`, `FREE` | `OFF` | no | 1 |
+| `respawn` | CHOICE | `OFF`, `FREE`, `BOT` | `OFF` | no | 1 |
 | `mapSize` | CHOICE | `AUTO`, `SMALL`, `LARGE` | `AUTO` | yes | 1 |
 | `botCount` | CHOICE | `0` to one less than the seats | `3` | yes | 1 |
 | `bestOf` | CHOICE | `1`, `3` | `1` | no | built |
@@ -360,7 +362,7 @@ tick {
 }
 SnailRow   [slot, x, y, angle, flags]          // x/y tile units (2 decimals), flags bit0 protected, bit1 boosted
 Pickup     { id, type: EXTRA_LIFE|BOOST|LANTERN, idx, expiresAt }
-FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|
+FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|BOT_TAKEN|
                 EXTRA_SAVED|RESPAWN|DROP_IN, slot?, by?, team?, regionId?, phase? }
 roundEnd { t: "roundEnd", round, winnerTeam: Int?, reason: LAST_TEAM|TIMER|ABORTED,
            results: [{ slot, userId?, team: Int? (null in SOLO), points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }],

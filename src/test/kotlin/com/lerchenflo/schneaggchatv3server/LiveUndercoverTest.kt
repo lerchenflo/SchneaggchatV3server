@@ -9,6 +9,7 @@ import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -327,6 +328,29 @@ class LiveUndercoverTest {
             match.players.forEach { it.send("""{"type":"setReady","ready":true}""") }
             assertEquals(if (canStart) null else "BAD_SETTINGS", match.host.send("""{"type":"start"}"""), "$count players, $settings")
         }
+    }
+
+    @Test
+    fun `players who are out and watchers only write to each other until the end`() = match(count = 5) {
+        readWords()
+        assertNull(watcher.chat("from outside"))
+        val out = civilians.first()
+        assertNull(out.chat("still in"))
+        voteOut(out)
+        assertNull(matchEnd)
+        assertNull(out.chat("I know it"))
+        val living = alive
+        assertNull(living.first().chat("who is it"))
+
+        living.forEach { assertEquals(listOf("still in" to false, "who is it" to false), it.chats) }
+        assertEquals(listOf("still in" to false, "I know it" to true, "who is it" to false), out.chats)
+        assertEquals(listOf("from outside" to true, "still in" to false, "I know it" to true, "who is it" to false), watcher.chats)
+
+        voteOut(undercovers.single())
+        assertNotNull(matchEnd)
+        assertNull(out.chat("well played"))
+        living.forEach { assertEquals("well played" to false, it.chats.last()) }
+        assertTrue(living.none { player -> player.chats.any { (text) -> text == "I know it" } }, "nothing comes later")
     }
 }
 

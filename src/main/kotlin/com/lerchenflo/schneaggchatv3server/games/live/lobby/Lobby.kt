@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.KickVoteResult
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.MemberRole
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.Visibility
@@ -79,6 +80,8 @@ class Lobby(
 
     /** Players who want to play again after a match. */
     val rematch = LinkedHashSet<ObjectId>()
+
+    val kickVotes = KickVotes { players.filter { it.connected }.map { it.userId } }
 
     val players: List<LobbyMember> get() = members.values.filter { it.isPlayer }
     val seatLimit: Int get() = definition.seatLimit(settings).let { all ->
@@ -160,6 +163,7 @@ class Lobby(
         val gone = members.remove(userId) ?: return
         suggestions.remove(userId)
         rematch.remove(userId)
+        kickVotes.memberGone(userId)
         if (gone.isPlayer) cancelCountdown()
         if (hostId == userId) {
             // The longest member, connected ones first
@@ -170,10 +174,26 @@ class Lobby(
     fun kick(userId: ObjectId, by: ObjectId) {
         requireHost(by)
         if (userId == by) refuse(ErrorCode.NOT_ALLOWED, "The host can't kick themselves")
+        member(userId)
         // Else the host could win by kicking the opponent
-        if (member(userId).isPlayer && phase == LobbyPhase.RUNNING) refuse(ErrorCode.WRONG_PHASE, "Players can't be kicked during a match")
+        if (phase == LobbyPhase.RUNNING) refuse(ErrorCode.WRONG_PHASE, "During a match only a vote can kick")
+        expel(userId)
+    }
+
+    /** Removes the member for good. */
+    fun expel(userId: ObjectId) {
         kicked += userId
+        kickVotes.end(userId, KickVoteResult.KICKED)
         remove(userId)
+    }
+
+    fun voteKick(by: ObjectId, userId: ObjectId, isFor: Boolean, now: Long) {
+        if (!member(by).isPlayer) refuse(ErrorCode.NOT_ALLOWED, "Spectators can't vote")
+        if (userId == by) refuse(ErrorCode.NOT_ALLOWED, "Nobody can vote against themselves")
+        member(userId)
+        if (!isFor) return kickVotes.takeBack(by, userId)
+        if (kickVotes.votersAgainst(userId).size < KickVotes.MIN_VOTES) refuse(ErrorCode.TOO_FEW_PLAYERS, "Not enough players for a vote")
+        kickVotes.add(by, userId, now)
     }
 
     fun connectionLost(userId: ObjectId, now: Long) {
@@ -345,6 +365,7 @@ class Lobby(
         phase = LobbyPhase.RUNNING
         startsAt = null
         match = newMatch
+        kickVotes.clear()
         seatHolders = players.map { it.userId }.toSet()
         abandonedSince = null
     }
@@ -368,6 +389,7 @@ class Lobby(
     }
 
     private fun leaveMatch() {
+        if (match != null) kickVotes.clear()
         match = null
         seatHolders = emptySet()
         outPlayers = emptySet()

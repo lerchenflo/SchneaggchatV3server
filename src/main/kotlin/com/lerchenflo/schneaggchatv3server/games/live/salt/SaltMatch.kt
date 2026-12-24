@@ -259,6 +259,8 @@ class SaltMatch(
     /** Can watch as a ghost after coming back. */
     override fun isOut(userId: ObjectId): Boolean = actorOf(userId)?.hasLeft == true
 
+    override fun chatInsiders(): Set<ObjectId> = living.map { it.userId }.toSet()
+
     private fun removeGone(nowMillis: Long) {
         val gone = actors.filter { !it.hasLeft && !it.presence.isAwaited(nowMillis) }
         if (gone.isEmpty()) return

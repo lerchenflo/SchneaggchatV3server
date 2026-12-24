@@ -527,4 +527,19 @@ class LiveSaltTest {
         HostileFrame("say", "text" to { listOf("\"hi\"") }),
         HostileFrame("vote", "id" to { listOf(0, 1) }),
     )
+
+    @Test
+    fun `a salted player writes to watchers only, and the living don't learn who is out`() {
+        startMatch()
+        val victim = snails.first()
+        saltNow(victim)
+        val living = players - victim
+        val statesBefore = living.first().all("lobby").size
+        assertNull(victim.chat("I know who it was"))
+        assertNull(living.first().chat("all well"))
+
+        living.forEach { assertEquals(listOf("all well" to false), it.chats) }
+        listOf(victim, watcher).forEach { assertEquals(listOf("I know who it was" to true, "all well" to false), it.chats) }
+        assertEquals(statesBefore, living.first().all("lobby").size)
+    }
 }

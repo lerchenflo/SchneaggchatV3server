@@ -13,6 +13,7 @@ Game id `JASS_LIVE`, 1 to 4 people (5 in Steigern for five), two teams (0 and 1)
 | `seats` | CHOICE | `"3"`, `"5"`; only Steigern. Changing it sets `minBid` and `target` to what is usual (3: 850 / 1000, 5: 1100 / 1200) unless they are in the same `setSettings` | `"3"` |
 | `minBid` | CHOICE | `"500"` to `"2000"` in steps of 50; only Steigern | `"850"` |
 | `noTrump` | BOOL | Bock, Geiss and Slalom may be called; only Kreuzjass | `true` |
+| `firstRoundTrumpOnly` | BOOL | the first round only allows a suit; `false`: what `noTrump` allows. Only Kreuzjass | `true` |
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"` | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well all computer players play, also the one for somebody who is away | `"MEDIUM"` |

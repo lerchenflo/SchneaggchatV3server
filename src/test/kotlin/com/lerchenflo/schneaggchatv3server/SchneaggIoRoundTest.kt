@@ -7,7 +7,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedType
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoMode
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSeat
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSettings
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSlot
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RespawnMode
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoRound
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.TickResult
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ZoneMode
@@ -171,5 +173,79 @@ class SchneaggIoRoundTest {
         assertNull(result.winnerTeam)
         assertEquals(result, round.tick(startsAt + 101 * IoTuning.TICK_MILLIS).roundEnd)
         assertEquals(result, round.abort())
+    }
+
+    private val botTakeover = IoSettings(respawn = RespawnMode.BOT)
+
+    private fun SchneaggIoRound.isAlive(slot: Int) = snapshot().snails.any { it.slot == slot }
+
+    private fun SchneaggIoRound.slotOf(player: String) = slots.single { it.userId == player }
+
+    /** Everybody drives straight on, which kills sooner or later. [check] sees every tick with the slots before it. */
+    private fun driveIntoDeath(round: SchneaggIoRound, check: (before: List<IoSlot>, tick: TickResult) -> Unit) {
+        ticks().takeWhile { round.result == null }.forEach { now ->
+            val before = round.slots
+            before.filter { it.userId != null }.forEach { round.steer(it.slot, angle = 0.0) }
+            check(before, round.tick(now))
+        }
+    }
+
+    @Test
+    fun `a dead player goes on as a living bot of the own team with everything it has`() {
+        var takeovers = 0
+        repeat(20) { seed ->
+            val round = round(settings = botTakeover, seed = seed.toLong())
+            var scores = round.snapshot().scores
+            driveIntoDeath(round) { before, tick ->
+                tick.feed.filter { it.type == FeedType.BOT_TAKEN }.forEach { taken ->
+                    takeovers++
+                    val (old, new) = before[taken.by!!] to round.slots[taken.slot!!]
+                    assertEquals("anna", old.userId)
+                    assertEquals("anna", new.userId)
+                    assertTrue(before[new.slot].isBot && round.slots[old.slot].isBot)
+                    assertEquals(old.team, new.team)
+                    assertFalse(round.isAlive(old.slot))
+                    assertTrue(tick.snails.single { it.slot == new.slot }.isProtected)
+                    assertEquals(round.slots, tick.slots)
+                    assertTrue(round.snapshot().scores[new.slot].points >= scores[new.slot].points, "keeps the bot's points")
+                    assertTrue(round.steer(new.slot, angle = 1.0))
+                    assertFalse(round.steer(old.slot, angle = 1.0))
+                }
+                scores = round.snapshot().scores
+            }
+        }
+        assertTrue(takeovers > 0)
+    }
+
+    @Test
+    fun `everybody gets an own bot, and without one left players are out`() {
+        val solo = listOf(IoSeat("anna", 0), IoSeat("ben", 1), IoSeat("cleo", 2), IoSeat(null, 3), IoSeat(null, 4))
+        var takeovers = 0
+        repeat(20) { seed ->
+            val round = round(solo, IoSettings(mode = IoMode.SOLO, respawn = RespawnMode.BOT), seed.toLong())
+            driveIntoDeath(round) { _, tick ->
+                takeovers += tick.feed.count { it.type == FeedType.BOT_TAKEN }
+                assertEquals(listOf("anna", "ben", "cleo"), round.slots.mapNotNull { it.userId }.sorted())
+            }
+            assertNotEquals(EndReason.ABORTED, round.result?.reason)
+        }
+        assertTrue(takeovers > 20, "several per round: $takeovers")
+    }
+
+    @Test
+    fun `a stand-in is no bot to take over, and nobody takes one while away`() {
+        val people = listOf(IoSeat("anna", 0), IoSeat("ben", 0), IoSeat("cleo", 1), IoSeat("dora", 1))
+        val withoutBots = round(people, botTakeover)
+        withoutBots.setStandIn(slot = 1, isStandIn = true)
+        driveIntoDeath(withoutBots) { _, tick -> assertTrue(tick.feed.none { it.type == FeedType.BOT_TAKEN }) }
+
+        val away = round(settings = botTakeover)
+        away.setStandIn(away.slotOf("anna").slot, isStandIn = true)
+        assertTrue(playToEnd(away).none { tick -> tick.feed.any { it.type == FeedType.BOT_TAKEN } })
+    }
+
+    @Test
+    fun `without the setting nobody takes over a bot`() {
+        repeat(5) { seed -> driveIntoDeath(round(seed = seed.toLong())) { _, tick -> assertTrue(tick.feed.none { it.type == FeedType.BOT_TAKEN }) } }
     }
 }

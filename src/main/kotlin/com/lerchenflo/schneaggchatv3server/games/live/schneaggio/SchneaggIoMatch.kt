@@ -97,7 +97,7 @@ class SchneaggIoMatch(
     override fun isOut(userId: ObjectId): Boolean {
         val current = round ?: return false
         val player = userId.toHexString()
-        return settings.bestOf == 1 && settings.respawn == RespawnMode.OFF && player in playerIds && current.slotOf(player) !in livingSlots
+        return settings.bestOf == 1 && settings.respawn != RespawnMode.FREE && player in playerIds && current.slotOf(player) !in livingSlots
     }
 
     override fun tick(nowMillis: Long) {
