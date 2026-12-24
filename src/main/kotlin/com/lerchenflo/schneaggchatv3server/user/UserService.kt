@@ -36,6 +36,8 @@ import org.springframework.core.io.ClassPathResource
 import javax.imageio.ImageIO
 import com.lerchenflo.schneaggchatv3server.util.ImageManager
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
+import com.lerchenflo.schneaggchatv3server.util.refuse
+import com.lerchenflo.schneaggchatv3server.util.requireAllowed
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
@@ -308,7 +310,7 @@ class UserService(
         val existingUser = userRepository.findByUsername(normalizedNewName)
 
         if (existingUser != null) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "A user with username $normalizedNewName already exists")
+            refuse(HttpStatus.CONFLICT, "A user with this username already exists")
         }
 
         require(ValidationUtils.validateUsername(normalizedNewName)) { "New username is invalid: $normalizedNewName" }
@@ -419,7 +421,7 @@ class UserService(
             if (userRequest.newEmail != null) {
                 require(ValidationUtils.validateEmail(userRequest.newEmail)) { "New email is invalid" }
                 if (userLookupService.isEmailTaken(userRequest.newEmail, exceptUserId = user.id)) {
-                    throw ResponseStatusException(HttpStatus.CONFLICT, "A user with this email already exists")
+                    refuse(HttpStatus.CONFLICT, "A user with this email already exists")
                 }
                 AppLogger.info("Setting new Email: ${userRequest.newEmail}", user = user.id)
             }
@@ -444,7 +446,7 @@ class UserService(
                 userLookupService.save(updatedSelf)
             } catch (e: DuplicateKeyException) {
                 // Another account took the address between the isEmailTaken check and this save
-                throw ResponseStatusException(HttpStatus.CONFLICT, "A user with this email already exists")
+                refuse(HttpStatus.CONFLICT, "A user with this email already exists")
             }
 
             if (somethingChanged) {
@@ -524,7 +526,7 @@ class UserService(
             hashEncoder.matches(passwordChangeRequest.oldPassword, user.hashedPassword)
         ) { "Old password does not match"}
 
-        require(passwordChangeRequest.oldPassword != passwordChangeRequest.newPassword) { "Password can not be the same"}
+        requireAllowed(passwordChangeRequest.oldPassword != passwordChangeRequest.newPassword) { "Password can not be the same"}
 
         userRepository.save(user.copy(
             hashedPassword = hashEncoder.encode(passwordChangeRequest.newPassword)

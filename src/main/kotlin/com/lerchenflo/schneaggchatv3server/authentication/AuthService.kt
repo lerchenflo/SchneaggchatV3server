@@ -116,7 +116,7 @@ class AuthService(
         } catch (e: DuplicateKeyException) {
             // A second registration got past checkExistingUser at the same moment
             imageManager.deleteProfilePic(user.id.toHexString(), group = false)
-            throw ResponseStatusException(HttpStatus.CONFLICT, "A user with this username or email already exists")
+            refuse(HttpStatus.CONFLICT, "A user with this username or email already exists")
         }
     }
 
