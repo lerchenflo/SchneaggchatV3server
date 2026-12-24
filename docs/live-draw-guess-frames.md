@@ -19,11 +19,11 @@ All reset ready, except `joinRunning`.
 
 ## Paper
 
-1000 wide, 750 high, whole numbers, origin top left. Colors: 0 to 11, a fixed palette in the app (0 black, 1 white). Width: 6, 12, 24 or 48.
+1000 wide, 750 high, whole numbers, origin top left. Colors: 0 to 11, a fixed palette in the app (0 black, 1 white). Elements also have 12, the paper: always drawn in the current color of the paper, so what is erased stays erased when the paper changes. A `paper` frame can't have it. Width: 6, 12, 24 or 48.
 
 `Element { id, kind: PEN | LINE | RECT | OVAL, color, width, isFilled, points: [x, y, x, y, ...] }`
 
-- LINE, RECT and OVAL have exactly two points. `isFilled` only for RECT and OVAL. The eraser is a white PEN.
+- LINE, RECT and OVAL have exactly two points. `isFilled` only for RECT and OVAL. The eraser is a PEN with color 12.
 - `id`: higher than every id before in this turn, also after an undo. More points for the last PEN element come with the same id, color and width.
 - At most 200 points a frame, 400 elements and 8000 points on the paper; undo and clear make room.
 
@@ -74,7 +74,7 @@ Score      { userId, points, gained }
 - Guesses: capitals, accents, spaces and punctuation don't count, `ä` is `a` or `ae`, `ß` is `ss`. Other words around it don't matter ("die Hand"), but it has to stand on its own: "Handschuh" is wrong for "Hand", "Schneemann" for "Schnee", and everybody sees it like any wrong guess. Close: one wrong letter, two from 8 letters on.
 - Points: 50 + 50 x the share of the time that is left, times 1 / 1.25 / 1.5 for level 1 / 2 / 3, +20 for the first one. The drawer gets the average of everybody who could guess.
 - Hints: one letter at 50 % and one at 25 % of the time left, never more than a third of the letters, none up to 3 letters.
-- ONE_COLOR: the first element sets the color, the eraser stays allowed, free again on an empty paper. ONE_LINE: one PEN element, no undo, no clear. The paper color is always free. MIRROR and FADING only concern the app.
+- ONE_COLOR: the first element sets the color, free again on an empty paper. 12 (the paper) is always allowed and sets no color; white is a color like the others. ONE_LINE: one PEN element, no undo, no clear. The paper color is always free. MIRROR and FADING only concern the app.
 - Joining: ask at any time (`waitsToJoin`), the seat comes in REVEAL. Who joined draws at the end of the round. Not possible in the last turn.
 - Best place: most points, then most guessed words; equal in both: a shared place. No points: no winner.
 
