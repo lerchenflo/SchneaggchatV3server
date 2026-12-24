@@ -26,10 +26,6 @@ class RunnerBody(startLane: Int, private val pace: RunnerPace) {
     /** Where the runner is or goes to. */
     var lane = startLane
         private set
-
-    /** Where the last lane change began. */
-    var laneBefore = startLane
-        private set
     private var changeFrom = laneX(startLane)
     private var changeAt = 0L
     private var changeMillis = LANE_CHANGE_MS
@@ -75,10 +71,15 @@ class RunnerBody(startLane: Int, private val pace: RunnerPace) {
 
     fun changeLane(at: Long, to: Int, isSlow: Boolean = false) {
         changeFrom = xAt(at)
-        laneBefore = lane
         lane = to
         changeAt = at
         changeMillis = if (isSlow) SLOW_LANE_CHANGE_MS else LANE_CHANGE_MS
+    }
+
+    /** From the side of a platform in [platformLane] back to the lane the runner came from, wherever they wanted to go. */
+    fun bumpBack(at: Long, platformLane: Int) {
+        val side = if (changeFrom < laneX(platformLane)) -1 else 1
+        changeLane(at, (platformLane + side).coerceIn(0, LANES - 1))
     }
 
     /** Does nothing in the air. */
@@ -115,7 +116,7 @@ class RunnerBody(startLane: Int, private val pace: RunnerPace) {
     // ── Running ──
 
     /**
-     * Runs on to [until]. With [isJudged] this decides what happens: a bump goes back to the old lane. Without,
+     * Runs on to [until]. With [isJudged] this decides what happens: a bump goes back to the lane before. Without,
      * it only follows a phone that decides by itself.
      */
     fun advance(until: Long, objects: Collection<RunnerObject>, hasMagnet: Boolean = false, isJudged: Boolean = true): List<Contact> {
@@ -144,7 +145,7 @@ class RunnerBody(startLane: Int, private val pace: RunnerPace) {
                 kind == ContactKind.CRASH -> putOnPlatform()
                 else -> {
                     bumpedInto = thing.id
-                    if (isJudged) changeLane(now, laneBefore)
+                    if (isJudged) bumpBack(now, thing.lane)
                 }
             }
         }

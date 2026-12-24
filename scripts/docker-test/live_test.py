@@ -126,7 +126,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -546,7 +546,8 @@ def draw_guess(*everybody):
         for piece in ([10, 10, 20, 20], [30, 40]):
             drawer.game(t='draw', turn=number, id=1, kind='PEN', color=2, width=12, isFilled=False, points=piece)
         drawer.game(t='draw', turn=number, id=2, kind='OVAL', color=3, width=6, isFilled=True, points=[100, 100, 900, 700])
-        check(watcher.wait_game('draw', 5, turn=number, id=2), 'draw: a viewer sees the drawing')
+        # In the last turn the viewer who joined draws, and nobody gets the own lines back
+        check((guessers[0] if drawer is watcher else watcher).wait_game('draw', 5, turn=number, id=2), 'draw: the others see the drawing')
         if number == 1:
             equal(drawer.ask_game(t='draw', turn=1, id=3, kind='PEN', color=2, width=12, isFilled=False, points=[1001, 0]), 'BAD_DRAWING', 'draw: beside the paper')
             equal(guessers[0].ask_game(t='clear', turn=1), 'NOT_DRAWER', 'draw: only the drawer clears')
@@ -2016,8 +2017,8 @@ def main():
     for part, count in parts:
         own, users = users[:count], users[count:]
         threads.append(threading.Thread(target=run, args=(part, own), name=part.__name__))
-    # The server runs 30 matches at once, so the biggest parts wait until some of the others are over
-    later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots')]
+    # The server runs 30 matches at once, so some parts wait until some of the others are over
+    later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner')]
     others = [t for t in threads if t not in later]
     [t.start() for t in others]
     while sum(t.is_alive() for t in others) > len(others) // 2:

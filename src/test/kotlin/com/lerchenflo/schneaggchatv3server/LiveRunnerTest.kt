@@ -144,6 +144,18 @@ class LiveRunnerTest {
     }
 
     @Test
+    fun `against a platform on the way through its lane it goes back to where the runner came from`() {
+        val platform = thing(ObjectKind.PLATFORM, 2, 28.0, 40.0)
+        val body = RunnerBody(3, RunnerPace(RunnerSpeed.EASY))
+        body.advance(4_000, listOf(platform))
+        body.changeLane(4_000, 2)
+        body.advance(4_050, listOf(platform))
+        body.changeLane(4_050, 1)
+        assertEquals(listOf(ContactKind.BUMP), body.advance(5_000, listOf(platform)).map { it.kind })
+        assertEquals(listOf(3, 3), listOf(body.lane, body.laneAt(5_000)))
+    }
+
+    @Test
     fun `a stumble costs five meters for a while, more of them nine at most`() {
         val body = RunnerBody(2, RunnerPace(RunnerSpeed.EASY))
         body.stumble(1_000)
@@ -298,13 +310,43 @@ class LiveRunnerTest {
     }
 
     @Test
+    fun `a slip against a platform on the way through its lane ends where the runner came from`() {
+        startMatch()
+        val pace = RunnerPace(RunnerSpeed.NORMAL)
+        val startsAt = watcher.games("start").single().get("startsAt").longValue()
+        fun beside() = objects.find {
+            it.text("kind") == "PLATFORM" && it.number("lane") in 1..3 && pace.distanceAt(world.time - startsAt) - it.get("at").doubleValue() in 1.0..8.0
+        }
+        repeat(1_500) { if (beside() == null) world.pass(100) }
+        val platform = checkNotNull(beside())
+        val lane = platform.number("lane")
+        var number = 0
+        // The server does not judge the way there, a phone would have to run around the obstacles
+        while (anna.games("snapshot").isEmpty()) { anna.disconnect(); anna.connect() }
+        var own = anna.games("snapshot").last().get("runners").toList().single { it.text("userId") == anna.hex }.number("lane")
+        while (own != lane + 1) {
+            own += if (own < lane + 1) 1 else -1
+            assertNull(anna.move(++number, own))
+        }
+        world.time += 200
+        assertNull(anna.move(++number, lane))
+        world.time += 50
+        assertNull(anna.move(++number, lane - 1))
+        world.time += 50
+        assertNull(anna.game("""{"t":"slip","epoch":0,"at":${world.time},"id":${platform.number("id")}}"""))
+        assertEquals(lane + 1, watcher.games("slipped").single().number("lane"))
+        assertNull(anna.move(++number, lane), "the server counts on from there")
+    }
+
+    @Test
     fun `coins and points`() {
         startMatch(settings = """{"mode":"POINTS","seconds":"90"}""")
         val start = watcher.games("start").single()
         assertEquals(90_000, start.get("endsAt").longValue() - start.get("startsAt").longValue())
-        val coins = objects.filter { it.text("kind") == "COIN" }.map { it.number("id") }
-        world.pass(3_000)
-        val near = coins.take(3).joinToString()
+        val coins = objects.filter { it.text("kind") == "COIN" }.take(3)
+        val pace = RunnerPace(RunnerSpeed.NORMAL)
+        while (pace.distanceAt(world.time - start.get("startsAt").longValue()) < coins.last().get("at").doubleValue()) world.pass(100)
+        val near = coins.joinToString { it.get("id").toString() }
         anna.game("""{"t":"coins","ids":[$near,$near,999999]}""")
         world.pass(500)
         val collected = watcher.games("collected").single()

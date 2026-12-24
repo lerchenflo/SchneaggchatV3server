@@ -153,7 +153,7 @@ class RunnerMatch(
             ObjectKind.SLIME -> if (runner.used.add(id)) slip(runner, at, thing)
             ObjectKind.PLATFORM -> {
                 follow(runner, at)
-                if (runner.body.lane == thing.lane) runner.body.changeLane(at - startsAt, runner.body.laneBefore)
+                runner.body.bumpBack(at - startsAt, thing.lane)
                 slip(runner, at, thing)
             }
             else -> Unit
@@ -307,8 +307,14 @@ class RunnerMatch(
         get() {
             if (mode != RunnerMode.POINTS) return emptyList()
             val seats = context.botSeats(runners.filter { it.isRunning }.sortedByDescending { it.points }.map { it.id })
-            return if (seats.isNotEmpty() || runners.size >= MAX_RUNNERS) seats else listOf(BotSeat { runners += Runner(it, JOIN_LANE, pace) })
+            return if (seats.isNotEmpty() || runners.size >= MAX_RUNNERS) seats else listOf(BotSeat(give = ::giveFreeSeat))
         }
+
+    /** Whoever was away for too long comes back as the runner they were. */
+    private fun giveFreeSeat(userId: ObjectId) {
+        val known = runnerOf(userId)
+        if (known != null) known.outAt = null else runners += Runner(userId, JOIN_LANE, pace)
+    }
 
     override fun onSeatTaken(userId: ObjectId) {
         val runner = runnerOf(userId) ?: return

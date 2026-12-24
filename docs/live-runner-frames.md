@@ -67,7 +67,7 @@ runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUnt
 - **Movement:** all run at the distance the pack has at this moment, minus their own lag. The numbers are in `RunnerPhysics.kt`. A lane change takes 170 ms (340 ms for 2 s after slime), a jump 700 ms.
 - **Track:** rows across the five lanes, the first at 60 m. From each lane there is a way through with one lane change per 0.6 s, `LiveRunnerTest` runs thousands of tracks. Nothing stands on a platform, and for 1.3 s behind its end its lane is free. From 25 s on some BLOCKs come towards the runners (`speed`) and meet the pack at `at`.
 - **Crash** (BLOCK, LOW, HIGH, front of a PLATFORM): a life in LAST_RUNNER, 100 points in POINTS (never below 0), a stumble and 2 s of protection. The runner goes on through it, at a platform on top of it.
-- **Slip:** a stumble without losing anything. Against a platform's side the runner is back in the old lane.
+- **Slip:** a stumble without losing anything. Against a platform's side the runner is back in the lane they came from, also when they were on the way through (`RunnerBody.bumpBack`).
 - **`epoch`:** goes up with every push that moved the runner and when somebody took over the seat. Moves with another one are refused, `hit` and `slip` ignored.
 - **Push:** the nearest unprotected runner in the own lane or the next one on that side, within 4 m, 1.5 s between two. The pushed one lands a lane further and stumbles; over the edge or into a BLOCK, a HIGH or a PLATFORM it is a crash.
 - **Items:** MAGNET 8 s, SHIELD for one crash or push within 20 s, HIGH_JUMP 8 s. Held, one at a time: SLIME (into the lane of the nearest runner who is level or ahead, 1.4 s of running in front of them; without one into the lane next to the thrower) and STRONG_PUSH (the next push that finds somebody within 6 m and at most 5 m ahead, two lanes). Everybody has their own coins and items.
@@ -75,7 +75,7 @@ runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUnt
 - **LAST_RUNNER:** ends when one runner is left, or after 5 minutes: then the lives decide, then the points. Out within 300 ms: more coins is the better place.
 - Both end as soon as only computer players run, 500 ms late for what is still on its way.
 - **Connection lost:** after 10 s the server runs the runner straight on, after 30 s they are out.
-- **Joining** (`joinRunning`): only in POINTS. The viewer takes over a computer player with its points; without any there is a free seat with 0 points in lane 2. Both get 2 s of protection.
+- **Joining** (`joinRunning`): only in POINTS. The viewer takes over a computer player with its points; without any there is a free seat with 0 points in lane 2, or the own old runner with its points for somebody who was away too long. All get 2 s of protection. The `number` of the moves goes on from `lastMove` in the `snapshot`, also after a restart of the app; without a `lastMove` it begins with 1.
 
 ## Error codes (`error.code`)
 
