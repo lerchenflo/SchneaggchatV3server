@@ -649,6 +649,18 @@ def salt(*everybody):
     check(eyes.go_to(eyes.tile_of('B')), 'the host walks to the bell')
     equal(len(host.games('put')), 1, 'salt: nobody is put back while walking')
     equal(host.ask_game(t='bell'), 'NOT_READY', 'no bell in the first 15 s')
+    hider = impostors[0]
+    hidden = eyes if hider is host else SaltEyes(hider, 0)
+    hidden.look()
+    vents = [tile for tile, char in enumerate(''.join(starts[host]['map'])) if char == 'V']
+    check(hidden.go_to(vents[0]), 'salt: the impostor walks to a vent')
+    hider.game(t='ventIn')
+    check(hider.wait_game('vent', 5, tile=vents[0]), 'salt: goes in and hears how long')
+    hider.game(t='ventOut', tile=vents[1])
+    check(hider.wait_game('ventAt', 5) and hider.games('put')[-1]['x'] == vents[1] % 27, 'salt: and comes out in another room')
+    equal([f['tile'] for f in watcher.games('lid')], vents[:2], 'salt: watchers see both lids move')
+    if hider is host:
+        check(eyes.go_to(eyes.tile_of('B')), 'salt: back to the bell')
     time.sleep(max(0, starts[host]['startsAt'] / 1000 + 15.1 - time.time()))
     host.game(t='bell')
     meetings = [p.wait_game('meeting', 5) for p in everybody]

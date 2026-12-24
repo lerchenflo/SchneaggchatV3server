@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 /**
  * The farm: the garden with the bell in the middle, above it kitchen, cheese cellar and barn, below it
- * post office, hot tub and attic. A tile is row * [COLUMNS] + column.
+ * post office, hot tub and attic. `V` and `W` are vents, each leads to those with the same sign. A tile is row * [COLUMNS] + column.
  */
 object SaltMap {
     const val COLUMNS = 27
@@ -13,15 +13,15 @@ object SaltMap {
 
     val LAYOUT: List<String> = """
         ###########################
-        #       #         #       #
+        #       #W        #       #
         # 1 ##  #  ## ##  #  ## 3 #
         #   ##     ## ##     ##   #
         #       #    2    #       #
         # ##    #  ## ##  #    ## #
         # ##    #  ## ##  #    ## #
-        #       #         #       #
+        #      V#         #V      #
         #### ######## ######## ####
-        #                         #
+        #                        W#
         #  ##   ##       ##   ##  #
         #  ##   #  SSSSS  #   ##  #
         #          S   S          #
@@ -29,15 +29,15 @@ object SaltMap {
         #          S   S          #
         #  ##   #  SSSSS  #   ##  #
         #  ##   ##       ##   ##  #
-        #                         #
+        #V                        #
         #### ######## ######## ####
-        #       #         #       #
+        #      W#         #W      #
         # ##    #  ## ##  #    ## #
         # ##    #  ## ##  #    ## #
         #       #    5    #       #
         #   ##     ## ##     ##   #
         # 4 ##  #  ## ##  #  ## 6 #
-        #       #         #       #
+        #       #        V#       #
         ###########################
     """.trimIndent().lines()
 
@@ -46,6 +46,11 @@ object SaltMap {
     /** Number of a station to its tile. */
     val STATIONS: Map<Int, Int> = TILES.indices.filter { TILES[it].isDigit() }.associateBy { TILES[it].digitToInt() }
     val BELL: Int = TILES.indexOf('B')
+    private val VENT_SIGNS = setOf('V', 'W')
+
+    /** Tile of a vent to all vents of its group. */
+    val VENTS: Map<Int, List<Int>> = TILES.indices.filter { TILES[it] in VENT_SIGNS }.groupBy(TILES::get).values.flatMap { group -> group.map { it to group } }.toMap()
+    val LAYOUT_WITHOUT_VENTS: List<String> = LAYOUT.map { row -> row.map { if (it in VENT_SIGNS) ' ' else it }.joinToString("") }
     val STARTS: List<Int> = TILES.indices.filter { TILES[it] == 'S' }
 
     fun isWall(tile: Int): Boolean = TILES[tile] == WALL

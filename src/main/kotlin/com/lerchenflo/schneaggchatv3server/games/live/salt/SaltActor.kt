@@ -12,6 +12,9 @@ class SaltTask(val station: Int) {
 
 class SaltWork(val station: Int, val since: Long)
 
+/** Inside a vent, until [until] at most. */
+data class SaltHiding(val tile: Int, val until: Long)
+
 /** One player on the farm. [id] says nothing about the role. */
 class SaltActor(val id: Int, val userId: ObjectId, val isImpostor: Boolean, val tasks: List<SaltTask>, home: Int) {
     val hex: String = userId.toHexString()
@@ -25,6 +28,10 @@ class SaltActor(val id: Int, val userId: ObjectId, val isImpostor: Boolean, val 
     var saltedCount = 0
     var work: SaltWork? = null
 
+    /** Only an impostor, nobody else sees them then. */
+    var hiding: SaltHiding? = null
+    var ventAt = Long.MAX_VALUE
+
     val walker = Walker(SaltMap.spotOf(home), SaltWays)
     val spot: Spot get() = walker.spot
     val tile: Int get() = SaltMap.tileOf(spot)
@@ -37,6 +44,7 @@ class SaltActor(val id: Int, val userId: ObjectId, val isImpostor: Boolean, val 
 
     fun placeAt(tile: Int) {
         work = null
+        hiding = null
         walker.placeAt(SaltMap.spotOf(tile))
     }
 

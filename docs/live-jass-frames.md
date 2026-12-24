@@ -17,6 +17,7 @@ Game id `JASS_LIVE`, 1 to 4 people (5 in Steigern for five), two teams (0 and 1)
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"` | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well all computer players play, also the one for somebody who is away | `"MEDIUM"` |
+| `messyPile` | BOOL | dropped cards stay where they were dropped, see `dropX` | `false` |
 
 All reset ready. Steigern has `seats` seats: `lobby.members` beyond that become spectators when the variant changes, and get their seat back with Kreuzjass; `maxPlayers` in the lobby list follows. It has no lobby teams (`setTeam` = `NOT_ALLOWED`), the seats go clockwise in join order.
 
@@ -39,7 +40,7 @@ Kreuzjass: partners are the lobby teams: `setTeam`, `assignTeam`, `shuffleTeams`
 | `callPartner` | `step`, `suit`, `rank` | Steigern for five, highest bidder: a card somebody else holds now |
 | `call` | `step`, `call` | one of `possibleCalls` |
 | `push` | `step` | only with `canPush` |
-| `play` | `step`, `suit`, `rank`, `weis: Boolean` | one of `playable`; `weis`: say the own Weis, only matters in the first trick |
+| `play` | `step`, `suit`, `rank`, `weis: Boolean`, `dropX`?, `dropY`? | one of `playable`; `weis`: say the own Weis, only matters in the first trick |
 | `back` | | the person plays again after `isAway`; a move does the same |
 
 `step` is the one of the newest `state`, so a double tap counts once.
@@ -50,7 +51,7 @@ Kreuzjass: partners are the lobby teams: `setTeam`, `assignTeam`, `shuffleTeams`
 
 ```
 state    { t, step, round, phase, phaseEndsAt, seats: [Seat], currentSeat?, starterSeat?, isPushed, canPush, possibleCalls, call?,
-           table: [{seat, card}], lastTrick?: {cards: [{seat, card}], winnerSeat}, tricksOfTeams: [Int, Int],
+           table: [{seat, card, dropX?, dropY?}], lastTrick?: {cards: [{seat, card, dropX?, dropY?}], winnerSeat}, tricksOfTeams: [Int, Int],
            weis: [{seat, points, cards?: [[card]]}], roundScores: [{team, points, reason}], multiplier, totals: [Int, Int], target,
            goals?: [Int, Int], steigern?: Steigern }
 Steigern { dealerSeat, nextBid?, highestBid?, highestSeat?, passedSeats: [Int], middle: [card], hiddenCards, houseSuit?,
@@ -65,6 +66,7 @@ matchEnd { t, winnerTeam, winnerIds, totals, goals, rounds, seats: [Seat] }
 - `phase`: (`BIDDING`, `PASSED_OUT`, `LAYING_AWAY`, `SWAPPING`, `CALLING_PARTNER` only in Steigern, see below), `CALLING`, `PLAYING`, `TRICK_DONE` (2 s, the finished trick is still in `table`), `ROUND_DONE` (6 s, `roundScores` has the whole round), `MATCH_DONE` (2 s, then `matchEnd`). `currentSeat` is null in the last three.
 - `starterSeat` had to call first and leads the first trick, also after pushing.
 - `hand.playable` and `hand.weis` are only filled when it is the owner's turn; `hand.weis` only in the first trick.
+- `dropX`, `dropY`: where the player let go of the card, from the middle of the table: -1 left or upper edge, 1 right or lower edge. Only for the looks and passed on as sent (limited to -1..1), seen from the seat of whoever dropped it. Null: only tapped, played by the computer, or `messyPile` is off. A missing or strange value never costs the move.
 - Leading early: during `TRICK_DONE` whoever won the trick has `playable` filled too, and may `play` with the `step` of that `state`. It ends the pause: the next `state` is `PLAYING` for the next seat, with only the new card in `table`. `currentSeat` stays null in the pause, and without an early card it ends after its 2 s with the full move time. A card with the `step` of the pause that arrives just after it still counts, as long as nothing was led. Computer players and people who are away wait for the whole pause. Not after the last trick of a round and not in `MATCH_DONE`.
 - `weis`: what was said, first only with the points. After the first trick the team that writes its Weis shows the `cards`; for the other team they stay null.
 - `roundScores.reason`: `TRICK`, `STOECK`, `WEIS`, `MATSCH`, `WEIS_LOST` (negative), `LAID_AWAY` (Steigern: the cards laid away, with the last trick), in the order they count. The points already have the `multiplier`.

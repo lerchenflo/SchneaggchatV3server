@@ -1,17 +1,21 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggo
 
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrop
+
 /** [penaltyCards] 0: nobody has to call out the last card. */
 data class SchneaggoRules(val stacking: Boolean, val throwIn: Boolean, val penaltyCards: Int)
 
 enum class SchneaggoMoveKind { PLAYED, THROWN_IN, DREW, PASSED, CAUGHT }
 
-/** [drawnCount] cards went to [targetSeat], or to [seat] itself when it [SchneaggoMoveKind.DREW]. */
+/** [drawnCount] cards went to [targetSeat], or to [seat] itself when it [SchneaggoMoveKind.DREW]. [dropX] and [dropY]: where [card] was dropped, see [CardDrop]. */
 data class SchneaggoMove(
     val seat: Int,
     val kind: SchneaggoMoveKind,
     val card: SchneaggoCard? = null,
     val drawnCount: Int = 0,
     val targetSeat: Int? = null,
+    val dropX: Double? = null,
+    val dropY: Double? = null,
 )
 
 /**

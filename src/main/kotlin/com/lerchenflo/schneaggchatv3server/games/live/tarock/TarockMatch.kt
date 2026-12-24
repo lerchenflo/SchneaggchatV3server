@@ -1,7 +1,9 @@
 package com.lerchenflo.schneaggchatv3server.games.live.tarock
 
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrops
 import com.lerchenflo.schneaggchatv3server.games.live.cards.CardMatch
 import com.lerchenflo.schneaggchatv3server.games.live.cards.CardSeat
+import com.lerchenflo.schneaggchatv3server.games.live.cards.cardDrop
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -11,7 +13,7 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
-data class TarockSetup(val rounds: Int, val moveMillis: Long)
+data class TarockSetup(val rounds: Int, val moveMillis: Long, val hasMessyPile: Boolean = false)
 
 /** Rounds of Tarock. The rules are in [TarockRound]; this adds the clock, the computer players and what everybody gets to see. */
 class TarockMatch(
@@ -28,6 +30,7 @@ class TarockMatch(
     private var dealer = random.nextInt(TAROCK_SEATS)
     private var round = TarockRound.deal(random, forehandOf(dealer))
     private var result: TarockResult? = null
+    private val drops = CardDrops<TarockCard>(setup.hasMessyPile)
 
     /** Null while somebody has to move. */
     private var pause: TarockPhase? = null
@@ -59,7 +62,12 @@ class TarockMatch(
                 val targets = fields.strings("doubles", TarockBonus.entries.size + 1).map { if (it == TarockFrame.GAME) null else bonusOf(it) }.toSet()
                 change { round.announce(bonuses, round.possibleDoubles.filter { it.bonus in targets }.toSet().takeIf { found -> targets.all { target -> found.any { it.bonus == target } } } ?: return@change null) }
             }
-            "play" -> cardIn(FrameFields(fields.obj("card"))).let { change { round.play(it) } }
+            "play" -> cardIn(FrameFields(fields.obj("card"))).let { card ->
+                move(seat, userId, fields, { round.play(card) }) { next ->
+                    drops.add(card, fields.cardDrop())
+                    moved(next)
+                }
+            }
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
     }
@@ -100,6 +108,7 @@ class TarockMatch(
         }
         roundNumber++
         result = null
+        drops.clear()
         enterMove()
     }
 
@@ -203,7 +212,7 @@ class TarockMatch(
             laidAwayOpen = current.laidAwayOpen,
             announcements = current.announcements,
             doubles = current.doubles.map { (target, factor) -> TarockFrame.Double(TarockFrame.nameOf(target.bonus), target.seat, factor) },
-            table = cards.mapIndexed { index, card -> TarockFrame.PlayedCard((leader + index) % TAROCK_SEATS, card) },
+            table = cards.mapIndexed { index, card -> TarockFrame.PlayedCard((leader + index) % TAROCK_SEATS, card, drops[card]?.x, drops[card]?.y) },
             lastTrick = lastTrick?.let { TarockFrame.LastTrick(it.winner) },
             talonCard = if (pause == TarockPhase.TRICK_DONE) lastTrick?.talonCard else current.talonCard.takeIf { pause == null && current.phase == TarockPhase.PLAYING },
             openHands = if (current.contract?.isOuvert == true && current.tricks.isNotEmpty()) current.hands.mapIndexed(TarockFrame::OpenHand) else emptyList(),

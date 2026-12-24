@@ -171,4 +171,17 @@ class LiveTarockTest {
             HostileFrame("back"),
         )
     }
+
+    @Test
+    fun `a dropped card lies there for everybody`() {
+        startMatch(humans = 4, settings = """"messyPile":true""")
+        val random = Random(1)
+        while (tablePhase != "PLAYING") current()?.let { assertNull(it.moveAtRandom(random)) } ?: world.pass(500)
+        val player = current()!!
+        assertNull(player.game("""{"t":"play","step":${player.hand.get("step")},"card":${player.hand.items("playable").first()},"dropX":0.5,"dropY":-0.25}"""))
+        assertNull(current()!!.moveAtRandom(random))
+        val (dropped, tapped) = state.items("table")
+        assertEquals(listOf(.5, -.25), listOf("dropX", "dropY").map { dropped.get(it).doubleValue() })
+        assertTrue(tapped.get("dropX").isNull && tapped.get("dropY").isNull)
+    }
 }

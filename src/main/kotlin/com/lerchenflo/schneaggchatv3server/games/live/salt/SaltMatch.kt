@@ -17,7 +17,7 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
-data class SaltSetup(val impostors: Int, val tasks: Int, val meetingSeconds: Int)
+data class SaltSetup(val impostors: Int, val tasks: Int, val meetingSeconds: Int, val hasVents: Boolean)
 
 /**
  * "Salz!": snails do tasks on a farm, an impostor salts them, meetings vote somebody out.
@@ -82,8 +82,15 @@ class SaltMatch(
         val homes = SaltMap.STARTS.shuffled(random)
         return ids.mapIndexed { id, userId ->
             val tasks = SaltMap.STATIONS.keys.shuffled(random).take(setup.tasks).map(::SaltTask)
-            SaltActor(id, userId, userId in impostors, tasks, homes[id]).also { if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS }
+            SaltActor(id, userId, userId in impostors, tasks, homes[id]).also(::beginPauses)
         }
+    }
+
+    /** From the start of the match, and from every return to the start. */
+    private fun beginPauses(actor: SaltActor) {
+        if (!actor.isImpostor) return
+        actor.saltAt = startsAt + FIRST_SALT_MS
+        actor.ventAt = startsAt
     }
 
     override fun start() {
@@ -99,7 +106,7 @@ class SaltMatch(
     /** Moves from before the newest [put] were still on the way. */
     private fun move(actor: SaltActor, spot: Spot, putNumber: Int) {
         val time = now()
-        if (phase != SaltPhase.PLAY || time < startsAt || putNumber != actor.putNumber) return
+        if (phase != SaltPhase.PLAY || time < startsAt || putNumber != actor.putNumber || actor.hiding != null) return
         if (!actor.walker.goTo(spot, SaltActor.MILLIS_PER_TILE)) put(actor, time)
     }
 
@@ -133,6 +140,8 @@ class SaltMatch(
             "taskDone" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { finishTask(actor, it) } }
             "salt" -> fields.int("id").let { inPhase(actor, SaltPhase.PLAY) { salt(actor, it) } }
             "sabotage" -> fields.enum<SaltSabotage>("kind").let { inPhase(actor, SaltPhase.PLAY) { startSabotage(actor, it) } }
+            "ventIn" -> inPhase(actor, SaltPhase.PLAY) { goIntoVent(actor) }
+            "ventOut" -> fields.int("tile").let { inPhase(actor, SaltPhase.PLAY) { chooseVent(actor, it) } }
             "report" -> inPhase(actor, SaltPhase.PLAY) { report(actor) }
             "bell" -> inPhase(actor, SaltPhase.PLAY) { ringBell(actor) }
             "say" -> fields.optionalLine("text", MAX_SENT_TEXT).let { inPhase(actor, SaltPhase.MEETING) { say(actor, it) } }
@@ -150,6 +159,7 @@ class SaltMatch(
     private fun startTask(actor: SaltActor, station: Int) {
         val isOpen = actor.tasks.any { it.station == station && !it.isDone }
         when {
+            actor.hiding != null -> refuseTo(actor, NOT_READY)
             !isOpen -> refuseTo(actor, BAD_TASK)
             !actor.isAt(SaltMap.STATIONS.getValue(station)) -> refuseTo(actor, TOO_FAR)
             else -> setWork(actor, SaltWork(station, now()))
@@ -174,7 +184,7 @@ class SaltMatch(
     /** The view of the impostor counts: the others are where the impostor's app shows them. */
     private fun salt(actor: SaltActor, id: Int) {
         val time = now()
-        if (!actor.isImpostor || actor.isOut || time < actor.saltAt) return refuseTo(actor, NOT_READY)
+        if (!canAct(actor) || time < actor.saltAt) return refuseTo(actor, NOT_READY)
         val victim = living.find { it.id == id && !it.isImpostor && canReach(actor, it.walker.shownSpot(time)) } ?: return refuseTo(actor, TOO_FAR)
         actor.saltedCount++
         actor.saltAt = time + SALT_PAUSE_MS
@@ -188,27 +198,67 @@ class SaltMatch(
         showChanges()
     }
 
+    private fun canAct(actor: SaltActor): Boolean = actor.isImpostor && !actor.isOut && actor.hiding == null
+
     private fun canReach(actor: SaltActor, place: Spot): Boolean = actor.distanceTo(place) <= SALT_TILES + LAG_TILES && SaltSight.canSee(actor.spot, place)
 
     private fun startSabotage(actor: SaltActor, kind: SaltSabotage) {
         val time = now()
-        if (!actor.isImpostor || actor.isOut || time < sabotageAt) return refuseTo(actor, NOT_READY)
+        if (!canAct(actor) || time < sabotageAt) return refuseTo(actor, NOT_READY)
         sabotageAt = time + SABOTAGE_PAUSE_MS
         sabotage = SaltFrame.Sabotage(kind, time + SABOTAGE_MS, nextAt = null)
         views.forEach { view -> sabotageFor(view)?.let { send(view, it) } }
     }
 
+    // ── Vents ──
+
+    private fun goIntoVent(actor: SaltActor) {
+        val time = now()
+        if (!setup.hasVents || !canAct(actor) || time < actor.ventAt) return refuseTo(actor, NOT_READY)
+        val tile = SaltMap.VENTS.keys.find(actor::isAt) ?: return refuseTo(actor, TOO_FAR)
+        setWork(actor, null)
+        actor.walker.placeAt(SaltMap.spotOf(tile))
+        val hiding = SaltHiding(tile, time + HIDING_MS)
+        actor.hiding = hiding
+        moveLid(tile)
+        context.send(actor.userId, SaltFrame.Vent(tile, hiding.until))
+        showChanges()
+    }
+
+    private fun chooseVent(actor: SaltActor, tile: Int) {
+        val hiding = actor.hiding ?: return refuseTo(actor, NOT_READY)
+        if (tile !in SaltMap.VENTS.getValue(hiding.tile)) return refuseTo(actor, BAD_VENT)
+        comeOut(actor, tile)
+    }
+
+    private fun comeOut(actor: SaltActor, tile: Int) {
+        val time = now()
+        actor.placeAt(tile)
+        actor.ventAt = time + VENT_PAUSE_MS
+        moveLid(tile)
+        put(actor, time)
+        context.send(actor.userId, SaltFrame.VentAt(actor.ventAt))
+        showChanges()
+    }
+
+    /** Whoever has not chosen a vent in time comes out of a random other one. */
+    private fun endHiding(nowMillis: Long) = actors.forEach { actor ->
+        actor.hiding?.takeIf { nowMillis >= it.until + LAG_MS }?.let { comeOut(actor, (SaltMap.VENTS.getValue(it.tile) - it.tile).random(random)) }
+    }
+
+    private fun moveLid(tile: Int) = views.filter { isInSight(it, tile, tile) }.forEach { send(it, SaltFrame.Lid(tile)) }
+
     // ── Meetings ──
 
     private fun report(actor: SaltActor) {
-        if (actor.isOut) return refuseTo(actor, NOT_READY)
+        if (actor.isOut || actor.hiding != null) return refuseTo(actor, NOT_READY)
         val known = views.first { it.actor === actor }.puddles
         val puddle = known.filter { actor.distanceTo(it.tile) <= REPORT_TILES + LAG_TILES && SaltSight.canSee(actor.spot, it.tile) }.minByOrNull { actor.distanceTo(it.tile) }
         if (puddle == null) refuseTo(actor, TOO_FAR) else startMeeting(actor, puddle)
     }
 
     private fun ringBell(actor: SaltActor) {
-        if (actor.isOut || actor.bellLeft == 0 || now() < startsAt + BELL_BLOCKED_MS) return refuseTo(actor, NOT_READY)
+        if (actor.isOut || actor.hiding != null || actor.bellLeft == 0 || now() < startsAt + BELL_BLOCKED_MS) return refuseTo(actor, NOT_READY)
         if (!actor.isAt(SaltMap.BELL)) return refuseTo(actor, TOO_FAR)
         actor.bellLeft--
         startMeeting(actor, puddle = null)
@@ -217,7 +267,10 @@ class SaltMatch(
     private fun startMeeting(by: SaltActor, puddle: SaltFrame.Puddle?) {
         phase = SaltPhase.MEETING
         sabotage = null
-        actors.forEach { it.work = null }
+        actors.forEach {
+            it.work = null
+            it.hiding = null
+        }
         knownOutIds = outIds()
         val frame = SaltFrame.Meeting(by.id, puddle?.id, now() + setup.meetingSeconds * 1000L, living.map { it.id }, knownOutIds.toList())
         meeting = SaltMeeting(frame)
@@ -264,14 +317,14 @@ class SaltMatch(
         val homes = SaltMap.STARTS.shuffled(random)
         actors.forEach {
             it.placeAt(homes[it.id])
-            if (it.isImpostor) it.saltAt = startsAt + FIRST_SALT_MS
+            beginPauses(it)
         }
         for (view in views) {
             val visible = visibleTo(view)
             view.puddles.clear()
             view.trails.clear()
             view.seenIds = visible.map { it.id }.toSet()
-            send(view, SaltFrame.Back(startsAt, visible.map { it.spot.ofSnail(it.id) }, knownOutIds.toList(), saltAtOf(view), view.actor?.bellLeft ?: 0))
+            send(view, SaltFrame.Back(startsAt, visible.map { it.spot.ofSnail(it.id) }, knownOutIds.toList(), saltAtOf(view), ventAtOf(view), view.actor?.bellLeft ?: 0))
         }
         actors.forEach { put(it, startsAt) }
     }
@@ -291,7 +344,7 @@ class SaltMatch(
         actor?.presence?.back()
         context.send(userId, snapshotFor(views.first { it.actor === actor }))
         // With the number it already has: an app that was there all the time goes on walking
-        if (actor != null && phase == SaltPhase.PLAY) sendPut(actor, maxOf(now(), startsAt))
+        if (actor != null && phase == SaltPhase.PLAY && actor.hiding == null) sendPut(actor, maxOf(now(), startsAt))
     }
 
     /** Can watch as a ghost after coming back. */
@@ -316,6 +369,7 @@ class SaltMatch(
         when (phase) {
             SaltPhase.PLAY -> {
                 play(nowMillis)
+                endHiding(nowMillis)
                 finishIfOver()
             }
             SaltPhase.MEETING -> meeting?.let { if (!finishIfOver() && (nowMillis > it.frame.endsAt + LAG_MS || haveAllVoted(it))) endMeeting(it) }
@@ -338,6 +392,7 @@ class SaltMatch(
 
     private fun lose(actor: SaltActor, reason: SaltEndReason) {
         actor.isOut = true
+        actor.hiding = null
         setWork(actor, null)
         lastLoss = reason
     }
@@ -366,11 +421,12 @@ class SaltMatch(
 
     // ── Sight ──
 
-    /** Ghosts and spectators see everybody, the living only the living near them. */
+    /** Ghosts and spectators see everybody, the living only the living near them. Nobody sees who is in a vent. */
     private fun visibleTo(view: View): List<SaltActor> {
         val viewer = view.actor
-        if (viewer == null || viewer.isOut) return actors
-        return living.filter { it === viewer || viewer.distanceTo(it.spot) <= sightOf(viewer) && SaltSight.canSee(viewer.spot, it.spot) }
+        val shown = actors.filter { it === viewer || it.hiding == null }
+        if (viewer == null || viewer.isOut) return shown
+        return shown.filter { it === viewer || !it.isOut && viewer.distanceTo(it.spot) <= sightOf(viewer) && SaltSight.canSee(viewer.spot, it.spot) }
     }
 
     private fun sightOf(viewer: SaltActor): Double = when {
@@ -424,6 +480,8 @@ class SaltMatch(
 
     private fun saltAtOf(view: View): Long? = view.actor?.takeIf { it.isImpostor && !it.isOut }?.saltAt
 
+    private fun ventAtOf(view: View): Long? = view.actor?.takeIf { setup.hasVents && it.isImpostor && !it.isOut }?.ventAt
+
     private fun sabotageAtOf(view: View): Long? = sabotageAt.takeIf { view.actor.let { it != null && it.isImpostor && !it.isOut } }
 
     private fun sabotageFor(view: View): SaltFrame.Sabotage? = sabotage?.copy(nextAt = sabotageAtOf(view))
@@ -443,7 +501,7 @@ class SaltMatch(
     private fun startFor(view: View) = SaltFrame.Start(
         startsAt = startsAt,
         columns = SaltMap.COLUMNS,
-        map = SaltMap.LAYOUT,
+        map = if (setup.hasVents) SaltMap.LAYOUT else SaltMap.LAYOUT_WITHOUT_VENTS,
         players = playersFor(view),
         isImpostor = view.actor?.isImpostor == true,
         partnerIds = partnersOf(view),
@@ -451,6 +509,7 @@ class SaltMatch(
         done = realTasks.count { it.isDone },
         total = realTasks.size,
         saltAt = saltAtOf(view),
+        ventAt = ventAtOf(view),
         sabotageAt = sabotageAtOf(view),
         bellLeft = view.actor?.bellLeft ?: 0,
         meetingSeconds = setup.meetingSeconds,
@@ -475,6 +534,7 @@ class SaltMatch(
             done = start.done,
             total = start.total,
             saltAt = start.saltAt,
+            ventAt = start.ventAt,
             sabotageAt = start.sabotageAt,
             bellLeft = start.bellLeft,
             meetingSeconds = start.meetingSeconds,
@@ -487,6 +547,7 @@ class SaltMatch(
             votedIds = meeting?.votedIds.orEmpty(),
             voteEnd = voteEnd,
             sabotage = sabotageFor(view),
+            vent = view.actor?.hiding?.let { SaltFrame.Hiding(it.tile, it.until) },
         )
     }
 
@@ -497,6 +558,8 @@ class SaltMatch(
         const val SALT_PAUSE_MS = 25_000L
         const val SABOTAGE_MS = 12_000L
         const val SABOTAGE_PAUSE_MS = 40_000L
+        const val HIDING_MS = 4_000L
+        const val VENT_PAUSE_MS = 15_000L
         const val BELL_BLOCKED_MS = 15_000L
         const val TASK_MS = 4_000L
         const val RESULT_MS = 5_000L
@@ -524,5 +587,6 @@ class SaltMatch(
         const val BAD_TASK = "BAD_TASK"
         const val BAD_TEXT = "BAD_TEXT"
         const val BAD_VOTE = "BAD_VOTE"
+        const val BAD_VENT = "BAD_VENT"
     }
 }

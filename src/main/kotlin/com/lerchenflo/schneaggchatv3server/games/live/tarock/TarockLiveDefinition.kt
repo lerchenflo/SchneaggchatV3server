@@ -28,6 +28,7 @@ class TarockLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("rounds", listOf("4", "8", "12", "16"), "8", resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
+        SettingSpec.bool("messyPile", default = false, resetsReady = true),
         joinRunningSetting(),
     )
 
@@ -50,6 +51,7 @@ class TarockLiveDefinition : LiveGameDefinition {
             setup = TarockSetup(
                 rounds = (settings.getValue("rounds") as String).toInt(),
                 moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
+                hasMessyPile = settings.getValue("messyPile") as Boolean,
             ),
             random = random,
             now = now,

@@ -13,6 +13,7 @@ All reset ready.
 | `rounds` | CHOICE | `"4"`, `"8"`, `"12"`, `"16"`, so everybody deals equally often | `"8"` |
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"`; laying away has twice as long | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
+| `messyPile` | BOOL | dropped cards stay where they were dropped, see `dropX` | `false` |
 
 ## Names
 
@@ -33,7 +34,7 @@ All with `step`, the one of the newest `state`, so a double tap counts once.
 | `giveUp` | | only with `canGiveUp` |
 | `layAway` | `cards` | exactly `layAwayCount` of `canLayAway`, with all of `mustLayAway` |
 | `announce` | `bonuses`, `doubles` | of `canAnnounce` and `canDouble`; both may be empty |
-| `play` | `card` | one of `playable` |
+| `play` | `card`, `dropX`?, `dropY`? | one of `playable` |
 | `back` | no `step` needed | plays again after `isAway`; a move does the same |
 
 ## Server -> client
@@ -45,7 +46,7 @@ state    { t, step, round, rounds, phase, phaseEndsAt, seats: [Seat], currentSea
            highestBid?, highestSeat?, passedSeats: [Int], contract?, declarerSeat?, partnerSeat?, isAlone, calledCard?, isFourthKing,
            talon: [[card], [card]], chosenHalf?, laidAwayOpen: [card],
            announcements: [{bonus, seat}], doubles: [{target, seat?, factor}],
-           table: [{seat, card}], lastTrick?: {winnerSeat}, talonCard?, openHands: [{seat, cards}], result?: Result, totals: [Int x4] }
+           table: [{seat, card, dropX?, dropY?}], lastTrick?: {winnerSeat}, talonCard?, openHands: [{seat, cards}], result?: Result, totals: [Int x4] }
 Seat     { seat, userId?, cardCount, tricks, goneSince: Long?, isAway }
 hand     { t, step, cards, isPartner, playable, bids, canPass, callable, canChooseHalf, canGiveUp, layAwayCount, canLayAway, mustLayAway, canAnnounce, canDouble }
 Result   { contract, declarerSeats: [Int], thirds: [Int], isWon, lines: [{target, isAnnounced, factor, value, isForDeclarer, seat?}], changes: [Int x4] }
@@ -61,6 +62,7 @@ matchEnd { t, winnerIds, seats: [Seat], totals, rounds }
 - `openHands`: all four in the Ouvert games after the first trick.
 - `target` is `"GAME"` or a bonus. `doubles.seat` is set in negative games, where every opponent doubles alone; `factor` 2, 4 or 8. The declarer's answer (`"GAME"`) goes to everybody who doubled.
 - Lines of the hand are only filled when it is the owner's turn. `canAnnounce` is empty in the answering rounds.
+- `dropX`, `dropY`: where the player let go of the card, from the middle of the table: -1 left or upper edge, 1 right or lower edge. Only for the looks and passed on as sent (limited to -1..1), seen from the seat of whoever dropped it. Null: only tapped, played by the computer, or `messyPile` is off. A missing or strange value never costs the move.
 - Leading early as in Jass: during `TRICK_DONE` whoever won the trick has `playable` filled and may `play` with that `step`.
 - `result.thirds`: card points in thirds (210 in all), [declarers, others]; four values in Trischaken; empty in negative games. A line's `value` is what each opponent pays for it, already with factor and bonuses. Giving up: `isWon` false and one `GAME` line for the others.
 

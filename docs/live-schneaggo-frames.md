@@ -16,6 +16,7 @@ Game id `SCHNEAGGO_LIVE`, 2 to 50 seats, one person is enough with computer play
 | `penaltyCards` | CHOICE | `"0"` to `"10"`; `"0"`: no calling, no catching | `"2"` |
 | `botCount` | CHOICE | `"0"` to `"49"` | `"0"` |
 | `joinRunning` | CHOICE | `"NOBODY"`, `"NEW_VIEWERS"`, `"EVERYONE"` | `"NEW_VIEWERS"` |
+| `messyPile` | BOOL | dropped cards stay where they were dropped, see `dropX` | `false` |
 
 All but `joinRunning` reset ready.
 
@@ -29,10 +30,10 @@ There is no pile: every card is generated at random, as likely as in a deck of 1
 
 | t | fields | notes |
 |---|---|---|
-| `play` | `step`, `cardId`, `color`?, `targetSeat`? | one of `playable`. `color` is needed for every black card, `targetSeat` for `JUMP` (not the own seat); other cards ignore both |
+| `play` | `step`, `cardId`, `color`?, `targetSeat`?, `dropX`?, `dropY`? | one of `playable`. `color` is needed for every black card, `targetSeat` for `JUMP` (not the own seat); other cards ignore both |
 | `draw` | `step` | with `canDraw`: one card, or the whole `drawSum` |
 | `pass` | `step` | with `canPass`: keep the card just drawn |
-| `throwIn` | `step`, `cardId` | one of `throwable` |
+| `throwIn` | `step`, `cardId`, `dropX`?, `dropY`? | one of `throwable` |
 | `call` | | with `canCall` |
 | `catch` | `seat` | a seat with `isCatchable`, not the own one |
 | `back` | | the person plays again after `isAway`; every other accepted input does the same |
@@ -45,7 +46,7 @@ There is no pile: every card is generated at random, as likely as in a deck of 1
 
 ```
 state    { t, step, round, rounds, phase, phaseEndsAt, seats: [Seat], currentSeat?, isClockwise, topCard, color, drawSum,
-           lastMove?: { seat, kind, card?, drawnCount, targetSeat? }, roundWinnerSeat?, roundPoints? }
+           lastMove?: { seat, kind, card?, drawnCount, targetSeat?, dropX?, dropY? }, roundWinnerSeat?, roundPoints? }
 Seat     { seat, userId, cardCount, points, goneSince: Long?, isAway, hasCalled, isCatchable }
 hand     { t, step, cards, playable: [id], throwable: [id], canDraw, canPass, canCall }
 matchEnd { t, places: [{ userId, place, points }] }
@@ -71,6 +72,7 @@ matchEnd { t, places: [{ userId, place, points }] }
 
 - After drawing one card, `playable` has only this card. When it does not fit, the turn is over at once, without `pass`.
 - +2 and +4 never draw by themselves, also without `stacking`: `drawSum` is set and the next player sends `draw`. Only as the last card of a hand the next player draws at once.
+- `dropX`, `dropY`: where the player let go of the card, from the middle of the table: -1 left or upper edge, 1 right or lower edge. Only for the looks and passed on as sent (limited to -1..1), seen from the seat of whoever dropped it. Null: only tapped, played by the computer, or `messyPile` is off. A missing or strange value never costs the move.
 - Throwing in is possible after a `PLAYED` or `THROWN_IN` colored card until the next move of anybody. The effect of the card counts again and play goes on after the thrower. A thrown-in +2 adds to the sum, also without `stacking`.
 - `canCall`: on the own turn with two cards and a playable one, or right after getting down to one card. Drawing instead of playing voids the call. Without a call the seat is `isCatchable` until the next move of anybody. Nobody has to call for a hand they were given by `PASS_ON`.
 - The first without cards wins the round and gets the points of all other hands: numbers their number, colored special cards 20, black cards 50. A last +2, +4, `ALL_DRAW` or `HUNT` takes effect before. The winner begins the next round.

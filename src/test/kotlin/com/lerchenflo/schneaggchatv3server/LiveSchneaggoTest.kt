@@ -220,4 +220,18 @@ class LiveSchneaggoTest {
             watcher.received.clear()
         }
     }
+
+    @Test
+    fun `a dropped card lies there for everybody, only with a messy pile`() {
+        for (isMessy in listOf(true, false)) LiveSchneaggoTest().apply {
+            startMatch(people = 2, settings = """"rounds":"1","messyPile":$isMessy""")
+            while (current.hand.ids("playable").isEmpty()) moveOn()
+            val (player, card) = current to current.hand.ids("playable").first()
+            assertNull(player.game("""{"t":"play","step":$step,"cardId":$card,"color":"${SchneaggoColor.entries.first()}","targetSeat":${1 - seatOf(player).int("seat")},"dropX":0.5,"dropY":-3}"""))
+            fun drop() = listOf("dropX", "dropY").map { name -> state.get("lastMove").get(name).takeUnless { it.isNull }?.doubleValue() }
+            assertEquals(if (isMessy) listOf(.5, -1.0) else listOf(null, null), drop())
+            moveOn()
+            assertEquals(listOf(null, null), drop(), "the next one was not dropped")
+        }
+    }
 }

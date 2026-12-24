@@ -344,6 +344,96 @@ class LiveSaltTest {
         assertTrue(snail.games("positions").size > steps, "they are back with the light")
     }
 
+    // ── Vents ──
+
+    private fun ventsOf(sign: Char): List<Int> = SaltMap.LAYOUT.joinToString("").let { map -> map.indices.filter { map[it] == sign } }
+    private fun LivePlayer.ventOut(tile: Int) = act("ventOut", ""","tile":$tile""")
+
+    @Test
+    fun `eight vents in two groups, one in every room and none in a doorway`() {
+        assertEquals(listOf(4, 4), listOf('V', 'W').map { ventsOf(it).size })
+        for ((vent, group) in SaltMap.VENTS) {
+            assertEquals(ventsOf(SaltMap.LAYOUT[vent / 27][vent % 27]), group)
+            val isDoor = listOf(MazeDirection.UP to MazeDirection.DOWN, MazeDirection.LEFT to MazeDirection.RIGHT).any { (a, b) -> neighbour(vent, a) == null && neighbour(vent, b) == null }
+            assertFalse(isDoor, "$vent")
+        }
+        startMatch(4, """"vents":false""")
+        assertTrue(watcher.start.get("map").toList().none { row -> row.stringValue().any { it in "VW" } })
+        assertTrue(impostor.start.get("ventAt").isNull)
+        walkTo(impostor to ventsOf('V').first())
+        assertEquals("NOT_READY", impostor.act("ventIn"), "switched off")
+    }
+
+    @Test
+    fun `in at one vent and out of another one - only the lid tells it`() {
+        startMatch(5)
+        val (from, to) = ventsOf('V')
+        val (near, far) = snails
+        assertEquals(impostor.start.get("startsAt"), impostor.start.get("ventAt"))
+        assertTrue((snails + watcher).all { it.start.get("ventAt").isNull })
+        assertEquals("TOO_FAR", impostor.act("ventIn"))
+        assertEquals("NOT_READY", impostor.ventOut(to), "not inside")
+        walkTo(impostor to from, near to from - 2, far to to + 2)
+        assertEquals("NOT_READY", near.act("ventIn"), "no impostor")
+        assertNull(impostor.act("ventIn"))
+
+        val inside = impostor.games("vent").single()
+        assertEquals(from to world.time + 4_000, inside.int("tile") to inside.long("until"))
+        assertEquals(listOf(from), near.games("lid").map { it.int("tile") })
+        assertTrue(far.games("lid").isEmpty())
+        for (viewer in listOf(near, watcher)) assertEquals(setOf(impostor.number), viewer.games("gone").last().ints("ids"))
+        for (frame in listOf("""{"t":"ventIn"}""", """{"t":"salt","id":${near.number}}""", """{"t":"report"}""", """{"t":"bell"}""", """{"t":"sabotage","kind":"DARK"}""")) {
+            assertEquals("NOT_READY", impostor.game(frame), frame)
+        }
+        assertEquals("BAD_VENT", impostor.ventOut(ventsOf('W').first()))
+        assertEquals("BAD_VENT", impostor.ventOut(1))
+        val puts = impostor.games("put").size
+        assertNull(impostor.move(SaltMap.spotOf(from - 1)), "ignored")
+        impostor.connect()
+        assertEquals(from, impostor.games("snapshot").single().get("vent").int("tile"))
+        watcher.connect()
+        val seen = watcher.games("snapshot").last()
+        assertTrue(seen.get("vent").isNull && seen.get("players").toList().single { it.int("id") == impostor.number }.get("x").isNull)
+        assertEquals(puts, impostor.games("put").size)
+
+        world.pass(1_000)
+        assertNull(impostor.ventOut(to))
+        assertEquals(SaltMap.spotOf(to) to world.time, impostor.games("put").last().let { it.spot() to it.long("at") })
+        assertEquals(world.time + 15_000, impostor.games("ventAt").single().long("at"))
+        assertEquals(listOf(to), far.games("lid").map { it.int("tile") })
+        assertEquals(SaltMap.spotOf(to), far.games("positions").last().get("snails").toList().single { it.int("id") == impostor.number }.spot())
+        assertEquals(1, near.games("lid").size, "too far away")
+        assertTrue(watcher.games("trails").flatMap { it.get("pieces").toList() }.none { it.int("id") == impostor.number && it.int("to") == to }, "no slime to there")
+        assertEquals("NOT_READY", impostor.act("ventIn"), "the pause")
+        world.pass(15_000)
+        assertNull(impostor.act("ventIn"))
+    }
+
+    @Test
+    fun `whoever does not choose comes out of a random other vent, a meeting ends it`() {
+        startMatch(5)
+        val group = ventsOf('W')
+        walkTo(impostor to group[0], snails[0] to SaltMap.BELL)
+        world.pass(15_000)
+        assertNull(impostor.act("ventIn"))
+        world.pass(4_200)
+        assertTrue(impostor.games("ventAt").isEmpty(), "the choice may still be on the way")
+        world.pass(100)
+        assertTrue(tileOf(impostor) in group - group[0])
+        world.pass(15_000)
+        assertNull(impostor.act("ventIn"))
+        assertNull(snails[0].act("bell"))
+        assertEquals("WRONG_PHASE", impostor.ventOut(group[0]))
+        impostor.connect()
+        assertTrue(impostor.games("snapshot").last().get("vent").isNull)
+        allVote(null, players)
+        world.pass(5_000)
+        val back = impostor.games("back").single()
+        assertEquals(back.get("startsAt"), back.get("ventAt"))
+        assertEquals(5, back.get("players").size(), "in sight of everybody again")
+        assertTrue(snails[0].games("back").single().get("ventAt").isNull)
+    }
+
     // ── Meetings ──
 
     @Test
@@ -599,6 +689,8 @@ class LiveSaltTest {
         HostileFrame("salt", "id" to { listOf(0, 1) }),
         HostileFrame("sabotage", "kind" to { listOf("\"DARK\"", "\"SAME\"") }),
         HostileFrame("report"),
+        HostileFrame("ventIn"),
+        HostileFrame("ventOut", "tile" to { SaltMap.VENTS.keys.toList() }),
         HostileFrame("bell"),
         HostileFrame("say", "text" to { listOf("\"hi\"") }),
         HostileFrame("vote", "id" to { listOf(0, 1) }),
@@ -622,5 +714,4 @@ class LiveSaltTest {
     private companion object {
         /** Frames have two decimals. */
         const val ROUNDED = .02
-    }
-}
+    }}

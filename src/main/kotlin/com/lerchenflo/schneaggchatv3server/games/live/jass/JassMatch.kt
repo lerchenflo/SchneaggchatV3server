@@ -1,7 +1,9 @@
 package com.lerchenflo.schneaggchatv3server.games.live.jass
 
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrops
 import com.lerchenflo.schneaggchatv3server.games.live.cards.CardMatch
 import com.lerchenflo.schneaggchatv3server.games.live.cards.CardSeat
+import com.lerchenflo.schneaggchatv3server.games.live.cards.cardDrop
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -19,6 +21,7 @@ data class JassRules(
     val minBid: Int?,
     val botLevel: JassBotLevel = JassBotLevel.MEDIUM,
     val isFirstRoundTrumpOnly: Boolean = true,
+    val hasMessyPile: Boolean = false,
 ) {
     fun isNoTrumpAllowedIn(roundNumber: Int): Boolean = isNoTrumpAllowed && (roundNumber > 1 || !isFirstRoundTrumpOnly)
 }
@@ -45,6 +48,8 @@ class JassMatch(
     private var round: JassRound? = null
     private var roundNumber = 0
     private val roundScores = mutableListOf<JassScore>()
+
+    private val drops = CardDrops<JassCard>(rules.hasMessyPile)
 
     private var phase = JassPhase.CALLING
     init {
@@ -81,7 +86,10 @@ class JassMatch(
             "play" -> {
                 val card = cardIn(fields)
                 val announcesWeis = fields.boolean("weis")
-                move(seat, userId, fields, { round?.play(card, announcesWeis) }, ::roundMoved)
+                move(seat, userId, fields, { round?.play(card, announcesWeis) }) { next ->
+                    drops.add(card, fields.cardDrop())
+                    roundMoved(next)
+                }
             }
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
@@ -162,6 +170,7 @@ class JassMatch(
 
     private fun beginRound(dealt: JassRound) {
         round = dealt
+        drops.clear()
         enterMove(dealt)
     }
 
@@ -243,9 +252,9 @@ class JassMatch(
 
     override fun stateFrame(): JassFrame.State {
         val current = round
-        val lastTrick = current?.lastTrickFrame()
+        val lastTrick = current?.lastTrickFrame(drops)
         // The finished trick stays on the table during the pause after it
-        val table = current?.tableFrame().orEmpty().ifEmpty { lastTrick?.cards?.takeIf { currentSeat() == null }.orEmpty() }
+        val table = current?.tableFrame(drops).orEmpty().ifEmpty { lastTrick?.cards?.takeIf { currentSeat() == null }.orEmpty() }
         return JassFrame.State(
             step = step,
             round = roundNumber,

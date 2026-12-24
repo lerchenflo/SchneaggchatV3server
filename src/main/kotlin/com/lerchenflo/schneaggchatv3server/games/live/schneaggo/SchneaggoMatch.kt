@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggo
 
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrop
+import com.lerchenflo.schneaggchatv3server.games.live.cards.cardDrop
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
@@ -19,7 +21,7 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
-data class SchneaggoSetup(val rounds: Int, val moveMillis: Long, val rules: SchneaggoRules, val withSchneaggCards: Boolean)
+data class SchneaggoSetup(val rounds: Int, val moveMillis: Long, val rules: SchneaggoRules, val withSchneaggCards: Boolean, val hasMessyPile: Boolean)
 
 /** Rounds of Schneaggo. The rules are in [SchneaggoRound]; this adds the clock, the computer players and what everybody gets to see. */
 class SchneaggoMatch(
@@ -57,6 +59,9 @@ class SchneaggoMatch(
     private var round = deal(starter = random.nextInt(seats.size))
     private var roundPoints: Int? = null
     private var step = 0
+
+    /** Of the newest card, null when it was not dropped. */
+    private var lastDrop: CardDrop? = null
     private var phase = SchneaggoPhase.PLAYING
     private var phaseStartedAt = 0L
     private var phaseEndsAt = 0L
@@ -80,11 +85,11 @@ class SchneaggoMatch(
                 val color = if (fields.has("color")) fields.enum<SchneaggoColor>("color") else null
                 val targetSeat = if (fields.has("targetSeat")) fields.int("targetSeat") else null
                 val cardId = fields.int("cardId")
-                move(seat, fields.int("step")) { round.play(seat.index, cardId, color, targetSeat) }
+                move(seat, fields.int("step"), fields.cardDrop()) { round.play(seat.index, cardId, color, targetSeat) }
             }
             "draw" -> move(seat, fields.int("step")) { round.draw(seat.index) }
             "pass" -> move(seat, fields.int("step")) { round.pass(seat.index) }
-            "throwIn" -> throwIn(seat, fields.int("step"), fields.int("cardId"))
+            "throwIn" -> throwIn(seat, fields.int("step"), fields.int("cardId"), fields.cardDrop())
             "call" -> interject(seat) { round.call(seat.index) }
             "catch" -> fields.int("seat").let { target -> interject(seat) { round.catch(seat.index, target) } }
             "back" -> comeBack(seat)
@@ -92,19 +97,19 @@ class SchneaggoMatch(
         }
     }
 
-    private fun move(seat: Seat, sentStep: Int, change: () -> Boolean) {
+    private fun move(seat: Seat, sentStep: Int, drop: CardDrop? = null, change: () -> Boolean) {
         if (phase != SchneaggoPhase.PLAYING || sentStep != step || seat !== current) return context.sendError(seat.userId, NOT_YOUR_TURN, "Not your turn")
         if (!change()) return context.sendError(seat.userId, BAD_MOVE, "This is not allowed")
         seat.isBack()
-        moved()
+        moved(drop)
     }
 
     /** Whoever was too slow gets no error: somebody else was only faster. */
-    private fun throwIn(seat: Seat, sentStep: Int, cardId: Int) {
+    private fun throwIn(seat: Seat, sentStep: Int, cardId: Int, drop: CardDrop?) {
         if (phase != SchneaggoPhase.PLAYING || sentStep != step) return
         if (!round.throwIn(seat.index, cardId)) return context.sendError(seat.userId, BAD_MOVE, "This is not allowed")
         seat.isBack()
-        moved()
+        moved(drop)
     }
 
     /** Calling and catching don't begin a new step: the move of the current player still counts. Too late is no error. */
@@ -187,7 +192,8 @@ class SchneaggoMatch(
 
     // ── Rounds ──
 
-    private fun moved() {
+    private fun moved(drop: CardDrop? = null) {
+        lastDrop = drop.takeIf { setup.hasMessyPile }
         val winner = round.winner ?: return enter(SchneaggoPhase.PLAYING, setup.moveMillis)
         roundPoints = round.pointsOfWinner().also { seats[winner].points += it }
         if (roundNumber < setup.rounds) enter(SchneaggoPhase.ROUND_DONE, ROUND_DONE_MS) else enter(SchneaggoPhase.MATCH_DONE, MATCH_DONE_MS)
@@ -281,7 +287,7 @@ class SchneaggoMatch(
         topCard = round.topCard,
         color = round.color,
         drawSum = round.drawSum,
-        lastMove = round.lastMove,
+        lastMove = round.lastMove?.let { if (it.kind in CARD_LAID) it.copy(dropX = lastDrop?.x, dropY = lastDrop?.y) else it },
         roundWinnerSeat = round.winner,
         roundPoints = roundPoints,
     )
@@ -333,6 +339,8 @@ class SchneaggoMatch(
         /** All computer players together. */
         const val SOMEBODY_CATCHES = 0.7
         const val CATCH_MS = 1_800L
+
+        private val CARD_LAID = setOf(SchneaggoMoveKind.PLAYED, SchneaggoMoveKind.THROWN_IN)
 
         const val NOT_YOUR_TURN = "NOT_YOUR_TURN"
         const val BAD_MOVE = "BAD_MOVE"

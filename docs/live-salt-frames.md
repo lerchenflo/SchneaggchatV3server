@@ -13,6 +13,7 @@ All reset ready.
 | `impostors` | CHOICE | `"1"`, `"2"`; two only from 7 players, else one | `"1"` |
 | `tasks` | CHOICE | `"3"`, `"4"`, `"5"` for each player | `"4"` |
 | `meetingSeconds` | CHOICE | `"30"`, `"60"`, `"90"` | `"60"` |
+| `vents` | BOOL | the impostor can use vents | `true` |
 
 ## Client -> server (`game.payload`)
 
@@ -23,6 +24,8 @@ All reset ready.
 | `taskDone` | `station` | 4 s after `taskStart`, without having left its tile |
 | `salt` | `id` | impostor only |
 | `sabotage` | `kind: DARK \| MIRROR \| SAME` | impostor only |
+| `ventIn` | | impostor only, on the tile of a vent |
+| `ventOut` | `tile` | inside only; a vent with the same sign, also the one they went into |
 | `report` | | near a puddle the player has seen; takes the nearest one |
 | `bell` | | on the tile `B` |
 | `say` | `text` | 1 to 120 characters after the clean-up (line breaks and control characters become one space, then trimmed) |
@@ -34,7 +37,7 @@ Every frame is made for its receiver.
 
 ```
 start     { t, startsAt, columns, map: [String], players: [{id, userId, x: Double?, y: Double?}], isImpostor, partnerIds: [id], tasks: [{station, isDone}],
-            done, total, saltAt: Long?, sabotageAt: Long?, bellLeft, meetingSeconds }
+            done, total, saltAt: Long?, ventAt: Long?, sabotageAt: Long?, bellLeft, meetingSeconds }
 put       { t, number, x, y, at }                    only to the owner: you are here, and may walk from `at` on
 positions { t, at, snails: [{id, x, y}] }
 trails    { t, pieces: [Piece] }
@@ -45,21 +48,24 @@ progress  { t, done, total }
 taskDone  { t, station }
 salted    { t, id, byId: Int? }
 saltAt    { t, at }
+vent      { t, tile, until }
+ventAt    { t, at }
+lid       { t, tile }
 sabotage  { t, kind, until, nextAt: Long? }
 meeting   { t, byId, puddleOfId: Int?, endsAt, aliveIds, outIds }
 said      { t, id, text }
 voted     { t, id }
 voteEnd   { t, votes: [{id, forId: Int?}], outId: Int?, wasImpostor: Boolean?, nextAt }
-back      { t, startsAt, players: [{id, x, y}], outIds, saltAt: Long?, bellLeft }
+back      { t, startsAt, players: [{id, x, y}], outIds, saltAt: Long?, ventAt: Long?, bellLeft }
 snapshot  { t, phase: PLAY | MEETING | RESULT, everything of start as it is now, busy: [{id, station}], aliveIds, puddles: [{id, tile}],
-            trails: [Piece], meeting?, said: [{id, text}], votedIds, voteEnd?, sabotage? }
+            trails: [Piece], meeting?, said: [{id, text}], votedIds, voteEnd?, sabotage?, vent?: {tile, until} }
 matchEnd  { t, winner: SNAILS | IMPOSTORS, reason: TASKS | VOTED | SALTED | LEFT, impostorIds: [userId], winnerIds: [userId],
             standings: [{userId, place, tasks, salted, isImpostor}] }
 
 Piece     { id, tile, to, at }                      snail id went from tile to the neighbour to, also diagonally
 ```
 
-- `map`: 27 rows of 27 characters. `#` wall, space floor, `1` to `8` stations, `B` bell, `S` start tiles. Tile = row * 27 + column. `id` counts from 0 in a random order.
+- `map`: 27 rows of 27 characters. `#` wall, space floor, `1` to `8` stations, `B` bell, `S` start tiles, `V` and `W` vents (spaces when `vents` is off). Tile = row * 27 + column. `id` counts from 0 in a random order.
 - x and y are in tiles, two decimals; a whole number is the middle of a tile (x = column, y = row).
 - `put`: every time the server decides where a snail is: after `start` and `back`, after a `snapshot` while playing, and when a `move` is refused. After a `snapshot` it has the number it already had, so an app that was there all the time goes on walking.
 - `positions`: every 50 ms everybody in sight who has moved, where they were at `at`. Whoever comes into sight is always in it, also when standing. Whoever is missing stands still, so after a pause the snail stood at its old place until 50 ms before the new `at`. The own snail can be in it, the app ignores it.
@@ -69,6 +75,7 @@ Piece     { id, tile, to, at }                      snail id went from tile to t
 - `salted` goes to the victim, the ghosts, the impostor who did it, and with `byId` null to spectators. `saltAt` only to that impostor. `nextAt`, `saltAt` and `sabotageAt` are null for everybody who is no living impostor.
 - `players[].x` and `y` are null for somebody out of sight. `snapshot.aliveIds`: for the living as of the last meeting, for ghosts and spectators as it is.
 - `snapshot.said` has the newest 100 lines.
+- `vent` (inside, until `until` at most) and `ventAt` (outside, usable again from `at`) go only to that impostor, `ventAt` also after the random exit. `lid` goes to everybody who has the tile in sight, on going in and on coming out, and names nobody. No `put` comes with a `snapshot` while inside.
 - `matchEnd` is also the lobby's `results`. It has no texts.
 
 ## Rules
@@ -80,6 +87,7 @@ Piece     { id, tile, to, at }                      snail id went from tile to t
 - **Tasks:** those of impostors look the same for the others but never count and send no `progress`. Ghosts go on with theirs. Being salted stops the running task (`busy` with `station` null), and so does a meeting, without a frame of its own.
 - **Salting:** up to 1.5 tiles away, first 20 s after the start, then every 25 s, and again 20 s after a meeting has ended. It leaves a puddle. The impostor's view counts: the others are where they were 150 ms ago, because the apps show them that much later.
 - **Sabotage:** 12 s, one every 40 s, the first after 20 s; all impostors share it. A meeting ends it. Only DARK changes what the server sends, MIRROR and SAME are up to the app.
+- **Vents:** one in each room, `V` in 1, 3, 5, 7 and `W` in 2, 4, 6, 8 (7 and 8: garden left and right). Inside, nobody sees the impostor, also no partner, ghost or spectator; they can only choose where to come out. Not chosen by `until` + 300 ms: a random other vent of the group. Usable from the start, then 15 s after coming out. A meeting ends the stay. The slime ends at the vent.
 - **Meeting:** `report` up to 2 tiles from a puddle, not through a wall; `bell` once for each player and match, not in the first 15 s after the start or a meeting. It ends when all living have voted or 300 ms after `endsAt`. Most votes are out; a tie, or most votes for nobody: nobody is out. `voteEnd` stays for 5 s, then everybody is back at the start, puddles and slime are gone.
 - For distances the server allows 0.3 tiles more, for a task 300 ms less, because what the app sends takes a moment.
 - **End:** all tasks done (TASKS) or no impostor left: the snails win. As many living impostors as living snails: the impostors win. The reason is then how the last one was lost: VOTED, SALTED or LEFT.
@@ -88,4 +96,4 @@ Piece     { id, tile, to, at }                      snail id went from tile to t
 
 ## Error codes
 
-`NOT_PLAYER` (spectator), `WRONG_PHASE`, `TOO_FAR`, `NOT_READY` (too early, used up, or not for this player), `BAD_TASK`, `BAD_TEXT`, `BAD_VOTE` (somebody who is not alive), and from the lobby layer `NOT_RUNNING`, `BAD_MESSAGE`. `TOO_FAR` for `salt` is the same for somebody far away, unknown, already out or a partner. The texts are only in memory: not in the database, not in a log.
+`NOT_PLAYER` (spectator), `WRONG_PHASE`, `TOO_FAR`, `NOT_READY` (too early, used up, or not for this player), `BAD_TASK`, `BAD_TEXT`, `BAD_VOTE` (somebody who is not alive), `BAD_VENT` (no vent of the group), and from the lobby layer `NOT_RUNNING`, `BAD_MESSAGE`. `TOO_FAR` for `salt` is the same for somebody far away, unknown, already out or a partner. The texts are only in memory: not in the database, not in a log.

@@ -28,6 +28,7 @@ sealed class SaltFrame(val t: String) {
         val done: Int,
         val total: Int,
         val saltAt: Long?,
+        val ventAt: Long?,
         val sabotageAt: Long?,
         val bellLeft: Int,
         val meetingSeconds: Int,
@@ -52,6 +53,14 @@ sealed class SaltFrame(val t: String) {
 
     data class SaltAt(val at: Long) : SaltFrame("saltAt")
 
+    /** Only to who is inside. */
+    data class Vent(val tile: Int, val until: Long) : SaltFrame("vent")
+
+    data class VentAt(val at: Long) : SaltFrame("ventAt")
+
+    /** Somebody went into the vent on [tile] or came out, who is a secret. */
+    data class Lid(val tile: Int) : SaltFrame("lid")
+
     /** [nextAt] only for impostors. */
     data class Sabotage(val kind: SaltSabotage, val until: Long, val nextAt: Long?) : SaltFrame("sabotage")
 
@@ -63,7 +72,7 @@ sealed class SaltFrame(val t: String) {
 
     data class VoteEnd(val votes: List<Vote>, val outId: Int?, val wasImpostor: Boolean?, val nextAt: Long) : SaltFrame("voteEnd")
 
-    data class Back(val startsAt: Long, val players: List<SnailAt>, val outIds: List<Int>, val saltAt: Long?, val bellLeft: Int) : SaltFrame("back")
+    data class Back(val startsAt: Long, val players: List<SnailAt>, val outIds: List<Int>, val saltAt: Long?, val ventAt: Long?, val bellLeft: Int) : SaltFrame("back")
 
     /** [aliveIds] is what the receiver may know: the living only hear of a loss at the next meeting. */
     data class Snapshot(
@@ -78,6 +87,7 @@ sealed class SaltFrame(val t: String) {
         val done: Int,
         val total: Int,
         val saltAt: Long?,
+        val ventAt: Long?,
         val sabotageAt: Long?,
         val bellLeft: Int,
         val meetingSeconds: Int,
@@ -90,6 +100,7 @@ sealed class SaltFrame(val t: String) {
         val votedIds: List<Int>,
         val voteEnd: VoteEnd?,
         val sabotage: Sabotage?,
+        val vent: Hiding?,
     ) : SaltFrame("snapshot")
 
     data class MatchEnd(
@@ -105,6 +116,8 @@ sealed class SaltFrame(val t: String) {
 
     /** Snail [id] has left [tile] towards [to]. */
     data class TrailPiece(val id: Int, val tile: Int, val to: Int, val at: Long)
+
+    data class Hiding(val tile: Int, val until: Long)
 
     data class Task(val station: Int, val isDone: Boolean)
 

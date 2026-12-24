@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.jass
 
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrop
+
 /**
  * Payloads of the `game` frames (docs/live-jass-frames.md). [State] goes to everybody and only has what
  * lies on the table or was said; the cards of a player are in [Hand], which only goes to its owner.
@@ -81,7 +83,8 @@ sealed class JassFrame(val t: String) {
         val movedSeats: List<Int>,
     )
 
-    data class PlayedCard(val seat: Int, val card: JassCard)
+    /** [dropX] and [dropY]: where it was dropped, see [CardDrop]. */
+    data class PlayedCard(val seat: Int, val card: JassCard, val dropX: Double?, val dropY: Double?)
 
     data class Trick(val cards: List<PlayedCard>, val winnerSeat: Int)
 

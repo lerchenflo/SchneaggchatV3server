@@ -74,6 +74,9 @@ class FrameFields(private val node: JsonNode) {
         return value.asDouble(Double.NaN).also { if (!it.isFinite()) bad("$name is out of range") }
     }
 
+    /** For values that don't matter enough to refuse the frame. */
+    fun doubleOrNull(name: String): Double? = node.get(name)?.takeIf { it.isNumber }?.asDouble(Double.NaN)?.takeIf { it.isFinite() }
+
     fun id(name: String): ObjectId {
         val value = string(name)
         if (!ObjectId.isValid(value)) bad("$name must be an id")
