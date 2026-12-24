@@ -8,7 +8,7 @@ Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
-from live_client import Http, LiveSocket, Player, SaltEyes, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_salt_match, play_swipe_match, play_tarock_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wanted_swipes, wordle_colors, yatzi_points
+from live_client import Http, LiveSocket, Player, SaltEyes, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_salt_match, play_schneaggo_match, play_swipe_match, play_tarock_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wanted_swipes, wordle_colors, yatzi_points
 
 LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 http = Http(PORT)
@@ -126,7 +126,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -1135,6 +1135,42 @@ def swipe(*everybody):
     equal([r['outIds'] for r in watcher.games('roundEnd')], [[], [second.id], [third.id]], 'out one after the other')
 
 
+def schneaggo(*everybody):
+    """Two people, two computer players and a spectator: a whole round with throwing in, nobody sees foreign cards."""
+    host, second, watcher = everybody
+    for player in everybody:
+        player.connect()
+    lobby_id = make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='SCHNEAGGO_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'SCHNEAGGO_LIVE')
+    host.socket.send(type='setSettings', settings={'rounds': '1', 'throwIn': True, 'botCount': '2'})
+    lobby = host.wait_lobby(lambda l: l['settings']['rounds'] == '1')
+    equal(lobby and (lobby['botCount'], lobby['maxPlayers']), (2, 50), 'schneaggo: two computer players, 50 seats')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    for player in (host, second):
+        player.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == 2)
+    host.socket.send(type='start')
+    first = watcher.wait_game('state', 10)
+    check(first and first['topCard']['kind'] == 'NUMBER' and [s['cardCount'] for s in first['seats']] == [7] * 4, 'schneaggo: 7 cards each and an open number', first)
+    equal(watcher.ask_game(t='draw', step=first['step']), 'NOT_PLAYER', 'schneaggo: a spectator can not draw')
+    hands = [p.wait_game('hand', 5) for p in (host, second)]
+    check(all(hands) and not {c['id'] for c in hands[0]['cards']} & {c['id'] for c in hands[1]['cards']}, 'schneaggo: two different hands')
+    second.connect()
+    again = second.wait_game('hand', 5)
+    check(again and {c['id'] for c in hands[1]['cards']} <= {c['id'] for c in again['cards']}, 'schneaggo: a reconnect brings back the hand', again)
+    ends = {}
+    threads = [threading.Thread(target=lambda p=p: ends.update({p.name: play_schneaggo_match(p)}), daemon=True) for p in (host, second)]
+    [t.start() for t in threads]
+    [t.join(JASS_MATCH_SECONDS) for t in threads]
+    end = watcher.wait_game('matchEnd', 10)
+    check(end and all(ends.get(p.name) == end for p in (host, second)), 'schneaggo: the same matchEnd for players and spectators', (end, ends))
+    done = [s for s in watcher.games('state') if s['phase'] == 'MATCH_DONE'][-1:]
+    check(done and end and done[0]['seats'][done[0]['roundWinnerSeat']]['cardCount'] == 0 and end['places'][0]['points'] == done[0]['roundPoints'], 'schneaggo: who has no cards wins the points', (done, end))
+    check(not watcher.games('hand') and all((s['lastMove'] or {}).get('card') is None for s in watcher.games('state') if (s['lastMove'] or {}).get('kind') == 'DREW'), 'schneaggo: no hand for a spectator, drawn cards stay secret')
+
+
 def schneagg_io(host, second, watcher):
     """A round of two minutes: two people and two bots, a lost connection in between, a spectator in the middle of it."""
     for player in (host, second, watcher):
@@ -1741,14 +1777,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 146)]
+    names = [f'live{i}' for i in range(1, 149)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

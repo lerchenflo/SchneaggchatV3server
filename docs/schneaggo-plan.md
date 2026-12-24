@@ -1,12 +1,12 @@
 # Schneaggo (server) - Plan
-Status: approved · Date: 2026-12-24 · App plan: `docs/schneaggo-plan.md` in the app repository (`game-47`)
+Status: done · Date: 2026-12-24 · App plan: `docs/schneaggo-plan.md` in the app repository (`game-47`)
 
 ## Goal
 Server part of the online card game Schneaggo (`SCHNEAGGO_LIVE`): rules, clock, computer players and frames on `/gamews`.
 
 ## Scope / non-goals
 - In: everything in the app plan's decisions 1 to 19 and P1 to P9, except P3 (replaced by S1 below).
-- In: taking over a computer player in a running match (`joinMatch`), on top of the shared part that is already built on another device.
+- In: taking over a computer player in a running match (`joinMatch`).
 - Out: high scores.
 
 ## Decisions
@@ -15,7 +15,7 @@ Server part of the online card game Schneaggo (`SCHNEAGGO_LIVE`): rules, clock, 
 | S1 | Draw pile | There is none: every card dealt or drawn is generated at random, as likely as in the 112 (108) cards of the deck. It never runs out. Replaces P3 | user | 2026-12-24 |
 | S2 | Last card "everybody draws" or "hunt" | Takes effect before the points are counted, like +2 and +4 | user | 2026-12-24 |
 | S3 | Pace of the computer players | 2.5 s for every move, 1.5 s from 10 seats on (a round with 50 seats took 15 minutes) | user | 2026-12-24 |
-| S4 | `joinMatch` | Already built on another device, not pushed yet (checked 2026-12-24). The rules (step 1) don't need it; the match (step 2) starts once it is on `beta` | user | 2026-12-24 |
+| S4 | `joinMatch` | On `beta` since 2026-12-24, Schneaggo is built on it (`LiveGameContext.botSeats`) | user | 2026-12-24 |
 | S5 | `call` | Its own input, no `calls` in `play`; `hand.canCall` | app session | 2026-12-24 |
 
 Details that follow from them, approved with this plan (user, 2026-12-24):
@@ -53,11 +53,13 @@ New package `schneaggo`:
 - `SchneaggoFrames.kt`, `SchneaggoLiveDefinition.kt` (`@Order(19)`).
 
 ### Contract
-- Settings: `rounds` "1"/"3"/"5" ("3"), `moveSeconds` "10"/"15"/"30" ("15"), `stacking` (true), `throwIn` (false), `schneaggCards` (true), `penaltyCards` "0" to "10" ("2"), `botCount` "0" to "49" ("0"). All reset ready.
+As built: [live-schneaggo-frames.md](live-schneaggo-frames.md).
+
+- Settings: `rounds` "1"/"3"/"5" ("3"), `moveSeconds` "10"/"15"/"30" ("15"), `stacking` (true), `throwIn` (false), `schneaggCards` (true), `penaltyCards` "0" to "10" ("2"), `botCount` "0" to "49" ("0"), `joinRunning`. All but the last reset ready.
 - Card: `id` (Int, unique within a round), `color`?, `kind`, `number`?; values as in the app plan.
 - `state`, `hand`, `matchEnd`: fields as in the app plan, plus `hand.canCall`. `seats[].userId` is never null. `lastMove.kind`: `PLAYED`, `THROWN_IN`, `DREW`, `PASSED`, `CAUGHT`.
 - Inputs: `play` {`step`, `cardId`, `color`?, `targetSeat`?}, `throwIn` {`step`, `cardId`}, `draw` {`step`}, `pass` {`step`}, `call`, `catch` {`seat`}, `back`.
-- Errors: `NOT_PLAYER`, `NOT_YOUR_TURN` (also an old `step`), `BAD_MOVE`, and `BAD_MESSAGE`, `NOT_RUNNING` from the lobby layer. A `throwIn` or `catch` that came too late gets no answer.
+- Errors: `NOT_PLAYER`, `NOT_YOUR_TURN` (also an old `step`), `BAD_MOVE`, and `BAD_MESSAGE`, `NOT_RUNNING` from the lobby layer. A `throwIn`, `call` or `catch` that came too late gets no answer.
 
 ### Clock
 - Person: `moveSeconds` and 1 s for late frames, then the computer draws and passes (a running sum: draws it). After 2 missed moves in a row it plays normally until the person moves, sends `back` or reconnects.
@@ -72,10 +74,10 @@ Apps without the game show it as "needs an update". Nothing is stored, no migrat
 - Cards are generated when they are drawn, so there is no order that could leak. Computer players only use their own hand and what everybody sees.
 
 ## Steps
-1. Cards and rules - `SchneaggoCards.kt`, `SchneaggoRound.kt`, `SchneaggoRulesTest.kt` - compile, rules test - low risk
-2. Needs `joinMatch` on `beta`: pull, read how the other games do it. Match, frames, takeover of a computer player, lobby entry, computer players - `SchneaggoFrames.kt`, `SchneaggoMatch.kt`, `SchneaggoBot.kt`, `SchneaggoLiveDefinition.kt`, `LiveSchneaggoTest.kt` - targeted tests - the game is offered in the lobby from here on
-3. End-to-end test and docs - `scripts/docker-test/live_test.py` (game list, one match), `scripts/docker-test/live_client.py`, `docs/live-schneaggo-frames.md`, `Todo.md` - full `run.sh`
-4. Contract as built to the app session
+1. Done: cards and rules - `SchneaggoCards.kt`, `SchneaggoRound.kt`, `SchneaggoRulesTest.kt` - compile, rules test - low risk
+2. Done: match, frames, takeover of a computer player, lobby entry, computer players - `SchneaggoFrames.kt`, `SchneaggoMatch.kt`, `SchneaggoBot.kt`, `SchneaggoLiveDefinition.kt`; then `LiveSchneaggoTest.kt`, `LiveJoinMatchTest.kt`
+3. Done: end-to-end test and docs - `scripts/docker-test/live_test.py` (game list, one match), `scripts/docker-test/live_client.py`, `docs/live-schneaggo-frames.md` - full `run.sh`
+4. Done: contract as built to the app session
 
 Rollback: revert the commit of the step; without `SchneaggoLiveDefinition` nobody can choose the game.
 
@@ -84,4 +86,4 @@ Rollback: revert the commit of the step; without `SchneaggoLiveDefinition` nobod
 - Matches of computer players with 2 and 50 seats to their end.
 
 ## Open points
-- How the built `joinMatch` hooks into a game: read it before step 2, it may change `CardSeat`, `BotDriver` and `LiveGame`.
+None.
