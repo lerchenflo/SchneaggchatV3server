@@ -68,12 +68,19 @@ class LobbyManager(
             listChanged = true
             if (lobby.id !in lobbies) return@forEach
             lobby.version++
-            val text = Json.mapper.writeValueAsString(lobby.toState())
-            lobby.members.keys.forEach { connections.of(it)?.sendLobbyState(text) }
+            sendState(lobby)
             lobby.kickVotes.drainEnded().forEach { ended ->
                 val frame = ServerFrame.KickVoteEnded(lobby.id.toHexString(), ended.targetId.toHexString(), ended.result)
                 lobby.members.keys.forEach { connections.send(it, frame) }
             }
+        }
+    }
+
+    private fun sendState(lobby: Lobby) {
+        val textByInvites = HashMap<List<LobbyInvite>, String>()
+        lobby.members.keys.mapNotNull(connections::of).forEach { connection ->
+            val invites = LobbyRules.visibleInvites(lobby, connection.userId, connection.contacts)
+            connection.sendLobbyState(textByInvites.getOrPut(invites) { Json.mapper.writeValueAsString(lobby.toState(invites)) })
         }
     }
 
@@ -145,6 +152,7 @@ class LobbyManager(
     fun contactsChanged(connection: LiveConnection) = step {
         sendOnline(connection)
         sendList(connection)
+        lobbyByUser[connection.userId]?.takeIf { it.invites.isNotEmpty() }?.let(::changed)
     }
 
     /** Is the user in a match that runs or is about to start? */
@@ -320,7 +328,7 @@ class LobbyManager(
         inviteLimits.refusal(inviter.userId, userId, isNotification, time)?.let { refuse(it, "Too many invites to this friend or in this hour") }
         val validFor = if (isNotification) LiveLimits.NOTIFIED_INVITE_MS else LiveLimits.INVITE_MS
         val invite = LobbyInvite(userId, inviter.userId, frame.message, time + validFor)
-        lobby.invites[userId] = invite
+        lobby.invite(invite)
         inviteLimits.record(inviter.userId, userId, isNotification, time)
         if (isNotification) {
             inviteNotifier.notify(userId, inviter.userId, lobby.id, lobby.definition.gameId, invite.message, invite.expiresAt)

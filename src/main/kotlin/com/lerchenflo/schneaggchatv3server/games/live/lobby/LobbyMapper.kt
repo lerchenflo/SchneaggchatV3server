@@ -19,7 +19,7 @@ fun LiveGameDefinition.toGameInfo(features: Set<String>) = GameInfo(
     settings = settings(),
 )
 
-fun Lobby.toState() = ServerFrame.LobbyState(
+fun Lobby.toState(visibleInvites: List<LobbyInvite>) = ServerFrame.LobbyState(
     lobbyId = id.toHexString(),
     version = version,
     gameId = definition.gameId,
@@ -41,7 +41,7 @@ fun Lobby.toState() = ServerFrame.LobbyState(
     minPlayers = definition.peopleNeeded(settings),
     maxPlayers = seatLimit,
     botCount = botCount,
-    invites = invites.values.map {
+    invites = visibleInvites.map {
         InviteState(it.userId.toHexString(), it.invitedBy.toHexString(), it.expiresAt, it.declined)
     },
     suggestions = suggestions.map { (userId, gameId) -> Suggestion(userId.toHexString(), gameId) },

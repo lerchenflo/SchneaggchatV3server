@@ -83,6 +83,9 @@ class Lobby(
     /** In join order. */
     val members = LinkedHashMap<ObjectId, LobbyMember>()
     val invites = LinkedHashMap<ObjectId, LobbyInvite>()
+
+    /** Everybody who ever got an invite to this lobby, also after joining. */
+    private val everInvited = HashSet<ObjectId>()
     val suggestions = LinkedHashMap<ObjectId, String>()
     private val kicked = HashSet<ObjectId>()
 
@@ -104,6 +107,13 @@ class Lobby(
     val isBusy: Boolean get() = phase == LobbyPhase.STARTING || phase == LobbyPhase.RUNNING
 
     fun isKicked(userId: ObjectId): Boolean = userId in kicked
+
+    fun invite(invite: LobbyInvite) {
+        invites[invite.userId] = invite
+        everInvited += invite.userId
+    }
+
+    fun wasInvited(userId: ObjectId): Boolean = userId in everInvited
 
     fun validInvite(userId: ObjectId, now: Long): LobbyInvite? =
         invites[userId]?.takeIf { !it.declined && it.expiresAt > now }

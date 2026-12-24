@@ -240,7 +240,8 @@ Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 ### 5.5 Invites
 
 - Any member invites a friend of their own (`NOT_FRIENDS` otherwise) who is not a member (`ALREADY_MEMBER`), not already invited (`ALREADY_INVITED`). Max 10 pending per lobby.
-- Valid 60 s. Declined invites stay in the lobby state (`declined: true`) until they expire, so everyone sees who declined.
+- Valid 60 s. Declined invites stay in the lobby state (`declined: true`) until they expire, so everyone who sees the invite sees who declined.
+- `lobby.invites` differs per member (user 2026-12-24): a friend of the invited person, the sender, and whoever was invited to this lobby too (also after joining) see an invite. Everybody else gets nothing about it.
 
 ### 5.6 Disconnects
 

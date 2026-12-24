@@ -585,6 +585,59 @@ class LiveLobbyTest {
         assertEquals(0, dora.lobby.get("invites").size())
     }
 
+    private val LivePlayer.seenInvites get() = lobby.get("invites").toList().map { it.get("userId").stringValue() }
+    private fun LivePlayer.invite(who: LivePlayer) = send("""{"type":"invite","userId":"${who.hex}"}""")
+
+    @Test
+    fun `only friends, the sender and other invited people see who is invited`() {
+        val host = world.player("host", friends = setOf(anna.id, ben.id))
+        val friendOfAnna = world.player("friend", friends = setOf(anna.id))
+        val stranger = cleo
+        val lobbyId = world.lobby("BIG", host, friendOfAnna, stranger)
+
+        assertNull(host.invite(anna))
+        assertNull(host.invite(ben))
+        assertEquals(listOf(anna.hex, ben.hex), host.seenInvites)
+        assertEquals(listOf(anna.hex), friendOfAnna.seenInvites)
+        assertEquals(emptyList(), stranger.seenInvites)
+        assertTrue(anna.all("lobby").isEmpty() && ben.all("lobby").isEmpty(), "the lobby state is only for members")
+
+        assertNull(anna.send("""{"type":"answerInvite","lobbyId":"$lobbyId","accept":true}"""))
+        assertEquals(listOf(ben.hex), anna.seenInvites, "invited too, also after joining")
+        assertEquals(emptyList(), friendOfAnna.seenInvites)
+
+        assertNull(ben.send("""{"type":"answerInvite","lobbyId":"$lobbyId","accept":false}"""))
+        assertEquals(listOf(ben.hex), anna.seenInvites)
+        assertEquals(emptyList(), stranger.seenInvites, "no sign of a declined invite either")
+    }
+
+    @Test
+    fun `invites during a match stay hidden from strangers`() {
+        val host = world.player("host", friends = setOf(anna.id))
+        world.lobby("TEST", host, ben)
+        cleo.join(host.lobby.get("lobbyId").stringValue(), asSpectator = true)
+        world.start(host, ben)
+        assertEquals("RUNNING", host.phase)
+
+        assertNull(host.invite(anna))
+        assertEquals(listOf(anna.hex), host.seenInvites)
+        listOf(ben, cleo).forEach { assertEquals(emptyList(), it.seenInvites, it.name) }
+    }
+
+    @Test
+    fun `the sender still sees the own invite after the friendship ended, a new friend sees it too`() {
+        val host = world.player("host", friends = setOf(anna.id))
+        world.lobby("BIG", host, cleo)
+        assertNull(host.invite(anna))
+
+        host.connection.contacts = LiveContacts()
+        world.manager.contactsChanged(host.connection)
+        assertEquals(listOf(anna.hex), host.seenInvites)
+        cleo.connection.contacts = LiveContacts(friends = setOf(anna.id))
+        world.manager.contactsChanged(cleo.connection)
+        assertEquals(listOf(anna.hex), cleo.seenInvites)
+    }
+
     @Test
     fun `a friend outside the area gets a notification and finds the invite on arrival`() {
         val dora = world.player("dora", friends = setOf(anna.id, ben.id))
