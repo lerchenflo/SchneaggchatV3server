@@ -66,8 +66,10 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 - [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess photo pools finished / incomplete / FAILED" checked (which regions stay below 50 photos). Then production.
 - [ ] Set `MAPILLARY_TOKEN` in the `.env` of the production server, else Schneaggguess lists no region.
-- [ ] Both servers: the app gets its own MongoDB user, the database page is off (`docs/compose-hardening-plan.md`). Steps in the README, "MongoDB user of the app"; the test server first.
-- [ ] Both servers: MongoDB 8.2 (no security fixes since 2026-07-31) to 9.0 through 8.3. Steps in the README, "MongoDB version"; the test server first. Some weeks later its step 5.
+- [x] (user, 2026-12-24: done on both) Both servers: the app gets its own MongoDB user, the database page is off (`docs/compose-hardening-plan.md`). Steps in the README, "MongoDB user of the app"; the test server first.
+- [x] (user, 2026-12-24: done on both) Both servers: MongoDB 8.2 (no security fixes since 2026-07-31) to 9.0 through 8.3. Steps in the README, "MongoDB version"; the test server first.
+- [ ] **From 2027-01-07** (user, 2026-12-24): switch the MongoDB data format to 9.0 on both servers, `setFeatureCompatibilityVersion: "9.0"` (README, "MongoDB version", step 5). Only where 9.0 has run about two weeks without problems; moved later: count from that day. Backup first, afterwards there is no easy way back to 8.3.
+- [ ] **From 2027-01-23** (JWT secret changed on both servers 2026-12-24): empty `JWT_SECRET_OLD` in the `.env` of both servers, then `docker compose up -d schneaggchatv3server`. Until then the old secret still keeps people logged in; refresh tokens signed with it have run out after 30 days.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
 ### Release 3.1.2 (shipped 2026-12-20)
