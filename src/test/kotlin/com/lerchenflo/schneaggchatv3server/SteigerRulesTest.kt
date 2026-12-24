@@ -115,6 +115,23 @@ class SteigerRulesTest {
         checkBotMatches(seatCount = 5, listOf(500 to 500, 1000 to 1000, 1100 to 1200, 2000 to 500))
         checkBotMatches(seatCount = 3, listOf(850 to 1000), JassBotLevel.MEDIUM)
         checkBotMatches(seatCount = 5, listOf(1100 to 1200), JassBotLevel.MEDIUM)
+        checkBotMatches(seatCount = 3, listOf(850 to 1000), JassBotLevel.HARD)
+        checkBotMatches(seatCount = 5, listOf(1100 to 1200), JassBotLevel.HARD)
+    }
+
+    @Test
+    fun `no level looks at hidden cards when it lays away`() {
+        repeat(100) { seed ->
+            val decided = assertNotNull(auction(seed).bid(850)?.pass()?.pass())
+            val solo = decided.highestSeat!!
+            val hidden = decided.hands.filterIndexed { seat, _ -> seat != solo }.flatten().shuffled(Random(seed)).chunked(decided.hands[solo].size).iterator()
+            val other = decided.copy(hands = decided.hands.mapIndexed { seat, hand -> if (seat == solo) hand else hidden.next() })
+            JassBotLevel.entries.forEach { level ->
+                val away = JassBrain(level, Random(seed)).chooseAway(decided)
+                assertNotNull(decided.layAway(away), "$level")
+                assertEquals(away, JassBrain(level, Random(seed)).chooseAway(other), "$level")
+            }
+        }
     }
 
     private fun checkBotMatches(seatCount: Int, goals: List<Pair<Int, Int>>, level: JassBotLevel = JassBotLevel.EASY) {

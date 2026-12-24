@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapPoint
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.Snail
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim.World
+import java.util.stream.IntStream
 import kotlin.math.PI
 import kotlin.random.Random
 
@@ -29,7 +30,7 @@ class ExcursionPlanner(
     /** Somewhere on own land, to wait for a better moment. */
     fun waitingTile(now: Long): Int? {
         val safeRadius = senses.safeRadius(now)
-        return (0 until map.tileCount).filter { world.teamAt(it) == snail.team && map.centerDistance(it) < safeRadius }.randomOrNull(random)
+        return ownLand(safeRadius).toArray().randomOrNull(random)
     }
 
     /** One more corner somewhere ahead, for bots that can't get enough. */
@@ -73,12 +74,16 @@ class ExcursionPlanner(
             .firstOrNull { it.distanceTo(geometry.middle) < safeRadius && !map.isBlocking(geometry.indexAt(it)) }
     }
 
-    private fun borderTiles(safeRadius: Double): List<Int> = (0 until map.tileCount).filter {
-        world.teamAt(it) == snail.team && map.centerDistance(it) < safeRadius && foreignNeighbours(it).isNotEmpty()
-    }
+    private fun ownLand(safeRadius: Double): IntStream = world.usableLandOf(snail.team).filter { map.centerDistance(it) < safeRadius }
+
+    private fun borderTiles(safeRadius: Double): IntArray = ownLand(safeRadius)
+        .filter { isForeign(it - 1) || isForeign(it + 1) || isForeign(it - map.size) || isForeign(it + map.size) }
+        .toArray()
 
     private fun foreignNeighbours(index: Int): List<Int> =
-        listOf(index - 1, index + 1, index - map.size, index + map.size).filter { !map.isBlocking(it) && world.teamAt(it) != snail.team }
+        listOf(index - 1, index + 1, index - map.size, index + map.size).filter(::isForeign)
+
+    private fun isForeign(index: Int): Boolean = !map.isBlocking(index) && world.teamAt(index) != snail.team
 
     /** An enemy could be at the far side before the bot is back home. */
     private fun isRisky(loop: Loop): Boolean =
