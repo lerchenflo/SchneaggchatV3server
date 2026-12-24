@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessBot
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessPhotos
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.GuessScoring
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggguess.SchneaggguessLiveDefinition
@@ -10,12 +11,15 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhot
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegion
+import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
+import com.lerchenflo.schneaggchatv3server.util.GeoUtils
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -74,7 +78,7 @@ class LiveSchneaggguessTest {
         world.start(anna, ben)
         val start = anna.games("roundStart").single()
         assertEquals(world.time + 3_000, start.get("startsAt").longValue())
-        assertEquals(world.time + 63_000, start.get("endsAt").longValue())
+        assertEquals(world.time + 33_000, start.get("endsAt").longValue())
         assertEquals(5, start.get("rounds").intValue())
 
         for (round in 1..5) {
@@ -106,7 +110,7 @@ class LiveSchneaggguessTest {
     @Test
     fun `bots guess near the place in human time, and nothing counts against them`() {
         world.lobby("SCHNEAGGGUESS_LIVE", anna)
-        anna.set("""{"botCount":"49"}""")
+        anna.set("""{"botCount":"49","roundSeconds":"60"}""")
         world.start(anna)
         repeat(100) { if (anna.games("matchEnd").isEmpty()) world.pass(5_000) }
         val end = anna.games("matchEnd").single()
@@ -117,6 +121,53 @@ class LiveSchneaggguessTest {
         assertTrue(guesses.all { it.get("timeMillis").longValue() in 3_000..55_000 })
         assertTrue(photos.seen.all { it.second == listOf(anna.id) }, "bots have no history")
         verify(exactly = 0) { world.results.write(match { it.isNotEmpty() }) }
+    }
+
+    @Test
+    fun `bots stay inside the region and miss by about as much as ever`() {
+        val everywhere = schneaggguessTestRegions.find("world")!!
+        val random = Random(1)
+        for (region in schneaggguessTestRegions.regions.filter { it.outline != null }) {
+            val outline = region.outline!!
+            val bounds = GeoUtils.boundsOf(outline)
+            val places = generateSequence { LatLong(random.nextDouble(bounds.south, bounds.north), random.nextDouble(bounds.west, bounds.east)) }
+                .filter { GeoUtils.contains(outline, it) }.take(20).toList()
+            val misses = places.flatMap { place ->
+                List(20) {
+                    val guess = GuessBot.guess(region, place, random)
+                    assertTrue(GeoUtils.contains(outline, guess), "${region.id}: $guess for $place")
+                    GeoUtils.haversineMeters(place, guess) / region.diagonalMeters
+                }
+            }.sorted()
+            assertTrue(misses[misses.size / 2] in 0.06..0.1, "${region.id}: ${misses[misses.size / 2]}")
+        }
+        assertTrue(List(50) { GuessBot.guess(everywhere, LatLong(47.0, 9.0), random) }.toSet().size == 50)
+    }
+
+    @Test
+    fun `a photo right at the border or just outside still gets a guess`() {
+        val region = schneaggguessTestRegions.find("AT-8")!!
+        val outline = region.outline!!
+        val random = Random(1)
+        outline.first().first().forEach { (long, lat) ->
+            for (place in listOf(LatLong(lat, long), LatLong(lat + 0.001, long + 0.001))) {
+                val guess = GuessBot.guess(region, place, random)
+                assertTrue(guess == place || GeoUtils.contains(outline, guess))
+            }
+        }
+        assertEquals(LatLong(0.0, 0.0), GuessBot.guess(region, LatLong(0.0, 0.0), random), "far outside: the place itself")
+    }
+
+    @Test
+    fun `rounds of ten seconds - bots guess in time`() {
+        world.lobby("SCHNEAGGGUESS_LIVE", anna)
+        anna.set("""{"roundSeconds":"10","botCount":"20"}""")
+        world.start(anna)
+        repeat(200) { if (anna.games("matchEnd").isEmpty()) world.pass(1_000) }
+        val start = anna.games("roundStart").first()
+        assertEquals(10_000, start.get("endsAt").longValue() - start.get("startsAt").longValue())
+        val guesses = (1..5).flatMap { anna.ended(it).get("guesses").toList() }.filter { it.get("userId").stringValue() != anna.hex }
+        assertTrue(guesses.all { !it.get("timeMillis").isNull && it.get("timeMillis").longValue() <= 9_100 })
     }
 
     @Test
@@ -270,6 +321,19 @@ class LiveSchneaggguessTest {
         assertEquals(1, anna.games("roundStart").size)
         world.pass(200)
         assertEquals(2, anna.games("roundStart").size)
+    }
+
+    @Test
+    fun `the break after a fast round is short`() {
+        for ((seconds, pause) in listOf("10" to 6_000L, "20" to 6_000L, "30" to 12_000L)) LiveSchneaggguessTest().run {
+            world.lobby("SCHNEAGGGUESS_LIVE", anna, ben)
+            anna.set("""{"roundSeconds":"$seconds"}""")
+            world.start(anna, ben)
+            world.pass(4_000)
+            anna.guess(1)
+            ben.guess(1)
+            assertEquals(world.time + pause, anna.ended(1).get("nextAt").longValue(), seconds)
+        }
     }
 
     @Test

@@ -8,7 +8,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
-import com.lerchenflo.schneaggchatv3server.games.live.engine.gaussian
 import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
@@ -25,11 +24,6 @@ import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.GeoUtils
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.ln
-import kotlin.math.sin
 import kotlin.random.Random
 
 /** What a match needs from the photo pool; both calls may wait for the database or Mapillary. */
@@ -299,7 +293,7 @@ class GuessMatch(
             mapillaryUrl = mapillaryPageUrl(photo.imageId),
             guesses = guesses,
             standings = standings(),
-            nextAt = if (isLast) null else now() + BREAK_MS,
+            nextAt = if (isLast) null else now() + if (rules.roundMillis <= FAST_ROUND_MS) FAST_BREAK_MS else BREAK_MS,
         )
         current.end = end
         lastRoundEnd = end
@@ -320,18 +314,8 @@ class GuessMatch(
             val current = round ?: error("Only asked while a round runs")
             if (current.end != null) return BotMove(now() + BOT_LOOKS_MS) { mapOf("t" to "continue", "round" to current.number) }
             val thinking = random.humanMillis(rules.roundMillis / 3).coerceAtMost(rules.roundMillis * 9 / 10)
-            val place = somewhereNear(LatLong(current.photo.photo.lat, current.photo.photo.long), random)
+            val place = GuessBot.guess(rules.region, LatLong(current.photo.photo.lat, current.photo.photo.long), random)
             return BotMove(current.startsAt + thinking) { mapOf("t" to "guess", "round" to current.number, "lat" to place.lat, "long" to place.long) }
-        }
-
-        /** A bot can't look at a photo, so it is told the place and misses it like a person would: by a share of the region's size. */
-        private fun somewhereNear(place: LatLong, random: Random): LatLong {
-            val share = exp(ln(BOT_TYPICAL_MISS) + random.gaussian() * BOT_MISS_SPREAD).coerceAtMost(BOT_LARGEST_MISS)
-            val degrees = share * rules.region.diagonalMeters / METERS_PER_DEGREE
-            val direction = random.nextDouble() * 2 * PI
-            val lat = (place.lat + sin(direction) * degrees).coerceIn(-85.0, 85.0)
-            val long = place.long + cos(direction) * degrees / cos(lat * PI / 180).coerceAtLeast(0.1)
-            return LatLong(lat, (long + 540).mod(360.0) - 180)
         }
     }
 
@@ -369,16 +353,12 @@ class GuessMatch(
         const val MAX_DUEL_ROUNDS = 10
         const val PHOTO_LOAD_MS = 3_000L
         const val BREAK_MS = 12_000L
+        const val FAST_ROUND_MS = 20_000L
+        const val FAST_BREAK_MS = 6_000L
         const val RUSH_MS = 15_000L
         const val EARLY_GUESS_MS = 500L
         const val PIN_INTERVAL_MS = 200L
         const val BOT_LOOKS_MS = 3_000L
-
-        /** Of the region's diagonal; brings about 2,200 of 5,000 points. */
-        private const val BOT_TYPICAL_MISS = 0.08
-        private const val BOT_MISS_SPREAD = 0.8
-        private const val BOT_LARGEST_MISS = 0.4
-        private const val METERS_PER_DEGREE = 111_000.0
 
         const val WRONG_ROUND = "WRONG_ROUND"
         const val ALREADY_GUESSED = "ALREADY_GUESSED"
