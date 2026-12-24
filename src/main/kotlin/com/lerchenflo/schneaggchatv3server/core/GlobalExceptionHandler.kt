@@ -261,14 +261,16 @@ class GlobalExceptionHandler(
     }
 
     private fun logError(e: Exception, request: HttpServletRequest, ip: String? = null) {
-        val requestingUserId =
-            SecurityContextHolder.getContext().authentication?.principal as? String
+        // Without a login the principal is the String "anonymousUser", which is no user id
+        val requestingUserId = (SecurityContextHolder.getContext().authentication?.principal as? String)
+            ?.takeIf { ObjectId.isValid(it) }
+            ?.let { ObjectId(it) }
 
         // e.message is frequently null (many exceptions here carry no message), which used to leave
         // the admin log viewer showing literal "null" rows. Exception class + request path make a
         // message-less row still identifiable.
         loggingService.log(
-            userId = if (requestingUserId != null) ObjectId(requestingUserId) else null,
+            userId = requestingUserId,
             logType = LogType.EXCEPTION_THROWN,
             message = "${e.javaClass.simpleName}: ${e.message ?: "no message"} | path=${request.requestURI}${if (ip != null) " | ip=$ip" else ""}",
         )

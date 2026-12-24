@@ -24,6 +24,13 @@ class JwtService(
 
         /** Fingerprint of the password hash a reset token was made for. */
         const val PASSWORD_CLAIM = "pw"
+
+        const val MIN_SECRET_BYTES = 32
+    }
+
+    // The secret signs every token: whoever guesses it can log in as any user
+    init {
+        check(jwtSecret.toByteArray().size >= MIN_SECRET_BYTES) { "JWT_SECRET is too short, create one with: openssl rand -hex 64" }
     }
 
     private val secretKey = Keys.hmacShaKeyFor(jwtSecret.toByteArray())

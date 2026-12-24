@@ -78,6 +78,29 @@ class MessageImageCheckTest {
         assertEquals("Image has too many pixels", assertThrows<IllegalArgumentException> { imageManager.checkMessageImage(bomb) }.message)
     }
 
+    private fun profilePic(bytes: ByteArray) = imageManager.prepareProfilePic(MockMultipartFile("profilepic", "a.png", "image/png", bytes))
+
+    @Test
+    fun `a profile picture that is a decompression bomb is rejected before decoding`() {
+        val bomb = pngHeaderOnly(8_000, 7_000) // 56 MP
+        assertEquals("Image has too many pixels", assertThrows<IllegalArgumentException> { profilePic(bomb) }.message)
+    }
+
+    @Test
+    fun `profile pictures are cropped to a square, big photos are decoded smaller`() {
+        val small = profilePic(encoded("png"))
+        assertEquals(30 to 30, small.width to small.height)
+
+        val big = profilePic(encoded("jpeg", 4000, 3000))
+        assertEquals(big.width, big.height)
+        assertTrue(big.width in 500..2048)
+    }
+
+    @Test
+    fun `a profile picture that is no image is rejected`() {
+        assertEquals("Invalid image data", assertThrows<IllegalArgumentException> { profilePic("hello".repeat(50).toByteArray()) }.message)
+    }
+
     @Test
     fun `chat images may be up to 6 MB, profile pictures stay at 3 MB`() {
         val fourMb = MockMultipartFile("image", "photo.jpg", "image/jpeg", ByteArray(4 * 1024 * 1024))

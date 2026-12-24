@@ -22,8 +22,10 @@ class ImageManager {
         private const val MESSAGE_IMAGES_DIR = "/app/images_messages"
         /** Rejects decompression bombs, allows every real camera photo that fits the 6 MB cap. */
         const val MAX_MESSAGE_IMAGE_PIXELS = 100_000_000L
-        /** [checkMessageImage] decodes at roughly this long edge (1x to 2x of it). */
-        private const val CHECK_DECODE_EDGE_PX = 1024
+        /** Lower than for chat images: registration takes a profile picture without a login. A 50 MP phone photo fits. */
+        const val MAX_PROFILE_PIC_PIXELS = 50_000_000L
+        /** Uploads are decoded at roughly this long edge (1x to 2x of it), see [decodeSubsampled]. */
+        private const val DECODE_EDGE_PX = 1024
     }
 
 
@@ -129,22 +131,31 @@ class ImageManager {
     fun checkMessageImage(imageBytes: ByteArray): MessageImageFormat {
         val format = MessageImageFormat.detect(imageBytes)
             ?: throw IllegalArgumentException("Unsupported image format")
+        decodeSubsampled(imageBytes, format, MAX_MESSAGE_IMAGE_PIXELS)
+        return format
+    }
+
+    /**
+     * Decodes [imageBytes], but looks at the pixel count first and reads a big picture subsampled, so
+     * neither a decompression bomb nor a big photo fills the memory.
+     */
+    private fun decodeSubsampled(imageBytes: ByteArray, format: MessageImageFormat, maxPixels: Long): BufferedImage {
         val reader = ImageIO.getImageReadersByFormatName(format.imageIoName).asSequence().firstOrNull()
             ?: throw IllegalArgumentException("Unsupported image format")
 
         try {
-            MemoryCacheImageInputStream(ByteArrayInputStream(imageBytes)).use { input ->
+            return MemoryCacheImageInputStream(ByteArrayInputStream(imageBytes)).use { input ->
                 reader.input = input
 
-                val (width, height) = try {
+                val [width, height] = try {
                     reader.getWidth(0) to reader.getHeight(0)
                 } catch (e: Exception) {
                     throw IllegalArgumentException("Invalid image data")
                 }
                 require(width > 0 && height > 0) { "Invalid image data" }
-                require(width.toLong() * height <= MAX_MESSAGE_IMAGE_PIXELS) { "Image has too many pixels" }
+                require(width.toLong() * height <= maxPixels) { "Image has too many pixels" }
 
-                val step = maxOf(1, maxOf(width, height) / CHECK_DECODE_EDGE_PX)
+                val step = maxOf(1, maxOf(width, height) / DECODE_EDGE_PX)
                 val param = reader.defaultReadParam.apply { setSourceSubsampling(step, step, 0, 0) }
                 try {
                     reader.read(0, param)
@@ -155,8 +166,6 @@ class ImageManager {
         } finally {
             reader.dispose()
         }
-
-        return format
     }
 
     /** One name per message whatever the chat type (the chat-based migration renamed the old files). */
@@ -179,8 +188,9 @@ class ImageManager {
      */
     private fun readUprightImage(image: MultipartFile): BufferedImage {
         val imageBytes = image.bytes
-        val decodedImage = ImageIO.read(ByteArrayInputStream(imageBytes))
+        val format = MessageImageFormat.detect(imageBytes)
             ?: throw IllegalArgumentException("Invalid image data")
+        val decodedImage = decodeSubsampled(imageBytes, format, MAX_PROFILE_PIC_PIXELS)
 
         return applyExifOrientation(decodedImage, readJpegExifOrientation(imageBytes))
     }
