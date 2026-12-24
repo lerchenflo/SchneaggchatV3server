@@ -52,6 +52,7 @@ class SchneaggoMatch(
     }
 
     private val seats = playerIds.mapIndexed(::Seat)
+    private val botMoveMillis = if (seats.size >= BIG_GROUP) BIG_GROUP_BOT_MOVE_MS else BOT_MOVE_MS
     private var roundNumber = 1
     private var round = deal(starter = random.nextInt(seats.size))
     private var roundPoints: Int? = null
@@ -160,7 +161,7 @@ class SchneaggoMatch(
         }
         val isPlayedForAbsent = !context.isBot(current.userId) && current.isAbsent(nowMillis)
         when {
-            isPlayedForAbsent -> if (nowMillis >= phaseStartedAt + BOT_MOVE_MS) playForAbsent()
+            isPlayedForAbsent -> if (nowMillis >= phaseStartedAt + botMoveMillis) playForAbsent()
             nowMillis >= phaseEndsAt + LATE_INPUT_MS -> missMove()
         }
     }
@@ -240,7 +241,7 @@ class SchneaggoMatch(
             val seat = seatOf(botId)?.index ?: return null
             return when (val task = task(botId) as BotTask?) {
                 null -> null
-                is BotTask.Move -> BotMove(phaseStartedAt + BOT_MOVE_MS) { inputOf(SchneaggoBot.decide(round, random)) }
+                is BotTask.Move -> BotMove(phaseStartedAt + botMoveMillis) { inputOf(SchneaggoBot.decide(round, random)) }
                 is BotTask.Call -> notices(random, CALLS, CALL_MS) { mapOf("t" to "call") }
                 is BotTask.ThrowIn -> round.throwable(seat).first().id.let { cardId ->
                     notices(random, THROWS_IN, THROW_IN_MS) { mapOf("t" to "throwIn", "step" to task.step, "cardId" to cardId) }
@@ -250,7 +251,7 @@ class SchneaggoMatch(
         }
 
         private fun notices(random: Random, probability: Double, typicalMillis: Long, input: () -> Map<String, Any?>): BotMove? =
-            if (random.chance(probability)) BotMove(now() + random.humanMillis(typicalMillis), input) else null
+            if (random.chance(probability)) BotMove(now() + random.humanMillis(typicalMillis * botMoveMillis / BOT_MOVE_MS), input) else null
 
         private fun inputOf(decision: SchneaggoDecision): Map<String, Any?> = when (decision) {
             is SchneaggoDecision.Play -> mapOf("t" to "play", "step" to step, "cardId" to decision.card.id, "color" to decision.color.name, "targetSeat" to decision.targetSeat)
@@ -312,12 +313,18 @@ class SchneaggoMatch(
     companion object {
         /** Also the time for people to call, catch and throw in. */
         const val BOT_MOVE_MS = 2_500L
+
+        /** From this many seats on the computer players are faster, else a round takes very long. */
+        const val BIG_GROUP = 10
+        const val BIG_GROUP_BOT_MOVE_MS = 1_500L
+
         const val ROUND_DONE_MS = 6_000L
         const val MATCH_DONE_MS = 3_000L
 
         /** In a row. After that nobody waits for this person any more. */
         const val MAX_MISSED_MOVES = 2
 
+        /** The times are for [BOT_MOVE_MS] and get shorter with it. */
         const val CALLS = 0.85
         const val CALL_MS = 1_200L
         const val THROWS_IN = 0.6

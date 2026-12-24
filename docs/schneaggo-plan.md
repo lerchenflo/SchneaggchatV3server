@@ -14,7 +14,7 @@ Server part of the online card game Schneaggo (`SCHNEAGGO_LIVE`): rules, clock, 
 |---|---|---|---|---|
 | S1 | Draw pile | There is none: every card dealt or drawn is generated at random, as likely as in the 112 (108) cards of the deck. It never runs out. Replaces P3 | user | 2026-12-24 |
 | S2 | Last card "everybody draws" or "hunt" | Takes effect before the points are counted, like +2 and +4 | user | 2026-12-24 |
-| S3 | Pace of the computer players | 2.5 s for every move | user | 2026-12-24 |
+| S3 | Pace of the computer players | 2.5 s for every move, 1.5 s from 10 seats on (a round with 50 seats took 15 minutes) | user | 2026-12-24 |
 | S4 | `joinMatch` | Already built on another device, not pushed yet (checked 2026-12-24). The rules (step 1) don't need it; the match (step 2) starts once it is on `beta` | user | 2026-12-24 |
 | S5 | `call` | Its own input, no `calls` in `play`; `hand.canCall` | app session | 2026-12-24 |
 
@@ -61,7 +61,7 @@ New package `schneaggo`:
 
 ### Clock
 - Person: `moveSeconds` and 1 s for late frames, then the computer draws and passes (a running sum: draws it). After 2 missed moves in a row it plays normally until the person moves, sends `back` or reconnects.
-- Computer players: 2.5 s. They call, catch and throw in within that time, and forget it now and then.
+- Computer players: 2.5 s, from 10 seats on 1.5 s. They call, catch and throw in within that time, and forget it now and then.
 
 ## Compatibility + migration
 Apps without the game show it as "needs an update". Nothing is stored, no migration, no deploy order.
