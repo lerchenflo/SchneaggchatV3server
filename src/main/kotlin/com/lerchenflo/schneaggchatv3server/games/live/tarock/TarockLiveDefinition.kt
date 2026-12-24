@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
@@ -27,6 +28,7 @@ class TarockLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("rounds", listOf("4", "8", "12", "16"), "8", resetsReady = true),
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
+        joinRunningSetting(),
     )
 
     override fun settings(): List<SettingSpec> = specs

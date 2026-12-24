@@ -1,8 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.games.live.blockfall
 
-import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
@@ -41,8 +41,6 @@ class BlockfallMatch(
     private val pieceOrder = mutableListOf<Piece>()
     private var startsAt = 0L
     private var endsAt = 0L
-
-    private val people = players.filterNot { BotIds.isBot(it.id) }
 
     override val tickMillis = 100L
     override val botPlayer = Bots()
@@ -135,6 +133,13 @@ class BlockfallMatch(
 
     override fun isOut(userId: ObjectId): Boolean = playerOf(userId)?.isPlaying == false
 
+    override val botSeats: List<BotSeat> get() = context.botSeats(players.filter { it.isPlaying }.sortedByDescending { it.score }.map { it.id })
+
+    /** The piece falls again from the top. */
+    override fun onSeatTaken(userId: ObjectId) {
+        playerOf(userId)?.fallingSince = maxOf(startsAt, now())
+    }
+
     // ── Time ──
 
     override fun tick(nowMillis: Long) {
@@ -177,7 +182,7 @@ class BlockfallMatch(
 
     private fun finishWhenDecided() {
         // Nobody has to watch bots play it out
-        if (players.count { it.isPlaying } <= 1 || people.none { it.isPlaying }) finish()
+        if (players.count { it.isPlaying } <= 1 || players.none { it.isPlaying && !context.isBot(it.id) }) finish()
     }
 
     private fun finish() {

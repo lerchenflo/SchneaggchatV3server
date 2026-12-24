@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -23,7 +24,7 @@ class SwipeLiveDefinition : LiveGameDefinition {
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 
-    private val specs = listOf(botCountSetting(maxPlayers))
+    private val specs = listOf(botCountSetting(maxPlayers), joinRunningSetting())
 
     override fun settings(): List<SettingSpec> = specs
 

@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.boomgrid
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
@@ -85,6 +86,13 @@ class BoomGridMatch(
         leftIds -= userId.toHexString()
         context.send(userId, snapshotFor(userId.toHexString()))
     }
+
+    private val livingIds: List<String> get() = (round.outcome?.next ?: round.grid).players.filter { it.isAlive }.map { it.userId }
+
+    override fun isOut(userId: ObjectId): Boolean = userId in playerIds && userId.toHexString() !in livingIds
+
+    /** Whoever is alive is as good as the others. */
+    override val botSeats: List<BotSeat> get() = context.botSeats(livingIds.map(::ObjectId))
 
     // ── Rounds ──
 

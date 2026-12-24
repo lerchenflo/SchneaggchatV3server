@@ -3,6 +3,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.schneaggguess
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
@@ -217,6 +218,11 @@ class GuessMatch(
     }
 
     override fun isOut(userId: ObjectId): Boolean = players[userId]?.eliminated == true
+
+    override val botSeats: List<BotSeat> get() = context.botSeats(players.values.filterNot { it.eliminated }.sortedWith(if (isDuel) DUEL_ORDER else POINTS_ORDER).map { it.id })
+
+    /** Viewers see the pins of everybody. */
+    override val canTakeSeatNow: Boolean get() = round?.end != null
 
     // ── Rounds ──
 

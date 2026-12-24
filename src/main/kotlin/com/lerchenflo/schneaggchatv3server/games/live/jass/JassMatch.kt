@@ -223,6 +223,10 @@ class JassMatch(
 
     override fun isLeadAfterPause(): Boolean = phase == JassPhase.PLAYING && round?.let { it.table.isEmpty() && it.tricks.isNotEmpty() } == true
 
+    override fun teamOf(seat: CardSeat): Int? = teams?.get(seat.index)
+
+    override fun pointsOf(seat: CardSeat): Int = teamOf(seat)?.let(totals::get) ?: 0
+
     private fun cardsOf(seat: CardSeat): List<JassCard> = (round?.hands ?: auction()?.cardsInHand)?.get(seat.index).orEmpty()
 
     override fun handFrame(seat: CardSeat): JassFrame.Hand {

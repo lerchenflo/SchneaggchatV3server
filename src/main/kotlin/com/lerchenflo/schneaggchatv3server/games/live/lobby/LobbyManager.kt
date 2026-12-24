@@ -198,6 +198,7 @@ class LobbyManager(
                 is ClientFrame.Chat -> chat(lobbyOf(userId), userId, frame.text)
                 is ClientFrame.CancelStart -> change(userId) { cancelStart(userId) }
                 is ClientFrame.Rematch -> change(userId) { wantRematch(userId) }
+                is ClientFrame.JoinMatch -> joinMatch(lobbyOf(userId), connection, frame.join, ref)
             }
         }
     }
@@ -360,6 +361,33 @@ class LobbyManager(
 
     private fun hasRoomForMatch(): Boolean = lobbies.values.count { it.isBusy } < LiveLimits.MAX_RUNNING_GAMES
 
+    private fun Step.joinMatch(lobby: Lobby, connection: LiveConnection, join: Boolean, ref: String?) {
+        val userId = connection.userId
+        val match = lobby.match
+        when {
+            match == null -> {
+                if (!join) refuse(ErrorCode.WRONG_PHASE, "Nobody waits for a round here")
+                lobby.joinRematch(userId)
+                changed(lobby)
+            }
+            join -> {
+                lobby.requireMayJoinRunning(userId)
+                afterwards += { match.join(userId, connection, ref) }
+            }
+            else -> afterwards += { match.takeJoinBack(userId) }
+        }
+    }
+
+    /** Called by the match under its own lock. */
+    private fun claimSeat(lobby: Lobby, match: RunningMatch, userId: ObjectId): Boolean {
+        var isClaimed = false
+        step {
+            isClaimed = lobby.match === match && lobby.claimSeat(userId)
+            if (isClaimed) changed(lobby)
+        }
+        return isClaimed
+    }
+
     private fun Step.startRematch(lobby: Lobby, time: Long) {
         removeDisconnected(lobby)
         lobby.startRematch(time)
@@ -379,6 +407,7 @@ class LobbyManager(
             now = now,
             present = { presentMembers(lobby) },
             isHost = { userId -> lock.withLock { lobby.hostId == userId } },
+            claimSeat = { match, userId -> claimSeat(lobby, match, userId) },
             onEnd = { match, results, error -> matchEnded(lobby, match, results, error) },
         )
         lobby.run(match)
@@ -427,6 +456,7 @@ class LobbyManager(
                 LobbyPhase.STARTING -> if (time >= (lobby.startsAt ?: time)) launch(lobby)
                 LobbyPhase.RUNNING -> {
                     if (lobby.refreshOutPlayers()) listChanged = true
+                    if (lobby.refreshJoining()) changed(lobby)
                     if (lobby.isAbandoned(time)) {
                         lobby.match?.let { afterwards += { it.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more") } }
                     }

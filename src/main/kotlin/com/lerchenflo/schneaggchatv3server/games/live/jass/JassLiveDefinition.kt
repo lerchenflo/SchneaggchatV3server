@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.bson.types.ObjectId
 import org.springframework.core.annotation.Order
@@ -35,6 +36,7 @@ class JassLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
         SettingSpec.choice("botLevel", JassBotLevel.entries.map { it.name }, JassBotLevel.MEDIUM.name, resetsReady = true),
+        joinRunningSetting(),
     )
 
     override fun settings(): List<SettingSpec> = specs

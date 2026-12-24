@@ -2,9 +2,11 @@ package com.lerchenflo.schneaggchatv3server.games.live.lobby
 
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
+import com.lerchenflo.schneaggchatv3server.games.live.engine.JoinRunning
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningIn
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.KickVoteResult
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
@@ -63,6 +65,12 @@ class Lobby(
 
     /** Those of them who can only watch until the end, as of the last [refreshOutPlayers]. */
     private var outPlayers: Set<ObjectId> = emptySet()
+
+    /** [canJoin] and [waitsToJoin] as of the last [refreshJoining]. */
+    private var joining: Pair<List<ObjectId>, List<ObjectId>> = emptyList<ObjectId>() to emptyList()
+
+    /** The countdown began because everybody wanted to play again. */
+    private var isRematch = false
 
     /** With bots, from the countdown to the end of the results. */
     private var seatsOfMatch = 0
@@ -157,6 +165,63 @@ class Lobby(
     fun refreshOutPlayers(): Boolean {
         val newest = match?.outPlayers.orEmpty()
         return (newest != outPlayers).also { outPlayers = newest }
+    }
+
+    // ── Joining a match or the rematch ──
+
+    /** For whom joining works right now. */
+    val canJoin: List<ObjectId> get() = when {
+        phase == LobbyPhase.RUNNING -> if (match?.hasBotSeats == true) members.values.filter { it.connected && mayJoinRunning(it) }.map { it.userId } - waitsToJoin.toSet() else emptyList()
+        isBeforeRematch && hasFreeSeat -> members.values.filter { it.connected && !it.isPlayer }.map { it.userId }
+        else -> emptyList()
+    }
+
+    /** Who plays from the next round on. */
+    val waitsToJoin: List<ObjectId> get() = match?.waitingUsers.orEmpty().filter(members::containsKey)
+
+    private val isBeforeRematch: Boolean get() = phase == LobbyPhase.ENDED || (phase == LobbyPhase.STARTING && isRematch)
+
+    /** Whoever is out already has a seat. */
+    private fun mayJoinRunning(member: LobbyMember): Boolean = when (joinRunningIn(settings)) {
+        JoinRunning.NOBODY -> false
+        JoinRunning.NEW_VIEWERS -> !member.isPlayer && hasFreeSeat
+        JoinRunning.EVERYONE -> if (member.isPlayer) member.userId in match?.outPlayers.orEmpty() else hasFreeSeat
+    }
+
+    /** True when it changed. */
+    fun refreshJoining(): Boolean {
+        val newest = canJoin to waitsToJoin
+        return (newest != joining).also { joining = newest }
+    }
+
+    fun requireMayJoinRunning(userId: ObjectId) {
+        if (!mayJoinRunning(member(userId))) refuse(ErrorCode.NOT_ALLOWED, "Joining this match is not possible")
+    }
+
+    /** The match has a seat for them. False when they are gone or may not join any more. */
+    fun claimSeat(userId: ObjectId): Boolean {
+        val member = members[userId]?.takeIf { phase == LobbyPhase.RUNNING && it.connected && mayJoinRunning(it) } ?: return false
+        member.role = MemberRole.PLAYER
+        member.choseToWatch = false
+        seatHolders += userId
+        return true
+    }
+
+    /** A viewer plays the rematch and doesn't have to say so again. */
+    fun joinRematch(userId: ObjectId) {
+        val member = member(userId)
+        if (!isBeforeRematch) refuse(ErrorCode.WRONG_PHASE, "Not possible in phase $phase")
+        if (member.isPlayer) refuse(ErrorCode.NOT_ALLOWED, "Already a player")
+        if (!hasFreeSeat) refuse(ErrorCode.NO_FREE_SEAT, "No free seat")
+        definition.startCheck(lobbyPlayers() + LobbyPlayer(userId, team = null), settings)?.let { refuse(it, "The match can't start like this") }
+        member.role = MemberRole.PLAYER
+        member.choseToWatch = false
+        if (phase == LobbyPhase.ENDED) {
+            rematch += userId
+        } else {
+            member.ready = true
+            seatsOfMatch = matchPlayers().size
+        }
     }
 
     fun remove(userId: ObjectId) {
@@ -308,6 +373,7 @@ class Lobby(
         if (current.size > seatLimit) refuse(ErrorCode.TOO_MANY_PLAYERS, "At most $seatLimit players allowed")
         if (current.any { !it.ready || !it.connected }) refuse(ErrorCode.NOT_ALL_READY, "Not every player is ready")
         requireStartable()
+        isRematch = false
         beginCountdown(now)
     }
 
@@ -340,6 +406,7 @@ class Lobby(
     fun startRematch(now: Long) {
         clearResults()
         players.forEach { it.ready = true }
+        isRematch = true
         beginCountdown(now)
     }
 

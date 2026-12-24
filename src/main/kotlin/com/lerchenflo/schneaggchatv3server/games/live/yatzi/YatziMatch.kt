@@ -2,10 +2,12 @@ package com.lerchenflo.schneaggchatv3server.games.live.yatzi
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.TAKEOVER_TURN_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
@@ -108,6 +110,12 @@ class YatziMatch(
     }
 
     override fun isOut(userId: ObjectId): Boolean = playerOf(userId)?.isSkipped == true
+
+    override val botSeats: List<BotSeat> get() = context.botSeats(players.filterNot { it.isSkipped }.sortedByDescending(::totalOf).map { it.userId })
+
+    override fun onSeatTaken(userId: ObjectId) {
+        if (current.userId == userId) turnEndsAt = maxOf(turnEndsAt, now() + TAKEOVER_TURN_MS)
+    }
 
     // ── Turns ──
 

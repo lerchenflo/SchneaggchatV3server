@@ -773,7 +773,7 @@ class LiveLobbyTest {
             """{"type":"setGame","gameId":"TEST"}""", """{"type":"setSettings","settings":{"a":"b"}}""",
             """{"type":"assignTeam","userId":"$id"}""", """{"type":"setReady","ready":true}""", """{"type":"setRole","role":"PLAYER"}""",
             """{"type":"invite","userId":"$id"}""", """{"type":"answerInvite","lobbyId":"$id","accept":true}""",
-            """{"type":"kick","userId":"$id"}""", """{"type":"voteKick","userId":"$id","vote":true}""", """{"type":"game","payload":{"t":"x"}}""",
+            """{"type":"kick","userId":"$id"}""", """{"type":"voteKick","userId":"$id","vote":true}""", """{"type":"joinMatch","join":true}""", """{"type":"game","payload":{"t":"x"}}""",
         )
         val wrong = listOf("null", "[]", "[1]", "{}", "1.5", "99999999999999999999", "\"\"", "\"nope nope\"", "\"${"x".repeat(500)}\"", "\"1\"", "\"true\"")
         valid.forEach { text ->

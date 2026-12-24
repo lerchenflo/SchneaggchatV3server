@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.engine.wantedBots
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.springframework.core.annotation.Order
@@ -36,6 +37,7 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
         SettingSpec.bool("extras", default = true, resetsReady = false),
         SettingSpec.choice("mapSize", MapSize.entries.map { it.name }, MapSize.AUTO.name, resetsReady = true),
         botCountSetting(IoTuning.MAX_SLOTS, default = 3),
+        joinRunningSetting(),
     )
 
     override fun settings(): List<SettingSpec> = specs

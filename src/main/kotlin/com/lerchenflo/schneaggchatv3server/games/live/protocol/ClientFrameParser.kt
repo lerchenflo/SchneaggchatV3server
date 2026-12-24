@@ -54,6 +54,7 @@ object ClientFrameParser {
             "cancelStart" -> ClientFrame.CancelStart
             "toLobby" -> ClientFrame.ToLobby
             "rematch" -> ClientFrame.Rematch
+            "joinMatch" -> ClientFrame.JoinMatch(fields.boolean("join"))
             "game" -> ClientFrame.Game(fields.obj("payload"))
             else -> fields.bad("Unknown type ${type.take(20)}")
         }

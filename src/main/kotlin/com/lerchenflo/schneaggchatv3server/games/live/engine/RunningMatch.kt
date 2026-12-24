@@ -31,6 +31,8 @@ class RunningMatch(
     private val now: () -> Long,
     private val present: () -> Map<ObjectId, LiveConnection>,
     private val isHost: (ObjectId) -> Boolean,
+    /** Makes a viewer a player of the lobby. False when they may not or are gone. */
+    private val claimSeat: (match: RunningMatch, userId: ObjectId) -> Boolean,
     private val onEnd: (match: RunningMatch, results: GameResults?, error: ServerFrame.Error?) -> Unit,
 ) {
     private val lock = ReentrantLock()
@@ -50,6 +52,19 @@ class RunningMatch(
     var chatInsiders: Set<ObjectId>? = null
         private set
 
+    /** Somebody could take over a computer player. Read without the lock. */
+    @Volatile
+    var hasBotSeats = false
+        private set
+
+    /** Who wants to play from the next round on, in the order they asked. Read without the lock. */
+    @Volatile
+    var waitingUsers: Set<ObjectId> = emptySet()
+        private set
+
+    private val seatIds = SeatIds(players.map { it.userId })
+    private val isJoinable = joinRunningIn(settings) != JoinRunning.NOBODY
+
     /** Connections that have the current state. Others get no broadcasts: they could not make sense of them. */
     private val receivers = HashMap<ObjectId, LiveConnection>()
 
@@ -57,8 +72,7 @@ class RunningMatch(
         receivers += present()
         val created = definition.create(context, players, settings, seed)
         game = created
-        val botIds = players.map { it.userId }.filter(BotIds::isBot)
-        bots = created.botPlayer?.let { BotDriver(botIds, it, Random(seed), created::onInput) }
+        bots = created.botPlayer?.let { BotDriver(seatIds::bots, it, Random(seed), created::onInput) }
         created.start()
         // Whoever left between the end of the countdown and now
         players.filter { it.userId !in receivers && !BotIds.isBot(it.userId) }.forEach { created.onDisconnect(it.userId) }
@@ -72,14 +86,14 @@ class RunningMatch(
 
     fun input(userId: ObjectId, connection: LiveConnection, payload: JsonNode, ref: String?) = guarded(connection, ref) {
         val running = game ?: throw LiveRefusal(ErrorCode.NOT_RUNNING, "The match has not started yet")
-        running.onInput(userId, payload)
+        running.onInput(seatIds.seatOf(userId), payload)
     }
 
     /** A new connection of a member, or a new spectator. */
     fun arrive(userId: ObjectId) = guarded {
         val connection = present()[userId] ?: return@guarded
         val running = game ?: return@guarded // launch() takes everybody who is present
-        running.onArrive(userId)
+        running.onArrive(seatIds.seatOf(userId))
         if (!ended) receivers[userId] = connection
     }
 
@@ -87,7 +101,39 @@ class RunningMatch(
     fun disconnect(userId: ObjectId, hasLeft: Boolean) = guarded {
         if (userId in present()) return@guarded
         receivers.remove(userId)
-        if (hasLeft) game?.onLeave(userId) else game?.onDisconnect(userId)
+        waitingUsers -= userId
+        val seatId = seatIds.seatOf(userId)
+        if (hasLeft) game?.onLeave(seatId) else game?.onDisconnect(seatId)
+    }
+
+    /** The user, whom the lobby allows it, takes over a computer player: now, or at the end of the round. */
+    fun join(userId: ObjectId, connection: LiveConnection, ref: String?) = guarded(connection, ref) {
+        val running = game ?: throw LiveRefusal(ErrorCode.NOT_RUNNING, "The match has not started yet")
+        if (running.botSeats.isEmpty()) throw LiveRefusal(ErrorCode.NO_FREE_SEAT, "No computer player is left")
+        waitingUsers += userId
+    }
+
+    fun takeJoinBack(userId: ObjectId) = guarded { waitingUsers -= userId }
+
+    private fun seatWaiting(running: LiveGame) {
+        if (waitingUsers.isEmpty() || !running.canTakeSeatNow) return
+        val waiting = waitingUsers
+        waitingUsers = emptySet()
+        waiting.filter { it in receivers }.forEach { userId ->
+            val seat = running.botSeats.toTakeOver()
+            when {
+                seat == null -> context.sendError(userId, ErrorCode.NO_FREE_SEAT.name, "No computer player is left")
+                claimSeat(this, userId) -> takeOver(running, seat, userId)
+            }
+        }
+    }
+
+    private fun takeOver(running: LiveGame, seat: BotSeat, userId: ObjectId) {
+        seat.give(userId)
+        seatIds.add(userId)
+        running.onSeatTaken(seatIds.seatOf(userId))
+        val informed = if (running.isStateForAllAfterTakeover) receivers.keys.toList() else listOf(userId)
+        informed.forEach { running.onArrive(seatIds.seatOf(it)) }
     }
 
     /** Ends the match without telling anybody: its lobby is gone. */
@@ -118,8 +164,10 @@ class RunningMatch(
             try {
                 action()
                 game?.let { running ->
-                    outPlayers = players.map { it.userId }.filter(running::isOut).toSet()
+                    if (!ended) seatWaiting(running)
+                    outPlayers = seatIds.all.filter(running::isOut).map(seatIds::userIn).toSet()
                     chatInsiders = running.chatInsiders()
+                    hasBotSeats = isJoinable && running.botSeats.isNotEmpty()
                 }
             } catch (e: LiveRefusal) {
                 sender?.send(ServerFrame.Error(e.code.name, e.message.orEmpty(), ref))
@@ -136,21 +184,28 @@ class RunningMatch(
         override fun broadcast(payload: Any) = broadcastTo(payload) { true }
 
         override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
-            val chosen = receivers.filterKeys(isFor).values
+            val chosen = receivers.filterKeys { isFor(seatIds.seatOf(it)) }.values
             if (chosen.isEmpty()) return
-            val text = Json.mapper.writeValueAsString(ServerFrame.Game(lobbyId, payload))
+            val text = textOf(payload)
             chosen.forEach { it.sendText(text) }
         }
 
         override fun send(userId: ObjectId, payload: Any) {
-            present()[userId]?.send(ServerFrame.Game(lobbyId, payload))
+            present()[seatIds.userIn(userId)]?.sendText(textOf(payload))
         }
+
+        private fun textOf(payload: Any): String = seatIds.shown(Json.mapper.writeValueAsString(ServerFrame.Game(lobbyId, payload)))
 
         override fun sendError(userId: ObjectId, code: String, message: String) {
-            present()[userId]?.send(ServerFrame.Error(code, message, currentRef))
+            present()[seatIds.userIn(userId)]?.send(ServerFrame.Error(code, message, currentRef))
         }
 
-        override fun isHost(userId: ObjectId): Boolean = this@RunningMatch.isHost(userId)
+        override fun isHost(userId: ObjectId): Boolean = this@RunningMatch.isHost(seatIds.userIn(userId))
+
+        override fun isBot(userId: ObjectId): Boolean = BotIds.isBot(seatIds.userIn(userId))
+
+        override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> =
+            bestFirst.filter(::isBot).map { seatId -> BotSeat { userId -> seatIds.handOver(seatId, userId) } }
 
         override fun <T> runInBackground(work: () -> T, then: (T) -> Unit) {
             scheduler.background.execute {
@@ -161,9 +216,10 @@ class RunningMatch(
 
         override fun finish(matchEnd: Any, scores: List<ServerScore>) {
             broadcast(matchEnd)
+            val summary = Json.mapper.readTree(seatIds.shown(Json.mapper.writeValueAsString(matchEnd)))
             // Whoever plays against bots chooses how hard it gets, so it counts for no highscore
             val counted = if (players.any { BotIds.isBot(it.userId) }) emptyList() else scores
-            end(GameResults(matchEnd, counted), error = null)
+            end(GameResults(summary, counted), error = null)
         }
 
         override fun abort(code: String, message: String) = this@RunningMatch.abort(code, message)

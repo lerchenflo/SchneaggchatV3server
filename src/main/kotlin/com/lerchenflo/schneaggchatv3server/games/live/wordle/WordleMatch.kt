@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.wordle
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
@@ -145,6 +146,11 @@ class WordleMatch(
         context.send(userId, rowsOf(player))
     }
 
+    override val botSeats: List<BotSeat> get() = context.botSeats(players.sortedWith(ORDER).map { it.id })
+
+    /** Viewers know the letters of everybody. */
+    override val canTakeSeatNow: Boolean get() = isRoundOver
+
     // ── Rounds ──
 
     override fun tick(nowMillis: Long) {
@@ -204,10 +210,8 @@ class WordleMatch(
     }
 
     /** Most points first, then less time; players who are equal in both share a place. */
-    private fun standings(): List<WordleFrame.Standing> {
-        val order = compareByDescending<Player> { it.points }.thenBy { it.totalMillis }
-        return players.ranked(order) { player, place -> WordleFrame.Standing(player.hex, place, player.points, player.totalMillis) }
-    }
+    private fun standings(): List<WordleFrame.Standing> =
+        players.ranked(ORDER) { player, place -> WordleFrame.Standing(player.hex, place, player.points, player.totalMillis) }
 
     // ── Bots ──
 
@@ -265,6 +269,7 @@ class WordleMatch(
         private const val BOT_CARELESS = 0.45
         private const val BOT_WATCHES_OTHERS = 0.12
 
+        private val ORDER = compareByDescending<Player> { it.points }.thenBy { it.totalMillis }
         private val SPEED_BONUS = listOf(3, 2, 1)
         private val FIVE_LETTERS = Regex("[A-Z]{$WORDLE_LETTERS}")
 

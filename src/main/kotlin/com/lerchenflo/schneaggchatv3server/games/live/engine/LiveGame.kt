@@ -39,6 +39,20 @@ interface LiveGame {
      * the others outside: they know secrets. Null when this game has no such secrets.
      */
     fun chatInsiders(): Set<ObjectId>? = null
+
+    // ── Joining a running match ──
+
+    /** Computer players who are still in, best first. */
+    val botSeats: List<BotSeat> get() = emptyList()
+
+    /** False while a round runs in which a viewer knows more than the players: they wait for its end. */
+    val canTakeSeatNow: Boolean get() = true
+
+    /** [userId] has just taken over a computer player. The state goes out after this. */
+    fun onSeatTaken(userId: ObjectId) {}
+
+    /** False: the others see who took over in the next [tick], only the new player needs the whole state. */
+    val isStateForAllAfterTakeover: Boolean get() = true
 }
 
 interface LiveGameContext {
@@ -51,6 +65,12 @@ interface LiveGameContext {
     fun send(userId: ObjectId, payload: Any)
 
     fun sendError(userId: ObjectId, code: String, message: String)
+
+    /** For games whose computer players have an id from [BotIds]: the seats of those among [bestFirst]. The game keeps the id for the seat. */
+    fun botSeats(bestFirst: List<ObjectId>): List<BotSeat>
+
+    /** No person sits there right now. */
+    fun isBot(userId: ObjectId): Boolean
 
     /** The host of the lobby right now, who may also be a spectator. */
     fun isHost(userId: ObjectId): Boolean

@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.maze
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
@@ -44,7 +45,7 @@ class MazeMatch(
     }
 
     /** In a random order: it says who runs first. */
-    private val players = playerIds.shuffled(random).map(::Player)
+    private val players = playerIds.shuffled(random).map(::Player).toMutableList()
     private lateinit var round: MazeRound
     private var roundNumber = 0
     private var lastRoundEnd: MazeFrame.RoundEnd? = null
@@ -85,6 +86,17 @@ class MazeMatch(
         playerOf(userId)?.presence?.back()
         context.send(userId, snapshot())
     }
+
+    /** Computer ghosts have no points, so whoever takes one begins with none. */
+    override val botSeats: List<BotSeat> get() = round.actors.filter { !it.isRunner && it.userId == null }.map { ghost ->
+        BotSeat { userId ->
+            ghost.takeOver(userId.toHexString())
+            players += Player(userId).also { it.actor = ghost }
+        }
+    }
+
+    /** After a round there are no ghosts to take until the next one begins. */
+    override val canTakeSeatNow: Boolean get() = !isRoundOver
 
     // ── Rounds ──
 

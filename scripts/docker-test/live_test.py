@@ -1685,6 +1685,46 @@ def vote_kick(host, second, third, watcher):
     equal(host.ask(type='voteKick', userId=second.id, vote=True), 'TOO_FEW_PLAYERS', 'vote: not with two players')
 
 
+def join_match(host, second, third):
+    """A viewer takes over a computer player of a running match, another one plays the rematch."""
+    for player in (host, second, third):
+        player.connect()
+    check('joinMatch' in host.wait_type('welcome')['features'], 'join: the server tells that it can do it')
+    lobby_id = make_lobby(host)
+    host.socket.send(type='setGame', gameId='TIC_TAC_TOE_LIVE')
+    host.wait_lobby(lambda l: l['gameId'] == 'TIC_TAC_TOE_LIVE')
+    equal(host.lobby()['settings'].get('joinRunning'), 'NEW_VIEWERS', 'join: the default')
+    host.socket.send(type='setSettings', settings={'botCount': '1', 'bestOf': '1'})
+    host.wait_lobby(lambda l: l['botCount'] == 1)
+    for viewer in (second, third):
+        viewer.socket.send(type='joinLobby', lobbyId=lobby_id, asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    equal(second.ask(type='joinMatch', join=True), 'WRONG_PHASE', 'join: not before the match')
+    equal(second.ask(type='joinMatch', join='yes'), 'BAD_MESSAGE', 'join: a text instead of true')
+    host.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
+    host.socket.send(type='start')
+    check(second.wait_lobby(lambda l: sorted(l['canJoin']) == sorted([second.id, third.id]), 10), 'join: both viewers can')
+    equal(host.ask(type='joinMatch', join=True), 'NOT_ALLOWED', 'join: not when already playing')
+    mark = frame_mark(host)
+    second.socket.send(type='joinMatch', join=True)
+    check(all(p.wait_lobby(lambda l: {m['userId']: m['role'] for m in l['members']}[second.id] == 'PLAYER' and not l['canJoin'], 5) for p in (host, second, third)),
+          'join: everybody sees the new player, no seat is left')
+    state = host.wait_game('state', 5, start=mark)
+    equal(sorted(seat['userId'] for seat in state['seats']), sorted([host.id, second.id]), 'join: in the seat of the computer player')
+    check(third.ask(type='joinMatch', join=True) in ('NO_FREE_SEAT', 'NOT_ALLOWED'), 'join: too late')
+    second.ask_game(t='resign')
+    end = third.wait_game('matchEnd', 5)
+    equal(end and end['winnerId'], host.id, 'join: the new player resigns')
+    equal(third.ask(type='joinMatch', join=True), 'NO_FREE_SEAT', 'join: two people play the rematch already')
+    second.socket.send(type='leaveLobby')
+    check(third.wait_lobby(lambda l: l['canJoin'] == [third.id], 5), 'join: a free seat for the rematch')
+    third.socket.send(type='joinMatch', join=True)
+    check(host.wait_lobby(lambda l: l['rematch'] == [third.id], 5), 'join: the viewer wants the rematch')
+    host.socket.send(type='rematch')
+    check(host.wait_lobby(lambda l: l['phase'] == 'RUNNING', 10), 'join: the rematch runs')
+
+
 def main():
     for _ in range(180):
         try:
@@ -1699,14 +1739,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 143)]
+    names = [f'live{i}' for i in range(1, 146)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

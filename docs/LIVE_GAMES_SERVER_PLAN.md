@@ -23,6 +23,7 @@ Changes while building:
 - **`GET /games/live/overview`** (login token) -> `{ playersOnline, openLobbies, runningMatches }`: connected people in a lobby or match, lobbies the user may see and whose match has not started, all matches of the server.
 - **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. `hillFactor` is 1 (slower hills are not built).
 - **Out players, bot takeover, votes (2026-12-24).** Contract in [live-lobby-rules-plan.md](live-lobby-rules-plan.md): `chat.outOnly`, `respawn` = `BOT` with the feed event `BOT_TAKEN`, `firstRoundTrumpOnly` in Jass, `voteKick` with `LobbyState.kickVotes` and `kickVoteEnded`.
+- **Joining a running match (2026-12-24).** Contract in [join-running-game-plan.md](join-running-game-plan.md): feature `joinMatch`, client frame `joinMatch`, setting `joinRunning`, `lobby.canJoin` and `lobby.waitsToJoin`. A viewer takes over a computer player, or plays the rematch.
 - **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`, `boomGridSize`. An app does the same in `hello.features` (optional, at most 50 short texts), so far only `boomGridSize`. Client frame `time { id }` is answered with `time { id, serverTime }`.
 - `steer` takes optional `x` and `y` (tile units, both or none): where the app has its own snail. The server's snail then follows these positions instead of driving by itself. It never gets faster, enters every tile on the way and stays out of rocks. Reports more than 5 tiles apart, an app more than 500 ms behind or one that stands still: the server drives on by `angle`, until a report is ahead of its snail and near it. All numbers: `IoTuning`.
 - **Computer players (2026-12-23).** Setting `botCount`, CHOICE `"0"` to `"<maxPlayers - 1>"`, resets ready, default `"0"`, Schneagg.io `"3"` (replaces `fillWithBots`). In Schneagg.io, Tic Tac Toe, Four in a Row, Stack Tower, Odd One Out, Wordle, Yatzi, Boom Grid, Schneaggguess, chess, Blockfall and Swipe. Jass, Tarock and Maze keep their own setting; Undercover, Who wrote it? and Salt! have none.
@@ -155,6 +156,7 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
 | `kick` | `userId` | host | kicked user can't rejoin this lobby; not in phase RUNNING |
 | `voteKick` | `userId`, `vote: Boolean` | player | vote against a member, or take the own vote back |
+| `joinMatch` | `join: Boolean` | viewer, or a player who is out | take over a computer player, or play the rematch; false takes a waiting join back |
 | `suggestGame` | `gameId: String?` | member | null clears own suggestion |
 | `chat` | `text` (1 to 200 characters, one line) | member, in every phase | everybody in the lobby gets `chat` with `lobbyId`, `userId`, `text`, `outOnly`; not stored |
 | `start` | - | host, all humans ready | -> STARTING |
@@ -183,7 +185,8 @@ LobbyListItem   { lobbyId, gameId, hostId, visibility, phase, players: Int, maxP
                   spectators: Int, joinAs: PLAYER | SPECTATOR | NONE, invited: Boolean }
 LobbyState      { lobbyId, version: Long, gameId, visibility, hostId, phase, startsAt: Long?,
                   settings: {key: value}, members: [Member], maxPlayers: Int, botCount: Int,
-                  invites: [Invite], suggestions: [{userId, gameId}], results: {...}? }
+                  invites: [Invite], suggestions: [{userId, gameId}], results: {...}?,
+                  canJoin: [userId], waitsToJoin: [userId] }
 Member          { userId, role: PLAYER | SPECTATOR, ready, team: Int?, connected, joinedAt }
 Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 ```

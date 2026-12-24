@@ -146,6 +146,11 @@ class TarockMatch(
 
     override fun isLeadAfterPause(): Boolean = pause == null && round.phase == TarockPhase.PLAYING && round.table.isEmpty() && round.tricks.isNotEmpty()
 
+    /** They change with every round. */
+    override fun teamOf(seat: CardSeat): Int? = null
+
+    override fun pointsOf(seat: CardSeat): Int = totals[seat.index]
+
     override fun handFrame(seat: CardSeat): TarockFrame.Hand {
         val own = round.takeIf { seat === (currentSeat() ?: earlyLeader()) }
         return TarockFrame.Hand(

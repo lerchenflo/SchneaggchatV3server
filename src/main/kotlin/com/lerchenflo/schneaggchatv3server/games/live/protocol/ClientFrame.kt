@@ -34,6 +34,8 @@ sealed interface ClientFrame {
     data object CancelStart : ClientFrame
     data object ToLobby : ClientFrame
     data object Rematch : ClientFrame
+    /** A viewer wants to play: for a computer player of the running match, or in the next match. [join] false takes a waiting join back. */
+    data class JoinMatch(val join: Boolean) : ClientFrame
     data class Game(val payload: JsonNode) : ClientFrame
 }
 

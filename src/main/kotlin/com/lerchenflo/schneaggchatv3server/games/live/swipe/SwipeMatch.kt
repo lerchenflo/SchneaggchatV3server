@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.swipe
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
@@ -119,6 +120,10 @@ class SwipeMatch(
     }
 
     override fun isOut(userId: ObjectId): Boolean = players[userId]?.isAlive == false
+
+    override val botSeats: List<BotSeat> get() = context.botSeats(alive.sortedWith(compareByDescending<Player> { it.rightRounds }.thenBy(nullsLast()) { it.bestReaction }).map { it.id })
+
+    override val canTakeSeatNow: Boolean get() = round.end != null
 
     // ── Rounds ──
 

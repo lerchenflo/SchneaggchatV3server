@@ -2,10 +2,12 @@ package com.lerchenflo.schneaggchatv3server.games.live.turnbased
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.TAKEOVER_TURN_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -98,6 +100,12 @@ class TurnMatch<Position : Any>(
             context.broadcast(state())
         }
         context.send(userId, state())
+    }
+
+    override val botSeats: List<BotSeat> get() = context.botSeats(seats.sortedByDescending { it.wins }.map { it.userId })
+
+    override fun onSeatTaken(userId: ObjectId) {
+        if (roundOver == null && seats[rules.currentSeat(position)].userId == userId) turnEndsAt = maxOf(turnEndsAt, now() + TAKEOVER_TURN_MS)
     }
 
     // ── Time ──

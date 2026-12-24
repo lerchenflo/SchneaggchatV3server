@@ -56,6 +56,8 @@ fun Lobby.toState() = ServerFrame.LobbyState(
             expiresAt = vote.expiresAt,
         )
     },
+    canJoin = canJoin.map { it.toHexString() },
+    waitsToJoin = waitsToJoin.map { it.toHexString() },
 )
 
 fun Lobby.toListItem(viewerId: ObjectId, contacts: LiveContacts, features: Set<String>, now: Long) = LobbyListItem(

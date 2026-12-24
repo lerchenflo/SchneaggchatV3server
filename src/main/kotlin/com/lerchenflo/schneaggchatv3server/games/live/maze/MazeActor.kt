@@ -43,6 +43,12 @@ class MazeActor(val id: Int, userId: String?, val isRunner: Boolean, val home: I
 
     fun standing(tile: Int, at: Long) = MazeStep(id, tile, tile, at, millis = 0, isWrap = false)
 
+    /** A person plays this ghost from now on. */
+    fun takeOver(user: String) {
+        userId = user
+        wanted = null
+    }
+
     /** The computer plays from now on. */
     fun replace() {
         userId = null

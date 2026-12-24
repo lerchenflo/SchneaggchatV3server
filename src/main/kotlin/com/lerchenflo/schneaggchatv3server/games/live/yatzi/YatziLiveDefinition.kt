@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -26,6 +27,7 @@ class YatziLiveDefinition : LiveGameDefinition {
     private val specs = listOf(
         SettingSpec.choice("moveSeconds", listOf("30", "60", "90"), "60", resetsReady = true),
         botCountSetting(maxPlayers),
+        joinRunningSetting(),
     )
 
     override fun settings(): List<SettingSpec> = specs

@@ -44,6 +44,10 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
         /** Players who want to play again, only in phase ENDED. */
         val rematch: List<String>,
         val kickVotes: List<KickVoteState>,
+        /** Viewers, and players who are out, for whom `joinMatch` works right now. */
+        val canJoin: List<String>,
+        /** Who gets the seat of a computer player at the end of the round. */
+        val waitsToJoin: List<String>,
     ) : ServerFrame("lobby")
 
     data class LobbyLeft(val lobbyId: String, val reason: LeaveReason) : ServerFrame("lobbyLeft")

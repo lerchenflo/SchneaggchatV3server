@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.tower
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
@@ -105,6 +106,13 @@ class TowerMatch(
         context.send(userId, snapshot)
     }
 
+    override val botSeats: List<BotSeat> get() = context.botSeats(players.sortedWith(ORDER).map { it.id })
+
+    /** The new player gets the bar from its start. */
+    override fun onSeatTaken(userId: ObjectId) {
+        turn?.takeIf { it.player.id == userId }?.let { slide(it.player, TURN_LEAD_MS) }
+    }
+
     // ── Turns ──
 
     override fun tick(nowMillis: Long) {
@@ -125,9 +133,11 @@ class TowerMatch(
         startTurn(leadMillis)
     }
 
-    private fun startTurn(leadMillis: Long) {
+    private fun startTurn(leadMillis: Long) = slide(choosePlayer(), leadMillis)
+
+    private fun slide(player: Player, leadMillis: Long) {
         val startsAt = now() + leadMillis
-        val next = Turn(++turnNumber, choosePlayer(), tower.nextBar, startsAt, startsAt + turnMillis)
+        val next = Turn(++turnNumber, player, tower.nextBar, startsAt, startsAt + turnMillis)
         turn = next
         context.broadcast(TowerFrame.NextBar(towerNumber, barFrame(next)))
     }

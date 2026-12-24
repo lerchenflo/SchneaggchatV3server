@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -27,6 +28,7 @@ class WordleLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("rounds", listOf("1", "3", "5"), "3", resetsReady = true),
         SettingSpec.choice("roundSeconds", listOf("60", "120", "180", "300"), "120", resetsReady = true),
         botCountSetting(maxPlayers),
+        joinRunningSetting(),
     )
 
     override fun settings(): List<SettingSpec> = specs
