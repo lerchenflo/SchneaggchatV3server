@@ -194,10 +194,11 @@ class Player:
 
     def wait_lobby(self, test, timeout=10):
         """Waits until a lobby state passes the test; looks at the newest one first."""
+        seen = len(self.socket.frames)
         newest = self.lobby()
         if newest and test(newest):
             return newest
-        return self.socket.wait(lambda f: f['type'] == 'lobby' and test(f), timeout, start=len(self.socket.frames))
+        return self.socket.wait(lambda f: f['type'] == 'lobby' and test(f), timeout, start=seen)
 
 
 def place_of(photo, skill):
