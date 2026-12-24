@@ -47,10 +47,15 @@ import kotlin.time.Instant
  */
 class AuthServiceTokenRotationTest {
 
+    private val oldSecret = "old-unit-test-secret-with-at-least-32-bytes-of-entropy!"
     private val jwtService = JwtService(
         jwtSecret = "unit-test-secret-with-at-least-32-bytes-of-entropy!",
+        oldJwtSecret = oldSecret,
         apnsDebug = false,
     )
+
+    /** The server before the secret was changed. */
+    private val jwtServiceBefore = JwtService(jwtSecret = oldSecret, oldJwtSecret = "", apnsDebug = false)
 
     private val userLookupService = mockk<UserLookupService>()
     private val hashEncoder = mockk<HashEncoder>()
@@ -128,7 +133,7 @@ class AuthServiceTokenRotationTest {
         val pair = authService.refresh(oldToken, "Test device", AuthController.DEVICETYPE.ANDROID)
 
         assertTrue(jwtService.validateAccessToken(pair.accessToken))
-        assertTrue(jwtService.validateRefreshToken(pair.refreshToken))
+        assertEquals(false, jwtService.readRefreshToken(pair.refreshToken)?.signedWithOldSecret)
         assertNotEquals(oldToken, pair.refreshToken)
 
         // The rotation must move the presented hash into previousHashedToken and store the new
@@ -212,6 +217,67 @@ class AuthServiceTokenRotationTest {
         assertEquals(401, ex.statusCode.value())
     }
 
+    // ------------------------------------------------------------------ changed secret
+
+    @Test
+    @DisplayName("After a change of the secret a refresh with an old token returns tokens signed with the new one")
+    fun refreshAcceptsOldSecret() {
+        val oldToken = jwtServiceBefore.generateRefreshToken(userId.toHexString())
+        every {
+            mongoTemplate.findAndModify(any(), any(), any(), RefreshToken::class.java)
+        } returns sessionRow(hashedToken = hash(oldToken))
+
+        val pair = authService.refresh(oldToken, "Test device", AuthController.DEVICETYPE.ANDROID)
+
+        assertTrue(jwtService.validateAccessToken(pair.accessToken))
+        assertEquals(false, jwtService.readRefreshToken(pair.refreshToken)?.signedWithOldSecret)
+    }
+
+    @Test
+    @DisplayName("A token made up with the old secret is refused, no session row knows it")
+    fun refreshRejectsForgedOldSecretToken() {
+        val forged = jwtServiceBefore.generateRefreshToken(userId.toHexString())
+        every { mongoTemplate.findAndModify(any(), any(), any(), RefreshToken::class.java) } returns null
+        every { refreshTokenRepository.findByUserIdAndPreviousHashedToken(userId, hash(forged)) } returns emptyList()
+
+        val ex = assertThrows<ResponseStatusException> {
+            authService.refresh(forged, "Test device", AuthController.DEVICETYPE.ANDROID)
+        }
+        assertEquals(401, ex.statusCode.value())
+    }
+
+    @Test
+    @DisplayName("The old secret counts for refresh tokens only")
+    fun oldSecretOnlyForRefreshTokens() {
+        val id = userId.toHexString()
+        assertFalse(jwtService.validateAccessToken(jwtServiceBefore.generateAccessToken(id)))
+        assertNull(jwtService.readRefreshToken(jwtServiceBefore.generateAccessToken(id)))
+        assertNull(jwtService.validateEmailToken(jwtServiceBefore.generateEmailToken(id, "a@b.at")))
+        assertNull(jwtService.validateDelAccConfirmToken(jwtServiceBefore.generateDelAccConfirmToken(id, "a@b.at")))
+        assertNull(jwtService.validatePasswordResetToken(jwtServiceBefore.generatePasswordResetToken(id, "a@b.at", "hashed-pw")))
+    }
+
+    @Test
+    @DisplayName("Without an old secret its refresh tokens are refused")
+    fun oldSecretRemoved() {
+        val current = JwtService(jwtSecret = "unit-test-secret-with-at-least-32-bytes-of-entropy!", oldJwtSecret = "", apnsDebug = false)
+        assertNull(current.readRefreshToken(jwtServiceBefore.generateRefreshToken(userId.toHexString())))
+    }
+
+    @Test
+    @DisplayName("Logout with an old secret's token ends sessions only when a session row knows the token")
+    fun logoutWithOldSecret() {
+        val token = jwtServiceBefore.generateRefreshToken(userId.toHexString())
+
+        every { deviceSessions.hasRefreshToken(userId, hash(token)) } returns false
+        authService.logout(token, allDevices = true, notificationToken = null, isAndroid = null, authenticatedUserId = null)
+        verify(exactly = 0) { deviceSessions.endAll(any()) }
+
+        every { deviceSessions.hasRefreshToken(userId, hash(token)) } returns true
+        authService.logout(token, allDevices = true, notificationToken = null, isAndroid = null, authenticatedUserId = null)
+        verify(exactly = 1) { deviceSessions.endAll(userId) }
+    }
+
     // ------------------------------------------------------------------ login
 
     @Test
@@ -231,7 +297,7 @@ class AuthServiceTokenRotationTest {
 
         val pair = authService.login("testuser", "pw", "Test device", AuthController.DEVICETYPE.ANDROID)
 
-        assertTrue(jwtService.validateRefreshToken(pair.refreshToken))
+        assertEquals(false, jwtService.readRefreshToken(pair.refreshToken)?.signedWithOldSecret)
         // In-place rotation -> no second row for the same device
         verify(exactly = 0) { refreshTokenRepository.save(any()) }
         assertEquals(existing.id.toHexString(), jwtService.getSessionIdFromToken(pair.accessToken))
