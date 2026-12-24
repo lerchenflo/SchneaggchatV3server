@@ -74,8 +74,10 @@ springBoot {
 }
 
 kotlin {
+    // With the default of 512 MB the compiler runs out of memory, shown as "Couldn't transform method node"
+    kotlinDaemonJvmArgs = listOf("-Xmx2g")
     compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+        freeCompilerArgs.addAll("-Xjsr305=strict")
     }
 }
 

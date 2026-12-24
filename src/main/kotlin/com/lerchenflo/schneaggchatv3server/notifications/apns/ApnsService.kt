@@ -129,7 +129,7 @@ class ApnsService(
         when (reason) {
             // Not TopicDisallowed: that is our APNs setup, and deleting working tokens would stop the pushes for good
             "Unregistered", "ExpiredToken", "BadDeviceToken", "DeviceTokenNotForTopic" -> deviceDirectory.clearPushToken(target.token)
-            else -> AppLogger.warn("[APNs] Rejected: $reason for token ${target.token}", user = target.userId, tag = "send_apns_rejected")
+            else -> AppLogger.warn("[APNs] Rejected: $reason, token kept", user = target.userId, tag = "send_apns_rejected")
         }
     }
 
