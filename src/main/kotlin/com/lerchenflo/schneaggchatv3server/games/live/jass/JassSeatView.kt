@@ -12,7 +12,7 @@ class JassSeatView(private val round: JassRound) {
     private val ownLaidAway = if (seat == round.starter) round.laidAway else emptyList()
 
     /** The others hold them, or they are laid away. */
-    val unseen: Set<JassCard> = jassDeckFor(round.hands.size).toHashSet().also { cards ->
+    val unseen: Set<JassCard> = jassDeckFor(round.hands.size).toMutableSet().also { cards ->
         cards.removeAll(hand.toSet())
         round.tricks.forEach { cards.removeAll(it.cards.toSet()) }
         cards.removeAll(round.table.toSet())
