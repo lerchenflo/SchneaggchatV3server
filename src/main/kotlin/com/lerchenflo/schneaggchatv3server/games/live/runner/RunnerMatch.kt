@@ -449,7 +449,9 @@ class RunnerMatch(
         private const val LOOK_AHEAD = 75.0
         private const val KEPT_BEHIND = 40.0
         private const val BOT_THROWS_PER_TICK = 0.02
-        private const val BOT_PUSHES_PER_TICK = 0.02
+
+        /** About every eight seconds when somebody is in reach. */
+        private const val BOT_PUSHES_PER_TICK = 0.006
 
         const val OUT = "OUT"
         const val BAD_MOVE = "BAD_MOVE"

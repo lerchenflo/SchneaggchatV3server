@@ -80,7 +80,7 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         val at = nextRow
         val speed = pace.speedAt(at)
         val pause = (at - rowEnd) / speed
-        val cells = cellsAt(at, maxChanges = ((pause - PASS_SECONDS) / CHANGE_SECONDS).toInt())
+        val cells = cellsAt(at, maxChanges = ((pause - PASS_SECONDS) / CHANGE_SECONDS).toInt().coerceAtMost(MOST_CHANGES))
         addCoinsBefore(at, cells)
         addItemBefore(at)
         rowEnd = at
@@ -197,6 +197,9 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
 
         /** From each lane there is a way with one lane change in this time. */
         const val CHANGE_SECONDS = 0.6
+
+        /** An open lane farther away is overlooked too easily. */
+        private const val MOST_CHANGES = 2
 
         /** For the jump or duck itself. */
         private const val PASS_SECONDS = 0.35

@@ -310,8 +310,9 @@ class LiveRunnerTest {
         val collected = watcher.games("collected").single()
         assertEquals(listOf(3, 30), listOf(collected.number("coins"), collected.number("points")))
         ben.push("RIGHT")
-        val id = reach(lane = 2, setOf("BLOCK", "LOW", "HIGH"))
-        anna.hit(id, epoch = watcher.games("push").count { !it.get("toId").isNull && it.text("toId") == anna.hex })
+        assertEquals(3, watcher.games("push").single().number("toLane"))
+        val id = reach(lane = 3, setOf("BLOCK", "LOW", "HIGH"))
+        anna.hit(id, epoch = 1)
         assertEquals(0, watcher.games("hit").last { it.text("userId") == anna.hex }.number("points"), "never below 0")
         repeat(100) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
         assertEquals(1, places()[ben.hex])
@@ -337,9 +338,9 @@ class LiveRunnerTest {
 
     @Test
     fun `computer players run, push and lose some time`() {
-        startMatch(anna, settings = """{"botCount":"4"}""")
+        startMatch(anna, settings = """{"botCount":"4","mode":"POINTS","seconds":"180"}""")
         val bots = (1..4).map { BotIds.of(it).toHexString() }.toSet()
-        repeat(310) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
+        repeat(182) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
         val standings = end.get("standings").toList()
         assertTrue(standings.filter { it.text("userId") in bots }.all { it.number("coins") > 0 && it.number("metres") > 200 }, "$standings")
         assertEquals(setOf("LANE", "JUMP", "DUCK"), watcher.games("moved").map { it.text("kind") }.toSet())
