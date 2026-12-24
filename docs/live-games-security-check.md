@@ -48,5 +48,15 @@ set by hand. A friend of both can still invite a blocked person into the lobby: 
 LOW, left as it is: a guess that contains the word is right, so somebody can write up to nine short words in one guess, and only the frame limit stops a
 program that tries the whole list.
 
+## Schneagg Rodeo online (2026-12-24)
+
+| Input | Checked | Verdict |
+|---|---|---|
+| `ride`, `charge`, `struck`, `out` | only for the sender's own run; `ride` names have a pattern, points may not fall or rise faster than possible | secure |
+| `attack` | needs a charge, the target is another rider of this match, at most 2 on their way to one rider | secure |
+
+LOW, left as it is: the run happens on the phone, so a changed app can claim points, distance and charges within the rough limits, never report `out`, and
+ignore attacks. Nothing of it counts for a highscore.
+
 Also seen, older than the live games: comments in `SecurityConfig` explain why `/chefdev.html` and some dispatcher types are open.
 Listed because every opening that needs a comment should be looked at once by the owner.
