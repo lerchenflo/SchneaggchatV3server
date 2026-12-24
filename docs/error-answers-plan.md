@@ -23,12 +23,12 @@ Limit of this: the GitHub repository is public, so routes and fields can still b
 - `util/RequireOrLog.kt`: all its texts are "you may not do this" refusals, so it throws the new exception and stays as it is for callers.
 - `chat/ChatError.kt`: the `CHAT_*` codes are the contract with the app, they keep their body.
 - `RequestLogContext.failureReason` and `AppLogger` already store the reason of every failed request.
-- New, for every later feature: `UserMistakeException(status, text)` and `requireAllowed(condition, status) { text }` in `util/UserMistake.kt`.
+- New, for every later feature, in `util/RequireOrLog.kt`: `requireAllowed(condition) { text }` (400) and `refuse(status, text)`. Their exceptions carry the marker `UserMistake` but stay an `IllegalArgumentException` and a `ResponseStatusException`, because four services and many tests catch those types.
 
 ## Design
 | Case | Status | Body |
 |---|---|---|
-| `UserMistakeException`, `requireOrLog`, `CHAT_*` | as today | the text |
+| `UserMistake` (`requireAllowed`, `refuse`, `requireOrLog`, `CHAT_*`) | as today | the text |
 | Wrong login | 401 | `Invalid credentials` (as today) |
 | Same entry changed at the same time | 409 | the text (as today) |
 | `require`, library `IllegalArgumentException` | 400 | empty |
@@ -56,7 +56,7 @@ Texts that keep their body (each step's diff shows the final list):
 - 404 and 409 still tell that something exists or not; that is the status code and stays.
 
 ## Steps
-1. New exception and helper, handler answers it, `requireOrLog` and `chatError` use it, unit test. 5 files. Check: compile. No visible change.
+1. ✅ New exceptions and helpers, `requireOrLog` and `chatError` use them, unit test for the handler. 3 files. Check: compile. No visible change.
 2. Mark the texts in `ChatService`, `EventService`, `MessageService`, `FriendsService`. 4 files. Check: compile. No visible change.
 3. Mark the texts in `UserService`, `UserLookupService`, `AuthService`, `EmailService`, `SchneaggguessDailyService`. 5 files. Check: compile.
 4. Turn the default around: `GlobalExceptionHandler`, `application.properties`, handler unit test, `api_test.py`. 4 files. `api_test.py` then checks two things per refusal: the empty body, and the reason in the server log. Check: Docker tests (unit, api, e2e). Rollback: revert this one commit.

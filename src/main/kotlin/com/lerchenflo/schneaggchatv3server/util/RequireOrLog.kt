@@ -1,14 +1,41 @@
 package com.lerchenflo.schneaggchatv3server.util
 
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.contract
 
 /**
- * Thrown by [requireOrLog]. Still an [IllegalArgumentException] (-> 400), but the failure was
+ * A refusal the user can understand and act on ("Event is full"), whose text may be sent to the client.
+ * Not for malformed requests (invalid ids, limits, formats): their texts would explain the API to
+ * everybody, so they use [require] or a plain [ResponseStatusException].
+ */
+interface UserMistake {
+    val text: String
+}
+
+/** Answers 400. Still an [IllegalArgumentException], like a failed [require]. */
+open class UserMistakeException(override val text: String) : IllegalArgumentException(text), UserMistake
+
+/** Answers [status]. */
+class UserMistakeStatusException(status: HttpStatus, override val text: String) : ResponseStatusException(status, text), UserMistake
+
+/** Like [require], for a [UserMistake]. */
+@OptIn(ExperimentalContracts::class)
+inline fun requireAllowed(value: Boolean, lazyText: () -> String) {
+    contract { returns() implies value }
+    if (!value) throw UserMistakeException(lazyText())
+}
+
+/** Refuses with a [UserMistake] and its own [status]. */
+fun refuse(status: HttpStatus, text: String): Nothing = throw UserMistakeStatusException(status, text)
+
+/**
+ * Thrown by [requireOrLog]. A [UserMistake] with status 400, but the failure was
  * already logged with its [tag], so the exception handler only forwards the tag to the request log
  * row instead of logging it a second time.
  */
-class TaggedRequireException(val tag: String, message: String) : IllegalArgumentException(message)
+class TaggedRequireException(val tag: String, message: String) : UserMistakeException(message)
 
 /**
  * Like [require], but logs a WARN line tagged with [tag] (a unique call-site id such as
