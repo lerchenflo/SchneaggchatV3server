@@ -1,8 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.games.live.drawguess
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.gameList
-import com.lerchenflo.schneaggchatv3server.games.live.engine.givesAway
 import com.lerchenflo.schneaggchatv3server.games.live.engine.plainText
+import com.lerchenflo.schneaggchatv3server.games.live.engine.standsAlone
 import java.text.Normalizer
 import kotlin.random.Random
 
@@ -56,11 +56,11 @@ class MaskedWord(private val word: String) {
 
 enum class GuessVerdict { RIGHT, CLOSE, WRONG }
 
-/** A guess with the word and more in it is right too, or everybody would read the word there. */
+/** A guess with more words around it is right too, or everybody would read the word there. */
 fun judge(guess: String, word: String): GuessVerdict {
     val allowedMistakes = if (plainText(word).length >= LONG_WORD) 2 else 1
     return when {
-        SPELLINGS.any { spell -> givesAway(spell(guess), spell(word)) } -> GuessVerdict.RIGHT
+        SPELLINGS.any { spell -> standsAlone(spell(guess), spell(word)) } -> GuessVerdict.RIGHT
         SPELLINGS.any { spell -> editDistance(plainText(spell(guess)), plainText(spell(word))) <= allowedMistakes } -> GuessVerdict.CLOSE
         else -> GuessVerdict.WRONG
     }
