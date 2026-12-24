@@ -42,10 +42,14 @@ def request(method, path, token=None, body=None, params=None, data=None, ctype=N
     if ctype:
         headers['Content-Type'] = ctype
     req = urllib.request.Request(url, method=method, data=data, headers=headers)
+    log_offset = os.path.getsize(LOG)
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             return r.status, ('' if stream else r.read().decode(errors='replace'))
     except urllib.error.HTTPError as e:
+        if e.code not in (401, 429):  # those log no reason
+            # Else the late line would be taken for the reason of the next refusal
+            Hidden(log_offset).wait_for_reason(1)
         return e.code, e.read().decode(errors='replace')
     except Exception as e:
         return 0, f'{type(e).__name__}: {e}'
@@ -161,14 +165,10 @@ def call(method, route, token=None, ok=None, vars=None, **kw):
         print(f'ok   {label} -> {code}')
     if code >= 400 and text and not USER_MISTAKES.fullmatch(text) and '"rate_limited"' not in text:
         check(False, f'{label} -> {code} tells its reason: {text[:160]}')
-    refusal = Hidden(log_offset)
-    if code >= 400 and code not in (401, 429):  # those log no reason
-        # Else the late line would be taken for the reason of the next refusal
-        refusal.wait_for_reason(1)
     if 200 <= code < 300 and (method, norm(route)) not in TEMPLATES:
         TEMPLATES[(method, norm(route))] = {'route': route, 'token': token, 'vars': dict(vars or {}), 'kw': dict(kw)}
     if code >= 400 and not text:
-        return code, refusal
+        return code, Hidden(log_offset)
     if text[:1] in '{[':
         bodies.append((f'{method} {norm(route)}', text))
     try:
