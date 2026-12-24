@@ -125,17 +125,21 @@ class Hidden(str):
         body.log_offset, body.reason = log_offset, None
         return body
 
-    def __str__(self):
-        deadline = time.time() + 2  # the server writes its log a moment after the answer
+    def wait_for_reason(self, seconds):
+        """The server writes its log a moment after the answer."""
+        deadline = time.time() + seconds
         while self.reason is None:
             with open(LOG, errors='ignore') as log:
                 log.seek(self.log_offset)
                 self.reason = next((line[m.start():].strip() for line in log for m in [LOGGED_REASON.search(line)] if m), None)
             if self.reason is None:
                 if time.time() > deadline:
-                    self.reason = '(no reason in the server log)'
-                time.sleep(.05)
-        return self.reason
+                    return
+                time.sleep(.01)
+
+    def __str__(self):
+        self.wait_for_reason(2)
+        return self.reason or '(no reason in the server log)'
 
 
 def call(method, route, token=None, ok=None, vars=None, **kw):
@@ -157,10 +161,14 @@ def call(method, route, token=None, ok=None, vars=None, **kw):
         print(f'ok   {label} -> {code}')
     if code >= 400 and text and not USER_MISTAKES.fullmatch(text) and '"rate_limited"' not in text:
         check(False, f'{label} -> {code} tells its reason: {text[:160]}')
+    refusal = Hidden(log_offset)
+    if code >= 400 and code not in (401, 429):  # those log no reason
+        # Else the late line would be taken for the reason of the next refusal
+        refusal.wait_for_reason(1)
     if 200 <= code < 300 and (method, norm(route)) not in TEMPLATES:
         TEMPLATES[(method, norm(route))] = {'route': route, 'token': token, 'vars': dict(vars or {}), 'kw': dict(kw)}
     if code >= 400 and not text:
-        return code, Hidden(log_offset)
+        return code, refusal
     if text[:1] in '{[':
         bodies.append((f'{method} {norm(route)}', text))
     try:

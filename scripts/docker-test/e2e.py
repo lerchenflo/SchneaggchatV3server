@@ -78,6 +78,10 @@ for i in range(180):
     time.sleep(1)
 else: sys.exit('server not up')
 print('server up')
+for i in range(60):  # the server answers before it has made the account the others are copied from
+    if mongo("print(db.users.countDocuments({username:'testaccount'}))")=='1': break
+    time.sleep(1)
+else: sys.exit('testaccount missing')
 pw=PASSWORD
 mongo("var u=db.users.findOne({username:'testaccount'}); u._id=new ObjectId(); u.username='pushbob'; u.email='bob@test.local'; db.users.insertOne(u); print('ok')")
 def login(user,dev,typ):
