@@ -33,16 +33,12 @@ New in `.env`: `MONGODB_APP_USERNAME`, `MONGODB_APP_PASSWORD`. `SPRING_DATA_MONG
 - Rollback on a host: put the old compose file back and run `docker compose up -d`. The root user is untouched.
 
 ## Steps
-1. Repo: both compose files, `.env.example`, `README.md` (steps for a host), `Todo.md` (release checklist). 5 files. Check: `docker compose config` for both files; in throwaway containers create the user with exactly the command from the README on a MongoDB with login, start the server with it, register and log in, and prove that the user can't read other databases.
+1. ✅ Repo: both compose files, `.env.example`, `README.md` (steps for a host), `Todo.md` (release checklist). 5 files. Check: `docker compose config` for both files; in throwaway containers create the user with exactly the command from the README on a MongoDB with login, start the server with it, register and log in, and prove that the user can't read other databases.
 2. Test server: the user follows the steps. Check: app works, `backup.sh` works, monitoring shows real client addresses.
 3. Production: the same, with the public release at the latest.
 
-## Steps on a host (final commands come from step 1, tested)
-1. Run `backup.sh`.
-2. Add the two new values to `.env`, the password from `openssl rand -hex 32`.
-3. Create the user with the command.
-4. Edit the compose file, then `docker compose up -d`.
-5. Set `RATE_LIMIT_TRUSTED_PROXIES`, restart the app and check in the monitoring that different users have different addresses. If all share one address, take the setting back: they would share one rate limit.
+## Steps on a host
+README, "MongoDB user of the app" (command tested 2026-12-24 with MongoDB 9.0.2 and the server image).
 
 ## Done criteria + verification
 - MongoDB and the database page are not reachable from another machine.

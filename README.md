@@ -29,6 +29,19 @@ There are two docker - setups included: The one in the main structure for Localh
 
 The result is in `update.log` next to the script, including whether the app answers after the update. Nothing is rolled back and no backup is made: run `backup.sh` before a release with a data migration.
 
+## MongoDB user of the app (remote server)
+The app logs in to MongoDB with its own user that may only use the database `db`. It has to be created once per server, before the app uses it:
+1. Make a backup: `bash backup.sh`
+2. Add `MONGODB_APP_USERNAME=schneaggchat_app` and `MONGODB_APP_PASSWORD=` (from `openssl rand -hex 32`) to `.env`
+3. Take over `docker-compose.yml`. Its outside port `8083` must be the one Nginx forwards to on this server, else change it. Then restart only the database: `docker compose up -d schneaggchat_db`
+4. Create the user, it prints `{ ok: 1 }`:
+```bash
+docker compose exec schneaggchat_db sh -c 'mongosh --quiet admin -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --eval "db.createUser({ user: process.env.MONGODB_APP_USERNAME, pwd: process.env.MONGODB_APP_PASSWORD, roles: [{ role: \"readWrite\", db: \"db\" }] })"'
+```
+5. Start the rest: `docker compose up -d --remove-orphans`
+
+If the app does not start, put the old `docker-compose.yml` back and run `docker compose up -d`. The root user stays as it was, `backup.sh` uses it.
+
 ## Fast build without docker (Just for compile errors)
 * On the right side click on Gradle -> Tasks -> application -> bootRun
 * Main Project is now shown in the run config and can be used
