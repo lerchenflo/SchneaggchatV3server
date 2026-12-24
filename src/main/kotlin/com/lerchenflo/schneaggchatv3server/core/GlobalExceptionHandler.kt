@@ -7,10 +7,12 @@ import com.lerchenflo.schneaggchatv3server.util.RequestLogContext
 import com.lerchenflo.schneaggchatv3server.util.TaggedRequireException
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import com.lerchenflo.schneaggchatv3server.util.LoggingService
+import com.lerchenflo.schneaggchatv3server.util.UserMistake
 import jakarta.servlet.http.HttpServletRequest
 import org.apache.catalina.connector.ClientAbortException
 import org.bson.types.ObjectId
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.authentication.BadCredentialsException
@@ -29,6 +31,11 @@ import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 
+/**
+ * Turns exceptions into answers. A client only gets a text for a [UserMistake]; everything else answers
+ * with the status code and an empty body, because the reasons would explain the API to everybody
+ * (docs/error-answers-plan.md). The full reason always goes to the log.
+ */
 @RestControllerAdvice
 class GlobalExceptionHandler(
     private val loggingService: LoggingService,
@@ -64,18 +71,19 @@ class GlobalExceptionHandler(
         }
     }
 
+    private fun answer(status: HttpStatusCode, e: Exception): ResponseEntity<String> =
+        ResponseEntity.status(status).body((e as? UserMistake)?.text)
+
     //Exception handling for annotations (For example Registerrequest: Email)
     @ExceptionHandler(MethodArgumentNotValidException::class)
-    fun handleValidationError(e: MethodArgumentNotValidException, request: HttpServletRequest): ResponseEntity<Map<String, Any>> {
+    fun handleValidationError(e: MethodArgumentNotValidException, request: HttpServletRequest): ResponseEntity<String> {
         val ip = clientIpResolver.resolve(request)
         val errors = e.bindingResult.allErrors.map {
             it.defaultMessage ?: "Invalid value"
         }
         logRequestError("Validation Error happened: ${errors.joinToString(", ")}", ip, AppLogger.autoTag(e))
         //logError(e, ip)
-        return ResponseEntity
-            .status(400)
-            .body(mapOf("errors" to errors))
+        return answer(HttpStatus.BAD_REQUEST, e)
     }
 
     //Require exceptions etc
@@ -88,11 +96,8 @@ class GlobalExceptionHandler(
             val ip = clientIpResolver.resolve(request)
             logRequestError("Illegal argument Error happened: ${e.message}", ip, AppLogger.autoTag(e))
         }
-        val error = e.message
         //logError(e, ip)
-        return ResponseEntity
-            .status(400)
-            .body(error)
+        return answer(HttpStatus.BAD_REQUEST, e)
     }
 
     @ExceptionHandler(ResponseStatusException::class)
@@ -107,28 +112,19 @@ class GlobalExceptionHandler(
             level = if (serverError) AppLogLevel.ERROR else AppLogLevel.WARN,
             error = if (serverError) e else null,
         )
-        // Only the reason, like the require() messages; e.message adds a "400 BAD_REQUEST" prefix
-        val error = e.reason ?: e.message
-
         if (serverError) {
             logError(e, request, ip)
         }
 
-        return ResponseEntity
-            .status(e.statusCode)
-            .body(error)
+        return answer(e.statusCode, e)
     }
 
     @ExceptionHandler(NoResourceFoundException::class)
     fun handleNoResourceFoundException(e: NoResourceFoundException, request: HttpServletRequest): ResponseEntity<String> {
         val ip = clientIpResolver.resolve(request)
         logRequestError("NoResourceFound Error happened: ${e.message}", ip, AppLogger.autoTag(e))
-        val resourcePath = e.resourcePath
-
         //logError(e, ip)
-        return ResponseEntity
-            .status(404)
-            .body("Resource not found: $resourcePath")
+        return answer(HttpStatus.NOT_FOUND, e)
     }
 
 
@@ -137,9 +133,7 @@ class GlobalExceptionHandler(
         val ip = clientIpResolver.resolve(request)
         logRequestError("Wrong request method: ${e.method} not supported for endpoint ${request.requestURI}", ip, AppLogger.autoTag(e))
 
-        return ResponseEntity
-            .status(HttpStatus.METHOD_NOT_ALLOWED)
-            .body("Request method '${e.method}' is not supported for this endpoint")
+        return answer(HttpStatus.METHOD_NOT_ALLOWED, e)
     }
 
     /**
@@ -148,16 +142,14 @@ class GlobalExceptionHandler(
      * a misbehaving client used to flood the logs with a full trace per request.
      */
     @ExceptionHandler(HttpMessageNotReadableException::class)
-    fun handleHttpMessageNotReadable(e: HttpMessageNotReadableException, request: HttpServletRequest): ResponseEntity<Map<String, String>> {
+    fun handleHttpMessageNotReadable(e: HttpMessageNotReadableException, request: HttpServletRequest): ResponseEntity<String> {
         val ip = clientIpResolver.resolve(request)
         val cause = e.mostSpecificCause.message?.lineSequence()?.firstOrNull() ?: "unreadable body"
         val message = "Unreadable request body on ${request.method} ${request.requestURI} (ip=$ip): $cause"
         markRequestFailure(AppLogger.autoTag(e), message)
         AppLogger.warn(message, tag = AppLogger.autoTag(e))
 
-        return ResponseEntity
-            .badRequest()
-            .body(mapOf("error" to "Invalid request body: $cause"))
+        return answer(HttpStatus.BAD_REQUEST, e)
     }
 
     /**
@@ -169,9 +161,7 @@ class GlobalExceptionHandler(
         val ip = clientIpResolver.resolve(request)
         logRequestError("Upload too large on ${request.method} ${request.requestURI}: ${e.message}", ip, AppLogger.autoTag(e))
 
-        return ResponseEntity
-            .status(HttpStatus.CONTENT_TOO_LARGE)
-            .body("File too large")
+        return answer(HttpStatus.CONTENT_TOO_LARGE, e)
     }
 
     /**
@@ -193,9 +183,7 @@ class GlobalExceptionHandler(
         }
         logRequestError("Bad request parameter on ${request.method} ${request.requestURI}: $error", ip, AppLogger.autoTag(e))
 
-        return ResponseEntity
-            .badRequest()
-            .body(error)
+        return answer(HttpStatus.BAD_REQUEST, e)
     }
 
     /**
@@ -255,9 +243,7 @@ class GlobalExceptionHandler(
         }
 
 
-        return ResponseEntity
-            .status(500)
-            .body("An unexpected error occurred. Please try again later.")
+        return answer(HttpStatus.INTERNAL_SERVER_ERROR, e)
     }
 
     private fun logError(e: Exception, request: HttpServletRequest, ip: String? = null) {

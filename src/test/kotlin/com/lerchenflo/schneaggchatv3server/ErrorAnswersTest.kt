@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.util.refuse
 import com.lerchenflo.schneaggchatv3server.util.requireAllowed
 import com.lerchenflo.schneaggchatv3server.util.requireOrLog
 import io.mockk.mockk
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -36,6 +37,17 @@ class ErrorAnswersTest {
         assertEquals(400 to "Event is full", answerOf { requireAllowed(false) { "Event is full" } })
         assertEquals(409 to "Already friends", answerOf { refuse(HttpStatus.CONFLICT, "Already friends") })
         assertEquals(400 to "Only the sender can edit", answerOf { requireOrLog("test_denied", false, { "for the log" }) { "Only the sender can edit" } })
+    }
+
+    @Test
+    fun `everything else answers without a text`() {
+        assertEquals(400 to null, answerOf { require(false) { "Invalid chat ID" } })
+        assertEquals(400 to null, answerOf { ObjectId("nope") })
+        assertEquals(404 to null, answerOf { throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found") })
+        assertEquals(503 to null, answerOf { throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Database down") })
+
+        val unexpected = handler.handleGeneralException(IllegalStateException("secret detail"), MockHttpServletRequest("POST", "/test"))
+        assertEquals(500 to null, unexpected?.statusCode?.value() to unexpected?.body)
     }
 
     @Test

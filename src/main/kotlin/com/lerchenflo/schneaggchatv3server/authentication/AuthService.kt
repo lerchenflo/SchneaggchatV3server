@@ -342,10 +342,7 @@ class AuthService(
                         "(more than ${limit.capacity} failed logins per ${limit.refillPeriod})",
                 tag = "exceed_login_rate_limit",
             )
-            throw ResponseStatusException(
-                HttpStatusCode.valueOf(429),
-                "Too many failed login attempts for this account. Please try again later."
-            )
+            refuse(HttpStatus.TOO_MANY_REQUESTS, "Too many failed login attempts for this account. Please try again later.")
         }
 
         if (rateLimitProperties.debugLogging) {

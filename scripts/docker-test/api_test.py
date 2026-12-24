@@ -88,8 +88,60 @@ bodies, socket_frames = [], []
 NAME_KEYS = {'memberName', 'actorName', 'userName', 'invitedUserNames', 'creatorName', 'authorName', 'updatedByName', 'requestingUserName'}
 
 
+# The only texts a refusal may answer with (docs/error-answers-plan.md); every other reason is only in the server log
+USER_MISTAKES = re.compile('|'.join((
+    r'CHAT_[A-Z_]+', r'Invalid credentials', r'Too many failed login attempts for this account\. Please try again later\.', r'This entry was changed at the same time\. Please try again\.',
+    # chats, extensions, events
+    r'User is not in this group', r'User is already in this group', r'User is already admin', r'User is not an admin',
+    r'Cannot remove the last admin\. Promote someone else first\.', r'Only the creator or a group admin can delete this (extension|item)',
+    r'Sign-up is closed', r'Event is full', r"The group's delete timer is already over", r'This event has no group to join',
+    r'You created this event, you are always going', r'You joined this event, leave the group chat first',
+    r'You can not (edit|change) this event, you are not the creator', r'You can not access this event',
+    # messages, polls
+    r'This poll was deleted', r'Pick the parent option first', r'Custom answers are not allowed for this poll', r'This poll does not accept votes',
+    r'Poll is closed', r'This entry is full', r'You already made the max amount of custom answers allowed',
+    r'This poll has reached the maximum number of options', r'Deleting options is not allowed for this poll',
+    r'You can only delete options you created', r'Only the poll creator can edit a poll', r'Only the sender can (edit|delete) a message',
+    r'You can not edit a deleted message', r'Cannot react to deleted message',
+    # friends, account
+    r'The friendship changed at the same moment', r'Cannot send friend request - user is blocked', r'Already friends',
+    r'Only the recipient can decline a friend request', r'You are not friends with this user', r'A user with this (username|email|username or email) already exists',
+    r'Password can not be the same', r'You need to wait 5 minutes before sending the next mail',
+    # Schneaggguess daily
+    r'The day is over', r'Guess round \d first', r'Guess the rounds in order', r'Guess this round first', r'Round \d is already guessed',
+    r'The daily score of that day is already submitted',
+)))
+# How the exception handler starts the log line with the reason of a refusal
+LOGGED_REASON = re.compile(r'(Illegal argument Error|ResponseStatus Error|Validation Error|NoResourceFound Error) happened: |Server error \(|'
+                           r'Wrong request method: |Unreadable request body on |Upload too large on |Bad request parameter on |Optimistic locking retries')
+
+
+class Hidden(str):
+    """The empty body of a refusal. str() gives the reason the server logged for it instead, so the checks
+    see why a request was refused although the client does not."""
+
+    def __new__(cls, log_offset):
+        body = super().__new__(cls, '')
+        body.log_offset, body.reason = log_offset, None
+        return body
+
+    def __str__(self):
+        deadline = time.time() + 2  # the server writes its log a moment after the answer
+        while self.reason is None:
+            with open(LOG, errors='ignore') as log:
+                log.seek(self.log_offset)
+                self.reason = next((line[m.start():].strip() for line in log for m in [LOGGED_REASON.search(line)] if m), None)
+            if self.reason is None:
+                if time.time() > deadline:
+                    self.reason = '(no reason in the server log)'
+                time.sleep(.05)
+        return self.reason
+
+
 def call(method, route, token=None, ok=None, vars=None, **kw):
-    """Calls a route, records it for the coverage check and fails on 5XX or an unexpected status."""
+    """Calls a route, records it for the coverage check and fails on 5XX, an unexpected status or a refusal
+    that tells its reason although it is no user mistake."""
+    log_offset = os.path.getsize(LOG)
     path = route
     for k, v in (vars or {}).items():
         path = path.replace('{' + k + '}', urllib.parse.quote(str(v), safe=''))
@@ -103,8 +155,12 @@ def call(method, route, token=None, ok=None, vars=None, **kw):
         print(f'FAIL {label} -> {code} {text[:200]}')
     else:
         print(f'ok   {label} -> {code}')
+    if code >= 400 and text and not USER_MISTAKES.fullmatch(text) and '"rate_limited"' not in text:
+        check(False, f'{label} -> {code} tells its reason: {text[:160]}')
     if 200 <= code < 300 and (method, norm(route)) not in TEMPLATES:
         TEMPLATES[(method, norm(route))] = {'route': route, 'token': token, 'vars': dict(vars or {}), 'kw': dict(kw)}
+    if code >= 400 and not text:
+        return code, Hidden(log_offset)
     if text[:1] in '{[':
         bodies.append((f'{method} {norm(route)}', text))
     try:
@@ -1431,7 +1487,7 @@ BIG = noise_png(1250, 1250)
 check(3 * MB < len(BIG) < 6 * MB, f'big test image is between the old 3 MB and the new 6 MB cap: {len(BIG)} bytes')
 image_back(send_image(ta, b, BIG, 'big.png', 'image/png'), BIG, 'image/png', 'big image (no downscale)')
 # Not trusted: size, real format, pixel count and decodability are checked on the server
-send_image(ta, b, b'\x89PNG\r\n\x1a\n' + b'\x00' * (6 * MB), 'huge.png', 'image/png', ok=413, why='File too large')
+send_image(ta, b, b'\x89PNG\r\n\x1a\n' + b'\x00' * (6 * MB), 'huge.png', 'image/png', ok=413, why='Upload too large')
 send_image(ta, b, b'this is not an image' * 50, 'fake.png', 'image/png', ok=400, why='Unsupported image format')
 send_image(ta, b, b'RIFF\x00\x00\x00\x00WEBPVP8 ' + b'\x00' * 200, 'pic.webp', 'image/webp', ok=400, why='Unsupported image format')
 send_image(ta, b, b'\xff\xd8\xff' + b'\x00' * 500, 'broken.jpg', 'image/jpeg', ok=400, why='Invalid image data')
@@ -4766,7 +4822,7 @@ def text_body(cid, content='Hallo', **fields):
 
 
 def deny(why, method, route, tok, label, ok=400, **kw):
-    """A refusal for one reason: the status and the reason in the body."""
+    """A refusal for one reason: the status and the reason, in the body or (see Hidden) in the log."""
     code, body = call(method, route, tok, ok=ok, **kw)
     rejected_for(body, why, label)
     return body
@@ -5061,8 +5117,8 @@ for why, over, label in [('Username must not contain "admin"', {'username': 'mya
                          ('Birthdate invalid', {'birthDate': '01.01.2000'}, 'birth date in another format'),
                          ('Phone number invalid', {'phoneNumber': 'ruf mich an'}, 'bad phone number'),
                          ('Language invalid', {'language': 'x' * 41}, 'language over 40'),
-                         ('A user with this username (bob) already exists', {'username': 'bob'}, 'taken name'),
-                         ('A user with this email (mia@test.local) already exists', {'email': 'mia@test.local'}, 'taken email')]:
+                         ('A user with this username already exists', {'username': 'bob'}, 'taken name'),
+                         ('A user with this email already exists', {'email': 'mia@test.local'}, 'taken email')]:
     code, body = call('POST', '/auth/register', ok=(400, 409), **reg(**over))
     rejected_for(body, why, f'register: {label}')
 code, body = call('POST', '/auth/register', ok=400, **reg(profilepic=b'kein Bild'))
@@ -5201,12 +5257,12 @@ for why, areas_, label in [
     ('Notification area has no area', [area('z', [(47.0, 9.0), (47.1, 9.1), (47.2, 9.2)])], 'points on a line'),
 ]:
     deny(why, 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
-deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: unknown area feature', body={'notificationAreas': [area('z', box(47.0, 9.0), features=['NOPE'])]})
-deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: unknown publicEventPush', body={'publicEventPush': 'SOMETIMES'})
-deny('Invalid request body', 'POST', '/users/settings', tn, 'settings: area without polygon', body={'notificationAreas': [{'id': 'z'}]})
+deny('Unreadable request body', 'POST', '/users/settings', tn, 'settings: unknown area feature', body={'notificationAreas': [area('z', box(47.0, 9.0), features=['NOPE'])]})
+deny('Unreadable request body', 'POST', '/users/settings', tn, 'settings: unknown publicEventPush', body={'publicEventPush': 'SOMETIMES'})
+deny('Unreadable request body', 'POST', '/users/settings', tn, 'settings: area without polygon', body={'notificationAreas': [{'id': 'z'}]})
 for label, areas_ in [('null point', [{**area('z', box(47.0, 9.0)), 'polygon': [None, {'lat': 47.0, 'long': 9.1}, {'lat': 47.1, 'long': 9.0}]}]),
                       ('null area', [None]), ('null feature', [{**area('z', box(47.0, 9.0)), 'features': [None]}])]:
-    deny('Invalid request body', 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
+    deny('Unreadable request body', 'POST', '/users/settings', tn, f'settings: notification areas, {label}', body={'notificationAreas': areas_})
 check(mongo(f"var u = db.users.findOne({{_id: ObjectId('{un}')}}); print((u.settings.notificationAreas || []).length)").strip() == '0',
       'refused area lists left the stored areas alone')
 noa_settings = lambda: mongo(f"var s = db.users.findOne({{_id: ObjectId('{un}')}}).settings; print(JSON.stringify([s.theme, s.seen]))").strip()
@@ -5221,8 +5277,8 @@ for why, bad_seen, label in [
     *[('Invalid feedback tab', {'feedbackTabs': {tab: 1}}, f'tab "{tab[:8]}"') for tab in ('', 'A.B', '$set', 'Ä', 'x' * 41)],
     ('Invalid feedback tab time', {'feedbackTabs': {'BUGS': -1}}, 'negative time'),
     ('Invalid contribute popup time', {'lastContributePopupShown': -1}, 'negative popup time'), ('Invalid announcement number', {'lastDismissedAnnouncementId': -1}, 'negative announcement number'),
-    ('Invalid request body', {'tourTags': [None]}, 'null tag'), ('Invalid request body', {'feedbackTabs': {'BUGS': None}}, 'null time'),
-    ('Invalid request body', {'feedbackTabs': {'BUGS': 'gestern'}}, 'time as text'), ('Invalid request body', 'alles', 'text instead of the block'),
+    ('Unreadable request body', {'tourTags': [None]}, 'null tag'), ('Unreadable request body', {'feedbackTabs': {'BUGS': None}}, 'null time'),
+    ('Unreadable request body', {'feedbackTabs': {'BUGS': 'gestern'}}, 'time as text'), ('Unreadable request body', 'alles', 'text instead of the block'),
 ]:
     deny(why, 'POST', '/users/settings', tn, f'settings: seen, {label}', body={'theme': 'nicht-speichern', 'seen': bad_seen})
 check(noa_settings() == noa_before and 'nicht-speichern' not in noa_before, 'a refused seen block changes nothing, also not the rest of the request')
@@ -5455,8 +5511,9 @@ gone = next((r for r in listed if r not in ('AT-8', 'AT-8-803')), None)
 if gone:
     mongo(f"db.games_schneaggguess_photos.updateMany({{regionId: '{gone}'}}, [{{$set: {{imageId: {{$concat: ['gone', '$imageId']}}}}}}, {{$unset: ['url', 'urlExpiresAt']}}])")
     # call() counts every 5XX as a failure, so this intended 503 goes through request()
+    log_offset = os.path.getsize(LOG)
     code, text = request('POST', f'{SG}/start', tg1, body={'regionId': gone})
-    check(code == 503 and "Photos can't be loaded right now" in text, f'schneaggguess start: Mapillary has none of the photos any more: 503 ({code})')
+    check(code == 503 and not text and "Photos can't be loaded right now" in str(Hidden(log_offset)), f'schneaggguess start: Mapillary has none of the photos any more: 503 ({code})')
 check(gone is not None, 'schneaggguess: a third listed region for the 503 case')
 deny('The day is over', 'POST', f'{SG}/daily/guess', tg2, 'schneaggguess guess: a past day', ok=409, body={'day': day - DAY_MS, 'round': 2, 'lat': 47.4, 'long': 9.7, 'points': 1, 'timeMillis': 1})
 deny('No daily started for that day', 'POST', f'{SG}/daily/guess', tg3, 'schneaggguess guess: no daily started', ok=404,

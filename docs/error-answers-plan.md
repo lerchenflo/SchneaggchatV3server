@@ -1,5 +1,5 @@
 # Error answers - Plan
-Status: in progress · Date: 2026-12-24
+Status: done · Date: 2026-12-24
 
 ## Goal
 The server only explains a refusal when the user ran into a real situation ("Event is full"). Everything malformed or technical answers with the status code and an empty body; the reason goes to the logs only. Source: user 2026-12-24 (security review, R-M1).
@@ -43,7 +43,7 @@ Texts that keep their body (each step's diff shows the final list):
 - Chats: not in this group, already in this group, already admin, not an admin, last admin.
 - Events: sign-up closed, event full, not the creator, no access, no group to join, delete timer over.
 - Messages and polls: poll closed, poll deleted, entry full, no more custom answers or options, pick the parent option first, custom answers or deleting options not allowed, no edit of a deleted message, only the sender or creator.
-- Friends and account: already friends, user blocked, not friends, username or email already exists (without repeating the value), wait before the next mail.
+- Friends and account: already friends, user blocked, not friends, username or email already exists (without repeating the value), wait before the next mail, too many failed logins.
 - Schneaggguess daily: day over, already submitted, already guessed, guess the rounds in order.
 
 ## Compatibility + migration
@@ -59,7 +59,7 @@ Texts that keep their body (each step's diff shows the final list):
 1. ✅ New exceptions and helpers, `requireOrLog` and `chatError` use them, unit test for the handler. 3 files. Check: compile. No visible change.
 2. ✅ Mark the texts in `ChatService`, `EventService`, `MessageService`, `FriendsService`. 4 files. Check: compile. No visible change.
 3. ✅ Mark the texts in `UserService`, `UserLookupService`, `AuthService`, `EmailService`, `SchneaggguessDailyService`. 5 files. Check: compile.
-4. Turn the default around: `GlobalExceptionHandler`, `application.properties`, handler unit test, `api_test.py`, and the mark for the submitted daily score in `GamesService`. 5 files. `api_test.py` then checks two things per refusal: the empty body, and the reason in the server log. Check: Docker tests (unit, api, e2e). Rollback: revert this one commit.
+4. ✅ Turn the default around: `GlobalExceptionHandler`, `application.properties`, handler unit test, `api_test.py`, and the mark for the submitted daily score in `GamesService`. 5 files. `api_test.py` then checks two things per refusal: the empty body, and the reason in the server log. Check: Docker tests (unit, api, e2e). Rollback: revert this one commit.
 
 ## Done criteria + verification
 - `api_test.py` fails when a 4XX or 5XX body holds a text that is not on the list of user mistakes.
