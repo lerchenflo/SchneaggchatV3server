@@ -308,10 +308,10 @@ class LiveDrawGuessTest {
 
     @Test
     fun `words are compared without accents, spaces and capitals`() {
-        listOf("Bär" to "bar", "Bär" to "BAER", "Fuß" to "fuss", "U-Boot" to "u boot", "Ei" to "ein Ei", "Kühlschrank" to "der kuehlschrank", "falò" to "falo")
+        listOf("Bär" to "bar", "Bär" to "BAER", "Fuß" to "fuss", "U-Boot" to "u boot", "Ei" to "ein Ei", "Kühlschrank" to "der kuehlschrank", "falò" to "falo", "Hand" to "die Hand!", "cat" to "a cat", "pupazzo di neve" to "un pupazzo di neve")
             .forEach { (word, guess) -> assertEquals(GuessVerdict.RIGHT, judge(guess, word), "$guess for $word") }
         listOf("Hund" to "hunt", "Bär" to "bir", "Kühlschrank" to "kuhlschrnak").forEach { (word, guess) -> assertEquals(GuessVerdict.CLOSE, judge(guess, word), "$guess for $word") }
-        listOf("Ei" to "Kleid", "Hund" to "Katze", "Hund" to "hanb", "Hund" to "🙂").forEach { (word, guess) -> assertEquals(GuessVerdict.WRONG, judge(guess, word), "$guess for $word") }
+        listOf("Ei" to "Kleid", "Hand" to "Handschuh", "Schnee" to "Schneemann", "Hund" to "Katze", "Hund" to "hanb", "Hund" to "🙂").forEach { (word, guess) -> assertEquals(GuessVerdict.WRONG, judge(guess, word), "$guess for $word") }
     }
 
     @Test
