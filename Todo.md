@@ -16,7 +16,11 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 **The other session**
 
 - [ ] New online game: draw and guess (user, 2026-12-24), app and server; details in the app's `todo/games.md`, `game-54`.
-- [ ] Public lobbies: every member, strangers too, gets the user ids of the invited people (`LobbyMapper`, `docs/live-games-security-check.md`, MEDIUM). Only the host and the invited person should get them. Check first what the app shows from `invites`.
+- [ ] Lobby: who sees the invited people (user, 2026-12-24; replaces the suggestion in `docs/live-games-security-check.md`). Today every member, strangers in a public lobby too, gets their user ids in `lobby.invites`.
+  - Sees an invited person: a friend of that person, and whoever was invited to this lobby too, also after joining. Everybody else in the lobby gets nothing about them, no id and no number.
+  - Whoever sent an invite always sees that one.
+  - `Lobby.toState()` is one text for all members today, `invites` has to differ per member. An invite is removed when the person joins, so the lobby has to remember who came in by one. Same field and shape, so the app needs no change: it lists the invited people it gets (`LiveLobbySeats.kt:108`) and leaves them out of the friends to invite (`LiveGamesState.kt:112`).
+  - Tests: stranger, friend, invited person before and after joining, sender; in a public lobby and during a match.
 
 ---
 
