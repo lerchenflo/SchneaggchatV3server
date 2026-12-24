@@ -6,16 +6,19 @@ import kotlin.random.Random
 enum class JassBotLevel { EASY, MEDIUM, HARD }
 
 /**
- * Decides for a computer player. Above [JassBotLevel.EASY] it deals the cards it can't see at random, plays
- * the round to its end and takes what was best on average. Slow, so it must not run under a lock.
+ * Decides for a computer player: [JassBotLevel.EASY] by simple rules, [JassBotLevel.HARD] with the trained [JassAgent].
+ * For some decisions it deals the cards it can't see at random, plays the round to its end and takes what was best on
+ * average. That is slow, so it must not run under a lock.
  */
 class JassBrain(private val level: JassBotLevel, private val random: Random, private val tactics: JassTactics = JassTactics()) {
+    private val agent by lazy(LazyThreadSafetyMode.NONE) { JassAgent() }
 
     /** Null: push to the partner. */
     fun chooseCall(round: JassRound): JassCall? {
         if (level == JassBotLevel.EASY) return JassBot.chooseCall(round)
+        if (level == JassBotLevel.HARD) return agent.chooseCall(round)
         val calls: List<JassCall?> = round.possibleCalls + if (round.canPush) listOf(null) else emptyList()
-        return bestOf(calls, round, if (level == JassBotLevel.HARD) HARD_CALL_DEALS else MEDIUM_CALL_DEALS) { deal, call ->
+        return bestOf(calls, round, MEDIUM_CALL_DEALS) { deal, call ->
             if (call == null) deal.push()?.let { it.name(likelyCall(it)) } else deal.name(call)
         }
     }
@@ -23,7 +26,7 @@ class JassBrain(private val level: JassBotLevel, private val random: Random, pri
     fun chooseCard(round: JassRound): JassCard = when (level) {
         JassBotLevel.EASY -> JassBot.chooseCard(round)
         JassBotLevel.MEDIUM -> tactics.chooseCard(round)
-        JassBotLevel.HARD -> bestOf(round.playableCards, round, HARD_CARD_DEALS) { deal, card -> deal.play(card) }
+        JassBotLevel.HARD -> agent.chooseCard(round)
     }
 
     /** Alone in Steigern: what to lay away, with a trump in mind. */
@@ -81,7 +84,6 @@ class JassBrain(private val level: JassBotLevel, private val random: Random, pri
     private companion object {
         const val MEDIUM_CALL_DEALS = 12
         const val HARD_CALL_DEALS = 40
-        const val HARD_CARD_DEALS = 24
         const val TRUMPS_IN_MIND = 3
         const val WINNER_VALUE = 20
     }
