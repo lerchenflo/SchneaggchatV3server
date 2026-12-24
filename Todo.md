@@ -124,6 +124,15 @@ Source: user 2026-11-26, while extending the recap. Group extensions (shared tex
 
 ---
 
+## Auth checks: one central place instead of a call per endpoint
+
+Source: user 2026-12-24 (security review), for later. Today every handler calls `requireAuth()` / `requireAdmin()` itself; a forgotten admin call opens the route to every logged-in user.
+
+- [ ] Admin: one rule for `/chefdev/api/**` in `SecurityConfig` that checks the role in the database (a removed admin right must still count at once), and an `@AdminOnly` annotation for admin routes elsewhere (announcements, feedback). Non-admins must still get 404, not 403. The live stream of connected users must keep working.
+- [ ] User id: a `@CurrentUser userId: ObjectId` controller parameter, filled from the token, replaces `val requestingUserId = requireAuth()`. Same answers as today (401 without a valid token).
+
+---
+
 ## Admin website (chefdev)
 
 
