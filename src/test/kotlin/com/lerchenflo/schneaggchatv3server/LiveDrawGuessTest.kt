@@ -335,7 +335,7 @@ class LiveDrawGuessTest {
         val drawing = Drawing(DrawTwist.NONE)
         assertTrue(drawing.draw(element(1)))
         val refused = listOf(
-            element(1, color = 2), element(1, kind = DrawKind.LINE), element(2, color = 12), element(2, width = 13), element(2, isFilled = true), element(2, points = emptyList()),
+            element(1, color = 2), element(1, kind = DrawKind.LINE), element(2, color = 13), element(2, color = -1), element(2, width = 13), element(2, isFilled = true), element(2, points = emptyList()),
             element(2, points = listOf(1001, 0)), element(2, points = listOf(0, 751)), element(2, points = listOf(-1, 0)), element(2, kind = DrawKind.OVAL, points = listOf(1, 1)),
         )
         refused.forEach { assertFalse(drawing.draw(it), "$it") }
@@ -360,10 +360,13 @@ class LiveDrawGuessTest {
     @Test
     fun `twists limit the drawer`() {
         val oneColor = Drawing(DrawTwist.ONE_COLOR)
-        assertTrue(oneColor.draw(element(1, color = Drawing.WHITE)), "the eraser is no color")
+        assertTrue(oneColor.draw(element(1, color = Drawing.PAPER_COLOR)), "the paper is no color")
         assertTrue(oneColor.draw(element(2, color = 4)))
         assertFalse(oneColor.draw(element(3, color = 5)))
+        assertFalse(oneColor.draw(element(3, color = Drawing.WHITE)), "white is a color like the others")
         assertTrue(oneColor.draw(element(3, color = 4)))
+        assertTrue(oneColor.draw(element(4, kind = DrawKind.RECT, color = Drawing.PAPER_COLOR)))
+        assertFalse(oneColor.paint(Drawing.PAPER_COLOR), "the paper needs a real color")
 
         val oneLine = Drawing(DrawTwist.ONE_LINE)
         assertFalse(oneLine.draw(element(1, kind = DrawKind.RECT)))
