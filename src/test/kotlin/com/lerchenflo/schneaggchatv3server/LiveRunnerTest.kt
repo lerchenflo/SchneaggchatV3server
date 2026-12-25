@@ -8,8 +8,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.runner.LANES
 import com.lerchenflo.schneaggchatv3server.games.live.runner.MoveKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ObjectKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.PLATFORM_HEIGHT
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RUNNER_PATTERNS
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerBody
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerBot
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerItem
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerObject
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerPace
@@ -17,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerTrack
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import java.io.File
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -25,6 +28,11 @@ import kotlin.test.assertTrue
 
 /** The runner game over the game socket (docs/live-runner-frames.md), its track and its physics. */
 class LiveRunnerTest {
+
+    private companion object {
+        /** A crash in this time after a push comes from it: too little time for the way back. */
+        const val PUSH_FELT_MS = 2_500L
+    }
 
     private val world: LiveWorld = LiveWorld(RunnerLiveDefinition().apply { now = { world.time } })
     private val anna = world.player("anna")
@@ -155,6 +163,33 @@ class LiveRunnerTest {
         assertEquals(listOf(3, 3), listOf(body.lane, body.laneAt(5_000)))
     }
 
+    /** The pack is at 40 m after 4.32 s; the train passes in 32 / (9.3 + 6) = 2.1 s. */
+    private val train = RunnerObject(1, ObjectKind.PLATFORM, 2, 40.0, length = 32.0, speed = 6.0)
+
+    @Test
+    fun `an oncoming train is a crash in front and a bump at its side`() {
+        val front = RunnerBody(2, RunnerPace(RunnerSpeed.EASY))
+        assertEquals(listOf(ContactKind.CRASH), contacts(train, until = 5_000, body = front).map { it.kind })
+        assertEquals(PLATFORM_HEIGHT, front.heightAt(5_000), "put on top")
+        assertTrue(front.advance(7_500, listOf(train)).isEmpty())
+        assertEquals(0.0, front.heightAt(7_500), "it drove away under the runner")
+        val side = RunnerBody(3, RunnerPace(RunnerSpeed.EASY))
+        assertEquals(listOf(ContactKind.BUMP), contacts(train, until = 6_000, moves = mapOf(5_000L to { it.changeLane(5_000, 2) }), body = side).map { it.kind })
+        assertEquals(3, side.lane)
+        val before = RunnerBody(3, RunnerPace(RunnerSpeed.EASY))
+        assertEquals(listOf(ContactKind.CRASH), contacts(train, until = 6_000, moves = mapOf(3_800L to { it.changeLane(3_800, 2) }), body = before).map { it.kind })
+        val behind = RunnerBody(3, RunnerPace(RunnerSpeed.EASY))
+        assertTrue(contacts(train, until = 9_000, moves = mapOf(6_600L to { it.changeLane(6_600, 2) }), body = behind).isEmpty(), "gone")
+    }
+
+    @Test
+    fun `from a roof over to an oncoming train`() {
+        val body = RunnerBody(3, RunnerPace(RunnerSpeed.EASY))
+        val things = arrayOf(RunnerObject(2, ObjectKind.RAMP, 3, 22.0, 8.0), RunnerObject(3, ObjectKind.PLATFORM, 3, 30.0, 30.0), train)
+        assertTrue(contacts(*things, until = 5_500, moves = mapOf(5_000L to { it.changeLane(5_000, 2) }), body = body).isEmpty())
+        assertEquals(listOf(2.0, PLATFORM_HEIGHT), listOf(body.laneAt(5_500).toDouble(), body.heightAt(5_500)))
+    }
+
     @Test
     fun `a stumble costs five meters for a while, more of them nine at most`() {
         val body = RunnerBody(2, RunnerPace(RunnerSpeed.EASY))
@@ -169,20 +204,41 @@ class LiveRunnerTest {
 
     // ── Track ──
 
-    /** Runs without a mistake; pushed right after a row now and then. Tells what went wrong. */
-    private fun crashesOnTrack(seed: Int, speed: RunnerSpeed, seconds: Int): List<String> {
+    private fun wholeTrack(speed: RunnerSpeed, seed: Int, seconds: Int, hasItems: Boolean = true): RunnerTrack =
+        RunnerTrack(speed, hasItems, Random(seed)).apply { while (until < RunnerPace(speed).distanceAt(seconds * 1000L)) build() }
+
+    /** Runs without a mistake, and with [isPushed] gets pushed now and then. Tells what went wrong. */
+    private fun crashesOnTrack(seed: Int, speed: RunnerSpeed, seconds: Int, isPushed: Boolean = false): List<String> {
         val random = Random(seed)
         val pace = RunnerPace(speed)
         val track = RunnerTrack(speed, hasItems = true, random)
         val body = RunnerBody(seed % LANES, pace)
         val bot = RunnerBot(pace, random, mistakeChance = 0.0)
+        var nextPushAt = 8_000L
+        var pushedAt = -10_000L
+        var protectedUntil = 0L
         for (now in 0L..seconds * 1000L step 50) {
             while (track.until < pace.distanceAt(now + 12_000)) track.build()
             track.forgetBefore(pace.distanceAt(now) - 40)
             val distance = body.distanceAt(now)
-            val near = track.objects.filter { it.at + (it.length ?: 0.0) > distance - 40 && it.at < distance + 75 }
+            val near = track.objects.filter { it.at + (it.length ?: 0.0) > distance - 40 && it.at < distance + 90 }
             val contact = body.advance(now, near).find { it.kind != ContactKind.PICKUP }
-            if (contact != null) return listOf("seed $seed $speed at $now: ${contact.kind} ${contact.what}")
+            if (contact != null && now >= protectedUntil) {
+                if (now - pushedAt > PUSH_FELT_MS) return listOf("seed $seed $speed at $now: ${contact.kind} ${contact.what}")
+                if (contact.kind == ContactKind.CRASH) {
+                    protectedUntil = now + 2_000
+                    pushedAt = -10_000L
+                }
+            }
+            if (isPushed && now >= nextPushAt && now >= protectedUntil) {
+                val lane = body.lane + if (random.nextBoolean()) 1 else -1
+                if (lane in 0 until LANES) {
+                    body.changeLane(now, lane)
+                    body.stumble(now)
+                    pushedAt = now
+                }
+                nextPushAt = now + random.nextLong(4_000, 9_000)
+            }
             bot.decide(now, body, near)?.let {
                 when (it.kind) {
                     MoveKind.LANE -> body.changeLane(now, it.lane)
@@ -194,35 +250,118 @@ class LiveRunnerTest {
         return emptyList()
     }
 
+    private fun crashesOnTracks(isPushed: Boolean): List<String> = (1..2_100).toList().parallelStream().flatMap { seed ->
+        // To the top speed and beyond with some of them
+        crashesOnTrack(seed, RunnerSpeed.entries[seed % 3], seconds = if (seed % 7 < 3) 200 else 60, isPushed).stream()
+    }.toList()
+
     @Test
     fun `there is always a way through`() {
-        val crashes = (1..2_100).toList().parallelStream().flatMap { seed ->
-            // To the top speed and beyond with some of them
-            crashesOnTrack(seed, RunnerSpeed.entries[seed % 3], seconds = if (seed % 7 < 3) 200 else 60).stream()
-        }.toList()
+        val crashes = crashesOnTracks(isPushed = false)
         assertTrue(crashes.isEmpty(), "${crashes.size} tracks: ${crashes.take(5)}")
     }
 
     @Test
-    fun `every row leaves an open lane that can be reached from each other lane`() {
+    fun `a push costs one crash at most, then there is a way out`() {
+        val crashes = crashesOnTracks(isPushed = true)
+        assertTrue(crashes.isEmpty(), "${crashes.size} tracks: ${crashes.take(5)}")
+    }
+
+    @Test
+    fun `the pictures of the patterns keep their rules`() {
+        for (pattern in RUNNER_PATTERNS) for (shape in pattern.shapes) {
+            val lines = shape.lines
+            fun check(isTrue: Boolean, line: Int, lane: Int, rule: String) = assertTrue(isTrue, "${pattern.name}, line $line, lane $lane: $rule\n${lines.joinToString("\n")}")
+            assertTrue(lines.all { it.length == LANES }, pattern.name)
+            for (lane in 0 until LANES) for (line in lines.indices) {
+                val cell = shape.at(line, lane)
+                check(cell in ".o*LlHB/#@+jT", line, lane, "unknown sign")
+                val isOpenForLong = (0..2).all { shape.at(line + it, lane) in ".o*" }
+                check(!isOpenForLong || shape.hasWayFrom(line, lane), line, lane, "a dead end")
+                if (cell in "#@+" && shape.at(line + 1, lane) !in "#@+j") {
+                    check((1..4).all { shape.at(line + it, lane) in ".o*" }, line, lane, "no room to land")
+                    check(line + 4 < lines.size, line, lane, "no room to land before the next pattern")
+                }
+                if (cell == 'j') check(shape.at(line - 1, lane) in "#@+" && shape.at(line + 1, lane) in "#@+", line, lane, "a jump without a roof")
+                if (cell == '/') check(shape.at(line + 1, lane) in "/#@+" && listOf(line - 1, line + 1).any { shape.at(it, lane) == '/' }, line, lane, "a ramp is two lines")
+                if (cell == 'T' && shape.at(line - 1, lane) != 'T') check(line >= 8 && (1..8).all { shape.at(line - it, lane) in ".oLl*" }, line, lane, "seen too late")
+            }
+        }
+    }
+
+    @Test
+    fun `nothing stands in the way of something else`() {
+        val solidKinds = setOf(ObjectKind.BLOCK, ObjectKind.LOW, ObjectKind.HIGH, ObjectKind.RAMP, ObjectKind.PLATFORM)
         for (seed in 1..300) {
             val speed = RunnerSpeed.entries[seed % 3]
             val pace = RunnerPace(speed)
-            val track = RunnerTrack(speed, hasItems = false, Random(seed))
-            while (track.until < pace.distanceAt(240_000)) track.build()
-            val solid = track.objects.filter { it.kind != ObjectKind.COIN }
-            assertTrue(solid.first().at >= RunnerTrack.START_FREE)
-            val platforms = solid.filter { it.kind == ObjectKind.PLATFORM }
-            val rows = solid.filter { it.kind != ObjectKind.PLATFORM || solid.none { ramp -> ramp.kind == ObjectKind.RAMP && ramp.lane == it.lane && abs(ramp.at + 8 - it.at) < 0.1 } }.groupBy { it.at }
-            for ((at, row) in rows) {
-                val walls = platforms.filter { it.at < at - 0.1 && it.at + it.length!! + pace.speedAt(at) * 1.2 > at }.map { it.lane }.toSet()
-                val shut = row.filter { it.kind == ObjectKind.BLOCK || it.kind == ObjectKind.PLATFORM }.map { it.lane }.toSet()
-                assertTrue(row.none { it.lane in walls }, "seed $seed at $at: nothing on a platform or right behind it")
-                (0 until LANES).filter { it in shut }.forEach { lane ->
-                    val isReachable = listOf(-1, 1).any { side -> generateSequence(lane + side) { it + side }.takeWhile { it in 0 until LANES && it !in walls }.any { it !in shut } }
-                    assertTrue(isReachable, "seed $seed at $at: no way out of lane $lane")
+            val solid = wholeTrack(speed, seed, seconds = 240).objects.filter { it.kind in solidKinds }
+            assertTrue(solid.minOf { it.at } >= RunnerTrack.START_FREE - 0.01, "seed $seed")
+            for ((lane, own) in solid.groupBy { it.lane }) {
+                val inOrder = own.sortedBy { it.at }
+                inOrder.zipWithNext().forEach { (one, next) ->
+                    val end = one.at + if (one.speed == null) one.length!! else 0.0
+                    assertTrue(next.at >= end - 0.02, "seed $seed lane $lane: $one $next")
+                }
+                for (train in inOrder.filter { it.speed != null }) for (before in 500L..3_500L step 500) {
+                    val millis = (pace.secondsAt(train.at) * 1000).toLong() - before
+                    val begin = train.placeAt(millis, pace)
+                    val inside = own.find { it !== train && it.speed == null && it.at > train.at && it.at < begin + train.length!! && it.at + it.length!! > begin }
+                    assertTrue(inside == null, "seed $seed lane $lane: $train drives through $inside")
                 }
             }
+        }
+    }
+
+    @Test
+    fun `items come early and of every kind`() {
+        for (seed in 1..300) {
+            val pace = RunnerPace(RunnerSpeed.NORMAL)
+            val items = wholeTrack(RunnerSpeed.NORMAL, seed, seconds = 60).objects.filter { it.kind == ObjectKind.ITEM }
+            assertTrue(pace.secondsAt(items.first().at) <= 12, "seed $seed: the first after ${pace.secondsAt(items.first().at)} s")
+            assertEquals(RunnerItem.entries.toSet(), items.take(5).map { it.item }.toSet(), "seed $seed")
+        }
+        assertTrue(wholeTrack(RunnerSpeed.NORMAL, 1, seconds = 60, hasItems = false).objects.none { it.kind == ObjectKind.ITEM })
+    }
+
+    @Test
+    fun `roofs in nearly every match and oncoming trains in most`() {
+        val pictures = (1..2).map { seed -> trackPicture(wholeTrack(RunnerSpeed.NORMAL, seed, seconds = 60), RunnerPace(RunnerSpeed.NORMAL), seconds = 60) }
+        pictures.forEachIndexed { index, picture -> File("build/runner-track-${index + 1}.txt").writeText(picture) }
+        println(pictures.first())
+        val tracks = (1..50).map { wholeTrack(RunnerSpeed.NORMAL, it, seconds = 90).objects }
+        assertTrue(tracks.count { objects -> objects.any { it.kind == ObjectKind.RAMP } } >= 45)
+        assertTrue(tracks.count { objects -> objects.any { it.kind == ObjectKind.PLATFORM && it.speed != null } } >= 25)
+    }
+
+    /** One line per 5 m: what is in the lanes when the pack is there. */
+    private fun trackPicture(track: RunnerTrack, pace: RunnerPace, seconds: Int): String = buildString {
+        appendLine(". free  o coins  * item  B block  b oncoming block  L low  H high  / ramp  # platform  @ coins on it  T oncoming train")
+        val step = 5
+        for (from in 0 until pace.distanceAt(seconds * 1000L).toInt() step step) {
+            val here = track.objects.filter { it.at < from + step && it.at + (coveredLength(it, pace)) >= from }
+            val cells = (0 until LANES).joinToString("") { lane -> signOf(here.filter { it.lane == lane }) }
+            val scene = track.sections.find { it.from.toInt() in from until from + step }?.scene?.name.orEmpty()
+            appendLine("%5d m %5.1f s  %s  %s".format(from, pace.secondsAt(from.toDouble()), cells, scene).trimEnd())
+        }
+    }
+
+    /** As far as the pack runs while something oncoming passes it. */
+    private fun coveredLength(thing: RunnerObject, pace: RunnerPace): Double =
+        (thing.length ?: 0.0) * pace.speedAt(thing.at).let { it / (it + (thing.speed ?: 0.0)) }
+
+    private fun signOf(things: List<RunnerObject>): String {
+        val kinds = things.map { it.kind }.toSet()
+        val hasCoins = ObjectKind.COIN in kinds
+        return when {
+            things.any { it.kind == ObjectKind.PLATFORM && it.speed != null } -> "T"
+            ObjectKind.PLATFORM in kinds -> if (hasCoins) "@" else "#"
+            ObjectKind.RAMP in kinds -> "/"
+            ObjectKind.BLOCK in kinds -> if (things.any { it.speed != null }) "b" else "B"
+            ObjectKind.LOW in kinds -> "L"
+            ObjectKind.HIGH in kinds -> "H"
+            ObjectKind.ITEM in kinds -> "*"
+            else -> if (hasCoins) "o" else "."
         }
     }
 

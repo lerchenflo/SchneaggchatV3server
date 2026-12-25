@@ -95,7 +95,7 @@ class LiveRunnerPhonesTest {
             if (isOut || now < 0) return
             val distance = body.distanceAt(now)
             objects.values.removeAll { it.at + (it.length ?: 0.0) < distance - 40 }
-            val near = objects.values.filter { it.at < distance + 75 }
+            val near = objects.values.filter { it.at < distance + 90 }
             val coins = mutableListOf<Int>()
             body.advance(now, near).forEach { contact ->
                 val at = startsAt + contact.at

@@ -8,6 +8,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.lobby.LiveOverview
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
@@ -15,6 +16,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.Game
+import com.lerchenflo.schneaggchatv3server.util.AppLogLevel
+import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
 import io.mockk.verify
 import org.bson.types.ObjectId
@@ -37,6 +40,7 @@ class LiveLobbyTest {
     ) : LiveGameDefinition {
         override val supportsTeams = true
         val events = mutableListOf<String>()
+        var tickTakes = 0L
 
         override fun settings() = listOf(
             SettingSpec.choice("mode", listOf("A", "B"), "A", resetsReady = true),
@@ -55,7 +59,7 @@ class LiveLobbyTest {
                     else -> context.sendError(userId, "NO_SUCH_MOVE", "?")
                 }
             }
-            override fun tick(nowMillis: Long) = Unit
+            override fun tick(nowMillis: Long) = Thread.sleep(tickTakes)
             override fun onDisconnect(userId: ObjectId) { events += "gone $userId" }
             override fun onArrive(userId: ObjectId) {
                 events += "here $userId"
@@ -476,6 +480,25 @@ class LiveLobbyTest {
         assertEquals("MATCH_ABORTED", anna.last("error").get("code").stringValue())
         assertEquals(0, world.runningTimers)
         verify(exactly = 0) { world.results.write(any()) }
+    }
+
+    private fun slowTickLogs() = AppLogger.drain(Int.MAX_VALUE).filter { it.tag == "live_tick_slow" }.map { it.level }
+
+    @Test
+    fun `a slow tick is in the log, once a minute`() {
+        world.lobby("TEST", anna, ben)
+        world.start(anna, ben)
+        slowTickLogs()
+        world.pass(500)
+        assertEquals(emptyList(), slowTickLogs())
+        game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
+        world.pass(500)
+        assertEquals(listOf(AppLogLevel.WARN), slowTickLogs())
+        game.tickTakes = 0
+        world.pass(RunningMatch.SLOW_TICK_LOG_PAUSE_MS)
+        game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
+        world.pass(200)
+        assertEquals(1, slowTickLogs().size)
     }
 
     @Test

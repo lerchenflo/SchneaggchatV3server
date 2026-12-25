@@ -1,7 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.runner
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.chance
-import kotlin.math.abs
 import kotlin.math.round
 import kotlin.random.Random
 
@@ -9,18 +8,17 @@ import kotlin.random.Random
 class TrackPiece(val from: Double, val to: Double, val sections: List<RunnerSection>, val objects: List<RunnerObject>)
 
 /**
- * Builds the track in rows across all lanes. There is always a way through: every row leaves a lane open (free,
- * or to jump or duck) that is near enough to be reached from every other one since the row before.
+ * Puts the track together from the [RUNNER_PATTERNS]. They are drawn in time, not in meters, so a jump or a change
+ * fits at every speed. What is hard comes later and more often, with a rest behind it, and every half a minute there
+ * is a big moment.
  */
 class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val random: Random) {
 
-    private enum class Cell(val weight: Int, val isOpen: Boolean) {
-        FREE(28, true), BLOCK(34, false), LOW(14, true), HIGH(12, true), RAMP(8, true), PLATFORM(4, false)
-    }
-
     private val pace = RunnerPace(speed)
     private val all = ArrayDeque<RunnerObject>()
-    private var piece = mutableListOf<RunnerObject>()
+
+    /** Placed, but behind [until]. */
+    private var planned = listOf<RunnerObject>()
     private var pieceSections = mutableListOf<RunnerSection>()
     private var lastId = 0
 
@@ -28,19 +26,28 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
     var until = 0.0
         private set
     private var sectionUntil = 0.0
-    private var scene: RunnerScene? = null
 
-    /** Up to there is a platform in the lane. */
-    private val wallUntil = DoubleArray(LANES)
+    /** Seconds of running until the last pattern is over, its last obstacle and its last coin. */
+    private var patternsUntil = 0.0
+    private var freeSince = 0.0
+    private var coinsUntil = 0.0
+    private var lastPattern: RunnerPattern? = null
+    private var nextMomentAt = FIRST_MOMENT_AT
+    private var nextItemAt = FIRST_ITEM_AT
+    private val itemBag = ArrayDeque<RunnerItem>()
 
-    /** Up to there something comes towards the runners in this lane. */
+    /** By lane: up to there something comes towards the runners. */
     private val trafficUntil = DoubleArray(LANES)
-    private var rowEnd = COIN_START
-    private var nextRow = START_FREE
-    private var nextItemAt = pace.distanceAt(ITEM_PAUSE_MS)
 
     val objects: List<RunnerObject> get() = all
     val sections = ArrayDeque<RunnerSection>()
+
+    init {
+        val beat = beatAt(0.0)
+        placeCells(RUNNER_PATTERNS.first { it.kind == PatternKind.REST }.shapes.random(random), pace.secondsAt(COIN_START), beat)
+        patternsUntil = pace.secondsAt(START_FREE)
+        coinsUntil = pace.secondsAt(COIN_START) + 4 * beat
+    }
 
     fun find(id: Int): RunnerObject? = all.find { it.id == id }
 
@@ -48,12 +55,12 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         val from = until
         val to = from + PIECE_LENGTH
         while (sectionUntil < to) addSection()
-        while (nextRow < to) addRow()
+        while (pace.metersAfter(patternsUntil) < to) addPattern()
         until = to
-        return TrackPiece(from, to, pieceSections, piece).also {
-            piece = mutableListOf()
-            pieceSections = mutableListOf()
-        }
+        val (piece, later) = planned.partition { it.at < to }
+        planned = later
+        all += piece
+        return TrackPiece(from, to, pieceSections, piece).also { pieceSections = mutableListOf() }
     }
 
     /** A puddle somebody threw. */
@@ -65,8 +72,7 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
     }
 
     private fun addSection() {
-        val next = RunnerScene.entries.filter { it != scene }.random(random)
-        scene = next
+        val next = if (sections.isEmpty()) RunnerScene.MEADOW else RunnerScene.entries.filter { it != sections.last().scene }.random(random)
         RunnerSection(sectionUntil, next).let {
             sections += it
             pieceSections += it
@@ -74,141 +80,183 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         sectionUntil += random.nextInt(250, 451)
     }
 
-    // ── Rows ──
+    // ── Patterns ──
 
-    private fun addRow() {
-        val at = nextRow
-        val speed = pace.speedAt(at)
-        val pause = (at - rowEnd) / speed
-        val cells = cellsAt(at, maxChanges = ((pause - PASS_SECONDS) / CHANGE_SECONDS).toInt().coerceAtMost(MOST_CHANGES))
-        addCoinsBefore(at, cells)
-        addItemBefore(at)
-        rowEnd = at
-        cells.forEach { (lane, cell) -> place(cell, lane, at, speed) }
-        nextRow = rowEnd + speed * pauseAt(at)
+    private fun addPattern() {
+        val seconds = patternsUntil
+        val pattern = nextPattern(seconds)
+        val shape = pattern.shapes.random(random)
+        val beat = beatAt(seconds)
+        var start = maxOf(seconds, freeSince + (LINES_BETWEEN + shape.linesBefore) * beat) + random.nextDouble() * MORE_BREATH
+        while (isInTraffic(shape, start, beat)) start += beat
+        fillBetween(shape, start, beat)
+        placeCells(shape, start, beat)
+        patternsUntil = start + shape.lines.size * beat
+        shape.lines.indexOfLast { line -> line.any { it in OBSTACLES } }.takeIf { it >= 0 }?.let { freeSince = start + (it + 1) * beat }
+        shape.lines.indexOfLast { line -> line.any { it in COINS } }.takeIf { it >= 0 }?.let { coinsUntil = start + (it + 1) * beat }
+        lastPattern = pattern
     }
 
-    /** Seconds up to the next row: shorter and shorter. */
-    private fun pauseAt(distance: Double): Double {
-        val share = (pace.secondsAt(distance) / HARDEST_AFTER_SECONDS).coerceAtMost(1.0)
-        return FIRST_PAUSE + (LAST_PAUSE - FIRST_PAUSE) * share + random.nextDouble() * MORE_PAUSE
-    }
-
-    /** By lane, without those that have a platform here or had one a moment ago: who comes down needs time. */
-    private fun cellsAt(at: Double, maxChanges: Int): Map<Int, Cell> {
-        val landing = pace.speedAt(at) * LANDING_SECONDS
-        val open = (0 until LANES).filter { at >= wallUntil[it] + landing }
-        val cells = HashMap<Int, Cell>()
-        val left = open.toMutableList()
-        while (left.isNotEmpty()) {
-            val lanes = left.takeWhile { it - left.first() == left.indexOf(it) }
-            left.removeAll(lanes)
-            cells += lanes.zip(cellsNextToEachOther(lanes, at, maxChanges))
+    /** An item when one is due, and coins that lead to the next way through instead of a long stretch of nothing. */
+    private fun fillBetween(shape: PatternShape, start: Double, beat: Double) {
+        var from = maxOf(freeSince, coinsUntil) + beat
+        if (from + beat <= start && isItemDue(pace.metersAfter(from))) {
+            addItem(random.nextInt(LANES), pace.metersAfter(from + beat / 2))
+            from += 2 * beat
         }
-        return cells
+        val lines = ((start - from) / beat).toInt()
+        val lane = (0 until LANES).firstOrNull { lane -> shape.lines.first { line -> line.any { it != '.' } }[lane] in COINS } ?: return
+        if (lines >= COIN_LINES) for (line in 1..lines) addPickups('o', lane, pace.metersAfter(start - line * beat), pace.metersAfter(start - (line - 1) * beat))
     }
 
-    private fun cellsNextToEachOther(lanes: List<Int>, at: Double, maxChanges: Int): List<Cell> {
-        repeat(TRIES) {
-            val cells = lanes.map { lane -> if (at < trafficUntil[lane]) Cell.FREE else randomCell() }
-            val isPossible = cells.indices.all { from -> cells.indices.any { cells[it].isOpen && abs(it - from) <= maxChanges } }
-            if (isPossible) return cells
+    private fun nextPattern(seconds: Double): RunnerPattern {
+        val scene = sections.last { it.from <= pace.metersAfter(seconds) }.scene
+        val hasTraffic = seconds >= TRAFFIC_AFTER_SECONDS
+        fun ofKind(kind: PatternKind) = RUNNER_PATTERNS.filter {
+            it.kind == kind && scene in it.scenes && it !== lastPattern && (hasTraffic || it.lines.none { line -> 'T' in line })
         }
-        return lanes.map { Cell.FREE }
+        val fitting = ofKind(nextKind(seconds)).ifEmpty { ofKind(PatternKind.MEDIUM) }
+        val typical = fitting.filter { it.scenes.size < RunnerScene.entries.size }
+        return (fitting + typical).random(random)
     }
 
-    private fun randomCell(): Cell {
-        var left = random.nextInt(Cell.entries.sumOf { it.weight })
-        return Cell.entries.first { cell -> (left < cell.weight).also { left -= cell.weight } }
+    private fun nextKind(seconds: Double): PatternKind {
+        val last = lastPattern?.kind
+        if (last == PatternKind.HARD || last == PatternKind.MOMENT) return PatternKind.REST
+        if (seconds >= nextMomentAt) {
+            nextMomentAt = seconds + random.nextInt(MOMENT_PAUSE.first, MOMENT_PAUSE.last + 1)
+            return PatternKind.MOMENT
+        }
+        if (last != PatternKind.REST && random.chance(REST_CHANCE)) return PatternKind.REST
+        val hard = MOST_HARD * hardnessAt(seconds - HARD_AFTER_SECONDS)
+        val easy = 1 - (seconds - EASY_SECONDS).coerceAtLeast(0.0) / EASY_FADES_SECONDS
+        return when {
+            random.chance(hard) -> PatternKind.HARD
+            random.chance(easy.coerceIn(LEAST_EASY, 1.0)) -> PatternKind.EASY
+            else -> PatternKind.MEDIUM
+        }
     }
 
-    private fun place(cell: Cell, lane: Int, at: Double, speed: Double) {
-        when (cell) {
-            Cell.FREE -> Unit
-            Cell.LOW -> add(ObjectKind.LOW, lane, at, length = BAR_LENGTH)
-            Cell.HIGH -> add(ObjectKind.HIGH, lane, at, length = BAR_LENGTH)
-            Cell.BLOCK -> addBlock(lane, at)
-            Cell.RAMP -> {
-                add(ObjectKind.RAMP, lane, at, length = RAMP_LENGTH)
-                addPlatform(lane, at + RAMP_LENGTH, speed)
+    /** From 0 to 1. */
+    private fun hardnessAt(seconds: Double): Double = (seconds / HARDEST_AFTER_SECONDS).coerceIn(0.0, 1.0)
+
+    /** Seconds per line of a pattern: shorter and shorter. */
+    private fun beatAt(seconds: Double): Double = BEAT * (SLOWEST_BEAT - (SLOWEST_BEAT - 1) * hardnessAt(seconds))
+
+    /** What comes towards the runners must not drive through the pattern behind it. */
+    private fun isInTraffic(shape: PatternShape, start: Double, beat: Double): Boolean = (0 until LANES).any { lane ->
+        val first = shape.lines.indexOfFirst { it[lane] in OBSTACLES }
+        first >= 0 && pace.metersAfter(start + first * beat) - RAMP_LENGTH < trafficUntil[lane]
+    }
+
+    private fun placeCells(shape: PatternShape, start: Double, beat: Double) {
+        fun lineAt(line: Int) = pace.metersAfter(start + line * beat)
+        for (lane in 0 until LANES) {
+            var line = 0
+            while (line < shape.lines.size) {
+                val cell = shape.at(line, lane)
+                val at = lineAt(line)
+                val next = if (cell in LONG) (line..shape.lines.size).first { !isSameThing(cell, shape.at(it, lane)) } else line + 1
+                when (cell) {
+                    'L', 'l' -> plan(ObjectKind.LOW, lane, at, length = BAR_LENGTH)
+                    'H' -> plan(ObjectKind.HIGH, lane, at, length = BAR_LENGTH)
+                    'B' -> addBlock(lane, at, freeBehind = (line + 1..shape.lines.size).find { shape.at(it, lane) in OBSTACLES }?.let { lineAt(it) - at })
+                    'T' -> addTrain(lane, at, lineAt(next))
+                    '#', '@', '+' -> {
+                        if (shape.at(line - 1, lane) == '/') plan(ObjectKind.RAMP, lane, at - RAMP_LENGTH, RAMP_LENGTH)
+                        plan(ObjectKind.PLATFORM, lane, at, length = lineAt(next) - at, height = PLATFORM_HEIGHT)
+                    }
+                }
+                for (covered in line until next) addPickups(shape.at(covered, lane), lane, lineAt(covered), lineAt(covered + 1))
+                line = next
             }
-            Cell.PLATFORM -> addPlatform(lane, at, speed)
         }
     }
 
-    private fun addBlock(lane: Int, at: Double) {
-        val length = random.nextInt(2, 7) / 2.0
-        val comes = pace.secondsAt(at) > TRAFFIC_AFTER_SECONDS && random.chance(TRAFFIC_CHANCE)
-        add(ObjectKind.BLOCK, lane, at, length, speed = if (comes) random.nextInt(3, 7).toDouble() else null)
-        rowEnd = maxOf(rowEnd, at + length)
+    private fun isSameThing(cell: Char, next: Char): Boolean = if (cell == 'T') next == 'T' else next in ROOF
+
+    private fun addBlock(lane: Int, at: Double, freeBehind: Double?) {
+        val comes = pace.secondsAt(at) > TRAFFIC_AFTER_SECONDS && (freeBehind == null || freeBehind > TRAFFIC_ROOM) && random.chance(TRAFFIC_CHANCE)
+        plan(ObjectKind.BLOCK, lane, at, length = random.nextInt(2, 7) / 2.0, speed = if (comes) random.nextInt(3, 7).toDouble() else null)
         if (comes) trafficUntil[lane] = at + TRAFFIC_ROOM
     }
 
-    private fun addPlatform(lane: Int, at: Double, speed: Double) {
-        val length = (speed * (1.5 + 1.5 * random.nextDouble())).toInt().toDouble()
-        add(ObjectKind.PLATFORM, lane, at, length, height = PLATFORM_HEIGHT)
-        wallUntil[lane] = at + length
-        coinLine(lane, from = at + 2, to = at + length - 2, height = PLATFORM_HEIGHT + COIN_HEIGHT)
+    /** Longer than its cells, because a part of it comes to meet the runners while they pass it. */
+    private fun addTrain(lane: Int, at: Double, end: Double) {
+        val speed = random.nextInt(5, 9).toDouble()
+        val pack = pace.speedAt(at)
+        val length = (end - at) * (pack + speed) / pack
+        plan(ObjectKind.PLATFORM, lane, at, length, height = PLATFORM_HEIGHT, speed = speed)
+        trafficUntil[lane] = at + length + speed * TRAIN_SEEN_SECONDS
     }
 
     // ── Coins and items ──
 
-    /** They show a way: into a lane that is open in this row, over a bar in a bow. */
-    private fun addCoinsBefore(at: Double, cells: Map<Int, Cell>) {
-        val lane = cells.filterValues { it == Cell.FREE || it == Cell.LOW }.keys.filter { rowEnd >= wallUntil[it] }.randomOrNull(random) ?: return
-        if (!random.chance(COIN_CHANCE)) return
-        val isBow = cells[lane] == Cell.LOW
-        val jump = pace.speedAt(at) * JUMP_MS / 1000
-        val middle = at + BAR_LENGTH / 2
-        coinLine(lane, from = rowEnd + 1, to = if (isBow) middle - jump / 2 else at - 1, COIN_HEIGHT)
-        if (!isBow) return
-        for (share in listOf(0.2, 0.35, 0.5, 0.65, 0.8)) {
-            add(ObjectKind.COIN, lane, middle + jump * (share - 0.5), height = COIN_HEIGHT + 4 * JUMP_HEIGHT * share * (1 - share))
+    private fun addPickups(cell: Char, lane: Int, from: Double, to: Double) {
+        when (cell) {
+            'o' -> if (isItemDue(from, sinceSeconds = ITEM_LATE)) addItem(lane, (from + to) / 2) else addCoins(lane, from, to, COIN_HEIGHT)
+            '@' -> if (isItemDue(from, sinceSeconds = ITEM_LATE)) addItem(lane, (from + to) / 2, PLATFORM_HEIGHT) else addCoins(lane, from, to, PLATFORM_HEIGHT + COIN_HEIGHT)
+            'j' -> addCoins(lane, from, to, PLATFORM_HEIGHT + JUMP_COIN_HEIGHT)
+            'l' -> addBow(lane, from + BAR_LENGTH / 2)
+            '*' -> if (isItemDue(from)) addItem(lane, (from + to) / 2) else addCoins(lane, from, to, COIN_HEIGHT)
+            '+' -> if (isItemDue(from)) addItem(lane, (from + to) / 2, PLATFORM_HEIGHT) else addCoins(lane, from, to, PLATFORM_HEIGHT + COIN_HEIGHT)
         }
     }
 
-    private fun coinLine(lane: Int, from: Double, to: Double, height: Double) {
-        val count = ((to - from) / COIN_PAUSE).toInt().coerceAtMost(MAX_COIN_LINE)
-        repeat(count) { add(ObjectKind.COIN, lane, from + it * COIN_PAUSE, height = height) }
+    private fun addCoins(lane: Int, from: Double, to: Double, height: Double) =
+        listOf(0.25, 0.75).forEach { plan(ObjectKind.COIN, lane, from + (to - from) * it, height = height) }
+
+    private fun addBow(lane: Int, middle: Double) {
+        val jump = pace.speedAt(middle) * JUMP_MS / 1000
+        for (share in listOf(0.2, 0.35, 0.5, 0.65, 0.8)) {
+            plan(ObjectKind.COIN, lane, middle + jump * (share - 0.5), height = COIN_HEIGHT + 4 * JUMP_HEIGHT * share * (1 - share))
+        }
     }
 
-    private fun addItemBefore(at: Double) {
-        if (!hasItems || at < nextItemAt) return
-        val lane = (0 until LANES).filter { rowEnd >= wallUntil[it] }.randomOrNull(random) ?: return
-        add(ObjectKind.ITEM, lane, (rowEnd + at) / 2, height = ITEM_HEIGHT, item = RunnerItem.entries.random(random))
-        nextItemAt = pace.distanceAt((pace.secondsAt(at) * 1000).toLong() + ITEM_PAUSE_MS / 2 + random.nextLong(ITEM_PAUSE_MS))
+    private fun isItemDue(at: Double, sinceSeconds: Double = 0.0): Boolean = hasItems && pace.secondsAt(at) >= nextItemAt + sinceSeconds
+
+    /** Each kind comes up once before any comes again. */
+    private fun addItem(lane: Int, at: Double, ground: Double = 0.0) {
+        if (itemBag.isEmpty()) itemBag += RunnerItem.entries.shuffled(random)
+        plan(ObjectKind.ITEM, lane, at, height = ground + ITEM_HEIGHT, item = itemBag.removeFirst())
+        nextItemAt = pace.secondsAt(at) + ITEM_PAUSE + random.nextDouble() * MORE_ITEM_PAUSE
     }
 
-    private fun add(kind: ObjectKind, lane: Int, at: Double, length: Double? = null, height: Double? = null, speed: Double? = null, item: RunnerItem? = null) {
-        val thing = newObject(kind, lane, at, length, height, speed, item)
-        all += thing
-        piece += thing
+    private fun plan(kind: ObjectKind, lane: Int, at: Double, length: Double? = null, height: Double? = null, speed: Double? = null, item: RunnerItem? = null) {
+        planned = planned + newObject(kind, lane, at, length, height, speed, item)
     }
 
     private fun newObject(kind: ObjectKind, lane: Int, at: Double, length: Double? = null, height: Double? = null, speed: Double? = null, item: RunnerItem? = null, by: String? = null) =
-        RunnerObject(++lastId, kind, lane, cm(at), length, height?.let(::cm), speed, item, by, look = random.nextInt(LOOKS))
+        RunnerObject(++lastId, kind, lane, cm(at), length?.let(::cm), height?.let(::cm), speed, item, by, look = random.nextInt(LOOKS))
 
     private fun cm(meters: Double): Double = round(meters * 100) / 100
+
+    private fun RunnerPace.metersAfter(seconds: Double): Double = distanceAt((seconds * 1000).toLong())
 
     companion object {
         const val PIECE_LENGTH = 80.0
         const val START_FREE = 60.0
         private const val COIN_START = 25.0
 
-        /** From each lane there is a way with one lane change in this time. */
-        const val CHANGE_SECONDS = 0.6
-
-        /** An open lane farther away is overlooked too easily. */
-        private const val MOST_CHANGES = 2
-
-        /** For the jump or duck itself. */
-        private const val PASS_SECONDS = 0.35
-        private const val FIRST_PAUSE = 1.65
-        private const val LAST_PAUSE = 1.0
-        private const val MORE_PAUSE = 0.6
+        private const val BEAT = 0.33
+        private const val SLOWEST_BEAT = 1.35
         private const val HARDEST_AFTER_SECONDS = 150.0
-        private const val LANDING_SECONDS = 1.3
-        private const val TRIES = 12
+
+        /** Between the last obstacle of a pattern and the next pattern, for one more change or the end of a jump. */
+        private const val LINES_BETWEEN = 3
+        private const val MORE_BREATH = 0.4
+
+        /** Shorter rows of coins look lost. */
+        private const val COIN_LINES = 3
+
+        private const val FIRST_MOMENT_AT = 28.0
+        private val MOMENT_PAUSE = 30..40
+        private const val REST_CHANCE = 0.15
+        private const val HARD_AFTER_SECONDS = 25.0
+        private const val MOST_HARD = 0.55
+        private const val EASY_SECONDS = 10.0
+        private const val EASY_FADES_SECONDS = 60.0
+        private const val LEAST_EASY = 0.15
 
         private const val BAR_LENGTH = 1.0
         private const val RAMP_LENGTH = 8.0
@@ -218,12 +266,23 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         private const val TRAFFIC_CHANCE = 0.2
         private const val TRAFFIC_ROOM = 35.0
 
-        private const val COIN_CHANCE = 0.7
-        private const val COIN_PAUSE = 2.0
+        /** So long before they meet it, nothing else stands where an oncoming train drives. */
+        private const val TRAIN_SEEN_SECONDS = 4.0
+
         private const val COIN_HEIGHT = 0.5
-        private const val MAX_COIN_LINE = 10
+        private const val JUMP_COIN_HEIGHT = 1.5
         private const val ITEM_HEIGHT = 0.8
-        private const val ITEM_PAUSE_MS = 8_000L
+        private const val FIRST_ITEM_AT = 4.0
+        private const val ITEM_PAUSE = 4.0
+
+        /** Without a place made for it, it takes the one of some coins. */
+        private const val ITEM_LATE = 3.0
+        private const val MORE_ITEM_PAUSE = 4.0
         private const val LOOKS = 8
+
+        private const val ROOF = "#@+"
+        private const val LONG = "T$ROOF"
+        private const val OBSTACLES = "BLlHT$ROOF"
+        private const val COINS = "ol*"
     }
 }

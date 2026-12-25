@@ -41,6 +41,7 @@ class RunningMatch(
     private var ended = false
     private var ticks: ScheduledFuture<*>? = null
     private var currentRef: String? = null
+    private var nextSlowTickLogAt = 0L
 
     /** Players who can only watch until the end. Read without the lock. */
     @Volatile
@@ -79,9 +80,20 @@ class RunningMatch(
         if (!ended) ticks = scheduler.every(created.tickMillis) { tick() }
     }
 
-    fun tick() = guarded {
-        game?.tick(now())
-        if (!ended) bots?.tick(now(), isOver = { ended })
+    fun tick() {
+        val beganAt = System.nanoTime()
+        guarded {
+            game?.tick(now())
+            if (!ended) bots?.tick(now(), isOver = { ended })
+        }
+        tellIfSlow((System.nanoTime() - beganAt) / 1_000_000)
+    }
+
+    /** The ticks of all matches share a few threads, so a slow one holds up the others too. */
+    private fun tellIfSlow(millis: Long) {
+        if (millis < SLOW_TICK_MS || now() < nextSlowTickLogAt) return
+        nextSlowTickLogAt = now() + SLOW_TICK_LOG_PAUSE_MS
+        AppLogger.warn("A tick of ${definition.gameId} with ${players.size} players took $millis ms", tag = "live_tick_slow")
     }
 
     fun input(userId: ObjectId, connection: LiveConnection, payload: JsonNode, ref: String?) = guarded(connection, ref) {
@@ -223,5 +235,11 @@ class RunningMatch(
         }
 
         override fun abort(code: String, message: String) = this@RunningMatch.abort(code, message)
+    }
+
+    companion object {
+        /** Twice the time between two ticks of the fastest games. */
+        const val SLOW_TICK_MS = 100L
+        const val SLOW_TICK_LOG_PAUSE_MS = 60_000L
     }
 }
