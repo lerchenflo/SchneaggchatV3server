@@ -432,7 +432,7 @@ class LobbyManager(
             claimSeat = { match, userId -> claimSeat(lobby, match, userId) },
             onEnd = { match, results, error -> matchEnded(lobby, match, results, error) },
         )
-        lobby.run(match)
+        lobby.run(match, now())
         changed(lobby)
         afterwards += {
             val seed = Random.nextLong()
@@ -486,7 +486,7 @@ class LobbyManager(
                 LobbyPhase.RUNNING -> {
                     if (lobby.refreshOutPlayers()) listChanged = true
                     if (lobby.refreshJoining()) changed(lobby)
-                    if (lobby.isAbandoned(time)) {
+                    if (lobby.isMatchStuck(time)) {
                         lobby.match?.let { afterwards += { it.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more") } }
                     }
                 }

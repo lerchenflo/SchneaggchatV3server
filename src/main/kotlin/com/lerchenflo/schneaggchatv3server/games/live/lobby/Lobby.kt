@@ -89,6 +89,7 @@ class Lobby(
 
     /** Since when no player of the running match is connected. */
     private var abandonedSince: Long? = null
+    private var matchStartedAt = 0L
 
     var version = 0L
 
@@ -555,7 +556,8 @@ class Lobby(
         closeParty()
     }
 
-    fun run(newMatch: RunningMatch) {
+    fun run(newMatch: RunningMatch, now: Long) {
+        matchStartedAt = now
         phase = LobbyPhase.RUNNING
         startsAt = null
         match = newMatch
@@ -565,8 +567,10 @@ class Lobby(
         abandonedSince = null
     }
 
-    /** True when nobody who plays has been connected for too long. */
-    fun isAbandoned(now: Long): Boolean {
+    /** Nobody plays on: nobody has been connected for too long, or a game of a party doesn't come to an end. */
+    fun isMatchStuck(now: Long): Boolean = isAbandoned(now) || (match != null && party != null && now - matchStartedAt >= LiveLimits.PARTY_GAME_MS)
+
+    private fun isAbandoned(now: Long): Boolean {
         if (phase != LobbyPhase.RUNNING) return false
         if (players.any { it.connected }) {
             abandonedSince = null
