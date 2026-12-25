@@ -300,7 +300,7 @@ class DrawGuessMatch(
         val standings = players.ranked(ORDER) { player, place -> DrawGuessFrame.Standing(player.hex, place, player.points, player.guessed, player.likes) }
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val results = DrawGuessFrame.MatchEnd(winners, standings, mostLiked = null)
-        context.finish(results.copy(mostLiked = mostLiked?.toLikedDrawing()), summary = results)
+        context.finish(results.copy(mostLiked = mostLiked?.toLikedDrawing()), winners, summary = results)
     }
 
     // ── Points ──

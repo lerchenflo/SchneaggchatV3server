@@ -31,6 +31,14 @@ class DrawGuessLiveDefinition : LiveGameDefinition {
         joinRunningSetting(),
     )
 
+    /** Everybody draws equally often: with more people it takes too long. */
+    override fun partySettings(players: Int): Map<String, Any>? = when (players) {
+        2 -> mapOf("rounds" to "2", "drawSeconds" to "60")
+        3, 4 -> mapOf("rounds" to "1", "drawSeconds" to "60")
+        5, 6 -> mapOf("rounds" to "1", "drawSeconds" to "45")
+        else -> null
+    }
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = DrawGuessMatch(

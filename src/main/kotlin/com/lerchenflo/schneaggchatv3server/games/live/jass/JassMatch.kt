@@ -216,7 +216,7 @@ class JassMatch(
             rounds = roundNumber,
             seats = seats.map(::seatFrame),
         )
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── State ──

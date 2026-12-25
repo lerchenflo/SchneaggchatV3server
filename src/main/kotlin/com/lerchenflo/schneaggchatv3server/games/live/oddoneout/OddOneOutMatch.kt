@@ -196,7 +196,7 @@ class OddOneOutMatch(
         val standings = standings()
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val matchEnd = OddOneOutFrame.MatchEnd(winners, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     /** Best first; players who are equal in everything share a place. */

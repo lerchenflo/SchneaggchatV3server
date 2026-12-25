@@ -422,7 +422,7 @@ class SaltMatch(
             SaltFrame.Standing(actor.hex, place, if (actor.isImpostor) 0 else actor.tasks.count { it.isDone }, actor.saltedCount, actor.isImpostor)
         }
         val matchEnd = SaltFrame.MatchEnd(winner, reason, actors.filter { it.isImpostor }.map { it.hex }, actors.filter(::hasWon).map { it.hex }, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Sight ──

@@ -149,7 +149,8 @@ class BoomGridMatch(
 
     private fun finish() {
         val standings = hexIds.ranked(compareByDescending(totals::getValue)) { userId, place -> BoomGridFrame.Standing(userId, place, totals.getValue(userId)) }
-        context.finish(BoomGridFrame.MatchEnd(standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }, standings))
+        val matchEnd = BoomGridFrame.MatchEnd(standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }, standings)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Bots ──

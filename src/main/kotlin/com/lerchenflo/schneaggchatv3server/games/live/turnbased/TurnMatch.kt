@@ -180,7 +180,7 @@ class TurnMatch<Position : Any>(
 
     private fun finish(winner: Seat?, reason: EndReason) {
         val matchEnd = TurnFrame.MatchEnd(winner?.userId?.toHexString(), reason, seatStates())
-        context.finish(matchEnd)
+        context.finish(matchEnd, listOfNotNull(matchEnd.winnerId))
     }
 
     // ── Bots ──

@@ -45,6 +45,8 @@ class SchneaggguessLiveDefinition(
         listed = Listed(schneaggguessService.listedRegions().map { it.id }, now())
     }
 
+    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+
     override fun settings(): List<SettingSpec> {
         val regionIds = listed.regionIds
         return listOf(

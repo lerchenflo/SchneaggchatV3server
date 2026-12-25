@@ -165,7 +165,9 @@ class SchneaggIoMatch(
 
     private fun goOn(ended: SchneaggIoRound) {
         goesOnAt = null
-        if (score.isDecided) context.finish(score.toMatchEnd(ended.slots, settings.mode)) else prepareRound()
+        if (!score.isDecided) return prepareRound()
+        val matchEnd = score.toMatchEnd(ended.slots, settings.mode)
+        context.finish(matchEnd, winnerIds = ended.slots.filter { it.team == matchEnd.winnerTeam }.mapNotNull { it.userId })
     }
 
     private fun rememberLiving(snapshot: RoundSnapshot) {

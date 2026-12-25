@@ -205,7 +205,7 @@ class WhoWroteItMatch(
         val standings = players.ranked(ORDER) { player, place -> WhoWroteItFrame.Standing(player.hex, place, player.points, player.recognized) }
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val matchEnd = WhoWroteItFrame.MatchEnd(winners, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Frames ──

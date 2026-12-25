@@ -144,7 +144,7 @@ class TarockMatch(
 
     private fun finish() {
         val winners = seats.filter { totals[it.index] == totals.max() }.mapNotNull { it.userId?.toHexString() }
-        context.finish(TarockFrame.MatchEnd(winners, seats.map(::seatFrame), totals.toList(), roundNumber))
+        context.finish(TarockFrame.MatchEnd(winners, seats.map(::seatFrame), totals.toList(), roundNumber), winners)
     }
 
     // ── State ──

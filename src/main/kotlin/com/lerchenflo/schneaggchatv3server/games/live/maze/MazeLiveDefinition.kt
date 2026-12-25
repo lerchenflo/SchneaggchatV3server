@@ -30,6 +30,8 @@ class MazeLiveDefinition : LiveGameDefinition {
         joinRunningSetting(),
     )
 
+    override fun partySettings(players: Int): Map<String, Any> = mapOf("fillWithBots" to (players < 4))
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = MazeMatch(

@@ -26,6 +26,8 @@ class SwipeLiveDefinition : LiveGameDefinition {
 
     private val specs = listOf(botCountSetting(maxPlayers), joinRunningSetting())
 
+    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame =
