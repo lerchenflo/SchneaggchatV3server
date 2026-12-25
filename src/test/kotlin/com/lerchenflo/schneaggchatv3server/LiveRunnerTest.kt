@@ -277,14 +277,15 @@ class LiveRunnerTest {
             assertTrue(lines.all { it.length == LANES }, pattern.name)
             for (lane in 0 until LANES) for (line in lines.indices) {
                 val cell = shape.at(line, lane)
-                check(cell in ".o*LlHB/#@+jT", line, lane, "unknown sign")
-                val isOpenForLong = (0..2).all { shape.at(line + it, lane) in ".o*" }
+                check(cell in ".o*LlHB/#@+jdT", line, lane, "unknown sign")
+                val isOpenForLong = (0..2).all { shape.at(line + it, lane) in ".o*d" }
                 check(!isOpenForLong || shape.hasWayFrom(line, lane), line, lane, "a dead end")
                 if (cell in "#@+" && shape.at(line + 1, lane) !in "#@+j") {
-                    check((1..4).all { shape.at(line + it, lane) in ".o*" }, line, lane, "no room to land")
+                    check((1..4).all { shape.at(line + it, lane) in ".o*d" }, line, lane, "no room to land")
                     check(line + 4 < lines.size, line, lane, "no room to land before the next pattern")
                 }
                 if (cell == 'j') check(shape.at(line - 1, lane) in "#@+" && shape.at(line + 1, lane) in "#@+", line, lane, "a jump without a roof")
+                if (cell == 'd') check(shape.at(line - 1, lane) in "#@+", line, lane, "falling coins without a roof")
                 if (cell == '/') check(shape.at(line + 1, lane) in "/#@+" && listOf(line - 1, line + 1).any { shape.at(it, lane) == '/' }, line, lane, "a ramp is two lines")
                 if (cell == 'T' && shape.at(line - 1, lane) != 'T') check(line >= 8 && (1..8).all { shape.at(line - it, lane) in ".oLl*" }, line, lane, "seen too late")
             }

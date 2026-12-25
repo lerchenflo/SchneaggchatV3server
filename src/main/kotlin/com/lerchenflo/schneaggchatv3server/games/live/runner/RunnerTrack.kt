@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.runner
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.chance
 import kotlin.math.round
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** What is new on the track between [from] and [to]. */
@@ -223,8 +224,9 @@ class RunnerTrack(
         when (cell) {
             'o' -> if (isItemDue(from, sinceSeconds = ITEM_LATE)) addItem(lane, (from + to) / 2) else addCoins(lane, from, to, COIN_HEIGHT)
             '@' -> if (isItemDue(from, sinceSeconds = ITEM_LATE)) addItem(lane, (from + to) / 2, PLATFORM_HEIGHT) else addCoins(lane, from, to, PLATFORM_HEIGHT + COIN_HEIGHT)
-            'j' -> addCoins(lane, from, to, PLATFORM_HEIGHT + JUMP_COIN_HEIGHT)
+            'j' -> addBow(lane, (from + to) / 2, ground = PLATFORM_HEIGHT)
             'l' -> addBow(lane, from + BAR_LENGTH / 2)
+            'd' -> addDrop(lane, from)
             '*' -> if (isItemDue(from)) addItem(lane, (from + to) / 2) else addCoins(lane, from, to, COIN_HEIGHT)
             '+' -> if (isItemDue(from)) addItem(lane, (from + to) / 2, PLATFORM_HEIGHT) else addCoins(lane, from, to, PLATFORM_HEIGHT + COIN_HEIGHT)
         }
@@ -233,10 +235,19 @@ class RunnerTrack(
     private fun addCoins(lane: Int, from: Double, to: Double, height: Double) =
         listOf(0.25, 0.75).forEach { plan(ObjectKind.COIN, lane, from + (to - from) * it, height = height) }
 
-    private fun addBow(lane: Int, middle: Double) {
+    /** Along a jump. */
+    private fun addBow(lane: Int, middle: Double, ground: Double = 0.0) {
         val jump = pace.speedAt(middle) * JUMP_MS / 1000
         for (share in listOf(0.2, 0.35, 0.5, 0.65, 0.8)) {
-            plan(ObjectKind.COIN, lane, middle + jump * (share - 0.5), height = COIN_HEIGHT + 4 * JUMP_HEIGHT * share * (1 - share))
+            plan(ObjectKind.COIN, lane, middle + jump * (share - 0.5), height = ground + COIN_HEIGHT + 4 * JUMP_HEIGHT * share * (1 - share))
+        }
+    }
+
+    /** Along the fall of somebody who runs over the edge of a roof. */
+    private fun addDrop(lane: Int, edge: Double) {
+        val fall = pace.speedAt(edge) * JUMP_MS / 1000 * sqrt(PLATFORM_HEIGHT / (4 * JUMP_HEIGHT))
+        for (share in listOf(0.1, 0.3, 0.5, 0.7, 0.9)) {
+            plan(ObjectKind.COIN, lane, edge + fall * share, height = COIN_HEIGHT + PLATFORM_HEIGHT * (1 - share * share))
         }
     }
 
@@ -291,7 +302,6 @@ class RunnerTrack(
         private const val TRAIN_SEEN_SECONDS = 4.0
 
         private const val COIN_HEIGHT = 0.5
-        private const val JUMP_COIN_HEIGHT = 1.5
         private const val ITEM_HEIGHT = 0.8
         private const val FIRST_ITEM_AT = 4.0
         private const val ITEM_PAUSE = 4.0
@@ -304,6 +314,6 @@ class RunnerTrack(
         private const val ROOF = "#@+"
         private const val LONG = "T$ROOF"
         private const val OBSTACLES = "BLlHT$ROOF"
-        private const val COINS = "ol*"
+        private const val COINS = "ol*d"
     }
 }
