@@ -87,8 +87,8 @@ class RacerCarTest {
         assertEquals(listOf(HitKind.HEAD_ON), out.hits.map { it.kind })
 
         val car = car(speed = 150 * KMH)
-        val hit = car.advance(20_000, listOf(vehicle(60.0, kind = VehicleKind.TRUCK)))
-        assertEquals(listOf(HitKind.REAR), hit.hits.map { it.kind }, "nobody hits the same truck twice while driving through it")
+        val hit = car.advance(20_000, listOf(vehicle(60.0, kind = VehicleKind.VAN)))
+        assertEquals(listOf(HitKind.REAR), hit.hits.map { it.kind }, "nobody hits the same van twice while driving through it")
         assertEquals(MIN_SPEED, car.state.speed)
     }
 
@@ -108,7 +108,8 @@ class RacerCarTest {
         car.controls = Controls(steer = 1.0)
         val beside = vehicle(0.0, lane = 1, speed = car.state.speed)
         val kinds = car.advance(2_000, listOf(beside)).hits.map { it.kind }
-        assertTrue(kinds.isNotEmpty() && kinds.all { it == HitKind.SCRAPE }, "$kinds")
+        assertEquals(listOf(HitKind.SCRAPE), kinds)
+        assertTrue(car.state.x <= beside.xAt(car.time) - (CAR_WIDTH + beside.kind.width) / 2 + 0.01, "nobody gets through its side")
     }
 
     @Test
@@ -127,7 +128,7 @@ class RacerCarTest {
     fun `a second vehicle does not hit when the protection ends inside it`() {
         val car = car(speed = 150 * KMH)
         val first = vehicle(30.0)
-        val second = vehicle(44.0, kind = VehicleKind.COACH).copy(id = 8)
+        val second = vehicle(40.0, speed = 50 * KMH).copy(id = 8)
         val hits = car.advance(8_000, listOf(first, second)).hits
         assertEquals(listOf(HitKind.REAR), hits.map { it.kind })
     }

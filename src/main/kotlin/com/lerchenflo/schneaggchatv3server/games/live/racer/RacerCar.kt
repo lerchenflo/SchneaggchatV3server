@@ -33,6 +33,9 @@ class RacerCar(start: CarState, startAt: Long = 0) {
     var protectedUntil = 0L
         private set
 
+    /** Sideways by the wheel alone. */
+    private var steered = start.sideways
+
     /** From rams and scrapes, on top of the steering. */
     private var push = 0.0
 
@@ -79,7 +82,7 @@ class RacerCar(start: CarState, startAt: Long = 0) {
         val hasGas = controls.hasGas && !isSpinning
         val speed = speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting(time))
         val wanted = sidewaysFor(controls.steer, speed) * if (isSpinning) SPIN_CONTROL else 1.0
-        val steered = wanted + (state.sideways - push - wanted) * exp(-seconds / STEER_DELAY)
+        steered = wanted + (steered - wanted) * exp(-seconds / STEER_DELAY)
         push *= exp(-seconds / PUSH_FADE)
         val sideways = steered + push
         if (state.x < 0 && speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * seconds)
@@ -91,11 +94,17 @@ class RacerCar(start: CarState, startAt: Long = 0) {
         val isOver = state.x > limit || state.x < -limit
         if (isOver) {
             if (!isAtRail) events.hits += Hit(time, HitKind.RAIL, vehicle = null)
-            push = 0.0
+            stopSideways()
             val speed = (state.speed - RAIL_BRAKE * STEP_MS / 1000.0).coerceAtLeast(MIN_SPEED)
-            state = state.copy(x = state.x.coerceIn(-limit, limit), sideways = 0.0, speed = speed)
+            state = state.copy(x = state.x.coerceIn(-limit, limit), speed = speed)
         }
         isAtRail = isOver
+    }
+
+    private fun stopSideways() {
+        steered = 0.0
+        push = 0.0
+        state = state.copy(sideways = 0.0)
     }
 
     private fun meet(vehicle: Vehicle, before: CarState, beforeAt: Long, events: DriveEvents) {
@@ -109,14 +118,15 @@ class RacerCar(start: CarState, startAt: Long = 0) {
         }
         val gap = gapTo(state.x, vehicle, time)
         passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
-        if (gap >= 0) {
-            touching -= vehicle.id
-            return
-        }
+        if (gap >= FREE_GAP) touching -= vehicle.id
+        if (gap >= 0) return
         if (isProtected(time) && !vehicle.isOncoming) touching[vehicle.id] = protectedUntil + PROTECTED_INSIDE_MS
         val kind = hitKind(state.x, vehicle, time, wasBeside = isLevel(before.place, vehicle, beforeAt))
         val isKnown = time < (touching[vehicle.id] ?: 0)
-        if (isKnown && kind != HitKind.HEAD_ON) return
+        if (isKnown && kind != HitKind.HEAD_ON) {
+            if (!vehicle.isOncoming && -gap < HELD_BESIDE) holdBeside(vehicle)
+            return
+        }
         events.hits += Hit(time, kind, vehicle)
         touching[vehicle.id] = if (kind == HitKind.REAR) time + PROTECTED_MS + PROTECTED_INSIDE_MS else Long.MAX_VALUE
         when (kind) {
@@ -124,6 +134,13 @@ class RacerCar(start: CarState, startAt: Long = 0) {
             HitKind.SCRAPE -> scrape(vehicle)
             HitKind.HEAD_ON, HitKind.RAIL -> Unit
         }
+    }
+
+    /** Nobody gets through the side of a vehicle. */
+    private fun holdBeside(vehicle: Vehicle) {
+        val x = vehicle.xAt(time)
+        stopSideways()
+        state = state.copy(x = x + sideOf(state.x, x) * (CAR_WIDTH + vehicle.kind.width) / 2)
     }
 
     private fun crash() {
@@ -147,6 +164,12 @@ class RacerCar(start: CarState, startAt: Long = 0) {
         /** At the highest speed against an oncoming car about a meter. */
         const val STEP_MS = 10L
         const val SCRAPE_PUSH = 5.0
+
+        /** Only this far beside a vehicle the next touch is a new hit. */
+        const val FREE_GAP = 0.3
+
+        /** Deeper inside, after a crash, the car drives on through it. */
+        const val HELD_BESIDE = 0.5
         const val SCRAPE_SPEED = 0.85
     }
 }

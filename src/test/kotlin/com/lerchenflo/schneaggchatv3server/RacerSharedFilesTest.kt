@@ -15,7 +15,7 @@ class RacerSharedFilesTest {
         "RacerPhysics" to "8e307697381bb3797f17763fd9c01ecaeb234b34479b5d6ed5d8fd9e2d2b51fc",
         "RacerTraffic" to "0468a73a26ac705995557ff6890710025e33d6aa3037491d3a349894310ff062",
         "RacerHits" to "879a9b816641f269bb715f2cce07d9fcda7338c6b9361cbea443489b89ad86e7",
-        "RacerCar" to "7be3e2265c9a35efd5cf17645e2add669f85482f04150cdb04702b0756de030d",
+        "RacerCar" to "47a3db80c2013718ae536510fbfd75fbf2b5cefc8f19ca01c2b33e0df8a8735b",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */
