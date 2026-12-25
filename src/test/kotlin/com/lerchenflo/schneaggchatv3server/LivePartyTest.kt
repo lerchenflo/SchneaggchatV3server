@@ -151,6 +151,24 @@ class LivePartyTest {
     }
 
     @Test
+    fun `a game nobody plays on is broken off after ten minutes, outside of a party it goes on`() {
+        val (anna, ben) = listOf(world.guest("anna"), world.guest("ben"))
+        world.party(anna, ben)
+        world.pass(599_000)
+        assertEquals("RUNNING", anna.phase)
+        world.pass(1_500)
+        assertEquals("STARTING", anna.phase)
+        assertEquals(2, anna.party.get("number").intValue())
+        assertEquals(0, anna.party.get("winners").first().size())
+
+        val (cleo, dora) = listOf(world.guest("cleo"), world.guest("dora"))
+        world.lobby("GAME_1", cleo, dora)
+        world.start(cleo, dora)
+        world.pass(660_000)
+        assertEquals("RUNNING", cleo.phase)
+    }
+
+    @Test
     fun `nobody can stop the countdown between two games, and the one before the first is like any other`() {
         val people = listOf("anna", "ben", "cleo").map { world.guest(it) }
         val (anna, ben, cleo) = people
