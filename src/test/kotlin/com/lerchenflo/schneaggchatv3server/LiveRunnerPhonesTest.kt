@@ -111,7 +111,7 @@ class LiveRunnerPhonesTest {
             readFrames()
             if (isOut) return
             if (coins.isNotEmpty()) tell("""{"t":"coins","ids":$coins}""")
-            bot.decide(now, body, near)?.let(::move)
+            bot.decide(now, body, near, protectedUntil - startsAt)?.let(::move)
             if (!isAway && random.nextInt(60) == 0) player.game("""{"t":"push","side":"${if (random.nextBoolean()) "LEFT" else "RIGHT"}","at":${world.time}}""")
         }
 

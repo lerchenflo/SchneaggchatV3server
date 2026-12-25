@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerItem
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerObject
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerPace
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerTrack
 import org.junit.jupiter.api.Test
@@ -53,7 +54,8 @@ class LiveRunnerTest {
         game("""{"t":"move","number":$number,"epoch":$epoch,"at":$at,"kind":"$kind","lane":$lane}""")
 
     private fun LivePlayer.hit(id: Int, epoch: Int = 0) = game("""{"t":"hit","epoch":$epoch,"at":${world.time},"id":$id}""")
-    private fun LivePlayer.push(side: String) = game("""{"t":"push","side":"$side","at":${world.time}}""")
+    private fun LivePlayer.push(side: String, targetId: String? = null) =
+        game("""{"t":"push","side":"$side","at":${world.time}${targetId?.let { ""","targetId":"$it"""" }.orEmpty()}}""")
 
     private val objects: List<JsonNode> get() = watcher.games("start").single().get("objects").toList() + watcher.games("track").flatMap { it.get("objects").toList() }
     private fun JsonNode.text(name: String) = get(name).stringValue()
@@ -213,7 +215,7 @@ class LiveRunnerTest {
         val pace = RunnerPace(speed)
         val track = RunnerTrack(speed, hasItems = true, random)
         val body = RunnerBody(seed % LANES, pace)
-        val bot = RunnerBot(pace, random, mistakeChance = 0.0)
+        val bot = RunnerBot(pace, random, RunnerSkill.PERFECT)
         var nextPushAt = 8_000L
         var pushedAt = -10_000L
         var protectedUntil = 0L
@@ -239,7 +241,7 @@ class LiveRunnerTest {
                 }
                 nextPushAt = now + random.nextLong(4_000, 9_000)
             }
-            bot.decide(now, body, near)?.let {
+            bot.decide(now, body, near, protectedUntil)?.let {
                 when (it.kind) {
                     MoveKind.LANE -> body.changeLane(now, it.lane)
                     MoveKind.JUMP -> body.jump(now)
@@ -446,6 +448,84 @@ class LiveRunnerTest {
         world.pass(1_500)
         anna.push("LEFT")
         assertTrue(watcher.games("push").last().get("toId").isNull, "ben is protected")
+    }
+
+    private val pushedLast: String? get() = watcher.games("push").last().get("toId").takeUnless { it.isNull }?.stringValue()
+
+    @Test
+    fun `the marked runner is pushed, not another one who is just as near`() {
+        startMatch()
+        cleo.move(1, lane = 2)
+        cleo.move(2, lane = 1)
+        assertNull(anna.push("LEFT", cleo.hex))
+        assertEquals(cleo.hex, pushedLast)
+    }
+
+    @Test
+    fun `without a possible target it is the nearest one as before`() {
+        startMatch(settings = """{"mode":"POINTS"}""")
+        // Cleo is on the other side
+        for (marked in listOf(cleo.hex, anna.hex, "f".repeat(24), "nobody")) {
+            assertNull(anna.push("LEFT", marked), marked)
+            assertEquals(ben.hex, pushedLast, marked)
+            // Until ben has caught up
+            world.pass(4_000)
+            ben.games("push").last().let { ben.move(it.number("epoch") + 1, lane = 1, epoch = it.number("epoch")) }
+        }
+        assertEquals("BAD_MESSAGE", anna.game("""{"t":"push","side":"LEFT","at":${world.time},"targetId":7}"""))
+    }
+
+    /** Ben five meters behind in lane 0 and cleo beside him. */
+    private fun startWithBenBehind() {
+        startMatch()
+        anna.push("LEFT", ben.hex)
+        world.pass(500)
+        cleo.move(1, lane = 2)
+        cleo.move(2, lane = 1)
+    }
+
+    @Test
+    fun `the marked one may be a bit farther away than the others`() {
+        startWithBenBehind()
+        assertNull(cleo.push("LEFT", ben.hex))
+        assertEquals(ben.hex, pushedLast)
+    }
+
+    @Test
+    fun `without the mark five meters are too far`() {
+        startWithBenBehind()
+        assertNull(cleo.push("LEFT"))
+        assertNull(pushedLast)
+    }
+
+    @Test
+    fun `whoever took over a computer player can be marked too`() {
+        lobbyId = world.lobby("RUNNER_LIVE", anna, ben)
+        anna.send("""{"type":"setSettings","settings":{"mode":"POINTS","botCount":"1","joinRunning":"EVERYONE"}}""")
+        watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
+        world.start(anna, ben)
+        assertNull(watcher.send("""{"type":"joinMatch","join":true}"""))
+        world.pass(5_500)
+        ben.move(1, lane = 2, epoch = ben.games("snapshot").lastOrNull()?.number("epoch") ?: 0)
+        assertNull(anna.push("RIGHT", watcher.hex))
+        assertEquals(watcher.hex, pushedLast)
+    }
+
+    @Test
+    fun `computer players push each other as often as people`() {
+        // Three of eight are people, and nobody has met an obstacle yet
+        val pushed = (1..60).flatMap {
+            val world = LiveWorld(RunnerLiveDefinition().apply { now = { world.time } })
+            val people = List(3) { world.player("player$it") }
+            world.lobby("RUNNER_LIVE", *people.toTypedArray())
+            people.first().send("""{"type":"setSettings","settings":{"botCount":"5"}}""")
+            world.start(*people.toTypedArray())
+            world.pass(8_000)
+            val ids = people.map { it.hex }
+            people.first().games("push").filter { !it.get("toId").isNull }.map { it.text("toId") in ids }
+        }
+        val share = pushed.count { it }.toDouble() / pushed.size
+        assertTrue(share in 0.2..0.65, "$share of ${pushed.size} pushes hit people")
     }
 
     @Test

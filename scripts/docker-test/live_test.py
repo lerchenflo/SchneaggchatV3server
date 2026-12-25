@@ -917,7 +917,7 @@ def runner(host, second, watcher):
     seen = second.wait_game('moved', 5, userId=host.id)
     check(seen and seen['kind'] == 'JUMP', 'the others see a jump', seen)
     equal(host.ask_game(t='move', number=2, epoch=0, at=now(), kind='LANE', lane=4), 'BAD_MOVE', 'two lanes at once')
-    host.game(t='push', side='LEFT', at=now())
+    host.game(t='push', side='LEFT', at=now(), targetId=second.id)
     push = watcher.wait_game('push', 5, fromId=host.id)
     check(push and push['toId'] == second.id and push['toLane'] == 0, 'a push moves the neighbor', push)
     second.game(t='move', number=1, epoch=0, at=now(), kind='LANE', lane=1)

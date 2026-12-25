@@ -214,6 +214,8 @@ class RunningMatch(
 
         override fun isHost(userId: ObjectId): Boolean = this@RunningMatch.isHost(seatIds.userIn(userId))
 
+        override fun seatOf(userId: ObjectId): ObjectId = seatIds.seatOf(userId)
+
         override fun isBot(userId: ObjectId): Boolean = BotIds.isBot(seatIds.userIn(userId))
 
         override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> =

@@ -10,6 +10,8 @@ class RunnerLookout(
     private val body: RunnerBody,
     objects: Collection<RunnerObject>,
     private val pace: RunnerPace,
+    /** Until then the runner gets through everything but a platform. */
+    protectedUntil: Long = 0,
     private val greed: Double = 0.0,
     private val taste: DoubleArray = DoubleArray(LANES),
 ) {
@@ -33,13 +35,13 @@ class RunnerLookout(
             val end = thing.placeAt(millis, pace) + (thing.length ?: 0.0) + MARGIN
             if (distances[step + 1] < begin || distances[step] > end) continue
             when (thing.kind) {
-                ObjectKind.BLOCK -> isSolid[thing.lane][step] = true
+                ObjectKind.BLOCK -> if (millis + STEP_MS > protectedUntil) isSolid[thing.lane][step] = true
                 ObjectKind.PLATFORM -> {
                     isRoof[thing.lane][step] = true
                     isFirmRoof[thing.lane][step] = begin + 2 * MARGIN <= distances[step] && end - 2 * MARGIN >= distances[step + 1]
                 }
                 ObjectKind.RAMP -> isRamp[thing.lane][step] = true
-                ObjectKind.LOW, ObjectKind.HIGH, ObjectKind.SLIME -> isBar[thing.lane][step] = true
+                ObjectKind.LOW, ObjectKind.HIGH, ObjectKind.SLIME -> if (millis + STEP_MS > protectedUntil) isBar[thing.lane][step] = true
                 ObjectKind.COIN, ObjectKind.ITEM -> {
                     val level = if ((thing.height ?: 0.0) >= PLATFORM_HEIGHT) ROOF else GROUND
                     gains[level][thing.lane][step] += if (thing.kind == ObjectKind.ITEM) ITEM_GAIN else COIN_GAIN
