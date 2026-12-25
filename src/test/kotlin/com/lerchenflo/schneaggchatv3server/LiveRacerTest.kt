@@ -268,6 +268,22 @@ class LiveRacerTest {
     }
 
     @Test
+    fun `many small steps ahead are no shortcut`() {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(""""kilometers":"3"""", anna, ben)
+        world.pass(4_100)
+        var place = 0.0
+        val codes = (1..40).map { number ->
+            world.pass(100)
+            place += MIN_SPEED * 0.1 + 4
+            anna.drive(number, place)
+        }
+        assertTrue("BAD_DRIVE" in codes.take(5), "$codes")
+        val farthest = ben.games("driven").filter { it.get("userId").stringValue() == anna.hex }.maxOf { it.get("place").doubleValue() }
+        assertTrue(farthest < MIN_SPEED * 4.5 + 15, "$farthest")
+    }
+
+    @Test
     fun `whoever is silent is driven on, and comes back with the server's place`() {
         val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
         val phones = race(""""kilometers":"5","traffic":"LIGHT"""", anna, ben)

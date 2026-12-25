@@ -44,6 +44,17 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         state.copy(x = (state.x + state.sideways * it).coerceIn(-RAIL_X, RAIL_X), place = state.place + state.speed * it)
     }
 
+    /** Meters the phone may still be ahead of what its speed allows, for clocks that don't agree. Comes back slowly: many small steps are no shortcut. */
+    private var spareMetres = MOST_SPARE
+
+    /** False: more than is left. */
+    fun useSpare(metres: Double, seconds: Double): Boolean {
+        val spare = minOf(MOST_SPARE, spareMetres + SPARE_PER_SECOND * seconds)
+        if (metres > spare) return false
+        spareMetres = spare - metres.coerceAtLeast(0.0)
+        return true
+    }
+
     fun moveTo(next: CarState, millis: Long) {
         state = next
         stateAt = millis
@@ -107,6 +118,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     private companion object {
         const val LONGEST_GUESS_MS = 600L
         const val LOOK_MS = 20L
+        const val MOST_SPARE = 6.0
+        const val SPARE_PER_SECOND = 1.0
 
         /** The phone and the server don't see quite the same place. */
         const val PASS_TOLERANCE = 0.15
