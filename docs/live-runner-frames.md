@@ -30,7 +30,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 | `slip` | `epoch`, `at`, `id` | ran into a SLIME, or from the ground against the side of a PLATFORM |
 | `coins` | `ids` | collected coins, at most 60 in one frame |
 | `take` | `id` | collected an ITEM |
-| `push` | `side`, `at` | `LEFT` or `RIGHT` |
+| `push` | `side`, `at`, `targetId`? | `LEFT` or `RIGHT`. `targetId`: the user the app shows as the target |
 | `use` | `at` | throws the held SLIME |
 
 ## Server -> client
@@ -73,7 +73,7 @@ runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUnt
 - **Slip:** a stumble without losing anything. Against a platform's side the runner is back in the lane they came from, also when they were on the way through (`RunnerBody.bumpBack`).
 - **`epoch`:** goes up with every push that moved the runner and when somebody took over the seat. Moves with another one are refused, `hit` and `slip` ignored.
 - **Computer players** overlook obstacles, react late and time jumps badly, each of them differently: about half of them are out before somebody who plays now and then. They push anybody in reach, not always the nearest.
-- **Push:** the nearest unprotected runner in the own lane or the next one on that side, within 4 m, 1.5 s between two. The pushed one lands a lane further and stumbles; over the edge or into a BLOCK, a HIGH or a PLATFORM it is a crash.
+- **Push:** the nearest unprotected runner in the own lane or the next one on that side, within 4 m, 1.5 s between two. With a `targetId` it is that one instead, when they are running, unprotected, on that side or in the own lane, and at most 1.5 m farther away than the reach; an own, unknown or impossible id is ignored. The pushed one lands a lane further and stumbles; over the edge or into a BLOCK, a HIGH or a PLATFORM it is a crash.
 - **Items:** the first within 12 s, then one every 4 to 8 s or a little later; all five kinds come up before one comes again. MAGNET 8 s, SHIELD for one crash or push within 20 s, HIGH_JUMP 8 s. Held, one at a time: SLIME (into the lane of the nearest runner who is level or ahead, 1.4 s of running in front of them; without one into the lane next to the thrower) and STRONG_PUSH (the next push that finds somebody within 6 m and at most 5 m ahead, two lanes). Everybody has their own coins and items.
 - **POINTS:** coin 10, push 50, slime that somebody else slipped on 30. The most points win when the time is up.
 - **LAST_RUNNER:** ends when one runner is left, or after 5 minutes: then the lives decide, then the points. Out within 300 ms: more coins is the better place.

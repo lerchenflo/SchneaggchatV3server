@@ -69,6 +69,9 @@ interface LiveGameContext {
     /** For games whose computer players have an id from [BotIds]: the seats of those among [bestFirst]. The game keeps the id for the seat. */
     fun botSeats(bestFirst: List<ObjectId>): List<BotSeat>
 
+    /** The id the game knows [userId] by, for an id from a payload: whoever took over a computer player has another one. */
+    fun seatOf(userId: ObjectId): ObjectId
+
     /** No person sits there right now. */
     fun isBot(userId: ObjectId): Boolean
 

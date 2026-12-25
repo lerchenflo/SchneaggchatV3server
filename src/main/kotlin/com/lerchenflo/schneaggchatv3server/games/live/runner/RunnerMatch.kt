@@ -69,7 +69,11 @@ class RunnerMatch(
             "slip" -> if (fields.int("epoch") == runner.epoch) reportSlip(runner, fields.int("id"), fields.at())
             "coins" -> collect(runner, fields.ints("ids", MAX_COINS))
             "take" -> take(runner, fields.int("id"))
-            "push" -> push(runner, fields.enum<PushSide>("side"))
+            "push" -> {
+                val side = fields.enum<PushSide>("side")
+                val markedId = if (fields.has("targetId")) fields.string("targetId") else null
+                push(runner, side, marked(runner, side, markedId) ?: nearest(runner, side))
+            }
             "use" -> use(runner)
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
@@ -221,7 +225,7 @@ class RunnerMatch(
 
     // ── Pushing ──
 
-    private fun push(runner: Runner, side: PushSide, target: Runner? = nearest(runner, side)) {
+    private fun push(runner: Runner, side: PushSide, target: Runner?) {
         val time = now()
         if (time < runner.pushReadyAt) return context.sendError(runner.id, BAD_PUSH, "Too early for another push")
         runner.pushReadyAt = time + PUSH_PAUSE_MS
@@ -237,19 +241,27 @@ class RunnerMatch(
         shove(runner, target, side, lanes = if (isStrong) 2 else 1, time)
     }
 
-    private fun nearest(runner: Runner, side: PushSide): Runner? {
-        val millis = now() - startsAt
-        val reach = if (runner.held == RunnerItem.STRONG_PUSH) STRONG_REACH else PUSH_REACH
-        return inReach(runner, side, reach).minByOrNull { abs(it.body.distanceAt(millis) - runner.body.distanceAt(millis)) }
+    private val Runner.reach: Double get() = if (held == RunnerItem.STRONG_PUSH) STRONG_REACH else PUSH_REACH
+
+    /** The one the app showed as the target. Null for an unknown id, or when they are too far away by now. */
+    private fun marked(runner: Runner, side: PushSide, userId: String?): Runner? {
+        if (userId == null || !ObjectId.isValid(userId)) return null
+        val id = context.seatOf(ObjectId(userId))
+        return inReach(runner, side, runner.reach, tolerance = MARKED_TOLERANCE).find { it.id == id }
     }
 
-    private fun inReach(runner: Runner, side: PushSide, reach: Double): List<Runner> {
+    private fun nearest(runner: Runner, side: PushSide): Runner? {
+        val millis = now() - startsAt
+        return inReach(runner, side, runner.reach).minByOrNull { abs(it.body.distanceAt(millis) - runner.body.distanceAt(millis)) }
+    }
+
+    private fun inReach(runner: Runner, side: PushSide, reach: Double, tolerance: Double = 0.0): List<Runner> {
         val millis = now() - startsAt
         val own = runner.body.distanceAt(millis)
         return runners.filter { other ->
             val ahead = other.body.distanceAt(millis) - own
             val isOnSide = other.body.lane == runner.body.lane || other.body.lane == runner.body.lane + side.lanes
-            other !== runner && other.isRunning && now() >= other.protectedUntil && isOnSide && abs(ahead) <= reach && ahead <= FARTHEST_AHEAD
+            other !== runner && other.isRunning && now() >= other.protectedUntil && isOnSide && abs(ahead) <= reach + tolerance && ahead <= FARTHEST_AHEAD + tolerance
         }
     }
 
@@ -439,6 +451,9 @@ class RunnerMatch(
         const val PUSH_PAUSE_MS = 1_500L
         const val PUSH_REACH = 4.0
         const val STRONG_REACH = 6.0
+
+        /** The runners went on while the push was on its way to the server. */
+        const val MARKED_TOLERANCE = 1.5
 
         /** Nobody gets pushed by somebody they can't see. */
         const val FARTHEST_AHEAD = 5.0
