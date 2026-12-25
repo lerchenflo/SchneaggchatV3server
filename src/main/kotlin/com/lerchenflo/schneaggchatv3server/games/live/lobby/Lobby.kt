@@ -405,11 +405,12 @@ class Lobby(
         rematch += userId
     }
 
-    /** Every player who is there wants it. A short connection loss doesn't cost anybody the seat. */
+    /** Every player who is there wants it, and they can play without those who left. A short connection loss doesn't cost anybody the seat. */
     fun isRematchAgreed(now: Long): Boolean {
         if (phase != LobbyPhase.ENDED) return false
         val awaited = players.filter { player -> player.disconnectedAt.let { it == null || now - it < LiveLimits.REMATCH_GRACE_MS } }
-        return awaited.size >= definition.peopleNeeded(settings) && awaited.all { it.connected && it.userId in rematch }
+        val isWanted = awaited.size >= definition.peopleNeeded(settings) && awaited.all { it.connected && it.userId in rematch }
+        return isWanted && definition.startCheck(awaited.map { LobbyPlayer(it.userId, it.team) }, settings) == null
     }
 
     /** Same settings, seats and teams. The caller removes members who are not connected first. */
