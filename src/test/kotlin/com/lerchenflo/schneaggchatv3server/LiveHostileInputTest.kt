@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutLiveDef
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
 import com.lerchenflo.schneaggchatv3server.games.live.rodeo.RodeoLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.fourinarow.FourInARowLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.tictactoe.TicTacToeLiveDefinition
@@ -111,6 +112,21 @@ class LiveHostileInputTest {
             ),
             HostileFrame("charge", numbers("number", 1..3)), HostileFrame("struck", numbers("id", 1..3)),
             HostileFrame("attack", "targetId" to { state -> state.get("riders").toList().map { it.get("userId") } }),
+        )
+    }
+
+    @Test
+    fun runner() = RunnerLiveDefinition().let { game ->
+        lateinit var clock: () -> Long
+        val at: Pair<String, (JsonNode) -> List<Any?>> = "at" to { listOf(clock()) }
+        val epoch = numbers("epoch", 0..3)
+        val id = numbers("id", 1..120)
+        attack(
+            game, { clock = it; game.now = it }, 3, "start",
+            HostileFrame("move", numbers("number", 1..200), epoch, at, texts("kind", "LANE", "JUMP", "DUCK"), numbers("lane", 0..4)),
+            HostileFrame("hit", epoch, at, id), HostileFrame("slip", epoch, at, id), HostileFrame("take", id),
+            HostileFrame("coins", "ids" to { listOf("[1,2,3]", "[40,41,41]", "[]") }), HostileFrame("push", texts("side", "LEFT", "RIGHT"), at), HostileFrame("use", at),
+            settings = """{"mode":"POINTS"}""",
         )
     }
 

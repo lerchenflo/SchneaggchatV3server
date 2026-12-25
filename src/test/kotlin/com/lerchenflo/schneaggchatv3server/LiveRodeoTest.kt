@@ -241,6 +241,19 @@ class LiveRodeoTest {
     }
 
     @Test
+    fun `leaving before the start, and when everybody is gone nothing runs on`() {
+        world.lobby("SCHNEAGG_RODEO_LIVE", anna, ben, cleo)
+        world.start(anna, ben, cleo)
+        cleo.send("""{"type":"leaveLobby"}""")
+        assertEquals(cleo.hex, anna.games("out").single().get("userId").stringValue())
+        world.pass(3_000)
+        assertNull(anna.ride(10))
+        listOf(anna, ben).forEach { it.disconnect() }
+        world.pass(200_000)
+        assertEquals(0, world.runningTimers)
+    }
+
+    @Test
     fun `computer players ride, attack and fall`() {
         startMatch(anna, settings = """{"botCount":"3"}""")
         val bots = (1..3).map { BotIds.of(it).toHexString() }

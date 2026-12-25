@@ -256,6 +256,61 @@ class LiveDrawGuessTest {
     }
 
     @Test
+    fun `a drawer who leaves ends the turn in every phase, the others play on`() {
+        startMatch("rounds" to "\"2\"")
+        val gone = drawer
+        assertNull(gone.send("""{"type":"leaveLobby"}"""))
+        world.pass(100)
+        assertEquals("DRAWER_LEFT", turnEnd.text("reason"))
+        assertNull(turnEnd.text("word"), "nothing was chosen")
+        val left = players - gone
+        assertEquals("WRONG_PHASE", left.first().like(), "there is nothing to like")
+
+        world.pass(6_000)
+        assertTrue(drawer in left)
+        assertNull(drawer.choose())
+        val secondDrawer = drawer
+        assertNull((left - secondDrawer).single().guess(word))
+        world.pass(100)
+        assertEquals("ALL_GUESSED", turnEnd.text("reason"))
+        secondDrawer.disconnect()
+        world.pass(6_000)
+        assertEquals((left - secondDrawer).single(), drawer, "whoever leaves in the reveal is skipped later, not now")
+        repeat(60) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
+        assertEquals(3, watcher.games("matchEnd").single().get("standings").size())
+        assertTrue(watcher.all("error").isEmpty())
+    }
+
+    @Test
+    fun `when everybody is gone nothing runs on`() {
+        listOf<() -> Unit>({ startMatch() }, { startDrawing() }).forEach { begin ->
+            begin()
+            (players + watcher).forEach { it.disconnect() }
+            world.pass(200_000)
+            assertEquals(0, world.runningTimers)
+            (players + watcher).forEach {
+                it.received.clear()
+                it.connect()
+            }
+        }
+    }
+
+    @Test
+    fun `a guess that was sent in the last moment counts, a later one does not`() {
+        startDrawing()
+        val (first, second) = guessers
+        world.time = drawStart.get("endsAt").longValue() + 300
+        assertNull(first.guess(word))
+        assertEquals(first.hex, watcher.games("guessed").single().text("userId"))
+        world.time += 1
+        assertEquals("WRONG_PHASE", second.guess(word))
+        world.pass(100)
+        assertEquals("TIME", turnEnd.text("reason"))
+        assertEquals("WRONG_PHASE", second.guess(word))
+        assertEquals(1, watcher.games("guessed").size)
+    }
+
+    @Test
     fun `with one player left the match ends with the points so far`() {
         startDrawing()
         guessers.first().guess(word)

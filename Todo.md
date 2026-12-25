@@ -17,6 +17,7 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 - [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
 - [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
+- [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt` and `RunnerBody.kt` have to stay the same in both.
 
 ---
 
@@ -137,6 +138,10 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 - [ ] Seed update "image-messages": pictures (and voice messages, seedKey "voice-messages") stay on the device for good, also after the server deletes them after 60 days and across app updates; on Wi-Fi the whole chat history and the media of the last 60 days load by themselves while the app is open, on mobile data only the last 7 days (older ones with a tap); saving a picture says "Picture saved" or why it failed; on iPhone with full photo access pictures go into the album "Schneaggchat". Outdated now: nothing wrong, but the description does not say pictures are kept *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed update "group-extensions": the description says the quotes collection is coming soon; it is built now: collect quotes with who said it, date and context, filter by person, show a random one *(client changelog 3.1.3, 2026-12-24)*
+- [ ] Seed update "group-extensions": also birthday presents: a list of gift ideas for one person in the group, with price and link, vote for them, mark what was bought and what it cost *(night run 2026-12-24)*
+- [ ] Seed new: Draw & Guess, online game in Spiele: one draws a word, the others guess it in time; German, English or Italian words, hints, rounds with a twist (one color, one line, mirrored, fading), a like for good drawings *(night run 2026-12-24)*
+- [ ] Seed update "game-schneagg-rodeo": also online with up to 8 riders: all start together, see each other on the track and send their ravens to somebody else; the last one in the saddle or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: Snail Rush (German "Schneagga-Rennen"), online game in Spiele: run through Vorarlberg on five lanes, dodge, jump and duck, collect coins and items, push the others off their lane; the last one running or the most points win *(night run 2026-12-24)*
 
 ## GitHub issues
 
