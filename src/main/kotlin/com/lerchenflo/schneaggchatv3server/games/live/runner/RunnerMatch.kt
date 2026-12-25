@@ -221,13 +221,12 @@ class RunnerMatch(
 
     // ── Pushing ──
 
-    private fun push(runner: Runner, side: PushSide) {
+    private fun push(runner: Runner, side: PushSide, target: Runner? = nearest(runner, side)) {
         val time = now()
         if (time < runner.pushReadyAt) return context.sendError(runner.id, BAD_PUSH, "Too early for another push")
         runner.pushReadyAt = time + PUSH_PAUSE_MS
         val isStrong = runner.held == RunnerItem.STRONG_PUSH
-        val target = targetOf(runner, side, if (isStrong) STRONG_REACH else PUSH_REACH)
-            ?: return context.broadcast(RunnerFrame.Push(runner.hex, null, side, time, null, null, isHit = false, isBlocked = false))
+        if (target == null) return context.broadcast(RunnerFrame.Push(runner.hex, null, side, time, null, null, isHit = false, isBlocked = false))
         if (isStrong) runner.held = null
         if (target.isShielded(time)) {
             target.protectedUntil = time + PROTECTED_MS
@@ -238,14 +237,20 @@ class RunnerMatch(
         shove(runner, target, side, lanes = if (isStrong) 2 else 1, time)
     }
 
-    private fun targetOf(runner: Runner, side: PushSide, reach: Double): Runner? {
+    private fun nearest(runner: Runner, side: PushSide): Runner? {
+        val millis = now() - startsAt
+        val reach = if (runner.held == RunnerItem.STRONG_PUSH) STRONG_REACH else PUSH_REACH
+        return inReach(runner, side, reach).minByOrNull { abs(it.body.distanceAt(millis) - runner.body.distanceAt(millis)) }
+    }
+
+    private fun inReach(runner: Runner, side: PushSide, reach: Double): List<Runner> {
         val millis = now() - startsAt
         val own = runner.body.distanceAt(millis)
         return runners.filter { other ->
             val ahead = other.body.distanceAt(millis) - own
             val isOnSide = other.body.lane == runner.body.lane || other.body.lane == runner.body.lane + side.lanes
             other !== runner && other.isRunning && now() >= other.protectedUntil && isOnSide && abs(ahead) <= reach && ahead <= FARTHEST_AHEAD
-        }.minByOrNull { abs(it.body.distanceAt(millis) - own) }
+        }
     }
 
     private fun shove(from: Runner, target: Runner, side: PushSide, lanes: Int, time: Long) {
@@ -369,13 +374,14 @@ class RunnerMatch(
     }
 
     private fun play(runner: Runner, time: Long, objects: List<RunnerObject>) {
-        val bot = bots.getOrPut(runner.id) { RunnerBot(pace, random) }
-        bot.decide(time - startsAt, runner.body, objects)?.let {
+        val bot = bots.getOrPut(runner.id) { RunnerBot(pace, random, RunnerSkill.random(random)) }
+        bot.decide(time - startsAt, runner.body, objects, runner.protectedUntil - startsAt)?.let {
             carryOut(runner, RunnerFrame.LastMove((runner.lastMove?.number ?: 0) + 1, time, it.kind, it.lane))
         }
         if (runner.held == RunnerItem.SLIME && random.chance(BOT_THROWS_PER_TICK)) use(runner)
         if (time < runner.pushReadyAt || !random.chance(BOT_PUSHES_PER_TICK)) return
-        PushSide.entries.find { targetOf(runner, it, PUSH_REACH) != null }?.let { push(runner, it) }
+        // Many are exactly level, and the nearest of them would always be the first in the list
+        PushSide.entries.flatMap { side -> inReach(runner, side, PUSH_REACH).map { side to it } }.randomOrNull(random)?.let { (side, target) -> push(runner, side, target) }
     }
 
     private fun tellCoins(time: Long) {

@@ -15,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerItem
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerObject
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerPace
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerTrack
 import org.junit.jupiter.api.Test
@@ -213,7 +214,7 @@ class LiveRunnerTest {
         val pace = RunnerPace(speed)
         val track = RunnerTrack(speed, hasItems = true, random)
         val body = RunnerBody(seed % LANES, pace)
-        val bot = RunnerBot(pace, random, mistakeChance = 0.0)
+        val bot = RunnerBot(pace, random, RunnerSkill.PERFECT)
         var nextPushAt = 8_000L
         var pushedAt = -10_000L
         var protectedUntil = 0L
@@ -239,7 +240,7 @@ class LiveRunnerTest {
                 }
                 nextPushAt = now + random.nextLong(4_000, 9_000)
             }
-            bot.decide(now, body, near)?.let {
+            bot.decide(now, body, near, protectedUntil)?.let {
                 when (it.kind) {
                     MoveKind.LANE -> body.changeLane(now, it.lane)
                     MoveKind.JUMP -> body.jump(now)
@@ -446,6 +447,23 @@ class LiveRunnerTest {
         world.pass(1_500)
         anna.push("LEFT")
         assertTrue(watcher.games("push").last().get("toId").isNull, "ben is protected")
+    }
+
+    @Test
+    fun `computer players push each other as often as people`() {
+        // Three of eight are people, and nobody has met an obstacle yet
+        val pushed = (1..60).flatMap {
+            val world = LiveWorld(RunnerLiveDefinition().apply { now = { world.time } })
+            val people = List(3) { world.player("player$it") }
+            world.lobby("RUNNER_LIVE", *people.toTypedArray())
+            people.first().send("""{"type":"setSettings","settings":{"botCount":"5"}}""")
+            world.start(*people.toTypedArray())
+            world.pass(8_000)
+            val ids = people.map { it.hex }
+            people.first().games("push").filter { !it.get("toId").isNull }.map { it.text("toId") in ids }
+        }
+        val share = pushed.count { it }.toDouble() / pushed.size
+        assertTrue(share in 0.2..0.65, "$share of ${pushed.size} pushes hit people")
     }
 
     @Test

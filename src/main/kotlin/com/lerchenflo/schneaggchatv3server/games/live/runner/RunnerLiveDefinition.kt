@@ -22,7 +22,7 @@ class RunnerLiveDefinition : LiveGameDefinition {
 
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
-    internal var track: (RunnerSpeed, Boolean, Random) -> RunnerTrack = ::RunnerTrack
+    internal var track: (RunnerSpeed, Boolean, Random) -> RunnerTrack = { speed, hasItems, random -> RunnerTrack(speed, hasItems, random) }
 
     private val specs = listOf(
         SettingSpec.choice("mode", RunnerMode.entries.map { it.name }, RunnerMode.LAST_RUNNER.name, resetsReady = true),

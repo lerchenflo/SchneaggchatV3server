@@ -8,11 +8,38 @@ import kotlin.random.Random
 class TrackPiece(val from: Double, val to: Double, val sections: List<RunnerSection>, val objects: List<RunnerObject>)
 
 /**
+ * How the track gets harder. The patterns are drawn in time, so more meters per second alone change nothing about it.
+ * [beats]: seconds per line of a pattern, at the start and from [hardestAfter] seconds on. [easySeconds]: only easy
+ * patterns so long, then fewer and fewer. [mostHard]: share of the hard ones in the end.
+ */
+class RunnerDifficulty(
+    val beats: Pair<Double, Double>,
+    val hardestAfter: Double,
+    val easySeconds: Double,
+    val mostHard: Double,
+    val restChance: Double,
+    val momentPause: IntRange,
+) {
+    companion object {
+        fun of(speed: RunnerSpeed): RunnerDifficulty = when (speed) {
+            RunnerSpeed.EASY -> RunnerDifficulty(beats = 0.48 to 0.38, hardestAfter = 180.0, easySeconds = 25.0, mostHard = 0.3, restChance = 0.2, momentPause = 35..45)
+            RunnerSpeed.NORMAL -> RunnerDifficulty(beats = 0.38 to 0.31, hardestAfter = 60.0, easySeconds = 5.0, mostHard = 0.6, restChance = 0.1, momentPause = 30..40)
+            RunnerSpeed.HARD -> RunnerDifficulty(beats = 0.31 to 0.28, hardestAfter = 20.0, easySeconds = 0.0, mostHard = 0.9, restChance = 0.0, momentPause = 25..35)
+        }
+    }
+}
+
+/**
  * Puts the track together from the [RUNNER_PATTERNS]. They are drawn in time, not in meters, so a jump or a change
  * fits at every speed. What is hard comes later and more often, with a rest behind it, and every half a minute there
  * is a big moment.
  */
-class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val random: Random) {
+class RunnerTrack(
+    speed: RunnerSpeed,
+    private val hasItems: Boolean,
+    private val random: Random,
+    private val difficulty: RunnerDifficulty = RunnerDifficulty.of(speed),
+) {
 
     private val pace = RunnerPace(speed)
     private val all = ArrayDeque<RunnerObject>()
@@ -86,7 +113,7 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         val seconds = patternsUntil
         val pattern = nextPattern(seconds)
         val shape = pattern.shapes.random(random)
-        val beat = beatAt(seconds)
+        val beat = if (shape.lines.any { 'T' in it }) maxOf(beatAt(seconds), LEAST_TRAIN_BEAT) else beatAt(seconds)
         var start = maxOf(seconds, freeSince + (LINES_BETWEEN + shape.linesBefore) * beat) + random.nextDouble() * MORE_BREATH
         while (isInTraffic(shape, start, beat)) start += beat
         fillBetween(shape, start, beat)
@@ -124,12 +151,12 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         val last = lastPattern?.kind
         if (last == PatternKind.HARD || last == PatternKind.MOMENT) return PatternKind.REST
         if (seconds >= nextMomentAt) {
-            nextMomentAt = seconds + random.nextInt(MOMENT_PAUSE.first, MOMENT_PAUSE.last + 1)
+            nextMomentAt = seconds + difficulty.momentPause.random(random)
             return PatternKind.MOMENT
         }
-        if (last != PatternKind.REST && random.chance(REST_CHANCE)) return PatternKind.REST
-        val hard = MOST_HARD * hardnessAt(seconds - HARD_AFTER_SECONDS)
-        val easy = 1 - (seconds - EASY_SECONDS).coerceAtLeast(0.0) / EASY_FADES_SECONDS
+        if (last != PatternKind.REST && random.chance(difficulty.restChance)) return PatternKind.REST
+        val hard = if (seconds < difficulty.easySeconds) 0.0 else difficulty.mostHard * hardnessAt(seconds)
+        val easy = 1 - (seconds - difficulty.easySeconds).coerceAtLeast(0.0) / EASY_FADES_SECONDS
         return when {
             random.chance(hard) -> PatternKind.HARD
             random.chance(easy.coerceIn(LEAST_EASY, 1.0)) -> PatternKind.EASY
@@ -138,10 +165,10 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
     }
 
     /** From 0 to 1. */
-    private fun hardnessAt(seconds: Double): Double = (seconds / HARDEST_AFTER_SECONDS).coerceIn(0.0, 1.0)
+    private fun hardnessAt(seconds: Double): Double = (seconds / difficulty.hardestAfter).coerceIn(0.0, 1.0)
 
     /** Seconds per line of a pattern: shorter and shorter. */
-    private fun beatAt(seconds: Double): Double = BEAT * (SLOWEST_BEAT - (SLOWEST_BEAT - 1) * hardnessAt(seconds))
+    private fun beatAt(seconds: Double): Double = difficulty.beats.let { (first, last) -> first + (last - first) * hardnessAt(seconds) }
 
     /** What comes towards the runners must not drive through the pattern behind it. */
     private fun isInTraffic(shape: PatternShape, start: Double, beat: Double): Boolean = (0 until LANES).any { lane ->
@@ -238,23 +265,17 @@ class RunnerTrack(speed: RunnerSpeed, private val hasItems: Boolean, private val
         const val START_FREE = 60.0
         private const val COIN_START = 25.0
 
-        private const val BEAT = 0.33
-        private const val SLOWEST_BEAT = 1.35
-        private const val HARDEST_AFTER_SECONDS = 150.0
-
         /** Between the last obstacle of a pattern and the next pattern, for one more change or the end of a jump. */
         private const val LINES_BETWEEN = 3
         private const val MORE_BREATH = 0.4
+
+        /** The eight lines before an oncoming train are two and a half seconds then. */
+        private const val LEAST_TRAIN_BEAT = 0.32
 
         /** Shorter rows of coins look lost. */
         private const val COIN_LINES = 3
 
         private const val FIRST_MOMENT_AT = 28.0
-        private val MOMENT_PAUSE = 30..40
-        private const val REST_CHANCE = 0.15
-        private const val HARD_AFTER_SECONDS = 25.0
-        private const val MOST_HARD = 0.55
-        private const val EASY_SECONDS = 10.0
         private const val EASY_FADES_SECONDS = 60.0
         private const val LEAST_EASY = 0.15
 
