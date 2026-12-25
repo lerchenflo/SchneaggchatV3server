@@ -48,7 +48,7 @@ sealed class SaltFrame(val t: String) {
 
     data class TaskDone(val station: Int) : SaltFrame("taskDone")
 
-    /** [byId] is null for spectators. */
+    /** [id] is out. [byId] is null for spectators, for somebody who left, and for those a new ghost only hears of now. */
     data class Salted(val id: Int, val byId: Int?) : SaltFrame("salted")
 
     data class SaltAt(val at: Long) : SaltFrame("saltAt")

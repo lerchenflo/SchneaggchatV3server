@@ -189,10 +189,12 @@ class SaltMatch(
         actor.saltedCount++
         actor.saltAt = time + SALT_PAUSE_MS
         puddles += SaltFrame.Puddle(victim.id, victim.tile)
+        val outBefore = outIds()
         lose(victim, SaltEndReason.SALTED)
         for (view in views) {
             val viewer = view.actor
-            if (viewer == null || viewer.isOut || viewer === actor) send(view, SaltFrame.Salted(victim.id, actor.id.takeIf { viewer != null }))
+            if (knowsLosses(view) || viewer === actor) send(view, SaltFrame.Salted(victim.id, actor.id.takeIf { viewer != null }))
+            if (viewer === victim) outBefore.forEach { send(view, SaltFrame.Salted(it, byId = null)) }
         }
         context.send(actor.userId, SaltFrame.SaltAt(actor.saltAt))
         showChanges()
@@ -357,7 +359,10 @@ class SaltMatch(
         if (gone.isEmpty()) return
         gone.forEach {
             it.hasLeft = true
-            if (!it.isOut) lose(it, SaltEndReason.LEFT)
+            if (!it.isOut) {
+                lose(it, SaltEndReason.LEFT)
+                views.filter(::knowsLosses).forEach { view -> send(view, SaltFrame.Salted(it.id, byId = null)) }
+            }
         }
         broadcastProgress()
     }
@@ -428,6 +433,9 @@ class SaltMatch(
         if (viewer == null || viewer.isOut) return shown
         return shown.filter { it === viewer || !it.isOut && viewer.distanceTo(it.spot) <= sightOf(viewer) && SaltSight.canSee(viewer.spot, it.spot) }
     }
+
+    /** The living only hear of a loss at the next meeting. */
+    private fun knowsLosses(view: View): Boolean = view.actor.let { it == null || it.isOut }
 
     private fun sightOf(viewer: SaltActor): Double = when {
         viewer.isImpostor -> IMPOSTOR_SIGHT
@@ -521,7 +529,6 @@ class SaltMatch(
         findPuddles(view)
         findTrails(view)
         val start = startFor(view)
-        val seesAll = view.actor.let { it == null || it.isOut }
         return SaltFrame.Snapshot(
             phase = phase,
             startsAt = start.startsAt,
@@ -539,7 +546,7 @@ class SaltMatch(
             bellLeft = start.bellLeft,
             meetingSeconds = start.meetingSeconds,
             busy = visible.mapNotNull { actor -> actor.work?.let { SaltFrame.Busy(actor.id, it.station) } },
-            aliveIds = actors.map { it.id } - (if (seesAll) outIds() else knownOutIds),
+            aliveIds = actors.map { it.id } - (if (knowsLosses(view)) outIds() else knownOutIds),
             puddles = view.puddles.toList(),
             trails = view.trails.toSet(),
             meeting = meeting?.frame,
