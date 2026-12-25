@@ -41,6 +41,9 @@ class RacerSkill(
     }
 }
 
+/** Whom a rammer is after. [isCalm]: it only stays close behind for now. */
+class Prey(val car: CarState, val isCalm: Boolean)
+
 /**
  * A computer driver: looks for the lane with the most room and goes around the other drivers. Lanes as in a [Vehicle], and
  * [WRONG_SIDE] is the one next to the middle on the other side.
@@ -57,21 +60,25 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
 
     val isRammer: Boolean get() = skill.character == RacerCharacter.RAMMER
 
-    /** [prey]: whom a rammer is after. */
-    fun decide(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarState> = emptyList(), prey: CarState? = null): Controls {
+    fun decide(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarState> = emptyList(), prey: Prey? = null): Controls {
+        val hunted = prey?.takeUnless { it.isCalm }?.car
         if (!isStarted) lane = laneOf(car.x)
         isStarted = true
         if (millis >= looksAt) {
             looksAt = millis + (skill.reactionMillis * random.nextDouble(0.7, 1.5)).toLong()
-            look(millis, car, vehicles + others.map { asVehicle(it, millis) }, prey)
+            look(millis, car, vehicles + others.map { asVehicle(it, millis) }, hunted)
         }
-        if (prey != null && millis >= ramsUntil) wantRam(millis, car, prey, vehicles)
-        if (millis < ramsUntil) return Controls(ramSide, hasGas = true)
+        if (hunted != null && millis >= ramsUntil) wantRam(millis, car, hunted, vehicles)
+        val wanted = prey?.let { speedBeside(car, it) } ?: skill.topSpeed
+        val isTooFast = prey != null && car.speed > wanted + CATCH_UP_ROOM
+        if (millis < ramsUntil) return Controls(ramSide, hasGas = car.speed < wanted, hasBrake = isTooFast)
         val steer = ((laneX(0) + lane * LANE_WIDTH - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
-        val ahead = if (prey == null) 0.0 else car.place - prey.place
-        val hasGas = if (prey == null) car.speed < skill.topSpeed else ahead < 0 || car.speed < prey.speed
-        val waits = ahead > WAITING_AHEAD && prey != null && car.speed > prey.speed - WAITING_SLOWER
-        return Controls(steer, hasGas = hasGas && !brakes && !waits, hasBrake = brakes || waits)
+        return Controls(steer, hasGas = !brakes && car.speed < wanted, hasBrake = brakes || isTooFast)
+    }
+
+    private fun speedBeside(car: CarState, prey: Prey): Double {
+        val place = if (prey.isCalm) prey.car.place - CALM_BEHIND else prey.car.place
+        return prey.car.speed + ((place - car.place) * CATCH_UP).coerceIn(-MOST_SLOWER, MOST_FASTER)
     }
 
     private fun asVehicle(other: CarState, millis: Long) =
@@ -148,11 +155,16 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
         const val BLIND_MOST_MS = 2_200L
 
         const val HUNT_SECONDS = 0.8
-        const val HUNT_BONUS = 6.0
-        const val WAITING_AHEAD = 1.5
-        const val WAITING_SLOWER = 8.0
-        const val DANGER_SECONDS = 2.5
-        const val RAM_MS = 450L
+        const val HUNT_BONUS = 9.0
+
+        /** Meters per second faster for every meter the prey is ahead. */
+        const val CATCH_UP = 0.6
+        const val CALM_BEHIND = 15.0
+        const val MOST_FASTER = 30.0
+        const val MOST_SLOWER = 20.0
+        const val CATCH_UP_ROOM = 2.0
+        const val DANGER_SECONDS = 4.0
+        const val RAM_MS = 700L
 
         const val STEER_ROOM = 1.6
         const val LANE_COST = 0.4

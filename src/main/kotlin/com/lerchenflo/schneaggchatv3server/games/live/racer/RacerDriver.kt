@@ -4,7 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
 /** Somebody in the race, as the server knows them. Times in milliseconds since the start of the race. */
-class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean) {
+class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean, lives: Int?) {
     val hex: String = id.toHexString()
     val presence = Presence()
 
@@ -20,6 +20,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         private set
 
     var lastNumber = 0
+
+    /** When the phone last drove itself. */
+    var phoneDroveAt = 0L
     /** Higher after everything the phone did not do itself: what it sent before counts no more. */
     var epoch = 0
 
@@ -32,6 +35,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     var hornReadyAt = 0L
     var rams = 0
     var closePasses = 0
+
+    /** Null in a race with a line, where a crash only costs time. */
+    var lives = lives
+        private set
 
     var outAt: Long? = null
     var finishedAt: Long? = null
@@ -64,6 +71,13 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         car = it
         moveTo(it.state, millis)
         epoch++
+    }
+
+    /** For somebody whose phone is silent the last life stays: nobody comes back from a tunnel to a lost race. */
+    fun loseLife(millis: Long, keepsLast: Boolean) {
+        val left = lives ?: return
+        lives = (left - 1).coerceAtLeast(if (keepsLast) 1 else 0)
+        if (lives == 0) outAt = millis
     }
 
     fun giveWheelBack() {
@@ -111,7 +125,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
             userId = hex, x = it.x, place = it.place, speed = it.speed, sideways = it.sideways, model = model, paint = paint,
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
-            outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
+            lives = lives, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
         )
     }
 

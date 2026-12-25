@@ -9,9 +9,9 @@ enum class TrafficDensity(val gap: Double) { LIGHT(240.0), NORMAL(145.0), DENSE(
 
 /**
  * Only on the server: which vehicles come, and what they do on the way. Times in milliseconds since the start of the race.
- * [getsMuchDenser] in a race without a line, which has to come to an end.
+ * [isEndless]: a race without a line, which starts with more room and ends in the thick of it.
  */
-class RacerFlow(private val averageGap: Double, private val random: Random, private val getsMuchDenser: Boolean = false) {
+class RacerFlow(private val averageGap: Double, private val random: Random, private val isEndless: Boolean = false) {
 
     class News(val added: List<Vehicle>, val changed: List<Vehicle>)
 
@@ -77,8 +77,13 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
 
     /** Denser with the distance, on the other side less than on the own. */
     private fun gap(row: Row, place: Double): Double {
-        val average = averageGap * (1 - (if (getsMuchDenser) MUCH_DENSER else DENSER) * (place / DENSEST_AT).coerceIn(0.0, 1.0)) * if (row.isOncoming) ONCOMING_GAP else 1.0
+        val average = averageGap * crowding(place) * if (row.isOncoming) ONCOMING_GAP else 1.0
         return maxOf(LEAST_GAP, average * (0.5 + random.nextDouble()))
+    }
+
+    private fun crowding(place: Double): Double {
+        val share = (place / DENSEST_AT).coerceIn(0.0, 1.0)
+        return if (isEndless) ENDLESS_START * (1 - ENDLESS_DENSER * share) else 1 - DENSER * share
     }
 
     /** Null: there is no room for it now. */
@@ -184,7 +189,8 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         private const val FIRST_ONCOMING = 250.0
 
         private const val DENSER = 0.4
-        private const val MUCH_DENSER = 0.7
+        private const val ENDLESS_START = 1.6
+        private const val ENDLESS_DENSER = 0.7
         private const val DENSEST_AT = 8_000.0
         private const val ONCOMING_GAP = 1.5
         private const val LEAST_GAP = 24.0

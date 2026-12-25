@@ -26,10 +26,10 @@ class RacerMatch(
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
-        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0), isPaceRising = mode == RacerMode.LAST_DRIVER)
+        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0), isPaceRising = mode == RacerMode.LAST_DRIVER, lives = LIVES.takeIf { mode == RacerMode.LAST_DRIVER })
     }
     private val bots = HashMap<ObjectId, RacerBot>()
-    private val hunts = RacerHunts(random)
+    private val hunts = RacerHunts(random, context::isBot)
 
     /** Dealt out in turn, so that every race has all of them. */
     private val characters = RacerCharacter.entries.shuffled(random)
@@ -107,6 +107,7 @@ class RacerMatch(
         }
         driver.giveWheelBack()
         driver.lastNumber = number
+        driver.phoneDroveAt = at
         driver.controls = controls
         go(driver, next, at)
         tellDriven(driver)
@@ -166,11 +167,14 @@ class RacerMatch(
     private fun hit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long) {
         when (kind) {
             HitKind.HEAD_ON -> driver.outAt = at
-            HitKind.REAR -> driver.protectedUntil = at + PROTECTED_MS
+            HitKind.REAR -> {
+                driver.protectedUntil = at + PROTECTED_MS
+                driver.loseLife(at, keepsLast = driver.car != null && !context.isBot(driver.id) && at - driver.phoneDroveAt < LAST_LIFE_KEPT_MS)
+            }
             HitKind.SCRAPE, HitKind.RAIL -> Unit
         }
         val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
-        context.broadcast(RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, isOut = driver.outAt != null))
+        context.broadcast(RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, driver.lives, isOut = driver.outAt != null))
     }
 
     // ── Light horn and boost ──
@@ -273,7 +277,7 @@ class RacerMatch(
             }
             if (driver.isDriving && driver.presence.isGoneForGood(nowMillis)) {
                 driver.outAt = millis
-                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, isOut = true))
+                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, driver.lives, isOut = true))
             }
         }
         ramEachOther(millis)
@@ -297,20 +301,24 @@ class RacerMatch(
         driver.controls = car.controls
         val events = car.advance(millis, flow.vehicles)
         go(driver, car.state, millis)
-        if (driver.isDriving) events.hits.forEach { hit(driver, it.kind, it.vehicle?.id, it.at) }
+        events.hits.forEach { if (driver.isDriving) hit(driver, it.kind, it.vehicle?.id, it.at) }
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characters[bots.size % characters.size], random), random) }
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random), random) }
         val others = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
-        car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey?.stateAt(millis))
+        car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey)
         if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) horn(driver)
         if (car.boost()) {
             driver.boostUntil = car.boostUntil
             context.broadcast(RacerFrame.Boost(driver.hex, now(), startsAt + car.boostUntil))
         }
     }
+
+    /** Whoever drives for a person takes no risks. */
+    private fun characterFor(driver: RacerDriver): RacerCharacter =
+        if (context.isBot(driver.id)) characters[bots.size % characters.size] else RacerCharacter.CAREFUL
 
     // ── End ──
 
@@ -349,6 +357,10 @@ class RacerMatch(
 
     companion object {
         const val LEAD_MS = 4_000L
+        const val LIVES = 3
+
+        /** Not longer: a phone that stays silent on purpose would never be out. */
+        const val LAST_LIFE_KEPT_MS = 30_000L
         const val ROW_LENGTH = 9.0
         const val DRIVEN_EVERY_MS = 100L
         const val MAX_AGE_MS = 500L

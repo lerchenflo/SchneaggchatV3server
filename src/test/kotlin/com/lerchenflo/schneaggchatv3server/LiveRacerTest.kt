@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
+import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -199,9 +200,10 @@ class LiveRacerTest {
         for (mode in listOf("FINISH", "LAST_DRIVER")) {
             val races = (1..20).map { againstSeven(mode, it) }
             val apart = races.flatMap { race -> race.rams.zipWithNext { one, next -> next - one } }
+            if (mode == "LAST_DRIVER") assertTrue(races.map { it.seconds }.sorted()[10] in 100.0..260.0, "${races.map { it.seconds }}")
             println(
                 "RACER $mode against 7: seconds ${races.map { it.seconds.toInt() }.sorted()}, one ram in ${races.sumOf { it.seconds } / races.sumOf { it.rams.size }.coerceAtLeast(1)} s, " +
-                    "bots out ${races.map { it.botsOut }}, person out ${races.count { it.isPersonOut }} of 20, corrections ${races.sumOf { it.corrections }}, refused ${races.sumOf { it.refusals.size }}, closest rams ${apart.minOrNull()} ms",
+                    "bots out ${races.map { it.botsOut }}, person out ${races.count { it.isPersonOut }} of 20, corrections ${races.sumOf { it.corrections }}, refused ${races.flatMap { it.refusals }.map { it.take(60) }}, closest rams ${apart.minOrNull()} ms",
             )
             assertTrue(races.all { race -> race.rams.all { it >= 5_000 } }, "$mode")
             assertTrue(apart.all { it >= 3_000 }, "$mode $apart")
@@ -245,8 +247,8 @@ class LiveRacerTest {
         assertEquals(end.places().filterValues { it == 1 }.keys, end.get("winnerIds").toList().map { it.stringValue() }.toSet())
     }
 
-    private fun LivePlayer.drive(number: Int, place: Double, x: Double = laneX(0), speed: Double = MIN_SPEED, epoch: Int = 0) =
-        game("""{"t":"drive","number":$number,"epoch":$epoch,"at":${world.time},"x":$x,"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}""")
+    private fun LivePlayer.drive(number: Int, place: Double, x: Double = laneX(0), speed: Double = MIN_SPEED, epoch: Int = 0, at: Long = world.time) =
+        game("""{"t":"drive","number":$number,"epoch":$epoch,"at":$at,"x":$x,"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}""")
 
     @Test
     fun `nobody jumps ahead, and what a phone sends never touches another driver`() {
@@ -266,6 +268,78 @@ class LiveRacerTest {
         assertNull(anna.game("""{"t":"horn","at":${world.time}}"""))
         assertEquals("NOT_READY", anna.game("""{"t":"horn","at":${world.time}}"""))
         assertEquals("BAD_MESSAGE", anna.game("""{"t":"fly"}"""))
+    }
+
+    @Test
+    fun `three crashes into the own side are too many without a line, and cost nothing but time with one`() {
+        for ((mode, lives) in listOf("LAST_DRIVER" to listOf(2, 1, 0), "FINISH" to listOf(null, null, null))) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+            world.lobby("RACER_LIVE", anna, ben)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode"}}"""))
+            world.start(anna, ben)
+            val startsAt = anna.games("start").last().get("startsAt").longValue()
+            val vehicles = HashMap<Int, Vehicle>()
+            val hits = mutableListOf<JsonNode>()
+            world.pass(4_100)
+            var number = 0
+            var place = 0.0
+            var x = laneX(1)
+            while (hits.size < 3 && world.time - startsAt < 200_000) {
+                world.pass(100)
+                val millis = world.time - startsAt
+                ben.received.toList().filter { it.get("type").stringValue() == "game" }.map { it.get("payload") }.filter { it.has("vehicles") }
+                    .flatMap { it.get("vehicles").toList() }.forEach { node -> Json.mapper.treeToValue(node, Vehicle::class.java).let { vehicles[it.id] = it } }
+                val speed = lowestSpeed(millis, isPaceRising = mode == "LAST_DRIVER") + 8
+                place += speed * 0.1
+                x = minOf(laneX(2), x + 1)
+                assertNull(anna.drive(++number, place, x, speed, at = world.time))
+                val van = vehicles.values.find { !it.isOncoming && it.lane == 2 && it.change == null && abs(it.placeAt(millis) - place) < 3 } ?: continue
+                assertNull(anna.game("""{"t":"hit","epoch":0,"at":${world.time},"kind":"REAR","id":${van.id}}"""))
+                hits.clear()
+                hits += ben.games("hit").filter { it.get("userId").stringValue() == anna.hex }
+            }
+            assertEquals(lives, hits.map { hit -> hit.get("lives").takeUnless { it.isNull }?.intValue() }, mode)
+            assertEquals(mode == "LAST_DRIVER", hits.last().get("isOut").booleanValue(), mode)
+        }
+    }
+
+    @Test
+    fun `whoever stays connected and sends nothing is not in the race forever`() {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        val phones = race(""""mode":"LAST_DRIVER"""", anna, ben)
+        val startsAt = anna.games("start").last().get("startsAt").longValue()
+        while (anna.phase == "RUNNING" && world.time - startsAt < 330_000) {
+            phones.last().step()
+            world.pass(100)
+        }
+        val losses = ben.games("hit").filter { it.get("userId").stringValue() == anna.hex && it.get("lives").intValue() == 0 }
+        println("RACER silent phone out after ${losses.map { it.get("at").longValue() - startsAt }}")
+        assertTrue(losses.all { it.get("at").longValue() - startsAt >= 30_000 })
+        assertTrue(losses.isNotEmpty() || ben.games("matchEnd").isNotEmpty())
+    }
+
+    @Test
+    fun `hostile frames are refused and never end the race`() {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(""""kilometers":"3"""", anna, ben)
+        world.pass(4_100)
+        val good = mapOf(
+            "drive" to mapOf("number" to "1", "epoch" to "0", "at" to "${world.time}", "x" to "2", "place" to "3", "speed" to "23", "sideways" to "0", "steer" to "0", "gas" to "true", "brake" to "false"),
+            "hit" to mapOf("epoch" to "0", "at" to "${world.time}", "kind" to "\"REAR\"", "id" to "1"),
+            "car" to mapOf("model" to "1", "paint" to "1"),
+        )
+        val bad = listOf("null", "\"x\"", "[]", "{}", "true", "1e999", "-1e308", "9".repeat(400), "-9223372036854775808", "99999999999")
+        for ((type, fields) in good) for (field in fields.keys) for (value in bad) {
+            val frame = (fields + (field to value)).entries.joinToString(",") { (name, content) -> "\"$name\":$content" }
+            val code = anna.game("""{"t":"$type",$frame}""")
+            assertTrue(code == null || code in setOf("BAD_MESSAGE", "BAD_DRIVE", "WRONG_PHASE"), "$type $field $value: $code")
+        }
+        world.pass(1_000)
+        assertEquals("RUNNING", ben.phase)
+        assertTrue(ben.games("driven").all { it.get("place").doubleValue().isFinite() && it.get("place").doubleValue() < 200 })
+        assertTrue(ben.games("hit").none { it.get("userId").stringValue() == ben.hex })
     }
 
     @Test
