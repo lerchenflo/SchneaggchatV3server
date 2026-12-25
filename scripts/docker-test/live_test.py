@@ -128,7 +128,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'BLACKJACK_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -2023,6 +2023,56 @@ def party(host, second, late, old):
     check(seen and seen['party'] == state and [m['role'] for m in seen['members'] if m['userId'] == late.id] == ['SPECTATOR'], 'party: who comes later watches first', seen)
 
 
+def blackjack(host, second, watcher):
+    """Two people and two computer players for five rounds; nobody sees the hidden card or a foreign bet too early."""
+    for player in (host, second, watcher):
+        player.connect()
+    make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='BLACKJACK_LIVE')
+    lobby = host.wait_lobby(lambda l: l['gameId'] == 'BLACKJACK_LIVE')
+    host.socket.send(type='setSettings', settings={'rounds': '5', 'moveSeconds': '10', 'botCount': '2'})
+    host.wait_lobby(lambda l: l['settings']['rounds'] == '5' and l['botCount'] == 2)
+    watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    first = start(host, second, first='state')[0]
+    check(first and first['phase'] == 'BETTING' and len(first['seats']) == 4, 'blackjack: starts with the bets', first)
+    equal(host.ask_game(t='bet', round=1, amount=15), 'BAD_BET', 'blackjack: only steps of ten')
+    equal(host.ask_game(t='move', round=1, hand=0, number=2, kind='HIT'), 'TOO_LATE', 'blackjack: no card before the bets')
+    equal(watcher.ask_game(t='bet', round=1, amount=10), 'NOT_PLAYER', 'blackjack: a spectator can not bet')
+
+    def play(player):
+        done = None
+        until = time.time() + 200
+        while time.time() < until and not player.games('matchEnd'):
+            time.sleep(.05)
+            state = player.games('state')[-1]
+            seat = next(s for s in state['seats'] if s['userId'] == player.id)
+            if state['step'] == done:
+                continue
+            if state['phase'] == 'BETTING' and not seat['hasBet'] and not seat['isOut']:
+                player.game(t='bet', round=state['round'], amount=min(100, seat['chips']))
+            elif state['phase'] == 'INSURANCE' and seat['hands'] and seat['insurance'] is None:
+                player.game(t='insure', round=state['round'], isWanted=False)
+            elif seat['currentHand'] is not None:
+                hand = seat['hands'][seat['currentHand']]
+                player.game(t='move', round=state['round'], hand=seat['currentHand'], number=len(hand['cards']), kind='HIT' if hand['value'] < 15 else 'STAND')
+            else:
+                continue
+            done = state['step']
+    threads = [threading.Thread(target=play, args=(p,)) for p in (host, second)]
+    [t.start() for t in threads]
+    [t.join(210) for t in threads]
+    ends = [p.wait_game('matchEnd', 10) for p in (host, second, watcher)]
+    check(ends[0] and all(e == ends[0] for e in ends), 'blackjack: the same matchEnd for everybody', ends)
+    states = watcher.games('state')
+    check(all(s['bet'] is None for state in states if state['phase'] == 'BETTING' for s in state['seats']), 'blackjack: no bet is seen before all have bet')
+    hidden = [state for state in states if state['phase'] in ('INSURANCE', 'PLAYING')]
+    check(hidden and all(state['dealer']['cards'][1] is None for state in hidden), 'blackjack: the hidden card stays hidden')
+    rounds = {state['round']: state for state in states if state['phase'] == 'ROUND_DONE'}
+    equal(sorted(rounds), [1, 2, 3, 4, 5], 'blackjack: five rounds')
+    check(ends[0] and rounds and {p['userId']: p['chips'] for p in ends[0]['places']} == {s['userId']: s['chips'] for s in rounds[max(rounds)]['seats']}, 'blackjack: the chips of the last round count')
+
+
 def main():
     for _ in range(180):
         try:
@@ -2037,14 +2087,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 169)]
+    names = [f'live{i}' for i in range(1, 172)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (blackjack, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
@@ -2059,7 +2109,7 @@ def main():
     later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner')]
     others = [t for t in threads if t not in later]
     [t.start() for t in others]
-    while sum(t.is_alive() for t in others) > len(others) // 2:
+    while sum(t.is_alive() for t in others) > len(others) // 3:
         time.sleep(1)
     [t.start() for t in later]
     [t.join() for t in threads]
