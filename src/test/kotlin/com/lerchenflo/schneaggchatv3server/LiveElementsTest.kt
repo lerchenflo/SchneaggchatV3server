@@ -221,6 +221,23 @@ class LiveElementsTest {
     }
 
     @Test
+    fun `whoever went back alone is seen at the start at once, whatever the phone still tells from before`() {
+        begin(anna, ben, settings = """{"onDeath":"RESPAWN"}""")
+        val fire = playerOf("FIRE")
+        world.pass(700)
+        fire.moveTo(11.0)
+        val diedAt = world.time
+        fire.tell("died", """"at":$diedAt,"cause":"WATER"""")
+        world.pass(500)
+        fire.moveTo(11.0)
+        fire.moveTo(11.0, at = diedAt + 999)
+        world.pass(500)
+        fire.moveTo(2.5, at = diedAt + 1_000)
+        world.pass(100)
+        assertEquals(listOf(11.0, 2.5), ben.games("moved").map { it.get("figures").get(0).get("x").doubleValue() })
+    }
+
+    @Test
     fun `a journey ends with stars for every level and everybody wins`() {
         begin(anna, ben)
         val (fire, water) = playerOf("FIRE") to playerOf("WATER")

@@ -293,7 +293,8 @@ class ElementsTeam(
         outlet.tell(this, ElementsFrame.Died(epoch, seat.hex, shownAt, seat.trace.x, seat.trace.y, penalty))
         if (isRespawning) {
             penaltyMillis += penalty
-            seat.toStart(level, shownAt)
+            // Until then the phone may still tell the place where the figure died
+            seat.toStart(level, shownAt + RESPAWN_MS)
         } else {
             restartAt = time + LOOK_AT_DEATH_MS
         }
