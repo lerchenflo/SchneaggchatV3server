@@ -199,11 +199,12 @@ class LiveSchneaggIoPhonesTest {
         for (step in 0 until 12_000) {
             everybody.forEach { it.readFrames() }
             if (watcher.matchEnd != null) break
+            // Before anybody plays: an extra used between two ticks is in a snapshot at once, the others hear of it with the next tick
+            if (step % 9 == 0) everybody.random(random).takeIf { !it.isAway && it.isInRound }?.let(::assertSnapshotFits)
             everybody.forEach { it.play() }
             everybody.forEach { it.readFrames() }
             if (people > 1 && step % 400 == 100) away.disconnect()
             if (people > 1 && step % 400 == 250) away.connect()
-            if (step % 9 == 0) everybody.random(random).takeIf { !it.isAway && it.isInRound }?.let(::assertSnapshotFits)
             if (step == joinsAfter) watcher.player.send("""{"type":"joinMatch","join":true}""")
             val users = watcher.picture.slots.mapNotNull { it.node("userId")?.stringValue() }
             assertEquals(users.distinct(), users, "nobody has two snails")
