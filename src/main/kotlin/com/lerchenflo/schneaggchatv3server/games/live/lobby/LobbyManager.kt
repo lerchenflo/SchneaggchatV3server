@@ -17,6 +17,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveFeatures
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
 import jakarta.annotation.PostConstruct
 import org.bson.types.ObjectId
@@ -420,7 +421,11 @@ class LobbyManager(
         )
         lobby.run(match)
         changed(lobby)
-        afterwards += { match.launch(Random.nextLong()) }
+        afterwards += {
+            val seed = Random.nextLong()
+            AppLogger.debug("A match of ${lobby.definition.gameId} started with seed $seed", tag = "live_match_started")
+            match.launch(seed)
+        }
     }
 
     private fun presentMembers(lobby: Lobby): Map<ObjectId, LiveConnection> = lock.withLock {

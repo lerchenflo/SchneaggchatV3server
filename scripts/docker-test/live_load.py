@@ -218,6 +218,7 @@ def main():
     closed = [code for row in rows for code in row['closed']]
     errors = [re.sub(r'\x1b\[[0-9;]*m', '', line)[:200] for line in open(LOG, errors='ignore') if re.search(r'ERROR.*\[live_|live_too_slow', line)]
     print(f'lost connections: {closed}')
+    print(f"slow ticks: {[line.strip()[-80:] for line in open(LOG, errors='ignore') if 'live_tick_slow' in line]}")
     print('\n'.join(['server log:', *errors[:60]]))
     is_fine = not closed and not errors
     print(f'RESULT {"PASS" if is_fine else "FAIL"}')

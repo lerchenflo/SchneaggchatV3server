@@ -15,6 +15,8 @@ http = Http(PORT)
 results = []
 GUESS = 'SCHNEAGGGUESS_LIVE'
 JASS_MATCH_SECONDS = 500  # a round takes about 30 s, every trick lies on the table for 2 s
+SEED = int(os.environ.get('SEED') or random.randrange(10 ** 9))
+random.seed(SEED)
 # ERROR lines every local run has: no push keys in the container
 ALLOWED_ERRORS = ('init_apns', 'init_firebase', 'send_fcm', 'send_apns')
 
@@ -2031,6 +2033,9 @@ def main():
               if re.search(r'\bERROR\b', line) and not any(tag in line for tag in ALLOWED_ERRORS)]
     equal(errors, [], 'no ERROR line in the server log')
     failed = [label for ok, label in results if not ok]
+    if failed:
+        print(f'To play the same again: SEED={SEED} for this script, and in the server')
+        [print(line.strip()[:200]) for line in open(LOG, errors='ignore') if 'live_match_started' in line]
     print(f'RESULT {"FAIL" if failed else "PASS"}: {len(results) - len(failed)} of {len(results)}')
     sys.exit(1 if failed else 0)
 
