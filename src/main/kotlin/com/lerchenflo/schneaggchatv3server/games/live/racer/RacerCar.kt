@@ -65,6 +65,16 @@ class RacerCar(start: CarState, startAt: Long = 0, private val isPaceRising: Boo
         state = state.copy(speed = (state.speed + forward).coerceIn(lowest, BOOST_SPEED))
     }
 
+    /** To where the server says the car is. Boost, spin and protection go on. */
+    fun putTo(next: CarState, at: Long) {
+        state = next
+        time = at
+        stopSideways()
+        touching.clear()
+        passing.clear()
+        isAtRail = false
+    }
+
     /** Drives on to [until] through the [vehicles]. A HEAD_ON ends it at once. */
     fun advance(until: Long, vehicles: Collection<Vehicle>): DriveEvents {
         val events = DriveEvents()

@@ -142,7 +142,8 @@ class LiveRacerTest {
         }
 
         private fun place(at: JsonNode, millis: Long) {
-            car = RacerCar(CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0), millis, isPaceRising)
+            val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0)
+            car?.putTo(state, millis) ?: run { car = RacerCar(state, millis, isPaceRising) }
         }
 
         private fun keep(node: JsonNode) {

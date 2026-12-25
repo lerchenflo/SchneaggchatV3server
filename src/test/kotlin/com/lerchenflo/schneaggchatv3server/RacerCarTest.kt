@@ -30,6 +30,24 @@ import kotlin.test.assertTrue
 class RacerCarTest {
 
     @Test
+    fun `put to the server's place a car keeps its boost, spin and protection, but not its push`() {
+        val car = car(speed = 200 * KMH)
+        car.advance(3_000, listOf(vehicle(60.0, lane = 1)))
+        assertTrue(car.isProtected(car.time))
+        val (fill, spin, protection) = Triple(car.boostFill, car.spinUntil, car.protectedUntil)
+        car.controls = Controls(steer = 1.0)
+        car.pushed(sideways = 6.0, forward = 0.0)
+        car.advance(car.time + 50, emptyList())
+        car.controls = Controls()
+        car.putTo(CarState(laneX(0), 500.0, 100 * KMH, sideways = 4.0), at = 2_500)
+        assertEquals(CarState(laneX(0), 500.0, 100 * KMH, sideways = 0.0), car.state)
+        assertEquals(2_500, car.time)
+        assertEquals(Triple(fill, spin, protection), Triple(car.boostFill, car.spinUntil, car.protectedUntil))
+        car.advance(2_600, emptyList())
+        assertEquals(laneX(0), car.state.x, 0.001)
+    }
+
+    @Test
     fun `without a line the lowest speed rises, the same for everybody`() {
         assertEquals(listOf(80, 120, 160, 200, 200), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
         assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
