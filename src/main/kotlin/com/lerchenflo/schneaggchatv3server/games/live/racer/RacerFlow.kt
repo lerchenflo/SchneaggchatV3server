@@ -7,8 +7,11 @@ import kotlin.random.Random
 /** The names are values of a lobby setting. [gap]: meters between two vehicles of a lane at the start, on average. */
 enum class TrafficDensity(val gap: Double) { LIGHT(240.0), NORMAL(145.0), DENSE(75.0) }
 
-/** Only on the server: which vehicles come, and what they do on the way. Times in milliseconds since the start of the race. */
-class RacerFlow(private val averageGap: Double, private val random: Random) {
+/**
+ * Only on the server: which vehicles come, and what they do on the way. Times in milliseconds since the start of the race.
+ * [getsMuchDenser] in a race without a line, which has to come to an end.
+ */
+class RacerFlow(private val averageGap: Double, private val random: Random, private val getsMuchDenser: Boolean = false) {
 
     class News(val added: List<Vehicle>, val changed: List<Vehicle>)
 
@@ -74,7 +77,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random) {
 
     /** Denser with the distance, on the other side less than on the own. */
     private fun gap(row: Row, place: Double): Double {
-        val average = averageGap * (1 - DENSER * (place / DENSEST_AT).coerceIn(0.0, 1.0)) * if (row.isOncoming) ONCOMING_GAP else 1.0
+        val average = averageGap * (1 - (if (getsMuchDenser) MUCH_DENSER else DENSER) * (place / DENSEST_AT).coerceIn(0.0, 1.0)) * if (row.isOncoming) ONCOMING_GAP else 1.0
         return maxOf(LEAST_GAP, average * (0.5 + random.nextDouble()))
     }
 
@@ -181,6 +184,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random) {
         private const val FIRST_ONCOMING = 250.0
 
         private const val DENSER = 0.4
+        private const val MUCH_DENSER = 0.7
         private const val DENSEST_AT = 8_000.0
         private const val ONCOMING_GAP = 1.5
         private const val LEAST_GAP = 24.0

@@ -9,6 +9,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LaneChange
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
+import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RAIL_X
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TOP_SPEED
@@ -18,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ram
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -26,6 +28,16 @@ import kotlin.test.assertTrue
 
 /** The car of the street race (docs/live-racer-frames.md): pedals, steering, hits, close passes and rams. */
 class RacerCarTest {
+
+    @Test
+    fun `without a line the lowest speed rises, the same for everybody`() {
+        assertEquals(listOf(80, 120, 160, 200, 200), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
+        assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
+        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), startAt = 0, isPaceRising = true)
+        car.controls = Controls(hasBrake = true)
+        car.advance(120_000, emptyList())
+        assertEquals(120.0, car.state.speed / KMH, 0.1)
+    }
 
     private fun car(x: Double = laneX(1), speed: Double = MIN_SPEED) = RacerCar(CarState(x, 0.0, speed, 0.0))
 

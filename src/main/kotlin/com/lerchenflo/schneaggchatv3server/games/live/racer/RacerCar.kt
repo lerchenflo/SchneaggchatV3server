@@ -13,8 +13,8 @@ class DriveEvents {
     val closePasses = mutableListOf<ClosePass>()
 }
 
-/** One car: the own one on a phone, or one of a computer driver on the server. */
-class RacerCar(start: CarState, startAt: Long = 0) {
+/** One car: the own one on a phone, or one of a computer driver on the server. [isPaceRising] in a race without a line. */
+class RacerCar(start: CarState, startAt: Long = 0, private val isPaceRising: Boolean = false) {
     var state = start
         private set
 
@@ -22,6 +22,8 @@ class RacerCar(start: CarState, startAt: Long = 0) {
     var time = startAt
         private set
     var controls = Controls()
+
+    private val lowest: Double get() = lowestSpeed(time, isPaceRising)
 
     /** 0 to 1. */
     var boostFill = 0.0
@@ -60,7 +62,7 @@ class RacerCar(start: CarState, startAt: Long = 0) {
 
     fun pushed(sideways: Double, forward: Double) {
         push += sideways
-        state = state.copy(speed = (state.speed + forward).coerceIn(MIN_SPEED, BOOST_SPEED))
+        state = state.copy(speed = (state.speed + forward).coerceIn(lowest, BOOST_SPEED))
     }
 
     /** Drives on to [until] through the [vehicles]. A HEAD_ON ends it at once. */
@@ -80,7 +82,7 @@ class RacerCar(start: CarState, startAt: Long = 0) {
     private fun move(seconds: Double) {
         val isSpinning = isSpinning(time)
         val hasGas = controls.hasGas && !isSpinning
-        val speed = speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting(time))
+        val speed = speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting(time), lowest)
         val wanted = sidewaysFor(controls.steer, speed) * if (isSpinning) SPIN_CONTROL else 1.0
         steered = wanted + (steered - wanted) * exp(-seconds / STEER_DELAY)
         push *= exp(-seconds / PUSH_FADE)
@@ -95,7 +97,7 @@ class RacerCar(start: CarState, startAt: Long = 0) {
         if (isOver) {
             if (!isAtRail) events.hits += Hit(time, HitKind.RAIL, vehicle = null)
             stopSideways()
-            val speed = (state.speed - RAIL_BRAKE * STEP_MS / 1000.0).coerceAtLeast(MIN_SPEED)
+            val speed = (state.speed - RAIL_BRAKE * STEP_MS / 1000.0).coerceAtLeast(lowest)
             state = state.copy(x = state.x.coerceIn(-limit, limit), speed = speed)
         }
         isAtRail = isOver
@@ -144,7 +146,7 @@ class RacerCar(start: CarState, startAt: Long = 0) {
     }
 
     private fun crash() {
-        state = state.copy(speed = MIN_SPEED)
+        state = state.copy(speed = lowest)
         boostUntil = time
         spinUntil = time + SPIN_MS
         protectedUntil = time + PROTECTED_MS
@@ -153,7 +155,7 @@ class RacerCar(start: CarState, startAt: Long = 0) {
     private fun scrape(vehicle: Vehicle) {
         // On top of a ram: a strong one still shoves the car in
         push += sideOf(state.x, vehicle.xAt(time)) * SCRAPE_PUSH
-        state = state.copy(speed = maxOf(MIN_SPEED, state.speed * SCRAPE_SPEED))
+        state = state.copy(speed = maxOf(lowest, state.speed * SCRAPE_SPEED))
     }
 
     private fun fill(share: Double) {

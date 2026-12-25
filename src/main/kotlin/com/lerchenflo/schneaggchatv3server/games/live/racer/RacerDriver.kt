@@ -4,7 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
 /** Somebody in the race, as the server knows them. Times in milliseconds since the start of the race. */
-class RacerDriver(val id: ObjectId, start: CarState) {
+class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean) {
     val hex: String = id.toHexString()
     val presence = Presence()
 
@@ -49,7 +49,7 @@ class RacerDriver(val id: ObjectId, start: CarState) {
         stateAt = millis
     }
 
-    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), millis).also {
+    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), millis, isPaceRising).also {
         car = it
         moveTo(it.state, millis)
         epoch++

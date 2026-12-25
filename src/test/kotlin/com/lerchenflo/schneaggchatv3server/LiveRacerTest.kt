@@ -83,7 +83,7 @@ class LiveRacerTest {
     private val world = LiveWorld(game).also { game.now = { it.time } }
 
     /** Knows only what arrives in frames, and drives with the shared files as the app does. */
-    private inner class Phone(val player: LivePlayer, seed: Int) {
+    private class Phone(val player: LivePlayer, private val world: LiveWorld, private val isPaceRising: Boolean, seed: Int) {
         private val vehicles = HashMap<Int, Vehicle>()
         private val driver = RacerBot(RacerSkill.MIDDLING, Random(seed))
         private var car: RacerCar? = null
@@ -142,7 +142,7 @@ class LiveRacerTest {
         }
 
         private fun place(at: JsonNode, millis: Long) {
-            car = RacerCar(CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0), millis)
+            car = RacerCar(CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0), millis, isPaceRising)
         }
 
         private fun keep(node: JsonNode) {
@@ -155,7 +155,7 @@ class LiveRacerTest {
         world.lobby("RACER_LIVE", *players)
         assertNull(players.first().send("""{"type":"setSettings","settings":{$settings}}"""))
         world.start(*players)
-        return players.mapIndexed { index, player -> Phone(player, index + 1) }
+        return players.mapIndexed { index, player -> Phone(player, world, "LAST_DRIVER" in settings, index + 1) }
     }
 
     private fun List<Phone>.driveToTheEnd() {
@@ -165,6 +165,46 @@ class LiveRacerTest {
             world.pass(100)
         }
         error("the race doesn't end")
+    }
+
+    private class Against(val seconds: Double, val rams: List<Long>, val refusals: List<String>, val corrections: Int, val botsOut: Int, val isPersonOut: Boolean)
+
+    /** One person of middling skill against seven computer drivers. */
+    private fun againstSeven(mode: String, seed: Int): Against {
+        val game = RacerLiveDefinition()
+        val world = LiveWorld(game).also { game.now = { it.time } }
+        val anna = world.player("anna")
+        world.lobby("RACER_LIVE", anna)
+        assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode","botCount":"7"}}"""))
+        world.start(anna)
+        val phone = Phone(anna, world, isPaceRising = mode == "LAST_DRIVER", seed)
+        val began = world.time
+        while (anna.phase == "RUNNING" && world.time - began < 420_000) {
+            phone.step()
+            world.pass(100)
+        }
+        val startsAt = anna.games("start").last().get("startsAt").longValue()
+        val rams = anna.games("ram").filter { it.get("toId").stringValue() == anna.hex && abs(it.get("sideways").doubleValue()) + it.get("forward").doubleValue() > 3.1 }
+        val standings = anna.games("matchEnd").single().get("standings").toList()
+        val (own, bots) = standings.partition { it.get("userId").stringValue() == anna.hex }
+        return Against(
+            seconds = (world.time - startsAt) / 1000.0, rams = rams.map { it.get("at").longValue() - startsAt }, refusals = phone.refusals, corrections = phone.corrections,
+            botsOut = bots.count { it.get("isOut").booleanValue() }, isPersonOut = own.single().get("isOut").booleanValue(),
+        )
+    }
+
+    @Test
+    fun `alone against seven computer drivers it gets rough, but never by two at once`() {
+        for (mode in listOf("FINISH", "LAST_DRIVER")) {
+            val races = (1..20).map { againstSeven(mode, it) }
+            val apart = races.flatMap { race -> race.rams.zipWithNext { one, next -> next - one } }
+            println(
+                "RACER $mode against 7: seconds ${races.map { it.seconds.toInt() }.sorted()}, one ram in ${races.sumOf { it.seconds } / races.sumOf { it.rams.size }.coerceAtLeast(1)} s, " +
+                    "bots out ${races.map { it.botsOut }}, person out ${races.count { it.isPersonOut }} of 20, corrections ${races.sumOf { it.corrections }}, refused ${races.sumOf { it.refusals.size }}, closest rams ${apart.minOrNull()} ms",
+            )
+            assertTrue(races.all { race -> race.rams.all { it >= 5_000 } }, "$mode")
+            assertTrue(apart.all { it >= 3_000 }, "$mode $apart")
+        }
     }
 
     private fun JsonNode.places(): Map<String, Int> = get("standings").toList().associate { it.get("userId").stringValue() to it.get("place").intValue() }
@@ -239,7 +279,7 @@ class LiveRacerTest {
         val snapshot = anna.games("snapshot").last()
         val own = snapshot.get("drivers").toList().single { it.get("userId").stringValue() == anna.hex }
         assertTrue(own.get("place").doubleValue() > 100)
-        val back = Phone(anna, seed = 9)
+        val back = Phone(anna, world, isPaceRising = false, seed = 9)
         repeat(20) { back.step(); phones.last().step(); world.pass(100) }
         assertEquals(emptyList(), back.refusals)
         assertTrue(back.corrections <= 1, "${back.corrections}")

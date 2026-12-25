@@ -23,6 +23,10 @@ const val MIN_SPEED = 80 * KMH
 const val TOP_SPEED = 240 * KMH
 const val BOOST_SPEED = 290 * KMH
 
+/** In a race without a line the lowest speed rises by this every minute, up to [HIGHEST_PACE], so that it comes to an end. */
+const val PACE_PER_MINUTE = 20 * KMH
+const val HIGHEST_PACE = 200 * KMH
+
 const val GAS_FORCE = 8.0
 /** What is left of the gas right below the top speed. */
 const val GAS_AT_TOP = 0.6
@@ -77,15 +81,19 @@ fun accelerationAt(speed: Double, hasGas: Boolean, hasBrake: Boolean, isBoosting
     else -> -ROLL_OUT - AIR_DRAG * speed * speed
 }
 
-/** Never below [MIN_SPEED]. Gas alone ends at [TOP_SPEED], and a car that is faster comes down to it, not below. */
-fun speedAfter(speed: Double, seconds: Double, hasGas: Boolean, hasBrake: Boolean, isBoosting: Boolean): Double {
+/** Nobody drives slower than this at [millis], the same for everybody. */
+fun lowestSpeed(millis: Long, isPaceRising: Boolean): Double =
+    if (isPaceRising) (MIN_SPEED + PACE_PER_MINUTE * millis / 60_000).coerceIn(MIN_SPEED, HIGHEST_PACE) else MIN_SPEED
+
+/** Never below [lowest]. Gas alone ends at [TOP_SPEED], and a car that is faster comes down to it, not below. */
+fun speedAfter(speed: Double, seconds: Double, hasGas: Boolean, hasBrake: Boolean, isBoosting: Boolean, lowest: Double = MIN_SPEED): Double {
     val next = speed + accelerationAt(speed, hasGas, hasBrake, isBoosting) * seconds
     return when {
         isBoosting -> minOf(next, BOOST_SPEED)
         speed <= TOP_SPEED -> minOf(next, TOP_SPEED)
         hasBrake -> next
         else -> maxOf(next, TOP_SPEED)
-    }.coerceAtLeast(MIN_SPEED)
+    }.coerceAtLeast(lowest)
 }
 
 /** Sideways speed for a wheel turned by [steer], -1 to 1. */

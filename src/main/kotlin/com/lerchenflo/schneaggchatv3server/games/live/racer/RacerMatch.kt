@@ -26,9 +26,13 @@ class RacerMatch(
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
-        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0))
+        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0), isPaceRising = mode == RacerMode.LAST_DRIVER)
     }
     private val bots = HashMap<ObjectId, RacerBot>()
+    private val hunts = RacerHunts(random)
+
+    /** Dealt out in turn, so that every race has all of them. */
+    private val characters = RacerCharacter.entries.shuffled(random)
 
     /** Server time from which two drivers can ram each other again. */
     private val ramReadyAt = HashMap<Set<ObjectId>, Long>()
@@ -112,9 +116,10 @@ class RacerMatch(
         val seconds = (at - driver.stateAt) / 1000.0
         val top = if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) BOOST_SPEED else TOP_SPEED + PUSH_ROOM
         val way = next.place - driver.state.place
-        return next.speed in MIN_SPEED - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
+        fun lowest(millis: Long) = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
+        return next.speed in lowest(at) - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
             abs(next.x - driver.state.x) <= MOST_SIDEWAYS * seconds + 1 &&
-            way >= MIN_SPEED * seconds * 0.85 - PLACE_ROOM && way <= maxOf(driver.state.speed, next.speed) * seconds * 1.1 + PLACE_ROOM
+            way >= lowest(driver.stateAt) * seconds * 0.85 - PLACE_ROOM && way <= maxOf(driver.state.speed, next.speed) * seconds * 1.1 + PLACE_ROOM
     }
 
     private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
@@ -203,6 +208,8 @@ class RacerMatch(
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
         val push = ram(from.stateAt(millis), to.stateAt(millis)) ?: return false
+        if (from.car != null && hunts.isSpared(to, millis)) return false
+        hunts.rammed(to, millis)
         if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
         push(from, to, push, millis)
         return true
@@ -293,8 +300,10 @@ class RacerMatch(
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(random), random) }
-        car.controls = bot.decide(millis, car.state, flow.vehicles, drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) })
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characters[bots.size % characters.size], random), random) }
+        val others = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) }
+        val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
+        car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey?.stateAt(millis))
         if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) horn(driver)
         if (car.boost()) {
             driver.boostUntil = car.boostUntil
