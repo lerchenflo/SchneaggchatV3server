@@ -89,7 +89,10 @@ def start(host, *players, first='roundStart'):
     host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(everybody))
     marks = [len(p.socket.frames) for p in everybody]
     host.socket.send(type='start')
-    return [p.wait_game(first, 15, start=mark) for p, mark in zip(everybody, marks)]
+    firsts = [p.wait_game(first, 15, start=mark) for p, mark in zip(everybody, marks)]
+    if not firsts[0]:
+        print(f"no {first} for {host.name}, refused with {[f['code'] for f in host.socket.frames[marks[0]:] if f['type'] == 'error']}")
+    return firsts
 
 
 def wait_for_round(payload):
@@ -128,7 +131,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'RACER_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -2112,7 +2115,7 @@ def main():
     later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner')]
     others = [t for t in threads if t not in later]
     [t.start() for t in others]
-    while sum(t.is_alive() for t in others) > len(others) // 2:
+    while sum(t.is_alive() for t in others) > len(others) // 3:
         time.sleep(1)
     [t.start() for t in later]
     [t.join() for t in threads]
