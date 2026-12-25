@@ -509,6 +509,35 @@ class LiveSaltTest {
     }
 
     @Test
+    fun `somebody leaves during a meeting - everybody hears of it, votes for them are none`() {
+        startMatch(7)
+        val (ringer, leaver, other) = snails
+        val stayers = players - leaver
+        walkTo(ringer to SaltMap.BELL)
+        world.pass(15_000)
+        assertNull(ringer.act("bell"))
+        allVote(leaver, listOf(ringer, impostor))
+        allVote(impostor, listOf(other))
+        leaver.send("""{"type":"leaveLobby"}""")
+        world.pass(100)
+        for (player in stayers + watcher) {
+            val told = player.games("salted").single()
+            assertEquals(leaver.number to null, told.int("id") to told.int("byId"), player.name)
+        }
+        assertEquals("BAD_VOTE", snails.last().vote(leaver))
+        assertEquals("NOT_READY", ringer.vote(null), "the app lets nobody vote twice")
+        other.disconnect()
+        other.connect()
+        assertTrue(leaver.number !in other.games("snapshot").last().ints("aliveIds"))
+
+        allVote(null, stayers - setOf(ringer, impostor, other, snails.last()))
+        assertTrue(watcher.games("voteEnd").isEmpty())
+        allVote(impostor, listOf(snails.last()))
+        val result = watcher.games("voteEnd").single()
+        assertEquals(stayers.size - 2, result.get("votes").size(), "without the two for the leaver")
+    }
+
+    @Test
     fun `who is out of a vote`() {
         fun outOf(vararg votes: Int?) = SaltMeeting.outOf(votes.mapIndexed { id, forId -> SaltFrame.Vote(id, forId) })
         assertEquals(3, outOf(3, 3, null, 1))
