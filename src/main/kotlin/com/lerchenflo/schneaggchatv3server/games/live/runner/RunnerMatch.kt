@@ -452,7 +452,7 @@ class RunnerMatch(
         private const val ROUGHLY = 24.0
         private const val LEVEL = 1.0
         private const val LOOK_BEHIND = 40.0
-        private const val LOOK_AHEAD = 75.0
+        private const val LOOK_AHEAD = 90.0
         private const val KEPT_BEHIND = 40.0
         private const val BOT_THROWS_PER_TICK = 0.02
 

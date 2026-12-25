@@ -54,7 +54,7 @@ runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUnt
 ```
 
 - What does not apply is `null`, never left out: `endsAt` in LAST_RUNNER, `id` of a `hit` over the edge or for staying away, `until` of a held item, most fields of `object`.
-- `start` comes 3 s before `startsAt`. `track` comes about 12 s of running ahead, 80 m each.
+- `start` comes 3 s before `startsAt`. `track` comes about 12 s of running ahead, 80 m each. A `PLATFORM` can reach far beyond `to`.
 - `moved` goes to the others; for a runner the server runs, to everybody. All other frames go to everybody, `moveRefused` only to the sender.
 - `hit` with unchanged `lives` and `points`: a shield took the crash.
 - `push`: `toId` null is a swing at nobody. `isBlocked`: a shield took it. `isHit`: it ends in a crash, the `hit` comes right after it. `epoch` is the pushed runner's new one.
@@ -65,12 +65,15 @@ runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUnt
 ## Rules
 
 - **Movement:** all run at the distance the pack has at this moment, minus their own lag. The numbers are in `RunnerPhysics.kt`. A lane change takes 170 ms (340 ms for 2 s after slime), a jump 700 ms.
-- **Track:** rows across the five lanes, the first at 60 m. From each lane there is a way through with one lane change per 0.6 s, `LiveRunnerTest` runs thousands of tracks. Nothing stands on a platform, and for 1.3 s behind its end its lane is free. From 25 s on some BLOCKs come towards the runners (`speed`) and meet the pack at `at`.
+- **Track:** put together from hand-made pieces, drawn as pictures in `RunnerPatterns.kt`; the rules for a picture stand there. The first obstacle is at 60 m, the first scene is always MEADOW, and the pieces fit the scene. It gets harder with time; behind a hard piece comes one with only coins, and every 30 to 40 s a big one (long roofs, train yard).
+- **Always a way through:** one lane change per 0.6 s is enough from every lane, and no free lane is a dead end. After a push at most one crash, and then the 2 s of protection are enough to get out. `LiveRunnerTest` runs thousands of tracks and writes a text picture of two into `build/runner-track-*.txt`.
+- **Platforms:** up to four in a row on one lane, with a gap to jump from roof to roof. Behind the last one its lane is free for 1.3 s.
+- **Oncoming:** from 25 s on some BLOCKs and PLATFORMs have a `speed`. They meet the pack at `at`. An oncoming PLATFORM (5 to 8 m/s, never with a ramp) has nothing in its lane for 2.5 s before it that could hide it. Its front is a crash and puts the runner on top, its side is a bump, and from another roof somebody can run on over it. Its `length` is the real one; the pack runs only a part of it while it passes.
 - **Crash** (BLOCK, LOW, HIGH, front of a PLATFORM): a life in LAST_RUNNER, 100 points in POINTS (never below 0), a stumble and 2 s of protection. The runner goes on through it, at a platform on top of it.
 - **Slip:** a stumble without losing anything. Against a platform's side the runner is back in the lane they came from, also when they were on the way through (`RunnerBody.bumpBack`).
 - **`epoch`:** goes up with every push that moved the runner and when somebody took over the seat. Moves with another one are refused, `hit` and `slip` ignored.
 - **Push:** the nearest unprotected runner in the own lane or the next one on that side, within 4 m, 1.5 s between two. The pushed one lands a lane further and stumbles; over the edge or into a BLOCK, a HIGH or a PLATFORM it is a crash.
-- **Items:** MAGNET 8 s, SHIELD for one crash or push within 20 s, HIGH_JUMP 8 s. Held, one at a time: SLIME (into the lane of the nearest runner who is level or ahead, 1.4 s of running in front of them; without one into the lane next to the thrower) and STRONG_PUSH (the next push that finds somebody within 6 m and at most 5 m ahead, two lanes). Everybody has their own coins and items.
+- **Items:** the first within 12 s, then one every 4 to 8 s or a little later; all five kinds come up before one comes again. MAGNET 8 s, SHIELD for one crash or push within 20 s, HIGH_JUMP 8 s. Held, one at a time: SLIME (into the lane of the nearest runner who is level or ahead, 1.4 s of running in front of them; without one into the lane next to the thrower) and STRONG_PUSH (the next push that finds somebody within 6 m and at most 5 m ahead, two lanes). Everybody has their own coins and items.
 - **POINTS:** coin 10, push 50, slime that somebody else slipped on 30. The most points win when the time is up.
 - **LAST_RUNNER:** ends when one runner is left, or after 5 minutes: then the lives decide, then the points. Out within 300 ms: more coins is the better place.
 - Both end as soon as only computer players run, 500 ms late for what is still on its way.
