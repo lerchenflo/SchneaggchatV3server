@@ -129,7 +129,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
 
     // ── Ramming ──
 
-    /** Level with the prey in the next lane, and something comes on its other side. */
+    /** Level with the prey in the next lane, and something comes on its other side. Without that only now and then, just to push. */
     private fun wantRam(millis: Long, car: CarState, prey: CarState, vehicles: Collection<Vehicle>) {
         val isLevel = abs(car.place - prey.place) < CAR_LENGTH * 0.7
         val gap = abs(car.x - prey.x) - CAR_WIDTH
@@ -140,7 +140,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
             val room = it.placeAt(millis) - prey.place
             overlap(it.xAt(millis) - shovedTo, CAR_WIDTH, it.kind.width) > 0 && room > 0 && room / maxOf(1.0, prey.speed - it.velocity) < DANGER_SECONDS
         }
-        if (!isDangerous) return
+        if (!isDangerous && !random.chance(HARMLESS_PUSH)) return
         ramSide = side
         ramsUntil = millis + RAM_MS
     }
@@ -164,6 +164,9 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
         const val MOST_SLOWER = 20.0
         const val CATCH_UP_ROOM = 2.0
         const val DANGER_SECONDS = 4.0
+
+        /** At every tick beside the prey. */
+        const val HARMLESS_PUSH = 0.04
         const val RAM_MS = 700L
 
         const val STEER_ROOM = 1.6

@@ -899,18 +899,18 @@ def rodeo(host, second, third, watcher):
 
 
 def runner(host, second, watcher):
-    """Two people and a computer player over the whole time: the track, moves, a push, a lost connection."""
+    """Two people over the whole time, no computer player, which could push first: the track, moves, a push, a lost connection."""
     for player in (host, second, watcher):
         player.connect()
     make_lobby(host, second)
     host.socket.send(type='setGame', gameId='RUNNER_LIVE')
     host.wait_lobby(lambda l: l['gameId'] == 'RUNNER_LIVE')
-    host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '90', 'botCount': '1'})
-    host.wait_lobby(lambda l: l['settings']['seconds'] == '90' and l['settings']['botCount'] == '1')
+    host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '90', 'botCount': '0'})
+    host.wait_lobby(lambda l: l['settings']['seconds'] == '90')
     watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'], asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == 3)
     first, _ = start(host, second, first='start')
-    check(first and first == watcher.wait_game('start', 5) and [r['lane'] for r in first['runners']] == [2, 1, 3], 'runner: the same start for everybody', first and first['runners'])
+    check(first and first == watcher.wait_game('start', 5) and [r['lane'] for r in first['runners']] == [2, 1], 'runner: the same start for everybody', first and first['runners'])
     equal(host.ask_game(t='push', side='LEFT', at=0), 'NOT_RUNNING', 'nobody pushes before the start')
     time.sleep(max(0, first['startsAt'] / 1000 + .3 - time.time()))
 
@@ -938,7 +938,7 @@ def runner(host, second, watcher):
     snapshot = second.wait_game('snapshot', 5)
     check(snapshot and snapshot['epoch'] >= 1 and snapshot['objects'], 'a reconnect brings the track back', snapshot and len(snapshot['objects']))
     end = watcher.wait_game('matchEnd', 100)
-    check(end and end == host.wait_game('matchEnd', 5) and len(end['standings']) == 3, 'it ends when the time is up', end)
+    check(end and end == host.wait_game('matchEnd', 5) and len(end['standings']) == 2, 'it ends when the time is up', end)
     pieces = watcher.games('track')
     check(all(a['to'] == b['from'] for a, b in zip(pieces, pieces[1:])), 'no hole in the track')
     late = [p['from'] for p in pieces if p['from'] < 80]

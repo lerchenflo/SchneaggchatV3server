@@ -186,7 +186,8 @@ class LiveRacerTest {
             world.pass(100)
         }
         val startsAt = anna.games("start").last().get("startsAt").longValue()
-        val rams = anna.games("ram").filter { it.get("toId").stringValue() == anna.hex && abs(it.get("sideways").doubleValue()) + it.get("forward").doubleValue() > 3.1 }
+        // Two cars that only stick together are moved apart with exactly this
+        val rams = anna.games("ram").filter { it.get("toId").stringValue() == anna.hex && abs(it.get("sideways").doubleValue()) + it.get("forward").doubleValue() != 3.0 }
         val standings = anna.games("matchEnd").single().get("standings").toList()
         val (own, bots) = standings.partition { it.get("userId").stringValue() == anna.hex }
         return Against(
@@ -283,10 +284,13 @@ class LiveRacerTest {
             val vehicles = HashMap<Int, Vehicle>()
             val hits = mutableListOf<JsonNode>()
             world.pass(4_100)
+            // Without a driver Ben is out some time, and with one left the race is over
+            val phone = Phone(ben, world, isPaceRising = mode == "LAST_DRIVER", seed = 2)
             var number = 0
             var place = 0.0
             var x = laneX(1)
             while (hits.size < 3 && world.time - startsAt < 200_000) {
+                phone.step()
                 world.pass(100)
                 val millis = world.time - startsAt
                 ben.received.toList().filter { it.get("type").stringValue() == "game" }.map { it.get("payload") }.filter { it.has("vehicles") }
