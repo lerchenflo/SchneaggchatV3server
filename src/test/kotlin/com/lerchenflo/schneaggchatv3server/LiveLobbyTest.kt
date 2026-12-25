@@ -13,6 +13,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.lobby.LiveOverview
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.Game
 import com.lerchenflo.schneaggchatv3server.util.Json
 import io.mockk.verify
@@ -772,6 +773,26 @@ class LiveLobbyTest {
         emil.send("""{"type":"leaveLobby"}""")
         pair.pass(1_000)
         assertEquals("ENDED", dora.phase)
+    }
+
+    @Test
+    fun `no rematch when those who stayed can't play with these settings any more`() {
+        val io = LiveWorld(SchneaggIoLiveDefinition())
+        val people = listOf("dora", "emil", "fritz", "gerda").map { io.player(it) }
+        val (dora, emil, fritz, gerda) = people
+        io.lobby("SCHNEAGG_IO", *people.toTypedArray())
+        assertNull(dora.send("""{"type":"setSettings","settings":{"mode":"TEAMS","teamCount":"2","teamAssignment":"PICK","botCount":"0"}}"""))
+        people.forEachIndexed { index, player -> assertNull(player.send("""{"type":"setTeam","team":${index / 2}}""")) }
+        io.start(*people.toTypedArray())
+        assertEquals("RUNNING", dora.phase)
+        repeat(300) { if (dora.phase == "RUNNING") io.pass(1_000) }
+        assertEquals("ENDED", dora.phase)
+
+        listOf(dora, emil).forEach { assertNull(it.rematch()) }
+        listOf(fritz, gerda).forEach { it.send("""{"type":"leaveLobby"}""") }
+        io.pass(5_000)
+        assertEquals("ENDED", dora.phase, "nobody is left in the other team")
+        assertTrue(dora.all("error").isEmpty())
     }
 
     // ── Limits ──
