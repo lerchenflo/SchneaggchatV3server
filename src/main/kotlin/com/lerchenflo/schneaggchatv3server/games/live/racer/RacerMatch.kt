@@ -1,0 +1,346 @@
+package com.lerchenflo.schneaggchatv3server.games.live.racer
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.chance
+import com.lerchenflo.schneaggchatv3server.games.live.engine.outOrder
+import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
+import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
+import org.bson.types.ObjectId
+import tools.jackson.databind.JsonNode
+import kotlin.math.abs
+import kotlin.random.Random
+
+/** One street race (docs/live-racer-frames.md). Every phone drives its own car, the server everything else. */
+class RacerMatch(
+    private val context: LiveGameContext,
+    driverIds: List<ObjectId>,
+    private val mode: RacerMode,
+    private val finish: Double?,
+    private val flow: RacerFlow,
+    private val random: Random,
+    private val now: () -> Long,
+) : LiveGame {
+
+    private val drivers = driverIds.mapIndexed { index, id ->
+        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0))
+    }
+    private val bots = HashMap<ObjectId, RacerBot>()
+
+    /** Server time from which two drivers can ram each other again. */
+    private val ramReadyAt = HashMap<Set<ObjectId>, Long>()
+    private var startsAt = 0L
+    private var drivenSentAt = 0L
+
+    /** Since when it is over apart from what is still on its way. */
+    private var decidedAt: Long? = null
+
+    override val tickMillis = 50L
+
+    override fun start() {
+        startsAt = now() + LEAD_MS
+        flow.fill()
+        drivers.filter { context.isBot(it.id) }.forEach {
+            it.model = random.nextInt(BOT_LOOKS)
+            it.paint = random.nextInt(BOT_LOOKS)
+        }
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, frames(), flow.vehicles.toList()))
+    }
+
+    private fun millisNow(): Long = now() - startsAt
+
+    private fun frames() = drivers.map { it.toFrame(startsAt, millisNow()) }
+
+    // ── Input ──
+
+    override fun onInput(userId: ObjectId, payload: JsonNode) {
+        val driver = driverOf(userId) ?: return context.refuseSpectator(userId)
+        val fields = FrameFields(payload)
+        val type = fields.string("t")
+        if (type == "car") return dress(driver, fields.int("model"), fields.int("paint"))
+        if (!driver.isDriving) return context.sendError(userId, OUT, "Your race is over")
+        if (now() < startsAt) return context.sendError(userId, ErrorCode.NOT_RUNNING.name, "The race has not started")
+        when (type) {
+            "drive" -> drive(driver, fields)
+            "hit" -> if (fields.int("epoch") == driver.epoch) reportHit(driver, fields.enum<HitKind>("kind"), if (fields.has("id")) fields.int("id") else null, fields.at())
+            "horn" -> horn(driver)
+            "boost" -> boost(driver)
+            else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
+        }
+    }
+
+    /** Since the start of the race. The clock of a phone may be a bit ahead of the server's own. */
+    private fun FrameFields.at(): Long = (double("at").toLong() - startsAt).coerceIn(0, millisNow().coerceAtLeast(0))
+
+    private fun dress(driver: RacerDriver, model: Int, paint: Int) {
+        if (now() >= startsAt) return context.sendError(driver.id, ErrorCode.WRONG_PHASE.name, "The race has started")
+        if (model !in LOOKS || paint !in LOOKS) refuse(ErrorCode.BAD_MESSAGE, "Unknown look")
+        driver.model = model
+        driver.paint = paint
+        context.broadcast(RacerFrame.Car(driver.hex, model, paint))
+    }
+
+    // ── Driving ──
+
+    private fun drive(driver: RacerDriver, fields: FrameFields) {
+        val number = fields.int("number")
+        val epoch = fields.int("epoch")
+        val at = fields.at()
+        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"))
+        val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"))
+        if (epoch != driver.epoch) return correct(driver)
+        if (number <= driver.lastNumber || at <= driver.stateAt) return
+        if (millisNow() - at > MAX_AGE_MS || !isPossible(driver, next, at)) {
+            context.sendError(driver.id, BAD_DRIVE, "This is not possible")
+            driver.epoch++
+            return correct(driver)
+        }
+        driver.giveWheelBack()
+        driver.lastNumber = number
+        driver.controls = controls
+        go(driver, next, at)
+        tellDriven(driver)
+    }
+
+    private fun isPossible(driver: RacerDriver, next: CarState, at: Long): Boolean {
+        val seconds = (at - driver.stateAt) / 1000.0
+        val top = if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) BOOST_SPEED else TOP_SPEED + PUSH_ROOM
+        val way = next.place - driver.state.place
+        return next.speed in MIN_SPEED - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
+            abs(next.x - driver.state.x) <= MOST_SIDEWAYS * seconds + 1 &&
+            way >= MIN_SPEED * seconds * 0.85 - PLACE_ROOM && way <= maxOf(driver.state.speed, next.speed) * seconds * 1.1 + PLACE_ROOM
+    }
+
+    private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
+        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed))
+    }
+
+    /** The car is at [next] now, and what that means: the line, or an oncoming vehicle on the way there. */
+    private fun go(driver: RacerDriver, next: CarState, at: Long) {
+        val before = driver.state
+        val beforeAt = driver.stateAt
+        val met = driver.follow(next, at, flow.vehicles)
+        driver.moveTo(next, at)
+        if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.id, at)
+        if (finish == null || next.place < finish) return
+        val share = ((finish - before.place) / (next.place - before.place)).coerceIn(0.0, 1.0)
+        val time = beforeAt + ((at - beforeAt) * share).toLong()
+        driver.finishedAt = time
+        context.broadcast(RacerFrame.Finished(driver.hex, startsAt + time, drivers.count { other -> other.finishedAt.let { it != null && it < time } } + 1))
+    }
+
+    private fun tellDriven(driver: RacerDriver) {
+        val state = driver.state
+        val isOwnPhoneDriving = driver.car == null
+        val driven = RacerFrame.Driven(
+            driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
+        )
+        context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
+    }
+
+    // ── Hits ──
+
+    /** Unknown and far ones are ignored. */
+    private fun reportHit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long) {
+        if (millisNow() - at > MAX_AGE_MS) return
+        if (kind == HitKind.RAIL) return hit(driver, kind, id = null, at)
+        val vehicle = id?.let(flow::find) ?: return
+        val state = driver.stateAt(at)
+        val isNear = overlap(state.place - vehicle.placeAt(at), CAR_LENGTH, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
+        if (!isNear || kind == HitKind.HEAD_ON && !vehicle.isOncoming || kind == HitKind.REAR && at < driver.protectedUntil) return
+        hit(driver, kind, vehicle.id, at)
+    }
+
+    private fun hit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long) {
+        when (kind) {
+            HitKind.HEAD_ON -> driver.outAt = at
+            HitKind.REAR -> driver.protectedUntil = at + PROTECTED_MS
+            HitKind.SCRAPE, HitKind.RAIL -> Unit
+        }
+        val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
+        context.broadcast(RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, isOut = driver.outAt != null))
+    }
+
+    // ── Light horn and boost ──
+
+    private fun horn(driver: RacerDriver) {
+        val millis = millisNow()
+        if (millis < driver.hornReadyAt) return context.sendError(driver.id, NOT_READY, "Too early for the light horn")
+        driver.hornReadyAt = millis + HORN_PAUSE_MS
+        context.broadcast(RacerFrame.Horn(driver.hex, now()))
+        val moved = flow.horn(driver.stateAt(millis), millis, cars(millis))
+        if (moved.isNotEmpty()) context.broadcast(RacerFrame.Changed(moved))
+    }
+
+    private fun boost(driver: RacerDriver) {
+        if (driver.boostFill < ENOUGH_BOOST) return context.sendError(driver.id, NOT_READY, "The boost is not full")
+        val millis = millisNow()
+        driver.boostFill = 0.0
+        driver.boostUntil = millis + BOOST_MS
+        context.broadcast(RacerFrame.Boost(driver.hex, now(), startsAt + driver.boostUntil))
+    }
+
+    // ── Ramming ──
+
+    private fun cars(millis: Long): List<CarState> = drivers.filter { it.isDriving }.map { it.stateAt(millis) }
+
+    private fun ramEachOther(millis: Long) {
+        val driving = drivers.filter { it.isDriving }
+        for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
+            if (millis < (ramReadyAt[setOf(one.id, other.id)] ?: 0)) continue
+            if (!ram(one, other, millis)) ram(other, one, millis)
+        }
+    }
+
+    private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
+        val push = ram(from.stateAt(millis), to.stateAt(millis)) ?: return false
+        ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
+        from.rams++
+        from.car?.pushed(push.ownSideways, push.ownForward)
+        to.car?.pushed(push.pushedSideways, push.pushedForward)
+        context.broadcast(RacerFrame.Ram(from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward))
+        return true
+    }
+
+    // ── Connections ──
+
+    override fun onDisconnect(userId: ObjectId) {
+        driverOf(userId)?.presence?.lost(now())
+    }
+
+    override fun onLeave(userId: ObjectId) {
+        driverOf(userId)?.presence?.left(now())
+    }
+
+    override fun onArrive(userId: ObjectId) {
+        val driver = driverOf(userId)
+        driver?.presence?.back()
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, frames(), flow.vehicles.toList(), driver?.epoch ?: 0))
+    }
+
+    override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
+
+    // ── Time ──
+
+    override fun tick(nowMillis: Long) {
+        if (nowMillis < startsAt) return
+        val millis = nowMillis - startsAt
+        val isTimeToTell = nowMillis - drivenSentAt >= DRIVEN_EVERY_MS
+        if (isTimeToTell) drivenSentAt = nowMillis
+        drivers.filter { it.isDriving }.forEach { driver ->
+            if (isDrivenByServer(driver, nowMillis)) {
+                steer(driver, millis)
+                if (isTimeToTell) tellDriven(driver)
+            }
+            if (driver.isDriving && driver.presence.isGoneForGood(nowMillis)) {
+                driver.outAt = millis
+                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, isOut = true))
+            }
+        }
+        ramEachOther(millis)
+        val places = cars(millis).map { it.place }
+        if (places.isNotEmpty()) {
+            val news = flow.advance(millis, places.max(), places.min(), cars(millis))
+            if (news.added.isNotEmpty()) context.broadcast(RacerFrame.Traffic(news.added))
+            if (news.changed.isNotEmpty()) context.broadcast(RacerFrame.Changed(news.changed))
+        }
+        if (isDecided(millis)) end()
+    }
+
+    private fun isDrivenByServer(driver: RacerDriver, time: Long): Boolean =
+        context.isBot(driver.id) || time - startsAt - driver.stateAt > SILENT_MS || !driver.presence.isAwaited(time)
+
+    /** The server's own hand: a computer driver, or straight on for somebody whose phone is silent. */
+    private fun steer(driver: RacerDriver, millis: Long) {
+        val car = driver.takeWheel(maxOf(driver.stateAt, millis - tickMillis))
+        val isPlayed = context.isBot(driver.id) || !driver.presence.isAwaited(startsAt + millis)
+        if (isPlayed) play(driver, car, millis) else car.controls = Controls()
+        driver.controls = car.controls
+        val events = car.advance(millis, flow.vehicles)
+        go(driver, car.state, millis)
+        if (driver.isDriving) events.hits.forEach { hit(driver, it.kind, it.vehicle?.id, it.at) }
+    }
+
+    private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(random), random) }
+        car.controls = bot.decide(millis, car.state, flow.vehicles)
+        if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) horn(driver)
+        if (car.boost()) {
+            driver.boostUntil = car.boostUntil
+            context.broadcast(RacerFrame.Boost(driver.hex, now(), startsAt + car.boostUntil))
+        }
+    }
+
+    // ── End ──
+
+    /** Nobody has to watch computer drivers drive on. */
+    private fun isDecided(millis: Long): Boolean {
+        val driving = drivers.filter { it.isDriving }
+        val firstFinish = drivers.mapNotNull { it.finishedAt }.minOrNull()
+        val isOver = driving.none { !context.isBot(it.id) } || when (mode) {
+            RacerMode.FINISH -> firstFinish != null && millis >= firstFinish + AFTER_FIRST_MS
+            RacerMode.LAST_DRIVER -> drivers.size > 1 && driving.size <= 1 || millis >= LONGEST_MS
+        }
+        if (!isOver) return false.also { decidedAt = null }
+        val since = decidedAt ?: millis.also { decidedAt = it }
+        return millis - since >= LATE_MS
+    }
+
+    private fun end() {
+        val standings = drivers.ranked(order()) { driver, place ->
+            RacerFrame.Standing(driver.hex, place, metresOf(driver).toInt().coerceAtLeast(0), driver.finishedAt, driver.rams, driver.closePasses, isOut = driver.outAt != null)
+        }
+        val matchEnd = RacerFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
+        context.finish(matchEnd, matchEnd.winnerIds)
+    }
+
+    private fun metresOf(driver: RacerDriver): Double = driver.state.place.coerceAtMost(finish ?: Double.MAX_VALUE)
+
+    private fun order(): Comparator<RacerDriver> {
+        if (mode == RacerMode.LAST_DRIVER) {
+            val outOrder = drivers.outOrder(SAME_MOMENT_MS) { it.outAt }
+            return compareByDescending<RacerDriver> { outOrder.getValue(it) }.thenByDescending { metresOf(it) }
+        }
+        return compareBy<RacerDriver> { it.finishedAt ?: Long.MAX_VALUE }.thenBy { it.outAt != null }.thenByDescending { metresOf(it) }
+    }
+
+    private fun driverOf(userId: ObjectId): RacerDriver? = drivers.find { it.id == userId }
+
+    companion object {
+        const val LEAD_MS = 4_000L
+        const val ROW_LENGTH = 9.0
+        const val DRIVEN_EVERY_MS = 100L
+        const val MAX_AGE_MS = 500L
+
+        /** Without a word for so long, the server drives on. */
+        const val SILENT_MS = 1_000L
+
+        const val AFTER_FIRST_MS = 30_000L
+        const val LONGEST_MS = 6 * 60_000L
+        private const val LATE_MS = 1_000L
+        private const val SAME_MOMENT_MS = 300L
+        private const val RAM_PAUSE_MS = 400L
+
+        /** Less than full: the phone counts more exactly than the server. */
+        private const val ENOUGH_BOOST = 0.8
+        private const val AFTER_BOOST_MS = 5_000L
+
+        /** A push from behind makes faster than the gas can. */
+        private const val PUSH_ROOM = 12.0
+        private const val PLACE_ROOM = 5.0
+        private const val MOST_SIDEWAYS = 25.0
+        private const val NEAR_ALONG = 14.0
+        private const val NEAR_BESIDE = 1.5
+
+        private val LOOKS = 0..99
+        private const val BOT_LOOKS = 12
+        private const val BOT_HORNS_PER_TICK = 0.004
+
+        const val BAD_DRIVE = "BAD_DRIVE"
+        const val NOT_READY = "NOT_READY"
+        const val OUT = "OUT"
+    }
+}
