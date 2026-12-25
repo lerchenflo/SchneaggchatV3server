@@ -10,8 +10,9 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 **This session (trained computer players)**
 
-- [ ] Jass (`docs/jass-bot-rules-plan.md`): the trained net plays hard on `beta`. A bigger one trains in the night to 2026-12-25; then both play each other, and the better one stays.
+- [x] Jass (`docs/jass-bot-rules-plan.md`): the bigger net from the night to 2026-12-25 plays hard: +3.5 points a round against the one before, +24 against the old simulating bot. Left: test matches against good players.
 - [ ] Tarock (`docs/tarock-agent-plan.md`; user, 2026-12-24): after 40 minutes of training the net clearly beats today's bot (`TarockBrain`) in the arena. Left: long training after the Jass one, measuring, building it into the server, three levels like Jass (the app needs the setting too), removing `TarockBrain`. Goal: professional players shall be astonished by it. Beating today's bot says little about that: let them play test matches and collect the rounds where the bot did something they find wrong.
+- [ ] A trained net for Schneaggo (user, 2026-12-25), after the Tarock matches. First only a training of 40 minutes and matches against today's bot; a long training only if it clearly wins. Uses the same trainer (`CardTrainer.kt`); today's `SchneaggoBot` has fixed rules without memory. The net has to know the lobby's rules (stacking, throw-in, Schneagg cards, penalty) and cope with 2 to 50 seats. More luck than in Jass, so expect less gain. Three levels need the app setting, like Tarock.
 
 **The other session**
 
