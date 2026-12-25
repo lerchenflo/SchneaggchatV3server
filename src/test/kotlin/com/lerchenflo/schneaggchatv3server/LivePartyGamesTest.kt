@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.blackjack.BlackjackLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.blockfall.BlockfallLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomGridLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.chess.ChessLiveDefinition
@@ -86,6 +87,7 @@ class LivePartyGamesTest {
         RunnerLiveDefinition().also { it.now = { world.time } },
         DrawGuessLiveDefinition().also { it.now = { world.time } },
         RodeoLiveDefinition().also { it.now = { world.time } },
+        BlackjackLiveDefinition().also { it.now = { world.time } },
         UndercoverLiveDefinition().also { it.now = { world.time } },
         WhoWroteItLiveDefinition().also { it.now = { world.time } },
         PartyLiveDefinition(),

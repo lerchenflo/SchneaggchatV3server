@@ -195,7 +195,7 @@ class BlackjackMatch(
 
     /** With an ace or a ten the bank looks at its hidden card. */
     private fun endInsurance() {
-        seats.filter { it.canInsure }.forEach { it.insure(isWanted = false) }
+        if (phase == BlackjackPhase.INSURANCE) seats.filter { it.canInsure }.forEach { it.insure(isWanted = false) }
         if (bank.isTwoCardBlackjack()) return turnHiddenCard()
         seats.forEach { it.movedAt = now() }
         enter(BlackjackPhase.PLAYING, moveMillis)
