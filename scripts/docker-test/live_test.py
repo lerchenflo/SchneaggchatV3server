@@ -210,6 +210,36 @@ def lobby_rights(host, friend, stranger):
     equal(friend.wait_type('welcome')['lobbyId'], None, 'and has no lobby after a reconnect')
 
 
+def invited_people(host, first, second, friend_of_first, stranger):
+    """Only friends of an invited person, the sender and others who were invited see who is invited."""
+    befriend(host, first)
+    befriend(host, second)
+    befriend(first, friend_of_first)
+    for player in (host, first, second, friend_of_first, stranger):
+        player.connect()
+    lobby_id = make_lobby(host)
+    for player in (friend_of_first, stranger):
+        player.socket.send(type='joinLobby', lobbyId=lobby_id)
+        player.wait_lobby(lambda l: l['lobbyId'] == lobby_id)
+
+    def sees(player, *invited):
+        want = {p.id for p in invited}
+        return player.wait_lobby(lambda l: {i['userId'] for i in l['invites']} == want)
+
+    def told_stranger():
+        return [i for f in stranger.socket.frames if f['type'] == 'lobby' for i in f['invites']]
+
+    for player in (first, second):
+        host.socket.send(type='invite', userId=player.id)
+    check(sees(host, first, second), 'the sender sees both invites')
+    check(sees(friend_of_first, first), 'a friend sees only the invited friend')
+    first.socket.send(type='answerInvite', lobbyId=lobby_id, accept=True)
+    check(sees(first, second), 'who came in by an invite sees who else is invited')
+    check(sees(friend_of_first), 'an accepted invite is gone')
+    check(stranger.wait_lobby(lambda l: len(l['members']) == 4), 'the stranger sees the new member')
+    equal(told_stranger(), [], 'but never heard of an invite')
+
+
 def lobby_chat(host, second, outsider):
     """Everybody in the lobby gets a chat message, also during a match; nobody else does, and it is kept nowhere."""
     everybody = (host, second, outsider)
@@ -1804,14 +1834,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 149)]
+    names = [f'live{i}' for i in range(1, 154)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

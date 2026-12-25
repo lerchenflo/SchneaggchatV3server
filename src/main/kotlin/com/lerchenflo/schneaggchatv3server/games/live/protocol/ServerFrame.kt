@@ -101,6 +101,7 @@ data class Member(
     val joinedAt: Long,
 )
 
+/** Only for friends of [userId], for [invitedBy] and for whoever was invited to the lobby as well. */
 data class InviteState(val userId: String, val invitedBy: String, val expiresAt: Long, val declined: Boolean)
 
 /** A running vote against [userId]. [voters] are the votes that count right now, [needed] of them kick. */

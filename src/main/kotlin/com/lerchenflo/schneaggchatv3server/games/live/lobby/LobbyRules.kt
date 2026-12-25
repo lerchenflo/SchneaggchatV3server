@@ -22,6 +22,11 @@ object LobbyRules {
         else -> isOpenFor(lobby, userId, contacts, now)
     }
 
+    /** Strangers in the lobby learn nothing about who else was asked. */
+    fun visibleInvites(lobby: Lobby, viewerId: ObjectId, contacts: LiveContacts): List<LobbyInvite> =
+        if (lobby.wasInvited(viewerId)) lobby.invites.values.toList()
+        else lobby.invites.values.filter { it.invitedBy == viewerId || it.userId in contacts.friends }
+
     /** Null when the user may join. */
     fun joinRefusal(lobby: Lobby, userId: ObjectId, contacts: LiveContacts, features: Set<String>, now: Long): ErrorCode? = when {
         userId in lobby.members -> ErrorCode.ALREADY_MEMBER

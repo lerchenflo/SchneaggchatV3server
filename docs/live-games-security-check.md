@@ -10,6 +10,7 @@ Scope: everything new under `/gamews` and `games/live`, Jass included (`live-jas
 |---|---|---|---|
 | HIGH | `FrameFields.double` | One player could end the match of everybody: a number with hundreds of digits in `steer` (Schneagg.io) or `guess` (Schneaggguess) threw an exception inside the game | `LiveHostileInputTest`, `LiveSchneaggguessTest` |
 | MEDIUM | `LobbyRules` | A block had no effect: now, whoever blocked whom, the lobby of the other one is not listed, and joining answers like an unknown lobby. Whoever is inside already stays, and only the host counts, not the other members | `LiveLobbyTest`, `LiveSocketHandlerTest`, `live_test.py` |
+| MEDIUM | `LobbyRules.visibleInvites`, lobby state | Every member, strangers in a PUBLIC lobby too, got the user ids of the invited people. Now only their friends, the sender, and whoever was invited to the lobby too | `LiveLobbyTest`, `live_test.py` |
 
 ## Route
 
@@ -23,7 +24,6 @@ No frame carries the id of the person who acts. An ended login or deleted device
 
 | Severity | Where | What | Suggestion |
 |---|---|---|---|
-| MEDIUM | `LobbyMapper`, lobby state | Every member, strangers in a PUBLIC lobby too, gets the user ids of the people who are invited | Send invites only to the host and the invited person |
 | MEDIUM | Undercover clues | Free text between strangers in PUBLIC lobbies, no report or filter | Undercover only for FRIENDS and PRIVATE (already on the question list) |
 | LOW | `LobbyRules` | Setting a lobby to PRIVATE keeps the strangers who are inside | Fine as it is, the host can kick |
 | LOW | invites | An invite from a notification stays valid for 10 minutes, also when the friendship ends in between; the lobby list uses friends up to a minute old. Joining and inviting read them fresh | Leave |
