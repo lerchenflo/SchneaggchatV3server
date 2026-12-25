@@ -116,8 +116,6 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
         lane in it.roadLanes(millis) && room < maxOf(BESIDE_ROOM, (car.speed - it.velocity) * CHANGE_SECONDS)
     }
 
-    private val Vehicle.velocity: Double get() = if (isOncoming) -speed else speed
-
     private fun Vehicle.roadLanes(millis: Long): List<Int> = lanesFrom(millis).map { if (isOncoming) WRONG_SIDE - it else it }
 
     private fun laneOf(x: Double): Int = floor(x / LANE_WIDTH).toInt().coerceIn(WRONG_SIDE, LANES_PER_SIDE - 1)
