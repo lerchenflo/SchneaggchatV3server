@@ -364,6 +364,7 @@ class SaltMatch(
                 views.filter(::knowsLosses).forEach { view -> send(view, SaltFrame.Salted(it.id, byId = null)) }
             }
         }
+        if (phase != SaltPhase.PLAY) knownOutIds = outIds()
         broadcastProgress()
     }
 
@@ -434,8 +435,8 @@ class SaltMatch(
         return shown.filter { it === viewer || !it.isOut && viewer.distanceTo(it.spot) <= sightOf(viewer) && SaltSight.canSee(viewer.spot, it.spot) }
     }
 
-    /** The living only hear of a loss at the next meeting. */
-    private fun knowsLosses(view: View): Boolean = view.actor.let { it == null || it.isOut }
+    /** While they walk, the living only hear of a loss at the next meeting. */
+    private fun knowsLosses(view: View): Boolean = phase != SaltPhase.PLAY || view.actor.let { it == null || it.isOut }
 
     private fun sightOf(viewer: SaltActor): Double = when {
         viewer.isImpostor -> IMPOSTOR_SIGHT

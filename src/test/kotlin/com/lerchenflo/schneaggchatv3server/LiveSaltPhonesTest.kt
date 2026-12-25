@@ -63,10 +63,10 @@ class LiveSaltPhonesTest {
             sabotage = sabotage?.takeIf { it.second > time },
         )
 
-        /** During a meeting the app doesn't show the farm. Who left in the meantime is in `back`, a snapshot tells it from the result on. */
+        /** During a meeting the app doesn't show the farm. */
         fun comparable(): Picture = when (phase) {
             "PLAY" -> this
-            else -> copy(seen = emptyMap(), puddles = emptyMap(), trails = emptySet(), busy = emptyMap(), aliveIds = if (phase == "RESULT") emptySet() else aliveIds)
+            else -> copy(seen = emptyMap(), puddles = emptyMap(), trails = emptySet(), busy = emptyMap())
         }
     }
 
@@ -107,8 +107,8 @@ class LiveSaltPhonesTest {
         "puddle" -> copy(puddles = puddles + (frame.int("id") to frame.int("tile")))
         "progress" -> copy(progress = frame.int("done") to frame.int("total"))
         "taskDone" -> copy(openTasks = openTasks - frame.int("station"))
-        // The living learn of it at the next meeting, also who did it
-        "salted" -> if (me == null || isOut || frame.int("id") == me) without(frame.int("id")) else this
+        // While they walk, the living learn of it at the next meeting, also who did it
+        "salted" -> if (phase != "PLAY" || me == null || isOut || frame.int("id") == me) without(frame.int("id")) else this
         "saltAt" -> copy(saltAt = frame.long("at"))
         "vent" -> copy(vent = frame.int("tile") to frame.long("until")!!)
         "ventAt" -> copy(ventAt = frame.long("at"), vent = null)
@@ -358,6 +358,12 @@ class LiveSaltPhonesTest {
             error("no end")
         }
 
+        /** Otherwise they get every lobby list of the next matches, and nobody reads those. */
+        fun goHome() = (phones.filterNot { it.isAway } + watcher).forEach {
+            it.player.send("""{"type":"leaveLobby"}""")
+            it.player.disconnect()
+        }
+
         private fun assertSnapshotFits(phone: Phone) {
             phone.disconnect()
             phone.connect()
@@ -393,6 +399,7 @@ class LiveSaltPhonesTest {
             val matchEnd = table.playToTheEnd(leavesAfter = 40.takeIf { seed % 3 == 0 })
             println("MATCH $seed: ${matchEnd.text("winner")} ${matchEnd.text("reason")}, put back ${table.phones.map { it.putBacks }}, salted ${table.phones.sumOf { it.salted }}, refused ${table.phones.flatMap { it.refusals }.groupingBy { it.replace(Regex("[-0-9.]+"), "#") }.eachCount()}")
             assertEquals(0, world.runningTimers)
+            table.goHome()
         }
     }
 
