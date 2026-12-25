@@ -5,10 +5,10 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 /** The names are values of a lobby setting. [gap]: meters between two vehicles of a lane at the start, on average. */
-enum class TrafficDensity(val gap: Double) { LIGHT(150.0), NORMAL(105.0), DENSE(75.0) }
+enum class TrafficDensity(val gap: Double) { LIGHT(240.0), NORMAL(145.0), DENSE(75.0) }
 
 /** Only on the server: which vehicles come, and what they do on the way. Times in milliseconds since the start of the race. */
-class RacerFlow(private val density: TrafficDensity, private val random: Random) {
+class RacerFlow(private val averageGap: Double, private val random: Random) {
 
     class News(val added: List<Vehicle>, val changed: List<Vehicle>)
 
@@ -20,6 +20,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
     private val all = LinkedHashMap<Int, Vehicle>()
     private var lastId = 0
     private var movedAt = 0L
+    private var wallsSoughtAt = 0L
 
     val vehicles: Collection<Vehicle> get() = all.values
 
@@ -32,7 +33,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
             while (true) {
                 place += gap(row, place)
                 if (place > SENT_AHEAD) break
-                spawn(row, place, millis = 0)
+                spawn(row, place, millis = 0, openSeconds = FIRST_OPEN_SECONDS)
             }
             row.nextGap = gap(row, place)
         }
@@ -49,6 +50,10 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
         for (vehicle in all.values.toList()) {
             if (vehicle.isOncoming || vehicle.id in changed || !random.chance(CHANGES_PER_SECOND * seconds)) continue
             moveOver(vehicle, millis, at = millis + INDICATOR_MS, cars)?.let { changed[it.id] = it }
+        }
+        if (millis - wallsSoughtAt >= WALLS_EVERY_MS) {
+            wallsSoughtAt = millis
+            openWalls(millis).forEach { changed[it.id] = it }
         }
         return News(added, changed.values.toList())
     }
@@ -69,12 +74,12 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
 
     /** Denser with the distance, on the other side less than on the own. */
     private fun gap(row: Row, place: Double): Double {
-        val average = density.gap * (1 - DENSER * (place / DENSEST_AT).coerceIn(0.0, 1.0)) * if (row.isOncoming) ONCOMING_GAP else 1.0
+        val average = averageGap * (1 - DENSER * (place / DENSEST_AT).coerceIn(0.0, 1.0)) * if (row.isOncoming) ONCOMING_GAP else 1.0
         return maxOf(LEAST_GAP, average * (0.5 + random.nextDouble()))
     }
 
     /** Null: there is no room for it now. */
-    private fun spawn(row: Row, place: Double, millis: Long): Vehicle? {
+    private fun spawn(row: Row, place: Double, millis: Long, openSeconds: Int = 0): Vehicle? {
         val kind = if (row.lane == 0) VehicleKind.SMALL_CAR else VehicleKind.entries.random(random)
         val range = (if (row.isOncoming) ONCOMING_SPEEDS else OWN_SPEEDS)[row.lane]
         val most = if (kind == VehicleKind.TRUCK || kind == VehicleKind.COACH) minOf(range.endInclusive, HEAVY_SPEED) else range.endInclusive
@@ -85,7 +90,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
             if (row.isOncoming) minOf(wanted, nearest.speed + room) else maxOf(wanted, nearest.speed - room)
         }
         val vehicle = Vehicle(lastId + 1, kind, row.isOncoming, row.lane, millis, place, speed, change = null, look = random.nextInt(LOOKS))
-        if (!row.isOncoming && isWall(vehicle, row.lane, millis)) return null
+        if (!row.isOncoming && wallAt(vehicle, row.lane, millis, openSeconds) != null) return null
         lastId++
         return vehicle.also { all[it.id] = it }
     }
@@ -93,14 +98,30 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
     private fun inLane(isOncoming: Boolean, lane: Int, millis: Long): List<Vehicle> =
         all.values.filter { it.isOncoming == isOncoming && lane in it.lanesFrom(millis) }
 
-    /** With [vehicle] in [lane], all three lanes would be closed at the same place now or later. */
-    private fun isWall(vehicle: Vehicle, lane: Int, millis: Long): Boolean {
+    /** When all three lanes are closed at the same place with [vehicle] in [lane], within the next [seconds]. Null: never. */
+    private fun wallAt(vehicle: Vehicle, lane: Int, millis: Long, seconds: Int): Long? {
         val others = (0 until LANES_PER_SIDE).filter { it != lane }.map { other -> inLane(isOncoming = false, other, millis).filter { it.id != vehicle.id } }
-        return (0..WALL_SECONDS).any { second ->
-            val at = millis + second * 1000L
-            others.all { row -> row.any { abs(it.placeAt(at) - vehicle.placeAt(at)) < WALL_GAP + (it.kind.length + vehicle.kind.length) / 2 } }
+        return (0..seconds * 2).map { millis + it * 500L }.firstOrNull { at ->
+            others.all { row -> row.any { it.isBesideAt(at, vehicle) } }
         }
     }
+
+    /** Whoever brakes on the way can close the road later: then the last of the three falls back in time. */
+    private fun openWalls(millis: Long): List<Vehicle> {
+        val own = all.values.filter { !it.isOncoming }
+        val last = own.mapNotNull { vehicle ->
+            val at = wallAt(vehicle, vehicle.lanesFrom(millis).last(), millis, WALL_SOON_SECONDS) ?: return@mapNotNull null
+            own.filter { it.isBesideAt(at, vehicle) }.minBy { it.placeAt(at) } to at
+        }
+        return last.sortedBy { (_, at) -> at }.distinctBy { (vehicle, _) -> vehicle.id }.filter { (vehicle, _) -> vehicle.speed > SLOWEST }.map { (vehicle, at) ->
+            val less = if (at - millis < URGENT_MS) FALL_BACK_FAST else FALL_BACK
+            anchored(vehicle, millis, speed = maxOf(SLOWEST, vehicle.speed - less))
+        }
+    }
+
+    /** Too close to get through between the two. */
+    private fun Vehicle.isBesideAt(at: Long, other: Vehicle): Boolean =
+        abs(placeAt(at) - other.placeAt(at)) < WALL_GAP + (kind.length + other.kind.length) / 2
 
     // ── On the way ──
 
@@ -142,7 +163,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
         val isDriverBeside = cars.any { car ->
             abs(car.x - laneX(lane)) < LANE_WIDTH && abs(car.place - vehicle.placeAt(millis)) < CAR_BESIDE + vehicle.kind.length / 2
         }
-        return isFree && !isDriverBeside && !isWall(vehicle, lane, millis)
+        return isFree && !isDriverBeside && wallAt(vehicle, lane, millis, WALL_SOON_SECONDS) == null
     }
 
     private fun anchored(vehicle: Vehicle, millis: Long, speed: Double = vehicle.speed, change: LaneChange? = vehicle.change): Vehicle {
@@ -162,7 +183,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
         private const val DENSER = 0.4
         private const val DENSEST_AT = 8_000.0
         private const val ONCOMING_GAP = 1.5
-        private const val LEAST_GAP = 32.0
+        private const val LEAST_GAP = 24.0
 
         /** Kilometers per hour by lane, from the middle of the road. */
         private val OWN_SPEEDS = listOf(85.0..110.0, 70.0..95.0, 50.0..75.0)
@@ -170,8 +191,16 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random)
         private const val HEAVY_SPEED = 85.0
         private const val MEET_SECONDS = 25.0
 
-        const val WALL_GAP = 28.0
-        private const val WALL_SECONDS = 30
+        const val WALL_GAP = 18.0
+        private const val WALL_SOON_SECONDS = 8
+
+        /** Right after the start nobody falls back in time. */
+        private const val FIRST_OPEN_SECONDS = 12
+        private const val WALLS_EVERY_MS = 500L
+        private const val FALL_BACK = 3.0
+        private const val FALL_BACK_FAST = 8.0
+        private const val URGENT_MS = 3_000L
+        private const val SLOWEST = 40 * KMH
 
         private const val KEPT_GAP = 10.0
         private const val BRAKE_SECONDS = 1.0

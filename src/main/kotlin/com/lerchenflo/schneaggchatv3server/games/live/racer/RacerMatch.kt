@@ -32,6 +32,9 @@ class RacerMatch(
 
     /** Server time from which two drivers can ram each other again. */
     private val ramReadyAt = HashMap<Set<ObjectId>, Long>()
+
+    /** Have touched and are not apart yet: until then no new ram counts. */
+    private val joined = HashSet<Set<ObjectId>>()
     private var startsAt = 0L
     private var drivenSentAt = 0L
 
@@ -190,19 +193,44 @@ class RacerMatch(
     private fun ramEachOther(millis: Long) {
         val driving = drivers.filter { it.isDriving }
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
-            if (millis < (ramReadyAt[setOf(one.id, other.id)] ?: 0)) continue
-            if (!ram(one, other, millis)) ram(other, one, millis)
+            val pair = setOf(one.id, other.id)
+            val isApart = isApart(one.stateAt(millis), other.stateAt(millis))
+            if (isApart) joined -= pair
+            if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
+            if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
         }
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
         val push = ram(from.stateAt(millis), to.stateAt(millis)) ?: return false
+        if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
+        push(from, to, push, millis)
+        return true
+    }
+
+    private fun isApart(one: CarState, other: CarState): Boolean =
+        -overlap(one.x - other.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(one.place - other.place, CAR_LENGTH, CAR_LENGTH) >= APART_GAP
+
+    /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. */
+    private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
+        val (a, b) = one.stateAt(millis) to other.stateAt(millis)
+        val sideways = overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH)
+        val along = overlap(a.place - b.place, CAR_LENGTH, CAR_LENGTH)
+        if (sideways <= 0 || along <= 0) return
+        if (sideways <= along) {
+            val away = sideOf(b.x, a.x) * APART
+            return push(one, other, Ram(pushedSideways = away, pushedForward = 0.0, ownSideways = -away, ownForward = 0.0), millis)
+        }
+        val (behind, front) = if (a.place < b.place) one to other else other to one
+        push(behind, front, Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART), millis)
+    }
+
+    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long) {
         ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
-        from.rams++
+        joined += setOf(from.id, to.id)
         from.car?.pushed(push.ownSideways, push.ownForward)
         to.car?.pushed(push.pushedSideways, push.pushedForward)
         context.broadcast(RacerFrame.Ram(from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward))
-        return true
     }
 
     // ── Connections ──
@@ -266,7 +294,7 @@ class RacerMatch(
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
         val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(random), random) }
-        car.controls = bot.decide(millis, car.state, flow.vehicles)
+        car.controls = bot.decide(millis, car.state, flow.vehicles, drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) })
         if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) horn(driver)
         if (car.boost()) {
             driver.boostUntil = car.boostUntil
@@ -323,6 +351,11 @@ class RacerMatch(
         private const val LATE_MS = 1_000L
         private const val SAME_MOMENT_MS = 300L
         private const val RAM_PAUSE_MS = 400L
+
+        /** Softer ones don't count in the standings. */
+        private const val REAL_RAM = 2.5
+        private const val APART = 3.0
+        private const val APART_GAP = CAR_WIDTH / 2
 
         /** Less than full: the phone counts more exactly than the server. */
         private const val ENOUGH_BOOST = 0.8

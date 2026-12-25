@@ -42,7 +42,7 @@ class RacerLiveDefinition : LiveGameDefinition {
             driverIds = players.map { it.userId }.shuffled(random),
             mode = mode,
             finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null,
-            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random),
+            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String).gap, random),
             random = random,
             now = now,
         )

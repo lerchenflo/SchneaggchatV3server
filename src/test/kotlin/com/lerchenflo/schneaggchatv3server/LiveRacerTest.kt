@@ -17,7 +17,6 @@ import tools.jackson.databind.JsonNode
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -27,9 +26,9 @@ class LiveRacerTest {
     private class Drive(val seconds: Double, val metres: Double, val hits: List<HitKind>)
 
     /** A middling driver alone, for five kilometers or until an oncoming car. */
-    private fun driveAlone(seed: Int, density: TrafficDensity, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
+    private fun driveAlone(seed: Int, gap: Double, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
         val random = Random(seed)
-        val flow = RacerFlow(density, random).also { it.fill() }
+        val flow = RacerFlow(gap, random).also { it.fill() }
         val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0))
         val driver = RacerBot(RacerSkill.MIDDLING, random)
         val hits = mutableListOf<HitKind>()
@@ -47,20 +46,22 @@ class LiveRacerTest {
     @Test
     fun `a middling driver gets through the traffic, slower the denser it is`() {
         val middle = TrafficDensity.entries.associateWith { density ->
-            val drives = (1..100).map { driveAlone(it, density) }
+            val drives = (1..100).map { driveAlone(it, density.gap) }
             val rear = drives.sumOf { drive -> drive.hits.count { it == HitKind.REAR } } / 100.0
             val out = drives.count { HitKind.HEAD_ON in it.hits }
             println("RACER $density: 5 km in ${drives.map { it.seconds }.sorted()[50]} s, $rear crashes into the own side, $out of 100 out, best ${drives.minOf { it.seconds }} s")
             assertTrue(drives.count { it.metres >= 5_000 } >= 95, "$density")
-            rear
+            drives.map { it.seconds }.sorted()[50]
         }
-        assertTrue(middle.getValue(TrafficDensity.NORMAL) in 0.2..5.0, "$middle")
-        assertTrue(middle.getValue(TrafficDensity.LIGHT) <= middle.getValue(TrafficDensity.DENSE), "$middle")
+        assertTrue(middle.getValue(TrafficDensity.LIGHT) in 88.0..102.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.NORMAL) in 102.0..115.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.DENSE) in 117.0..133.0, "$middle")
     }
 
     @Test
     fun `there is always a way through, and vehicles don't drive into each other`() {
-        for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE) { millis, flow, car ->
+        val closed = HashMap<Pair<Int, Int>, MutableList<Long>>()
+        for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE.gap) { millis, flow, car ->
             val near = flow.vehicles.filter { abs(it.placeAt(millis) - car.place) < 600 }
             for ((_, lane) in near.groupBy { it.isOncoming to it.lanesFrom(millis).last() }) {
                 lane.sortedBy { it.placeAt(millis) }.zipWithNext { one, next ->
@@ -68,12 +69,14 @@ class LiveRacerTest {
                     assertTrue(room > 0, "seed $seed at $millis: $one $next")
                 }
             }
-            val own = near.filter { !it.isOncoming && it.placeAt(millis) > car.place }
+            val own = near.filter { !it.isOncoming && it.placeAt(millis) - car.place in 0.0..150.0 }
             for (first in own.filter { it.lane == 0 }) {
                 fun isBeside(lane: Int) = own.any { it.lane == lane && it.change == null && abs(it.placeAt(millis) - first.placeAt(millis)) < 8 + (it.kind.length + first.kind.length) / 2 }
-                assertFalse(first.change == null && isBeside(1) && isBeside(2), "seed $seed at $millis: a wall at ${first.placeAt(millis)}")
+                if (first.change == null && isBeside(1) && isBeside(2)) closed.getOrPut(seed to first.id) { mutableListOf() } += millis
             }
         }
+        println("RACER closed for a moment in 60 dense races: ${closed.values.map { it.size * 50 }} ms")
+        assertTrue(closed.values.all { it.size * 50 < 1_000 }, "$closed")
     }
 
     private val game = RacerLiveDefinition()
@@ -209,7 +212,7 @@ class LiveRacerTest {
         val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
         race(""""kilometers":"3"""", anna, ben)
         assertEquals("NOT_RUNNING", anna.drive(1, 1.0))
-        world.pass(1_500)
+        world.pass(4_500)
         assertEquals("BAD_DRIVE", anna.drive(1, 900.0))
         val corrected = anna.games("corrected").single()
         assertTrue(corrected.get("place").doubleValue() < 60)

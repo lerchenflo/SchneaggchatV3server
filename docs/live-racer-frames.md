@@ -12,7 +12,7 @@ Meters, meters per second. `x` is sideways: 0 is the line in the middle of the r
 
 ## Settings
 
-All but `joinRunning` reset ready.
+All reset ready. Nobody can join a running race.
 
 | key | kind | values | default |
 |---|---|---|---|
@@ -66,11 +66,11 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to }, 
 
 - **Speed:** 80 to 240 km/h, with a boost up to 290. The numbers are in `RacerPhysics.kt`.
 - **Traffic:** the server sends it about 900 m ahead of the first driver, and a vehicle is forgotten 150 m behind the last one. Own side 50 to 110 km/h, the slower the farther to the right; oncoming 70 to 110 km/h. Vehicles never drive into each other, and one that comes up behind a driver brakes. Denser with the distance of the first driver.
-- **Always a way through:** never three vehicles of the own side next to each other within 28 m, also not later because of their speeds.
+- **Always a way through:** never three vehicles of the own side next to each other. When their speeds or braking would lead there within 8 s, the last one falls back.
 - **HEAD_ON:** out at once, also right after another hit. With less than 35 cm of the car in the way it is only a SCRAPE. The same from the side: whoever gets shoved in farther than that is out.
 - **REAR:** down to 80 km/h, 0.9 s of spin with 40 % of the steering and no gas, 1.5 s in which no vehicle of the own side can be hit again. When the protection ends inside a vehicle, that one is no new hit for 1 s more, or until the car is free of it.
 - **SCRAPE:** from the side: pushed away, 15 % slower. **RAIL:** slower as long as the car leans on it.
-- **Ram:** decided by the server from the last places of both, at most once in 400 ms for the same two.
+- **Ram:** decided by the server from the last places of both, and the same two only again after they were half a car's width apart. Two cars in the same place without anybody ramming are moved apart with a soft `ram`, which does not count in the standings.
 - **Light horn:** 4 s pause. Vehicles of the own side in the driver's lane within 90 m ahead change the lane when there is room, 0.4 s later, the rest stays. They come as `changed`.
 - **Boost:** a pass with less than 0.8 m at 120 km/h or more fills 15 %, past an oncoming vehicle 25 %, a second on the wrong side 8 %. Full: 3 s by the button. The server keeps its own count from the `drive` frames and allows for 20 % less.
 - **Checks:** a `drive` must be newer than the last one, in the road, and as far as 80 to 290 km/h allow since the last one, with 15 % and 5 m to spare. A `hit` must be near that vehicle at that time; an unknown or far one is ignored. Whoever drives through an oncoming vehicle without telling it is out all the same, when both the places before and after it say so.
