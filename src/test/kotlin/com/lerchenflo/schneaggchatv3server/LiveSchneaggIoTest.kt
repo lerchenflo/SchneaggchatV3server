@@ -232,6 +232,31 @@ class LiveSchneaggIoTest {
     }
 
     @Test
+    fun `whoever goes on as a bot takes the rounds before along`() {
+        startMatch("""{"mode":"SOLO","bestOf":"3","roundLength":"120","respawn":"BOT","botCount":"6"}""")
+        repeat(1_000) {
+            if (anna.games("matchEnd").isEmpty()) {
+                listOf(anna, ben).forEach { it.steer(0.0) }
+                world.pass(1_000)
+            }
+        }
+        fun JsonNode.userId() = get("userId").takeUnless { it.isNull }?.stringValue()
+        fun resultOf(frame: JsonNode, player: LivePlayer) = frame.get("results").toList().single { it.userId() == player.hex }
+        fun winsIn(frame: JsonNode, player: LivePlayer) =
+            frame.get("teamResults").toList().single { it.get("team") == resultOf(frame, player).get("slot") }.get("roundsWon").intValue()
+
+        assertTrue(anna.games("tick").any { tick -> tick.get("feed")?.toList().orEmpty().any { it.get("e").stringValue() == "BOT_TAKEN" } }, "somebody took over a bot")
+        val ends = anna.games("roundEnd")
+        val matchEnd = anna.games("matchEnd").single()
+        for (player in listOf(anna, ben)) {
+            val won = ends.map { it.get("winnerTeam") == resultOf(it, player).get("slot") }
+            ends.forEachIndexed { index, end -> assertEquals(won.take(index + 1).count { it }, winsIn(end, player)) }
+            assertEquals(won.count { it }, winsIn(matchEnd, player))
+            assertEquals(ends.sumOf { resultOf(it, player).get("points").intValue() }, resultOf(matchEnd, player).get("points").intValue())
+        }
+    }
+
+    @Test
     fun `extras are in the snapshot, and nothing in the hand is an error`() {
         startMatch()
         val pickups = anna.games("snapshot").single().get("pickups").toList()

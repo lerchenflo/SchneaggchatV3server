@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.EndReason
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSlot
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.MatchScore
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RoundResult
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SlotResult
@@ -52,6 +53,31 @@ class SchneaggIoMatchScoreTest {
         assertEquals(1, match(3, null, null, 1, null, null).total().winnerTeam)
         assertNull(match(3, 0, 1, null, null, null).total().winnerTeam)
         assertNull(match(3, null, null, null, null, null).total().winnerTeam)
+    }
+
+    @Test
+    fun `who moves to another slot takes the won rounds and the points along`() {
+        fun slot(number: Int) = IoSlot(number, userId = null, standIn = false, team = number, shade = 0, slice = number)
+        val score = MatchScore(3)
+        score.add(round(0, points = 30 to 10))
+        score.move(old = slot(0), new = slot(1))
+        assertEquals(listOf(0, 1), listOf(0, 1).map(score::roundsWon))
+        score.add(round(1, points = 1 to 2))
+        assertTrue(score.isDecided)
+        assertEquals(1, score.total().winnerTeam)
+        assertEquals(listOf(11, 32), score.total().results.map { it.points })
+        assertEquals(listOf(0, 1), score.total().results.map { it.slot })
+    }
+
+    @Test
+    fun `within a team only the points move, the won rounds stay with the team`() {
+        fun slot(number: Int) = IoSlot(number, userId = null, standIn = false, team = 0, shade = number, slice = number)
+        val score = MatchScore(3)
+        score.add(round(0, points = 30 to 10))
+        score.move(old = slot(0), new = slot(1))
+        assertEquals(listOf(1, 0), listOf(0, 1).map(score::roundsWon))
+        assertEquals(listOf(30, 10), score.total().teamResults.map { it.score })
+        assertEquals(listOf(10, 30), score.total().results.map { it.points })
     }
 
     @Test

@@ -140,8 +140,18 @@ class SchneaggIoMatch(
     private fun move(current: SchneaggIoRound, nowMillis: Long) {
         val changes = current.tick(nowMillis)
         livingSlots = changes.snails.map { it.slot }.toSet()
+        if (changes.slots != null) keepNewSlots(changes.slots)
         context.broadcast(changes.toFrame())
         changes.roundEnd?.let { endRound(it, current.slots, nowMillis) }
+    }
+
+    /** Whoever went on as a bot keeps that slot in the next rounds, or their rounds would count for two different slots. */
+    private fun keepNewSlots(slots: List<IoSlot>) {
+        seats.forEachIndexed { index, seat ->
+            val slot = slots.find { it.userId != null && it.userId == seat.userId } ?: return@forEachIndexed
+            if (slot.slot != index) score.move(old = slots[index], new = slot)
+        }
+        seats = slots.map { IoSeat(it.userId, it.team) }
     }
 
     private fun endRound(result: RoundResult, slots: List<IoSlot>, nowMillis: Long) {
