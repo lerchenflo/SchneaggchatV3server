@@ -204,7 +204,8 @@ class RodeoMatch(
         val standings = riders.ranked(order()) { rider, place ->
             RodeoFrame.Standing(rider.hex, place, rider.score, (((rider.outAt ?: now()) - startsAt) / 1000).toInt().coerceAtLeast(0), rider.sent, rider.received)
         }
-        context.finish(RodeoFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings))
+        val matchEnd = RodeoFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     private fun order(): Comparator<RodeoRider> {

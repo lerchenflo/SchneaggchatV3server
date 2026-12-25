@@ -34,7 +34,7 @@ object LobbyRules {
         lobby.hostId in contacts.blocked -> ErrorCode.LOBBY_NOT_FOUND
         lobby.isKicked(userId) -> ErrorCode.KICKED
         !isOpenFor(lobby, userId, contacts, now) -> ErrorCode.NOT_ALLOWED
-        lobby.isFull || lobby.isTooBigFor(features) -> ErrorCode.LOBBY_FULL
+        lobby.isFull || lobby.isTooNewFor(features) -> ErrorCode.LOBBY_FULL
         else -> null
     }
 

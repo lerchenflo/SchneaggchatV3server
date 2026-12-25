@@ -173,7 +173,8 @@ class SwipeMatch(
         val standings = players.values.ranked(compareByDescending { it.outInRound ?: Int.MAX_VALUE }) { player, place ->
             Standing(player.hex, place, player.rightRounds, player.bestReaction)
         }
-        context.finish(SwipeFrame.MatchEnd(alive.map { it.hex }, standings))
+        val matchEnd = SwipeFrame.MatchEnd(alive.map { it.hex }, standings)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Bots ──

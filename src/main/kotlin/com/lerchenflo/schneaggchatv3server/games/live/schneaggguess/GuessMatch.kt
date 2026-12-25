@@ -332,7 +332,7 @@ class GuessMatch(
             standings = standings,
             countsForHighscore = scores.isNotEmpty(),
         )
-        context.finish(matchEnd, scores)
+        context.finish(matchEnd, matchEnd.winnerIds, scores)
     }
 
     /** Best first; players who are equal in everything share a place. */

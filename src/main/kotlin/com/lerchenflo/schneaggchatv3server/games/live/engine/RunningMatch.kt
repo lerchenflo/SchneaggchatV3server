@@ -228,12 +228,13 @@ class RunningMatch(
             }
         }
 
-        override fun finish(matchEnd: Any, scores: List<ServerScore>, summary: Any) {
+        override fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore>, summary: Any) {
             broadcast(matchEnd)
             val shownSummary = Json.mapper.readTree(seatIds.shown(Json.mapper.writeValueAsString(summary)))
             // Whoever plays against bots chooses how hard it gets, so it counts for no highscore
             val counted = if (players.any { BotIds.isBot(it.userId) }) emptyList() else scores
-            end(GameResults(shownSummary, counted), error = null)
+            val winners = winnerIds.map { seatIds.userIn(ObjectId(it)) }.filterNot(BotIds::isBot).toSet()
+            end(GameResults(shownSummary, winners, counted), error = null)
         }
 
         override fun abort(code: String, message: String) = this@RunningMatch.abort(code, message)

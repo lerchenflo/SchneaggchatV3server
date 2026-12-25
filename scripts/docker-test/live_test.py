@@ -1988,6 +1988,41 @@ def join_match(host, second, third):
     check(host.wait_lobby(lambda l: l['phase'] == 'RUNNING', 10), 'join: the rematch runs')
 
 
+def party(host, second, late, old):
+    """A party of real games starts; an app that doesn't know parties has nothing to do with it."""
+    for player in (host, second, late):
+        player.connect(features=['party'])
+    old.connect()
+    welcome = host.wait_type('welcome')
+    check('party' in welcome['features'] and welcome['games'][0]['gameId'] == 'PARTY_LIVE', 'party: first in the list of games')
+    check(all(g['gameId'] != 'PARTY_LIVE' for g in old.wait_type('welcome')['games']), 'party: an old app does not get it')
+    equal(old.ask(type='createLobby', gameId='PARTY_LIVE', visibility='PUBLIC'), 'UNKNOWN_GAME', 'party: an old app can not choose it')
+    host.socket.send(type='createLobby', gameId='PARTY_LIVE', visibility='PUBLIC')
+    lobby = host.wait_lobby(lambda l: l['gameId'] == 'PARTY_LIVE')
+    check(lobby['party'] is None and lobby['settings'] == {} and lobby['maxPlayers'] == 8, 'party: a lobby without settings', lobby)
+    listed = lambda frame: any(item['lobbyId'] == lobby['lobbyId'] for item in frame['items'])
+    check(second.socket.wait(lambda f: f['type'] == 'lobbies' and listed(f), 10), 'party: the lobby is in the list')
+    check(not any(f['type'] == 'lobbies' and listed(f) for f in old.socket.frames), 'party: an old app does not see the lobby')
+    equal(old.ask(type='joinLobby', lobbyId=lobby['lobbyId']), 'LOBBY_FULL', 'party: an old app can not join')
+    host.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: l['members'][0]['ready'])
+    equal(host.ask(type='start'), 'TOO_FEW_PLAYERS', 'party: not alone')
+    second.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'])
+    second.socket.send(type='setReady', ready=True)
+    host.wait_lobby(lambda l: len(l['members']) == 2 and all(m['ready'] for m in l['members']))
+    host.socket.send(type='start')
+    lobby = host.wait_lobby(lambda l: l['phase'] == 'RUNNING', 10)
+    state = lobby and lobby['party']
+    check(state and (state['number'], state['total'], state['games'], state['winners'], state['nextAt'], state['winnerIds']) == (1, 5, [lobby['gameId']], [], None, None),
+          'party: the first game runs', lobby)
+    equal(state and state['wins'], {host.id: 0, second.id: 0}, 'party: everybody begins without a win')
+    equal(host.ask(type='setGame', gameId='SWIPE_LIVE'), 'WRONG_PHASE', 'party: nobody chooses the game')
+    equal(host.ask(type='rematch'), 'WRONG_PHASE', 'party: no next game during a game')
+    late.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'])
+    seen = late.wait_lobby(lambda l: l['lobbyId'] == lobby['lobbyId'])
+    check(seen and seen['party'] == state and [m['role'] for m in seen['members'] if m['userId'] == late.id] == ['SPECTATOR'], 'party: who comes later watches first', seen)
+
+
 def main():
     for _ in range(180):
         try:
@@ -2002,14 +2037,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 165)]
+    names = [f'live{i}' for i in range(1, 169)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

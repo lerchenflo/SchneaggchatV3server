@@ -31,6 +31,15 @@ object LiveLimits {
     const val SEND_TIMEOUT_MS = 5_000L
 
     const val COUNTDOWN_MS = 3_000L
+
+    const val PARTY_GAMES = 5
+
+    /** Longer than [COUNTDOWN_MS]: everybody reads what comes next. */
+    const val PARTY_COUNTDOWN_MS = 6_000L
+
+    /** From the end of a game to the next countdown, when not everybody asks for it before. */
+    const val PARTY_NEXT_MS = 20_000L
+
     const val INVITE_MS = 60_000L
 
     /** Between two invites from one user to the same friend, also from different lobbies. */

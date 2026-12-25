@@ -273,7 +273,7 @@ class UndercoverMatch(
             players = players.map { UndercoverFrame.RevealedPlayer(it.hex, it.role, it.isAlive) },
             guesses = guesses.toList(),
         )
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── State ──

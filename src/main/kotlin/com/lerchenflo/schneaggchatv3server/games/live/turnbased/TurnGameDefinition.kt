@@ -24,6 +24,8 @@ abstract class TurnGameDefinition<Position : Any>(final override val gameId: Str
         SettingSpec.choice("moveSeconds", listOf("10", "20", "30", "60"), "30", resetsReady = true),
     ) + twists.map { SettingSpec.bool(it, default = false, resetsReady = true) } + botCountSetting(maxPlayers) + joinRunningSetting()
 
+    final override fun partySettings(players: Int): Map<String, Any> = mapOf("moveSeconds" to "20")
+
     final override fun settings(): List<SettingSpec> = specs
 
     /** [twists]: the ones that are switched on. Everything random comes from [random]. */

@@ -81,8 +81,11 @@ interface LiveGameContext {
     /** [work] runs without the match lock, [then] under it, unless the match is over by then. */
     fun <T> runInBackground(work: () -> T, then: (T) -> Unit)
 
-    /** Sends [matchEnd] to everybody and ends the match. The lobby keeps [summary] as `results`, [scores] go to the highscore boards. */
-    fun finish(matchEnd: Any, scores: List<ServerScore> = emptyList(), summary: Any = matchEnd)
+    /**
+     * Sends [matchEnd] to everybody and ends the match. [winnerIds]: everybody who shares the first place or is in the team
+     * that won. The lobby keeps [summary] as `results`, [scores] go to the highscore boards.
+     */
+    fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore> = emptyList(), summary: Any = matchEnd)
 
     /** Ends the match without results; every member gets [code]. */
     fun abort(code: String, message: String)
@@ -93,4 +96,5 @@ fun LiveGameContext.refuseSpectator(userId: ObjectId) = sendError(userId, "NOT_P
 /** What the app sends in the last moment of a turn or round still has to arrive. */
 const val LATE_INPUT_MS = 1_000L
 
-class GameResults(val summary: Any, val scores: List<ServerScore>)
+/** [winners] are only people. */
+class GameResults(val summary: Any, val winners: Set<ObjectId>, val scores: List<ServerScore>)

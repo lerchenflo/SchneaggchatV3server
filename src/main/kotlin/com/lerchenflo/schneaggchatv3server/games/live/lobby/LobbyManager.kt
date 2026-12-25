@@ -10,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.GameResults
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameScheduler
 import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
+import com.lerchenflo.schneaggchatv3server.games.live.engine.isKnownTo
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LeaveReason
@@ -114,14 +115,14 @@ class LobbyManager(
             if (!greeted) return@step
             val userId = connection.userId
             // With a newer app they were in a match that this one can't draw
-            lobbyByUser[userId]?.takeIf { it.isTooBigFor(connection.features) }?.let { leave(it, userId, LeaveReason.CLOSED) }
+            lobbyByUser[userId]?.takeIf { it.isTooNewFor(connection.features) }?.let { leave(it, userId, LeaveReason.CLOSED) }
             val lobby = lobbyByUser[userId]
             connection.send(
                 ServerFrame.Welcome(
                     protocol = LiveLimits.PROTOCOL,
                     userId = userId.toHexString(),
                     serverTime = now(),
-                    games = catalog.values.map { it.toGameInfo(connection.features) },
+                    games = catalog.values.filter { it.isKnownTo(connection.features) }.map { it.toGameInfo(connection.features) },
                     lobbyId = lobby?.id?.toHexString(),
                     features = LiveFeatures.ALL,
                 )
@@ -129,7 +130,7 @@ class LobbyManager(
             onlineChanged = true
             sendOnline(connection)
             sendList(connection)
-            lobbies.values.forEach { other -> other.validInvite(userId, now())?.let { connection.send(it.toFrame(other)) } }
+            lobbies.values.filterNot { it.isUnknownTo(connection.features) }.forEach { other -> other.validInvite(userId, now())?.let { connection.send(it.toFrame(other)) } }
             if (lobby != null) {
                 lobby.connectionBack(userId, connection.features)
                 changed(lobby)
@@ -196,14 +197,14 @@ class LobbyManager(
                     requireHost(userId)
                     visibility = frame.visibility
                 }
-                is ClientFrame.SetGame -> change(userId) { setGame(userId, game(frame.gameId)) }
+                is ClientFrame.SetGame -> change(userId) { setGame(userId, game(frame.gameId, connection)) }
                 is ClientFrame.SetSettings -> change(userId) { setSettings(userId, frame.settings) }
                 is ClientFrame.SetTeam -> change(userId) { setTeam(userId, frame.team) }
                 is ClientFrame.AssignTeam -> change(userId) { assignTeam(userId, frame.userId, frame.team) }
                 is ClientFrame.ShuffleTeams -> change(userId) { shuffleTeams(userId) }
                 is ClientFrame.SetReady -> change(userId) { setReady(userId, frame.ready) }
                 is ClientFrame.SetRole -> change(userId) { setRole(userId, frame.role) }
-                is ClientFrame.SuggestGame -> change(userId) { suggest(userId, frame.gameId?.let { game(it).gameId }) }
+                is ClientFrame.SuggestGame -> change(userId) { suggest(userId, frame.gameId?.let { game(it, connection).gameId }) }
                 is ClientFrame.Chat -> chat(lobbyOf(userId), userId, frame.text)
                 is ClientFrame.CancelStart -> change(userId) { cancelStart(userId) }
                 is ClientFrame.Rematch -> change(userId) { wantRematch(userId) }
@@ -237,16 +238,17 @@ class LobbyManager(
 
     private fun refuseUnknownLobby(): Nothing = refuse(ErrorCode.LOBBY_NOT_FOUND, "This lobby does not exist")
 
-    private fun game(gameId: String): LiveGameDefinition = catalog[gameId] ?: refuse(ErrorCode.UNKNOWN_GAME, "Unknown game")
+    private fun game(gameId: String, connection: LiveConnection): LiveGameDefinition =
+        catalog[gameId]?.takeIf { it.isKnownTo(connection.features) } ?: refuse(ErrorCode.UNKNOWN_GAME, "Unknown game")
 
     private fun Step.create(connection: LiveConnection, frame: ClientFrame.CreateLobby) {
         val userId = connection.userId
-        val game = game(frame.gameId)
+        val game = game(frame.gameId, connection)
         // A lobby the creator is alone in closes with this, so it doesn't count
         val closing = if (lobbyByUser[userId]?.members?.size == 1) 1 else 0
         if (lobbies.size - closing >= LiveLimits.MAX_LOBBIES) refuse(ErrorCode.SERVER_FULL, "Too many lobbies right now")
         lobbyByUser[userId]?.let { leave(it, userId, LeaveReason.REPLACED) }
-        val lobby = Lobby(ObjectId.get(), game, frame.visibility, userId)
+        val lobby = Lobby(ObjectId.get(), game, frame.visibility, userId, catalog.values)
         lobbies[lobby.id] = lobby
         enter(lobby, connection, asSpectator = false)
     }
@@ -323,6 +325,7 @@ class LobbyManager(
             userId in lobby.members -> refuse(ErrorCode.ALREADY_MEMBER, "Already in this lobby")
             userId !in inviter.contacts.friends -> refuse(ErrorCode.NOT_FRIENDS, "Only friends can be invited")
             lobby.isKicked(userId) -> refuse(ErrorCode.KICKED, "This user was kicked from the lobby")
+            connections.of(userId)?.let { lobby.isUnknownTo(it.features) } == true -> refuse(ErrorCode.NOT_ALLOWED, "Their app doesn't have this game")
             userId in lobby.invites -> refuse(ErrorCode.ALREADY_INVITED, "Already invited")
             lobby.invites.size >= LiveLimits.MAX_PENDING_INVITES -> refuse(ErrorCode.TOO_MANY_INVITES, "Too many open invites")
         }
@@ -403,6 +406,16 @@ class LobbyManager(
         changed(lobby)
     }
 
+    private fun Step.playNextPartyGame(lobby: Lobby, time: Long) {
+        removeGoneForLong(lobby, time)
+        lobby.playNextPartyGame(time)
+        changed(lobby)
+    }
+
+    private fun Step.removeGoneForLong(lobby: Lobby, time: Long) = lobby.members.values
+        .filter { member -> member.disconnectedAt?.let { time - it >= LiveLimits.DISCONNECT_GRACE_MS } ?: false }
+        .forEach { leave(lobby, it.userId, LeaveReason.LEFT) }
+
     private fun Step.removeDisconnected(lobby: Lobby) =
         lobby.members.values.filter { !it.connected }.forEach { leave(lobby, it.userId, LeaveReason.LEFT) }
 
@@ -436,13 +449,15 @@ class LobbyManager(
     private fun matchEnded(lobby: Lobby, match: RunningMatch, matchResults: GameResults?, error: ServerFrame.Error?) = step {
         if (lobby.match !== match) return@step
         if (matchResults != null) {
-            lobby.showResults(matchResults.summary, now())
+            lobby.showResults(matchResults.summary, matchResults.winners, now())
             results.write(matchResults.scores)
             changed(lobby)
-        } else {
-            if (error != null) lobby.members.keys.forEach { connections.send(it, error) }
-            openAgain(lobby)
+            return@step
         }
+        if (error != null) lobby.members.keys.forEach { connections.send(it, error) }
+        if (lobby.party == null) return@step openAgain(lobby)
+        lobby.showResults(summary = null, winners = emptySet(), now())
+        changed(lobby)
     }
 
     private fun Step.openAgain(lobby: Lobby) {
@@ -463,10 +478,11 @@ class LobbyManager(
             // Fewer votes are enough after somebody went
             kickOutvoted(lobby)
             when (lobby.phase) {
-                LobbyPhase.LOBBY -> lobby.members.values
-                    .filter { member -> member.disconnectedAt?.let { time - it >= LiveLimits.DISCONNECT_GRACE_MS } ?: false }
-                    .forEach { leave(lobby, it.userId, LeaveReason.LEFT) }
-                LobbyPhase.STARTING -> if (time >= (lobby.startsAt ?: time)) launch(lobby)
+                LobbyPhase.LOBBY -> removeGoneForLong(lobby, time)
+                LobbyPhase.STARTING -> {
+                    if (lobby.refitPartyGame(time)) changed(lobby)
+                    if (lobby.phase == LobbyPhase.STARTING && time >= (lobby.startsAt ?: time)) launch(lobby)
+                }
                 LobbyPhase.RUNNING -> {
                     if (lobby.refreshOutPlayers()) listChanged = true
                     if (lobby.refreshJoining()) changed(lobby)
@@ -475,6 +491,7 @@ class LobbyManager(
                     }
                 }
                 LobbyPhase.ENDED -> when {
+                    lobby.party?.isBetweenGames == true -> if (lobby.isNextPartyGameDue(time) && hasRoomForMatch()) playNextPartyGame(lobby, time)
                     lobby.isRematchAgreed(time) && hasRoomForMatch() -> startRematch(lobby, time)
                     time - (lobby.endedAt ?: time) >= LiveLimits.ENDED_MS -> openAgain(lobby)
                 }
@@ -517,7 +534,7 @@ class LobbyManager(
         val time = now()
         val own = lobbyByUser[userId]
         val (first, others) = lobbies.values.reversed()
-            .filter { LobbyRules.canSee(it, userId, connection.contacts, time) }
+            .filter { LobbyRules.canSee(it, userId, connection.contacts, time) && !it.isUnknownTo(connection.features) }
             .partition { it === own || it.validInvite(userId, time) != null }
         val items = (first + others).take(LiveLimits.MAX_LISTED_LOBBIES).map { it.toListItem(userId, connection.contacts, connection.features, time) }
         if (items == connection.sentLobbies) return

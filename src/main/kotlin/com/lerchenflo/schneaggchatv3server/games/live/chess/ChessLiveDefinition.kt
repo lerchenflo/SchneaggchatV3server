@@ -31,6 +31,8 @@ class ChessLiveDefinition : LiveGameDefinition {
         joinRunningSetting(),
     )
 
+    override fun partySettings(players: Int): Map<String, Any> = mapOf("clock" to "3")
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = ChessMatch(

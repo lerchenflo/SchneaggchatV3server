@@ -188,7 +188,7 @@ class BlockfallMatch(
     private fun finish() {
         val standings = standings()
         val matchEnd = BlockfallFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     /** Who played longest, then the score; players who are equal in both share a place. */

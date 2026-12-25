@@ -35,6 +35,8 @@ class SchneaggoLiveDefinition : LiveGameDefinition {
         joinRunningSetting(),
     )
 
+    override fun partySettings(players: Int): Map<String, Any> = mapOf("rounds" to "1", "moveSeconds" to "10")
+
     override fun settings(): List<SettingSpec> = specs
 
     /** Who sits where is drawn by lot, so the computer players are spread over the table. */

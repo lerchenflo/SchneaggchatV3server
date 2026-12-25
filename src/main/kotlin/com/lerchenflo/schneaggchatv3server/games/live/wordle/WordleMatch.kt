@@ -206,7 +206,7 @@ class WordleMatch(
     private fun finish() {
         val standings = standings()
         val matchEnd = WordleFrame.MatchEnd(standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     /** Most points first, then less time; players who are equal in both share a place. */

@@ -32,6 +32,8 @@ class TowerLiveDefinition : LiveGameDefinition {
         joinRunningSetting(),
     )
 
+    override fun partySettings(players: Int): Map<String, Any> = mapOf("towers" to if (players <= 3) "3" else "1")
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = TowerMatch(

@@ -30,6 +30,9 @@ class YatziLiveDefinition : LiveGameDefinition {
         joinRunningSetting(),
     )
 
+    /** Thirteen turns for everybody take too long with more people. */
+    override fun partySettings(players: Int): Map<String, Any>? = if (players == 2) mapOf("moveSeconds" to "30") else null
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame = YatziMatch(

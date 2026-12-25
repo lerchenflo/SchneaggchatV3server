@@ -18,6 +18,8 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 - [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
 - [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
 - [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt` and `RunnerBody.kt` have to stay the same in both.
+- [ ] Party of 5 random games online (`docs/LIVE_GAMES_SERVER_PLAN.md`, 5.9; user, 2026-12-25): the server part is in work on `run/w-server-party`, the app is missing. Jass and Tarock are never drawn, a match of them takes too long.
+- [x] Schneaggman, are the computer ghosts too weak (`game-56`)? Measured on 2026-12-25 with simulated players, 300 rounds of 90 s each, and left as they are: against 4 computer ghosts a weak player wins 7 %, a middling one 40 %, a careful one 70 %; against 3 of them and a person who stands still 21 %, 51 % and 85 %. Ghosts that aim ahead of the runner or go astray less often change almost nothing, ghosts with 180 instead of 200 ms per tile leave the middling player 18 % and 35 %.
 
 ---
 
@@ -142,6 +144,7 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 - [ ] Seed new: Draw & Guess, online game in Spiele: one draws a word, the others guess it in time; German, English or Italian words, hints, rounds with a twist (one color, one line, mirrored, fading), a like for good drawings *(night run 2026-12-24)*
 - [ ] Seed update "game-schneagg-rodeo": also online with up to 8 riders: all start together, see each other on the track and send their ravens to somebody else; the last one in the saddle or the most points win *(night run 2026-12-24)*
 - [ ] Seed new: Snail Rush (German "Schneagga-Rennen"), online game in Spiele: run through Vorarlberg on five lanes, dodge, jump and duck, collect coins and items, push the others off their lane; the last one running or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: Party, online in Spiele: 2 to 8 people play 5 random games in a row, whoever wins the most games wins the party *(night run 2026-12-24)*
 
 ## GitHub issues
 

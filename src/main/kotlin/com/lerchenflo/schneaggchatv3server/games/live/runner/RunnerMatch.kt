@@ -421,7 +421,8 @@ class RunnerMatch(
             val metres = runner.body.distanceAt((runner.outAt ?: minOf(now(), endsAt)) - startsAt).toInt().coerceAtLeast(0)
             RunnerFrame.Standing(runner.hex, place, runner.points, runner.coins, runner.pushes, metres, runner.lives)
         }
-        context.finish(RunnerFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings))
+        val matchEnd = RunnerFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     private fun order(): Comparator<Runner> {
