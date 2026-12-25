@@ -89,7 +89,10 @@ def start(host, *players, first='roundStart'):
     host.wait_lobby(lambda l: sum(m['ready'] for m in l['members']) == len(everybody))
     marks = [len(p.socket.frames) for p in everybody]
     host.socket.send(type='start')
-    return [p.wait_game(first, 15, start=mark) for p, mark in zip(everybody, marks)]
+    firsts = [p.wait_game(first, 15, start=mark) for p, mark in zip(everybody, marks)]
+    if not firsts[0]:
+        print(f"no {first} for {host.name}, refused with {[f['code'] for f in host.socket.frames[marks[0]:] if f['type'] == 'error']}")
+    return firsts
 
 
 def wait_for_round(payload):
@@ -128,7 +131,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'BLACKJACK_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'RACER_LIVE', 'BLACKJACK_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -896,18 +899,18 @@ def rodeo(host, second, third, watcher):
 
 
 def runner(host, second, watcher):
-    """Two people and a computer player over the whole time: the track, moves, a push, a lost connection."""
+    """Two people over the whole time, no computer player, which could push first: the track, moves, a push, a lost connection."""
     for player in (host, second, watcher):
         player.connect()
     make_lobby(host, second)
     host.socket.send(type='setGame', gameId='RUNNER_LIVE')
     host.wait_lobby(lambda l: l['gameId'] == 'RUNNER_LIVE')
-    host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '90', 'botCount': '1'})
-    host.wait_lobby(lambda l: l['settings']['seconds'] == '90' and l['settings']['botCount'] == '1')
+    host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '90', 'botCount': '0'})
+    host.wait_lobby(lambda l: l['settings']['seconds'] == '90')
     watcher.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'], asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == 3)
     first, _ = start(host, second, first='start')
-    check(first and first == watcher.wait_game('start', 5) and [r['lane'] for r in first['runners']] == [2, 1, 3], 'runner: the same start for everybody', first and first['runners'])
+    check(first and first == watcher.wait_game('start', 5) and [r['lane'] for r in first['runners']] == [2, 1], 'runner: the same start for everybody', first and first['runners'])
     equal(host.ask_game(t='push', side='LEFT', at=0), 'NOT_RUNNING', 'nobody pushes before the start')
     time.sleep(max(0, first['startsAt'] / 1000 + .3 - time.time()))
 
@@ -935,7 +938,7 @@ def runner(host, second, watcher):
     snapshot = second.wait_game('snapshot', 5)
     check(snapshot and snapshot['epoch'] >= 1 and snapshot['objects'], 'a reconnect brings the track back', snapshot and len(snapshot['objects']))
     end = watcher.wait_game('matchEnd', 100)
-    check(end and end == host.wait_game('matchEnd', 5) and len(end['standings']) == 3, 'it ends when the time is up', end)
+    check(end and end == host.wait_game('matchEnd', 5) and len(end['standings']) == 2, 'it ends when the time is up', end)
     pieces = watcher.games('track')
     check(all(a['to'] == b['from'] for a, b in zip(pieces, pieces[1:])), 'no hole in the track')
     late = [p['from'] for p in pieces if p['from'] < 80]
@@ -2073,6 +2076,59 @@ def blackjack(host, second, watcher):
     check(ends[0] and rounds and {p['userId']: p['chips'] for p in ends[0]['places']} == {s['userId']: s['chips'] for s in rounds[max(rounds)]['seats']}, 'blackjack: the chips of the last round count')
 
 
+def racer(driver, watcher):
+    """One person alone drives 3 km at the lowest speed; the server sends the traffic and stops what is not possible."""
+    for player in (driver, watcher):
+        player.connect()
+    make_lobby(driver)
+    driver.socket.send(type='setGame', gameId='RACER_LIVE')
+    lobby = driver.wait_lobby(lambda l: l['gameId'] == 'RACER_LIVE')
+    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT'})
+    driver.wait_lobby(lambda l: l['settings']['kilometers'] == '3')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
+    driver.wait_lobby(lambda l: len(l['members']) == 2)
+    driver.socket.send(type='setReady', ready=True)
+    driver.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
+    driver.socket.send(type='start')
+    first = driver.wait_game('start', 15)
+    check(first and first['finish'] == 3000 and len(first['drivers']) == 1 and first['drivers'][0]['lives'] is None and first['vehicles'], 'racer: the start has the traffic', first)
+    if not first:
+        return
+    driver.game(t='car', model=2, paint=5)
+    check(watcher.wait_game('car', 5, model=2, paint=5), 'racer: everybody sees the own car')
+    equal(watcher.ask_game(t='horn', at=0), 'NOT_PLAYER', 'racer: a spectator has no horn')
+    own = first['drivers'][0]
+    speed, number, begin = own['speed'], 0, first['startsAt'] / 1000
+    time.sleep(max(0, begin - time.time() + 0.3))
+    epoch, place, at = 0, own['place'], begin
+
+    def drive(x=own['x'], jump=0.0):
+        nonlocal number, place, at
+        now = time.time()
+        place, at, number = place + speed * (now - at), now, number + 1
+        driver.game(t='drive', number=number, epoch=epoch, at=int(now * 1000), x=x, place=place + jump, speed=speed, sideways=0, steer=0, gas=False, brake=False)
+    for _ in range(10):
+        drive()
+        time.sleep(0.1)
+    check(watcher.wait_game('driven', 5, userId=driver.id), 'racer: the others see it drive')
+    drive(jump=700.0)
+    corrected = driver.wait_game('corrected', 5)
+    check(corrected and corrected['place'] < 200, 'racer: nobody jumps ahead', corrected)
+    if not corrected:
+        return
+    epoch, place, at = corrected['epoch'], corrected['place'], corrected['at'] / 1000
+    driver.game(t='horn', at=int(time.time() * 1000))
+    check(watcher.wait_game('horn', 5, userId=driver.id), 'racer: everybody sees the light horn')
+    until = time.time() + 170
+    while time.time() < until and not driver.games('finished') and not driver.games('matchEnd'):
+        drive()
+        time.sleep(0.1)
+    check(driver.wait_game('finished', 5, userId=driver.id, place=1), 'racer: over the line')
+    end = driver.wait_game('matchEnd', 10)
+    check(end and end['winnerIds'] == [driver.id] and end['standings'][0]['metres'] == 3000, 'racer: the result', end)
+    equal(len(driver.games('corrected')), 1, 'racer: a normal drive is never corrected')
+
+
 def main():
     for _ in range(180):
         try:
@@ -2087,14 +2143,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 172)]
+    names = [f'live{i}' for i in range(1, 174)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (blackjack, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (racer, 2), (blackjack, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:

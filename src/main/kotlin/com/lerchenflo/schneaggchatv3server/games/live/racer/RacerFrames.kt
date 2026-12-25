@@ -1,0 +1,86 @@
+package com.lerchenflo.schneaggchatv3server.games.live.racer
+
+/** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
+sealed class RacerFrame(val t: String) {
+
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val drivers: List<Driver>, val vehicles: List<Vehicle>) : RacerFrame("start")
+
+    data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
+
+    data class Changed(val vehicles: List<Vehicle>) : RacerFrame("changed")
+
+    data class Driven(
+        val userId: String,
+        val at: Long,
+        val x: Double,
+        val place: Double,
+        val speed: Double,
+        val sideways: Double,
+        val steer: Double,
+        val gas: Boolean,
+        val brake: Boolean,
+    ) : RacerFrame("driven")
+
+    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val lives: Int?, val isOut: Boolean) : RacerFrame("hit")
+
+    data class Ram(
+        val fromId: String,
+        val toId: String,
+        val at: Long,
+        val sideways: Double,
+        val forward: Double,
+        val ownSideways: Double,
+        val ownForward: Double,
+    ) : RacerFrame("ram")
+
+    data class Horn(val userId: String, val at: Long) : RacerFrame("horn")
+
+    data class Boost(val userId: String, val at: Long, val until: Long) : RacerFrame("boost")
+
+    data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double) : RacerFrame("corrected")
+
+    data class Finished(val userId: String, val at: Long, val place: Int) : RacerFrame("finished")
+
+    data class Car(val userId: String, val model: Int, val paint: Int) : RacerFrame("car")
+
+    /** [epoch] is the receiver's own. */
+    data class Snapshot(
+        val startsAt: Long,
+        val mode: RacerMode,
+        val finish: Double?,
+        val drivers: List<Driver>,
+        val vehicles: List<Vehicle>,
+        val epoch: Int,
+    ) : RacerFrame("snapshot")
+
+    data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")
+
+    data class Driver(
+        val userId: String,
+        val x: Double,
+        val place: Double,
+        val speed: Double,
+        val sideways: Double,
+        val model: Int,
+        val paint: Int,
+        val boostUntil: Long?,
+        val protectedUntil: Long?,
+        val lives: Int?,
+        val outAt: Long?,
+        val finishedAt: Long?,
+        val lastNumber: Int,
+    )
+
+    data class Standing(
+        val userId: String,
+        val place: Int,
+        val metres: Int,
+        val millis: Long?,
+        val rams: Int,
+        val closePasses: Int,
+        val isOut: Boolean,
+    )
+}
+
+/** FINISH: first over the line. LAST_DRIVER: the last one driving. The names are values of a lobby setting. */
+enum class RacerMode { FINISH, LAST_DRIVER }

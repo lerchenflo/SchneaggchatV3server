@@ -17,6 +17,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.party.Party
 import com.lerchenflo.schneaggchatv3server.games.live.party.PartyGuest
 import com.lerchenflo.schneaggchatv3server.games.live.party.PartyLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveFeatures
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.rodeo.RodeoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.salt.SaltLiveDefinition
@@ -87,6 +88,7 @@ class LivePartyGamesTest {
         RunnerLiveDefinition().also { it.now = { world.time } },
         DrawGuessLiveDefinition().also { it.now = { world.time } },
         RodeoLiveDefinition().also { it.now = { world.time } },
+        RacerLiveDefinition().also { it.now = { world.time } },
         BlackjackLiveDefinition().also { it.now = { world.time } },
         UndercoverLiveDefinition().also { it.now = { world.time } },
         WhoWroteItLiveDefinition().also { it.now = { world.time } },
@@ -110,6 +112,13 @@ class LivePartyGamesTest {
             assertTrue(drawable.size > 5, "$count people have more games than one party needs")
             drawable.forEach { assertEquals(0, it.definition.botCount(players, it.settings), "${it.definition.gameId} with $count people") }
         }
+    }
+
+    @Test
+    fun `a party races to the finish, five kilometers in normal traffic`() {
+        val guests = List(3) { PartyGuest(ObjectId.get(), allFeatures) }
+        val race = Party(PartyLiveDefinition(), listOf(RacerLiveDefinition())).drawNext(guests)
+        assertEquals(mapOf("mode" to "FINISH", "kilometers" to "5", "traffic" to "NORMAL", "botCount" to "0"), race?.settings)
     }
 
     /** Nobody touches anything, so every game has to come to its end by its own clock. */
