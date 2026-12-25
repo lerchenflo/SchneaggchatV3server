@@ -921,9 +921,10 @@ def runner(host, second, watcher):
     second.game(t='move', number=1, epoch=0, at=now(), kind='LANE', lane=1)
     refused = second.wait_game('moveRefused', 5)
     check(refused and (refused['lane'], refused['epoch']) == (0, 1), 'what the phone sent before the push counts no more', refused)
-    coins = [o['id'] for o in first['objects'] if o['kind'] == 'COIN'][:3]
-    time.sleep(max(0, first['startsAt'] / 1000 + 3.5 - time.time()))
-    host.game(t='coins', ids=coins)
+    coins = [o for o in first['objects'] if o['kind'] == 'COIN'][:3]
+    # At 11 meters per second and a bit faster every second the runner is there by then
+    time.sleep(max(0, first['startsAt'] / 1000 + coins[-1]['at'] / 11 - time.time()))
+    host.game(t='coins', ids=[o['id'] for o in coins])
     got = watcher.wait_game('collected', 5, userId=host.id)
     check(got and got['coins'] == 3, 'coins count', got)
     second.socket.vanish()

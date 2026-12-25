@@ -14,6 +14,7 @@ from live_client import (Http, Player, play_blockfall_match, play_guess_match, p
 
 LOG, MONGO, PORT, PASSWORD, SERVER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 TICK_MILLIS = 66
+START_LANES = {True: 2, False: 1}
 SECONDS_ALONE, SECONDS_FULL = 60, 180
 WORDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/main/resources/games/wordle/de.txt')
 
@@ -27,6 +28,17 @@ def play_io(player):
     play_io_match(player, extra_chance=.2)
 
 
+def play_runner(player):
+    """Jumps and pushes all the time; its own crashes stay untold, so the server does all of its work."""
+    began, number = len(player.socket.frames), 0
+    while not player.wait_game('matchEnd', .5, start=began) and not player.socket.closed.is_set():
+        number += 1
+        pushed = [p for p in player.games('push') if p['toId'] == player.id and not p['isBlocked']]
+        lane, epoch = (pushed[-1]['toLane'], pushed[-1]['epoch']) if pushed else (START_LANES[player.id == player.lobby()['hostId']], 0)
+        player.game(t='move', number=number, epoch=epoch, at=int(time.time() * 1000), kind='JUMP', lane=lane)
+        player.game(t='push', side=random.choice(['LEFT', 'RIGHT']), at=int(time.time() * 1000))
+
+
 # (game, people per lobby, how they play), one entry per lobby. The server runs at most 30 matches.
 IO = ('SCHNEAGG_IO', 8, play_io)
 IO_WITH_BOTS = ('SCHNEAGG_IO', 2, play_io)
@@ -37,6 +49,9 @@ LOBBIES = ([IO] * 5 + [IO_WITH_BOTS] * 5 + [JASS] * 5 + [JASS_WITH_BOTS] * 5 + [
            + [('ODD_ONE_OUT_LIVE', 4, play_odd_match)] + [('YATZI_LIVE', 3, play_yatzi_match)]
            + [('UNDERCOVER_LIVE', 5, play_undercover_match)] + [('WORDLE_LIVE', 4, play_wordle)]
            + [('BLOCKFALL_LIVE', 4, play_blockfall_match)] * 2)
+# LOAD_GAME=runner: only five full matches of the runner, the game with the most work per tick
+if os.environ.get('LOAD_GAME') == 'runner':
+    LOBBIES = [('RUNNER_LIVE', 2, play_runner)] * 5
 
 
 def run_lobby(number, names, stop_at, ready, begin, answers):
@@ -50,6 +65,8 @@ def run_lobby(number, names, stop_at, ready, begin, answers):
         player.socket.send(type='joinLobby', lobbyId=lobby_id)
     if game == 'SCHNEAGG_IO':  # all snails stay in the game
         host.socket.send(type='setSettings', settings={'respawn': 'FREE'})
+    if game == 'RUNNER_LIVE':
+        host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '180', 'botCount': '6'})
     host.wait_lobby(lambda l: len(l['members']) == len(players), 30)
     ready.release()
     begin.wait()
