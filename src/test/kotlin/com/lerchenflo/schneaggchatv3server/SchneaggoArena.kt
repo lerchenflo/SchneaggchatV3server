@@ -5,6 +5,8 @@ import com.lerchenflo.schneaggchatv3server.cardai.SchneaggoLearning
 import com.lerchenflo.schneaggchatv3server.cardai.SchneaggoTurn
 import com.lerchenflo.schneaggchatv3server.cardai.loadNets
 import com.lerchenflo.schneaggchatv3server.cardai.trainedSchneaggoPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoAgent
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoDecision
 import java.io.File
 import java.util.Locale
@@ -28,6 +30,10 @@ private val PLAYERS: Map<String, (Random) -> SchneaggoPlayer> = mapOf(
     "AI2" to { _ -> trainedSchneaggoPlayer(otherNets) },
     // Never draws a card with one that fits
     "BRAVE" to { _ -> CardAgent(SchneaggoLearning, nets).let { agent -> { turn -> turn.moves.let { all -> all.dropLast(1).ifEmpty { all } }.let { moves -> moves[agent.best(turn, SchneaggoLearning.look(turn, moves))] } } } },
+    // On the server: a level, or N and how wrong it is
+    *(SchneaggoBotLevel.entries.map { it.name to it.misjudged } + listOf(0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.7, 1.0).map { "N$it" to it }).map { (name, misjudged) ->
+        name to { random: Random -> { turn: SchneaggoTurn -> SchneaggoAgent(misjudged, turn.table.withSchneaggCards, random).decide(turn.table.round) } }
+    }.toTypedArray(),
     "TODAY" to { random -> { SchneaggoLearning.byRules(it, random) } },
 )
 

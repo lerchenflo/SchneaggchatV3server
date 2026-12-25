@@ -15,6 +15,7 @@ Game id `SCHNEAGGO_LIVE`, 2 to 50 seats, one person is enough with computer play
 | `schneaggCards` | BOOL | the four black cards `ALL_DRAW`, `PASS_ON`, `JUMP`, `HUNT` | `true` |
 | `penaltyCards` | CHOICE | `"0"` to `"10"`; `"0"`: no calling, no catching | `"2"` |
 | `botCount` | CHOICE | `"0"` to `"49"` | `"0"` |
+| `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer players play, also the one for somebody who is away | `"MEDIUM"` |
 | `joinRunning` | CHOICE | `"NOBODY"`, `"NEW_VIEWERS"`, `"EVERYONE"` | `"NEW_VIEWERS"` |
 | `messyPile` | BOOL | dropped cards stay where they were dropped, see `dropX` | `false` |
 

@@ -1,11 +1,14 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SCHNEAGGO_DECK
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoAgent
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoCard
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoColor
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoColor.ORANGE
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoColor.PINK
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoColor.TEAL
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoDecision
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoKind
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoKind.ALL_DRAW
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoKind.DRAW_FOUR
@@ -21,6 +24,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoMoveKin
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoRound
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoRules
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoSupply
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.make
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.moves
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.points
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
@@ -336,6 +341,82 @@ class SchneaggoRulesTest {
                 assertTrue(round.hands.withIndex().all { (index, hand) -> hand.isNotEmpty() || index == round.winner })
             }
             assertNotNull(round.winner, "$seatCount players, seed $seed")
+        }
+    }
+
+    // ── What can be remembered ──
+
+    @Test
+    fun `who draws doesn't have the color, until several cards come in`() {
+        val round = round(filler(3), listOf(card(DRAW_TWO, ORANGE), number(ORANGE, 2), number(PINK, 2)), rules = rules.copy(stacking = false))
+        assertTrue(round.draw(0))
+        assertEquals(setOf(ORANGE), round.memory.missing(0))
+        assertTrue(round.play(1, round.hands[1].first().id))
+        assertEquals(setOf(ORANGE), round.memory.missing(0))
+        assertTrue(round.draw(0))
+        assertTrue(round.memory.missing(0).isEmpty(), "two new cards")
+    }
+
+    @Test
+    fun `everybody knows only the hand they gave away, and what was seen goes with it`() {
+        val passOn = card(PASS_ON)
+        val hands = listOf(filler(3), filler(3) + passOn, filler(3))
+        val round = round(*hands.toTypedArray())
+        assertTrue(round.draw(0))
+        assertTrue(round.play(1, passOn.id, TEAL))
+        for (seat in 0..2) for (hand in 0..2) assertEquals(hand == (seat + 1) % 3, round.hands[hand].all { round.memory.knows(seat, it) }, "$seat about $hand")
+        assertEquals(listOf(emptySet(), setOf(ORANGE), emptySet()), (0..2).map(round.memory::missing))
+        assertTrue((0..2).all { round.memory.wished(it) == null }, "the hand of the wish is gone")
+    }
+
+    // ── Computer players ──
+
+    private fun winner(levels: List<SchneaggoBotLevel>, random: Random): SchneaggoBotLevel? {
+        val rules = SchneaggoRules(stacking = random.nextBoolean(), throwIn = false, penaltyCards = 0)
+        val round = SchneaggoRound.deal(levels.size, starter = random.nextInt(levels.size), rules, SchneaggoSupply(random, withSchneaggCards = true))
+        val players = levels.map { SchneaggoAgent(it.misjudged, withSchneaggCards = true, random) }
+        repeat(1_000) {
+            assertTrue(round.make(players[round.currentSeat].decide(round)))
+            round.winner?.let { return levels[it] }
+        }
+        return null
+    }
+
+    @Test
+    fun `the higher level wins`() {
+        SchneaggoBotLevel.entries.zipWithNext().forEach { (weak, strong) ->
+            val wins = (1..8_000).toList().parallelStream().map { seed -> winner(List(4) { if (it % 2 == seed % 2) strong else weak }, Random(seed)) }.toList()
+            val share = wins.count { it == strong }.toDouble() / wins.count { it != null }
+            println("schneaggo bots: $strong wins $share of the rounds against $weak")
+            assertTrue(share > 0.52, "$strong against $weak: $share")
+        }
+    }
+
+    @Test
+    fun `computer players don't look at hidden cards`() {
+        repeat(300) { seed ->
+            val random = Random(seed)
+            val mine = List(6) { SCHNEAGGO_DECK.random(random).copy(id = 100 + it) }
+            // The same table, only the cards of the others are different
+            val choices = (1..5).map { other ->
+                val supply = SchneaggoSupply(Random(seed * 10 + other), withSchneaggCards = true)
+                val round = SchneaggoRound(listOf(mine, List(3) { supply.next() }, List(5) { supply.next() }), number(ORANGE, 5).copy(id = 99), starter = 0, rules, supply::next)
+                SchneaggoAgent(SchneaggoBotLevel.HARD.misjudged, withSchneaggCards = true, random).decide(round)
+            }
+            assertEquals(1, choices.toSet().size, "$choices")
+        }
+    }
+
+    @Test
+    fun `weaker computer players never draw with a fitting card`() {
+        val random = Random(5)
+        repeat(100) {
+            val round = SchneaggoRound.deal(3, starter = 0, rules, SchneaggoSupply(random, withSchneaggCards = true))
+            for (level in listOf(SchneaggoBotLevel.EASY, SchneaggoBotLevel.MEDIUM)) {
+                val decision = SchneaggoAgent(level.misjudged, withSchneaggCards = true, random).decide(round)
+                assertTrue(decision in round.moves())
+                assertEquals(round.playable(0).isEmpty(), decision == SchneaggoDecision.Draw)
+            }
         }
     }
 }

@@ -1,14 +1,13 @@
-package com.lerchenflo.schneaggchatv3server.games.live.schneaggo
+package com.lerchenflo.schneaggchatv3server.cardai
 
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoCard
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoColor
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoDecision
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoKind
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggo.SchneaggoRound
 import kotlin.random.Random
 
-sealed interface SchneaggoDecision {
-    data class Play(val card: SchneaggoCard, val color: SchneaggoColor, val targetSeat: Int?) : SchneaggoDecision
-    data object Draw : SchneaggoDecision
-    data object Pass : SchneaggoDecision
-}
-
-/** Chooses the move of the current seat. Only looks at its own hand and at what everybody sees. */
+/** Plays by simple rules: an opponent for the training, and what the trained one is measured with. Chooses the move of the current seat. Only looks at its own hand and at what everybody sees. */
 object SchneaggoBot {
 
     fun decide(round: SchneaggoRound, random: Random): SchneaggoDecision {

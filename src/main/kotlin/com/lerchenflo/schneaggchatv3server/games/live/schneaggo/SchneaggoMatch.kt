@@ -21,7 +21,7 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
-data class SchneaggoSetup(val rounds: Int, val moveMillis: Long, val rules: SchneaggoRules, val withSchneaggCards: Boolean, val hasMessyPile: Boolean)
+data class SchneaggoSetup(val rounds: Int, val moveMillis: Long, val rules: SchneaggoRules, val withSchneaggCards: Boolean, val hasMessyPile: Boolean, val botLevel: SchneaggoBotLevel)
 
 /** Rounds of Schneaggo. The rules are in [SchneaggoRound]; this adds the clock, the computer players and what everybody gets to see. */
 class SchneaggoMatch(
@@ -55,6 +55,7 @@ class SchneaggoMatch(
 
     private val seats = playerIds.mapIndexed(::Seat)
     private val botMoveMillis = if (seats.size >= BIG_GROUP) BIG_GROUP_BOT_MOVE_MS else BOT_MOVE_MS
+    private val agent = SchneaggoAgent(setup.botLevel.misjudged, setup.withSchneaggCards, random)
     private var roundNumber = 1
     private var round = deal(starter = random.nextInt(seats.size))
     private var roundPoints: Int? = null
@@ -174,12 +175,7 @@ class SchneaggoMatch(
     private fun playForAbsent() {
         val seat = round.currentSeat
         round.call(seat)
-        val isAllowed = when (val decision = SchneaggoBot.decide(round, random)) {
-            is SchneaggoDecision.Play -> round.play(seat, decision.card.id, decision.color, decision.targetSeat)
-            SchneaggoDecision.Draw -> round.draw(seat)
-            SchneaggoDecision.Pass -> round.pass(seat)
-        }
-        check(isAllowed) { "The computer broke the rules" }
+        check(round.make(agent.decide(round))) { "The computer broke the rules" }
         moved()
     }
 
@@ -247,7 +243,7 @@ class SchneaggoMatch(
             val seat = seatOf(botId)?.index ?: return null
             return when (val task = task(botId) as BotTask?) {
                 null -> null
-                is BotTask.Move -> BotMove(phaseStartedAt + botMoveMillis) { inputOf(SchneaggoBot.decide(round, random)) }
+                is BotTask.Move -> BotMove(phaseStartedAt + botMoveMillis) { inputOf(agent.decide(round)) }
                 is BotTask.Call -> notices(random, CALLS, CALL_MS) { mapOf("t" to "call") }
                 is BotTask.ThrowIn -> round.throwable(seat).first().id.let { cardId ->
                     notices(random, THROWS_IN, THROW_IN_MS) { mapOf("t" to "throwIn", "step" to task.step, "cardId" to cardId) }

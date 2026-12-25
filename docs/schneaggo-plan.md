@@ -49,7 +49,7 @@ New package `schneaggo`:
 - `SchneaggoCards.kt`: color, kind, card, points, `SchneaggoSupply` (random cards, ids counted up within the round).
 - `SchneaggoRound.kt`: the rules of one round, without clock and network.
 - `SchneaggoMatch.kt`: inputs, clock, rounds, points, who gets which frame.
-- `SchneaggoBot.kt`: the computer players, also for people who are away.
+- `SchneaggoAgent.kt`: the computer players, also for people who are away. A trained net since 2026-12-25 (`SchneaggoNetInputs.kt`, `SchneaggoMemory.kt`), before that simple rules (`SchneaggoBot.kt`, now only an opponent in the training).
 - `SchneaggoFrames.kt`, `SchneaggoLiveDefinition.kt` (`@Order(19)`).
 
 ### Contract

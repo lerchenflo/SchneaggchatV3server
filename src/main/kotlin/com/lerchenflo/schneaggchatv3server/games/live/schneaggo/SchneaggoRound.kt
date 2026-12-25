@@ -26,12 +26,13 @@ class SchneaggoRound(
     hands: List<List<SchneaggoCard>>,
     firstCard: SchneaggoCard,
     starter: Int,
-    private val rules: SchneaggoRules,
+    val rules: SchneaggoRules,
     private val nextCard: () -> SchneaggoCard,
 ) {
     private var ownHands = hands.map { it.toMutableList() }
     val hands: List<List<SchneaggoCard>> get() = ownHands
     private val seats = hands.indices
+    val memory = SchneaggoMemory(hands.size)
 
     var currentSeat = starter
         private set
@@ -104,6 +105,7 @@ class SchneaggoRound(
         if (seat != currentSeat || !canDraw) return false
         val count = drawSum.coerceAtLeast(1)
         val isSum = drawSum > 0
+        if (!isSum) memory.drewInsteadOf(seat, color)
         drawSum = 0
         giveCards(seat, count)
         drawnCard = hands[seat].last().takeIf { mayPlayIt && !isSum && fits(it) }
@@ -145,6 +147,7 @@ class SchneaggoRound(
         topCard = card
         color = nextColor
         drawnCard = null
+        memory.played(seat, card, nextColor)
         if (card.kind == SchneaggoKind.REVERSE) isClockwise = !isClockwise
         val next = seatAfter(seat)
         var move = SchneaggoMove(seat, kind, card)
@@ -185,18 +188,24 @@ class SchneaggoRound(
         called.removeAll { hands[it].size != 1 }
     }
 
-    private fun giveCards(seat: Int, count: Int) = repeat(count) { ownHands[seat] += nextCard() }
+    private fun giveCards(seat: Int, count: Int) {
+        repeat(count) { ownHands[seat] += nextCard() }
+        if (count > 1) memory.gotSeveralCards(seat)
+    }
 
     private fun hunt(seat: Int): Int {
-        for (count in 1..MOST_HUNTED_CARDS) {
+        var count = 0
+        do {
             giveCards(seat, 1)
-            if (hands[seat].last().color == color) return count
-        }
-        return MOST_HUNTED_CARDS
+            count++
+        } while (count < MOST_HUNTED_CARDS && hands[seat].last().color != color)
+        if (count > 1) memory.gotSeveralCards(seat)
+        return count
     }
 
     /** Clockwise, whatever the direction is. Nobody has to call out for a hand they were given. */
     private fun passHandsOn() {
+        memory.passedOn(hands)
         ownHands = seats.map { ownHands[(it + seats.count() - 1) % seats.count()] }
         called.clear()
     }

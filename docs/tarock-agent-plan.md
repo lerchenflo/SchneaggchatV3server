@@ -65,7 +65,7 @@ bidding · king, talon and laying away · announcing and doubling · playing in 
 3. [x] Tarock for the training and its arena - test folder - short trainings to compare sizes and settings
 4. [x] Long training. The Jass training has to be finished first. Length and processor use: ask before the start
 5. [x] Measure and show the numbers. Only when it is clearly better: `TarockAgent` and its net into the server, at first for everybody
-6. [ ] Levels: setting, mistakes on purpose, tuned in the arena; handover to the app. Done 2026-12-25 except the handover to the app
+6. [x] Levels: setting, mistakes on purpose, tuned in the arena. The app already shows `botLevel` and its three values, nothing to hand over
 7. [ ] Remove `TarockBrain` and what only it needs; training code into git, Gradle commands out, note how to train
 8. [ ] Full test run
 

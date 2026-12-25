@@ -32,6 +32,7 @@ class SchneaggoLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("penaltyCards", (0..10).map { it.toString() }, "2", resetsReady = true),
         SettingSpec.bool("messyPile", default = false, resetsReady = true),
         botCountSetting(maxPlayers),
+        SettingSpec.choice("botLevel", SchneaggoBotLevel.entries.map { it.name }, SchneaggoBotLevel.MEDIUM.name, resetsReady = true),
         joinRunningSetting(),
     )
 
@@ -51,6 +52,7 @@ class SchneaggoLiveDefinition : LiveGameDefinition {
                 rules = SchneaggoRules(stacking = isOn("stacking"), throwIn = isOn("throwIn"), penaltyCards = number("penaltyCards")),
                 withSchneaggCards = isOn("schneaggCards"),
                 hasMessyPile = isOn("messyPile"),
+                botLevel = SchneaggoBotLevel.valueOf(settings.getValue("botLevel") as String),
             ),
             random = random,
             now = now,

@@ -54,7 +54,7 @@ class SchneaggoLearningTest {
             while (!SchneaggoLearning.isOver(state)) {
                 val round = state.table.round
                 // Nobody knows a card of somebody else before hands were passed on
-                if (state.table.withSchneaggCards.not()) round.hands.forEachIndexed { seat, hand -> if (seat != state.seat) assertTrue(hand.none { state.table.knows(state.seat, it) }) }
+                if (state.table.withSchneaggCards.not()) round.hands.forEachIndexed { seat, hand -> if (seat != state.seat) assertTrue(hand.none { round.memory.knows(state.seat, it) }) }
                 state = SchneaggoLearning.play(state, SchneaggoLearning.byRules(state, random))
             }
         }
