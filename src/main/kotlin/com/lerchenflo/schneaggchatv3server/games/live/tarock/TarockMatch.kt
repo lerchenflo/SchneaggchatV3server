@@ -13,7 +13,7 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
-data class TarockSetup(val rounds: Int, val moveMillis: Long, val hasMessyPile: Boolean = false)
+data class TarockSetup(val rounds: Int, val moveMillis: Long, val hasMessyPile: Boolean = false, val botLevel: TarockBotLevel = TarockBotLevel.MEDIUM)
 
 /** Rounds of Tarock. The rules are in [TarockRound]; this adds the clock, the computer players and what everybody gets to see. */
 class TarockMatch(
@@ -81,19 +81,14 @@ class TarockMatch(
     /** Somebody who is only too slow or away bids and announces nothing. */
     override fun thinker(random: Random): () -> () -> Unit {
         val current = round
-        val brain = TarockBrain(random)
         val isBot = seats[current.currentSeat].userId == null
         return {
-            val next = when (current.phase) {
-                TarockPhase.BIDDING -> {
-                    val bid = if (isBot) brain.chooseBid(current) else TarockContract.RUFER.takeUnless { current.canPass }
-                    if (bid == null) current.pass() else current.bid(bid)
-                }
-                TarockPhase.CALLING_KING -> current.call(brain.chooseCalled(current))
-                TarockPhase.CHOOSING_TALON -> brain.chooseHalf(current).let { half -> if (half == null) current.giveUp() else current.chooseHalf(half) }
-                TarockPhase.LAYING_AWAY -> current.layAway(brain.chooseAway(current))
-                TarockPhase.ANNOUNCING -> if (isBot) brain.chooseAnnouncement(current).let { (bonuses, doubles) -> current.announce(bonuses, doubles) } else current.announce(emptySet(), emptySet())
-                else -> current.play(brain.chooseCard(current))
+            val agent = TarockAgent(setup.botLevel.misjudged, random)
+            val next = when {
+                isBot -> agent.play(current)
+                current.phase == TarockPhase.BIDDING -> if (current.canPass) current.pass() else current.bid(TarockContract.RUFER)
+                current.phase == TarockPhase.ANNOUNCING -> current.announce(emptySet(), emptySet())
+                else -> agent.play(current)
             };
             { moved(checkNotNull(next) { BROKE_RULES }) }
         }

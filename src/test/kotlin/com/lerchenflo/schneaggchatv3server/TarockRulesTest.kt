@@ -10,8 +10,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_DECK
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TRULL
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TalonUse
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockAnnouncement
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockAgent
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBonus
-import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBrain
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockCard
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockKind
@@ -320,21 +321,14 @@ class TarockRulesTest {
 
     // ── Computer players ──
 
-    private fun brainMove(round: TarockRound, brain: TarockBrain): TarockRound? = when (round.phase) {
-        TarockPhase.BIDDING -> brain.chooseBid(round)?.let(round::bid) ?: round.pass()
-        TarockPhase.CALLING_KING -> round.call(brain.chooseCalled(round))
-        TarockPhase.CHOOSING_TALON -> brain.chooseHalf(round)?.let(round::chooseHalf) ?: round.giveUp()
-        TarockPhase.LAYING_AWAY -> round.layAway(brain.chooseAway(round))
-        TarockPhase.ANNOUNCING -> brain.chooseAnnouncement(round).let { (bonuses, doubles) -> round.announce(bonuses, doubles) }
-        else -> round.play(brain.chooseCard(round))
-    }
+    private val hard get() = TarockAgent(TarockBotLevel.HARD.misjudged, Random(1))
 
     @Test
     fun `computer players bid games they can win, about as often as they lose them`() {
         val results = (1..400).toList().parallelStream().map { seed ->
             val random = Random(seed)
             var round = TarockRound.deal(random, forehand = seed % 4)
-            while (!round.isOver) round = assertNotNull(brainMove(round, TarockBrain(random)), "${round.phase} of ${round.contract}")
+            while (!round.isOver) round = hard.play(round)
             resultOf(round)
         }.toList()
         results.groupBy { it.contract }.toSortedMap().forEach { (contract, games) ->
@@ -349,11 +343,29 @@ class TarockRulesTest {
     }
 
     @Test
+    fun `the higher level wins`() {
+        TarockBotLevel.entries.zipWithNext().forEach { (weak, strong) ->
+            // The same cards again with swapped seats, so they decide nothing
+            val gained = (1..800).toList().parallelStream().map { seed ->
+                (0..1).sumOf { turn ->
+                    val levels = List(4) { if (it % 2 == turn) strong else weak }
+                    val random = Random(seed)
+                    var round = TarockRound.deal(random, forehand = seed % 4)
+                    while (!round.isOver) round = TarockAgent(levels[round.currentSeat].misjudged, random).play(round)
+                    resultOf(round).changes.filterIndexed { seat, _ -> levels[seat] == strong }.sum()
+                }
+            }.toList().average() / 4
+            println("tarock bots: $strong against $weak $gained a round")
+            assertTrue(gained > 2, "$strong against $weak: $gained")
+        }
+    }
+
+    @Test
     fun `computer players win against chance`() {
         val totals = (1..200).toList().parallelStream().map { seed ->
             val random = Random(seed)
             var round = TarockRound.deal(random, forehand = seed % 4)
-            while (!round.isOver) round = assertNotNull(if (round.currentSeat == seed / 4 % 4) brainMove(round, TarockBrain(random)) else if (round.phase == TarockPhase.BIDDING && round.canPass) round.pass() else randomMove(round, random))
+            while (!round.isOver) round = assertNotNull(if (round.currentSeat == seed / 4 % 4) hard.play(round) else if (round.phase == TarockPhase.BIDDING && round.canPass) round.pass() else randomMove(round, random))
             resultOf(round).changes[seed / 4 % 4]
         }.toList()
         println("tarock bots: against chance ${totals.average()} a round")
@@ -373,18 +385,17 @@ class TarockRulesTest {
                 assertEquals(round.hands.map { it.size }, other.hands.map { it.size })
                 assertEquals(TAROCK_DECK.toSet(), cardsOf(other), "${round.phase} of ${round.contract}")
                 assertEquals(round.playable to round.possibleDoubles, other.playable to other.possibleDoubles)
-                val seed = random.nextInt()
                 val before = System.nanoTime()
-                val next = assertNotNull(brainMove(round, TarockBrain(Random(seed))))
+                val next = hard.play(round)
                 slowest = maxOf(slowest, (System.nanoTime() - before) / 1_000_000)
-                val otherNext = assertNotNull(brainMove(other, TarockBrain(Random(seed))))
+                val otherNext = hard.play(other)
                 assertEquals(next.table to next.highestBid, otherNext.table to otherNext.highestBid, "${round.phase} of ${round.contract}")
                 assertEquals(next.announcements to next.chosenHalf, otherNext.announcements to otherNext.chosenHalf)
                 round = if (random.nextInt(3) == 0) assertNotNull(randomMove(round, random)) else next
             }
         }
         println("tarock bots: slowest decision $slowest ms")
-        assertTrue(slowest < 3_000, "$slowest ms")
+        assertTrue(slowest < 500, "$slowest ms")
     }
 
     @Test

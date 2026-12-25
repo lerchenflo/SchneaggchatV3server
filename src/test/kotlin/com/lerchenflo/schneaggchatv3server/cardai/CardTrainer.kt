@@ -19,6 +19,8 @@ interface LearnableGame<S, M> {
     /** The decisions with a net of the size that is asked for, all others keep their small one. */
     val bigKinds: Set<Int>
 
+    val mostSeats: Int get() = 5
+
     /** How often it tries out something else, for each kind of decision, against 1 for playing a card. Less where many choices follow each other. */
     fun curiosity(kind: Int): Double = 1.0
 
@@ -44,7 +46,7 @@ interface LearnableGame<S, M> {
     /** Plays by rules of thumb. A new net starts with what they bring, so it doesn't have to find out everything by chance. */
     fun byRules(state: S, random: Random): M
 
-    /** [done]: how much of the training is over, 0 to 1. */
+    /** [done]: how much of the training is over, 0 to 1. Always 1 for a net that learns on, it needs no help for beginners. */
     fun prepare(done: Double) {}
 
     /** Other ways to play. Who only knows itself as a partner doesn't get along with anybody else. */
@@ -77,7 +79,9 @@ class CardTrainer<S, M>(
     /** In how many of the rounds every move of one moment is tried. Exact, but as slow as several rounds. */
     private val triesPerRound: Double,
     /** 1: a move learns from the end of the round. Less: also from what the same player expected at its next move, which has less luck in it. */
-    private val trustInEnd: Float,
+    val trustInEnd: Float,
+    /** How many lessons change the net at once. */
+    private val batch: Int,
     /** Part of the time it does nothing, so the computer stays cool. */
     private val rest: Double = 0.0,
 ) {
@@ -120,14 +124,14 @@ class CardTrainer<S, M>(
                 }
                 val curiosity = 0.08 * (1 - done) + 0.01
                 val byRules = if (isNew) 1 - done / RULES_UNTIL else 0.0
-                game.prepare(done)
+                game.prepare(if (isNew) done else 1.0)
                 val rate = (firstRate * (0.02 + 0.98 * (1 + cos(PI * done)) / 2)).toFloat()
                 val lessons = all(agents.mapIndexed { index, agent -> { play(agent, earlierAgents[index], Random(seed + rounds.toLong() * 64 + index), ROUNDS_AT_ONCE / threads, curiosity, byRules) } }).flatten()
                 rounds += ROUNDS_AT_ONCE
                 lessonCount += lessons.count { it.positions.size > 1 }
                 var missed = 0.0
                 nets.indices.forEach { kind ->
-                    lessons.filter { it.kind == kind }.shuffled(Random(rounds)).chunked(BATCH).filter { it.size > BATCH / 2 }.forEach { batch ->
+                    lessons.filter { it.kind == kind }.shuffled(Random(rounds)).chunked(batch).filter { it.size > batch / 2 }.forEach { batch ->
                         val part = (batch.size + threads - 1) / threads
                         missed += all(batch.chunked(part).mapIndexed { index, own -> { own.sumOf { learn(agents[index].workers[kind], it) } } }).sum()
                         all(teachers[kind].step(agents.map { it.workers[kind] }, batch.size, rate))
@@ -160,10 +164,10 @@ class CardTrainer<S, M>(
     /** Who decides on every seat: mostly the agent itself, at times strangers on some seats, or everybody makes mistakes. */
     private inner class Players(private val agent: CardAgent<S, M>, earlier: List<CardAgent<S, M>>, private val random: Random) {
         private val hasStrangers = random.nextInt(10) < STRANGERS_IN_TEN
-        private val strangeSeats = random.nextInt(1, 32)
+        private val strangeSeats = random.nextInt(1, 1 shl game.mostSeats)
         /** Everyone is somebody else, so no two tables are alike. */
         private val strangers: List<(S, Random) -> M> =
-            if (hasStrangers) List(MOST_SEATS) { if (random.nextBoolean()) human(earlier.random(random), MISJUDGED.random(random)) else game.strangers.random(random) } else emptyList()
+            if (hasStrangers) List(game.mostSeats) { if (random.nextBoolean()) human(earlier.random(random), MISJUDGED.random(random)) else game.strangers.random(random) } else emptyList()
         private val mistakes = if (random.nextInt(10) == 0) 0.25 else 0.0
 
         /** Plays well, but is wrong about every move by some points, like people are. */
@@ -195,7 +199,7 @@ class CardTrainer<S, M>(
             val isByRules = random.nextDouble() < byRules
             var state = game.deal(random)
             // For every kind of decision and every seat
-            val ahead = List(nets.size) { FloatArray(MOST_SEATS) }
+            val ahead = List(nets.size) { FloatArray(game.mostSeats) }
             var number = 0
             while (!game.isOver(state)) {
                 number++
@@ -256,7 +260,6 @@ class CardTrainer<S, M>(
 
     private companion object {
         const val ROUNDS_AT_ONCE = 2048
-        const val BATCH = 1024
         const val MOST_TRIED = 9
         /** Until then a new net plays by rules in fewer and fewer rounds. */
         const val RULES_UNTIL = 0.2
@@ -264,7 +267,6 @@ class CardTrainer<S, M>(
         const val MOST_RESULT = 15f
         const val MEMORIES = 3
         const val STRANGERS_IN_TEN = 6
-        const val MOST_SEATS = 5
         /** How wrong it usually is, in what [LearnableGame.gains] counts. */
         val MISJUDGED = listOf(0.0, 0.04, 0.08, 0.15)
     }

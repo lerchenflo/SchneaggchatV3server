@@ -13,6 +13,7 @@ All reset ready.
 | `rounds` | CHOICE | `"4"`, `"8"`, `"12"`, `"16"`, so everybody deals equally often | `"8"` |
 | `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"`; laying away has twice as long | `"30"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
+| `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer players play, also the one for somebody who is away | `"MEDIUM"` |
 | `messyPile` | BOOL | dropped cards stay where they were dropped, see `dropX` | `false` |
 
 ## Names

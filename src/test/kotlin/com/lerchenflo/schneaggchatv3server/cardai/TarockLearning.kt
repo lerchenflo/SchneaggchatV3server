@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.cards.CardNet
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.DoubleTarget
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.PAGAT
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_SEATS
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBonus
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBrain
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockCard
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
@@ -97,7 +98,7 @@ object TarockLearning : LearnableGame<TarockDecision, TarockMove> {
         val usual = when (TarockNetKind.entries[kind]) {
             TarockNetKind.BID -> return BID_UNIT
             TarockNetKind.PREPARE, TarockNetKind.ANNOUNCE -> contract.value + BONUS_USUALLY * contract.bonusFactor
-            else -> contract.value * (round.doubles.filterKeys { it.bonus == null }.values.maxOrNull() ?: 1) +
+            else -> contract.value * (round.doubles.filterKeys { it.bonus == null || it.bonus == TarockBonus.VALAT }.values.maxOrNull() ?: 1) * (if (round.announcements.any { it.bonus == TarockBonus.VALAT }) ANNOUNCED_VALAT else 1) +
                 maxOf(BONUS_USUALLY * contract.bonusFactor, round.announcements.sumOf { said -> said.bonus.value * 2 * contract.bonusFactor * round.factorOf(DoubleTarget(said.bonus)) })
         }
         return usual.toFloat() * if (seat == round.declarer && round.partner == null) TAROCK_SEATS - 1 else 1
@@ -164,6 +165,7 @@ object TarockLearning : LearnableGame<TarockDecision, TarockMove> {
     private const val POINTS_AT_LAST = 0.03f
     private const val POINTS_UNTIL = 0.6
     private const val BONUS_USUALLY = 10
+    private const val ANNOUNCED_VALAT = 8
 }
 
 /** Decides with trained nets. One for each thread. */

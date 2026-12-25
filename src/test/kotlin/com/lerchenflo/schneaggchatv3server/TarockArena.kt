@@ -4,10 +4,13 @@ import com.lerchenflo.schneaggchatv3server.cardai.TarockLearning
 import com.lerchenflo.schneaggchatv3server.cardai.loadNets
 import com.lerchenflo.schneaggchatv3server.cardai.trainedTarockPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_SEATS
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockAgent
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBrain
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockDecision
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockMove
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockNetKind
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockPhase
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockResult
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockRound
@@ -62,6 +65,22 @@ private val PLAYERS: Map<String, (Random) -> TarockPlayer> = mapOf(
     "RANDOM" to { random -> byDecisions { TarockLearning.strangers.first()(it, random) } },
 )
 
+/** The player of the server with a level, or with any number for how much it misjudges, like N0.2. */
+private fun ofServer(name: String): ((Random) -> TarockPlayer)? {
+    val misjudged = TarockBotLevel.entries.find { it.name == name }?.misjudged ?: name.removePrefix("N").toDoubleOrNull() ?: return null
+    return { random -> TarockAgent(misjudged, random)::play }
+}
+
+/** The nets for some kinds of decisions, rules of thumb for all others: shows which net is good. */
+private fun partly(name: String): ((Random) -> TarockPlayer)? {
+    if (!name.startsWith("AI-")) return null
+    val kinds = name.split("-").drop(1).map(TarockNetKind::valueOf)
+    return { random ->
+        val trained = trainedTarockPlayer(nets)
+        byDecisions { if (TarockNetKind.of(it.round) in kinds) trained(it) else TarockLearning.byRules(it, random) }
+    }
+}
+
 /** What the declarer's kind and contract brought. */
 private class Played(val points: Double, val declarers: List<Triple<Boolean, TarockContract, TarockResult>>)
 
@@ -87,7 +106,7 @@ private fun playAll(start: TarockRound, seed: Int, makers: List<(Random) -> Taro
 fun main(args: Array<String>) {
     Locale.setDefault(Locale.ROOT)
     val (names, game, seconds, from) = args
-    val makers = names.split(",").map { requireNotNull(PLAYERS[it]) { "No bot $it, there are ${PLAYERS.keys}" } }
+    val makers = names.split(",").map { requireNotNull(PLAYERS[it] ?: partly(it) ?: ofServer(it)) { "No bot $it, there are ${PLAYERS.keys} and those that only use the nets for some decisions, like AI-PLAY-BID" } }
     val (first, second) = names.split(",")
     val clocks = List(2) { Clock() }
     val tables = listOf<Pair<String, (Int, Int) -> Boolean>>(

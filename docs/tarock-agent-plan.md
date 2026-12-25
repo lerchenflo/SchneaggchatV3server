@@ -62,10 +62,10 @@ bidding · king, talon and laying away · announcing and doubling · playing in 
 ## Steps
 1. [x] Training counts points for each seat; Jass learns as before - test folder - test: Jass gives the same lessons as now
 2. [x] `TarockNetInputs` - 2 files - test: never sees hidden cards, everything fits
-3. [ ] Tarock for the training and its arena - test folder - short trainings to compare sizes and settings
-4. [ ] Long training. The Jass training has to be finished first. Length and processor use: ask before the start
-5. [ ] Measure and show the numbers. Only when it is clearly better: `TarockAgent` and its net into the server, at first for everybody
-6. [ ] Levels: setting, mistakes on purpose, tuned in the arena; handover to the app
+3. [x] Tarock for the training and its arena - test folder - short trainings to compare sizes and settings
+4. [x] Long training. The Jass training has to be finished first. Length and processor use: ask before the start
+5. [x] Measure and show the numbers. Only when it is clearly better: `TarockAgent` and its net into the server, at first for everybody
+6. [ ] Levels: setting, mistakes on purpose, tuned in the arena; handover to the app. Done 2026-12-25 except the handover to the app
 7. [ ] Remove `TarockBrain` and what only it needs; training code into git, Gradle commands out, note how to train
 8. [ ] Full test run
 
@@ -75,3 +75,19 @@ bidding · king, talon and laying away · announcing and doubling · playing in 
 - The professionals play test matches on the test server. Rounds they find wrong are noted, looked at and trained again. The arena can't prove that they are astonished.
 
 ## Open points
+
+## Measured (2026-12-24)
+Short trainings, points per round against simple rules (two and two):
+- What made it learn: averages instead of cut misses, the guess of the next decision as the lesson also across kinds of decisions, lessons skipped when somebody else tried something out in between, 256 lessons at once instead of 1024 (-19 to -6), learning rate 0.003 instead of 0.001 (-6 to +6; 0.008 is worse).
+- 15 minutes (1.1 million rounds): +10 against rules, +12 to +15 against today's player. 96,192,96 and 64,128,64 are about the same there.
+- The simple rules know the secret partner, so in games with a called king they are stronger than a fair player.
+- One array for each row of a net: training 1.6 times as fast, the server too.
+- 40 minutes (4.8 million rounds): +14 against rules, +17 against today's player, +4 against the net of 15 minutes (two and two). More training still helps.
+- Fewer foreign opponents (4 instead of 6 in 10 rounds): 1 to 2 points worse. Start with a bigger net (160,320,160): 2 to 8 worse in the same time, so it starts with 96,192,96 and grows later.
+
+Night and day of 2026-12-25 (nets grown to 128,256,128; 6.6 and 33.3 million rounds), points per round, ± 99 %, one against three / three against one / two and two:
+- Night against 40 minutes: +10.95 ±3.0 / +3.3 ±1.0 / +6.9 ±2.1.
+- Day against night: +12.7 ±1.8 / +2.6 ±0.5 / +6.05 ±1.0. More training still helps.
+- Day against today's player (`TarockBrain`): +45 ±8 / +8.2 ±1.0 / +21.8 ±3.2, with 0.07 ms a move instead of 3.3 ms. Against simple rules: +32.4 ±0.7 / +6.5 ±0.4 / +17.1 ±0.6.
+- It now bids all games, also the open ones and Zwiccolo. Weak spots: Solorufer (wins 43 to 49 %, loses points), Piccolo and Bettler without open cards (about even).
+- Levels: a random error on every guess, 0.3 of a game for medium and 0.8 for easy, a quarter of that for bids and announcements. The same error everywhere made easy bid far too high, because of many bids the one with the biggest error wins. Medium is about as strong as `TarockBrain` (0.35: -8 ±9, two and two).
