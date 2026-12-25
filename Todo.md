@@ -16,6 +16,7 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 **The other session**
 
 - [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
+- [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
 
 ---
 

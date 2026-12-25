@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
+import com.lerchenflo.schneaggchatv3server.games.live.rodeo.RodeoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.fourinarow.FourInARowLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.tictactoe.TicTacToeLiveDefinition
@@ -97,6 +98,19 @@ class LiveHostileInputTest {
             ),
             HostileFrame("undo", field("turn")), HostileFrame("clear", field("turn")), HostileFrame("paper", field("turn"), color),
             HostileFrame("guess", field("turn"), texts("text", "a", "ßßß", "\\uD83D\\uDE00")), HostileFrame("like", field("turn")),
+        )
+    }
+
+    @Test
+    fun rodeo() = RodeoLiveDefinition().let { game ->
+        attack(
+            game, { game.now = it }, 3, "start",
+            HostileFrame(
+                "ride", numbers("score", 0..200), numbers("distance", 0..2000), numbers("height", 0..40), texts("ride", "HORSE", "FOOT", "MINE_CART"),
+                numbers("wounds", 0..4), numbers("gap", 0..45),
+            ),
+            HostileFrame("charge", numbers("number", 1..3)), HostileFrame("struck", numbers("id", 1..3)),
+            HostileFrame("attack", "targetId" to { state -> state.get("riders").toList().map { it.get("userId") } }),
         )
     }
 
