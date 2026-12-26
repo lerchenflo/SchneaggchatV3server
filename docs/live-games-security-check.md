@@ -83,3 +83,7 @@ Read in the same way; each has a hostile-frame test (6,000 frames). Game frames 
 | LOW | Street race, Fire & Water | The own car or figure is the phone's: a changed app can leave out own crashes and deaths, or walk through walls at 25 fields a second | Accepted: no highscores |
 
 Fire & Water: gems, levers and doors have to be reachable from the last place and belong to the own element; frames of the other team's world can't be sent at all. Skipping levels gives no lead in a race.
+
+**Look in the lobby (`setLook`) and the level files (2026-12-26), nothing found.** The frame has no `userId`: the member comes from the connection. Two whole numbers from 0 to 99 or nothing, everything else is `BAD_MESSAGE`; nothing is stored in the database. Only members of the lobby see it, and it counts against the limit of lobby frames. The 20 levels are files of the server: no name or path comes from a client, an app only chooses from the settings `levels` and `difficulty`. `ElementsLevelsTest` reads every file, so a broken one fails there and not in a match.
+
+`scripts/docker-test/stacked-cards` deals fixed Blackjack cards. It is outside `src`, so the image from `./Dockerfile` can't contain it; its own image must never go to beta or production.
