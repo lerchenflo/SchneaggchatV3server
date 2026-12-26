@@ -165,7 +165,7 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 Source: open issues of `lerchenflo/SchneaggchatV3server`, read 2026-11-06. Close an issue on GitHub when its item here is done.
 
 - [ ] #270 Pushes reach every device without a socket: phases 1-4 are live with 3.1.0. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
-- [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs the `speedupdate.sh` of the server. Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
+- [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs `githubupdater.sh` (2026-12-26 in one script with the old `speedupdate.sh`). Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
 
 ---
 

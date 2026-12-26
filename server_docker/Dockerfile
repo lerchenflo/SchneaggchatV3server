@@ -8,16 +8,20 @@ RUN apk add --no-cache git tzdata && \
     ln -sf /usr/share/zoneinfo/$TZ /etc/localtime && \
     echo "$TZ" > /etc/timezone
 
-# Clone the repository
+# The code of exactly this commit. githubupdater.sh sets it (and there the branch): with a new commit Docker repeats
+# everything from here on, so no build needs --no-cache
 ARG GIT_REPO_URL="https://github.com/lerchenflo/SchneaggchatV3server.git"
-ARG GIT_BRANCH=main
-RUN git clone --branch ${GIT_BRANCH} ${GIT_REPO_URL} . && \
+ARG GIT_COMMIT
+RUN test -n "$GIT_COMMIT" || { echo "GIT_COMMIT is missing: build with githubupdater.sh" >&2; exit 1; }; \
+    git init -q . && \
+    git fetch -q --depth 1 "$GIT_REPO_URL" "$GIT_COMMIT" && \
+    git checkout -q FETCH_HEAD && \
     rm -rf .git
 
 # Build the runnable jar. Gradle's home (wrapper distribution + downloaded dependencies) lives in a
 # BuildKit cache mount that is kept between builds, so Gradle only downloads new or changed
 # dependencies. BuildKit creates the cache folder on the first build if it does not exist;
-# `docker builder prune` clears it. sharing=locked: parallel builds wait instead of sharing it.
+# `docker builder prune` and a build with --no-cache clear it. sharing=locked: parallel builds wait instead of sharing it.
 RUN --mount=type=cache,id=schneaggchat-gradle,target=/root/.gradle,sharing=locked \
     chmod +x gradlew && \
     ./gradlew bootJar --no-daemon
