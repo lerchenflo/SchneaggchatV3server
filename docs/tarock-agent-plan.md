@@ -66,8 +66,8 @@ bidding · king, talon and laying away · announcing and doubling · playing in 
 4. [x] Long training. The Jass training has to be finished first. Length and processor use: ask before the start
 5. [x] Measure and show the numbers. Only when it is clearly better: `TarockAgent` and its net into the server, at first for everybody
 6. [x] Levels: setting, mistakes on purpose, tuned in the arena. The app already shows `botLevel` and its three values, nothing to hand over
-7. [ ] Remove `TarockBrain` and what only it needs; training code into git, Gradle commands out, note how to train
-8. [ ] Full test run
+7. [x] Remove `TarockBrain` and what only it needs from the server (now in the test folder, as an opponent); training code into git, Gradle commands out, note how to train: [card-ai-training.md](card-ai-training.md)
+8. [x] Full test run (2026-12-26, all green)
 
 ## Done criteria + verification
 - Clearly better than today's player in the arena, in all rounds and in no kind of game worse.

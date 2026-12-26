@@ -1,4 +1,14 @@
-package com.lerchenflo.schneaggchatv3server.games.live.tarock
+package com.lerchenflo.schneaggchatv3server.cardai
+
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.HAND_CARDS
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.KING
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.MOND
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.SKUES
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_SEATS
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockCard
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockKind
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockRound
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.winningIndex
 
 /** Quick rules of thumb. [TarockBrain] plays imagined rounds to their end with them, so they may look at the whole round. */
 object TarockTactics {

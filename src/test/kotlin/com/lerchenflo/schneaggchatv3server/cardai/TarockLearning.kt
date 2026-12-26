@@ -5,7 +5,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.tarock.DoubleTarget
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.PAGAT
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_SEATS
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBonus
-import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBrain
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockCard
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockDecision
@@ -15,7 +14,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockNetInputs
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockNetKind
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockPhase
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockRound
-import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockTactics
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.THIRDS_TO_WIN
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.resultOf
 import kotlin.random.Random

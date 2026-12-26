@@ -5,7 +5,7 @@ import java.util.Locale
 import kotlin.random.Random
 
 /**
- * Lets a card game learn by playing against itself, by hand:
+ * Lets a card game learn by playing against itself, by hand. The Gradle command is in docs/card-ai-training.md:
  *   ./gradlew cardTrain -Pgame=jass|tarock|schneaggo -Pminutes=10 [-Pnets=file] [-Pstart=new|goon|grow] [-Psize=192,384,128,96] [-Pthreads=6] [-Prest=0.35] [-Ptrust=0.5] [-Pbatch=256] [-Prate=0.001]
  * "goon": the nets of the file learn on. "grow": they get as big as "size" first. "size": the suit layer and the ones after it,
  * for the nets that play cards. "rest": part of the time nothing is calculated, so the computer stays cool.

@@ -1,12 +1,12 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.cardai.TarockBrain
 import com.lerchenflo.schneaggchatv3server.cardai.TarockLearning
 import com.lerchenflo.schneaggchatv3server.cardai.loadNets
 import com.lerchenflo.schneaggchatv3server.cardai.trainedTarockPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_SEATS
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockAgent
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBotLevel
-import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBrain
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockDecision
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockMove
