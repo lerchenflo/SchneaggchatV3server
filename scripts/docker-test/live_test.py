@@ -2134,7 +2134,7 @@ def racer(driver, watcher):
     make_lobby(driver)
     driver.socket.send(type='setGame', gameId='RACER_LIVE')
     lobby = driver.wait_lobby(lambda l: l['gameId'] == 'RACER_LIVE')
-    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT'})
+    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT', 'botCount': '0'})
     driver.wait_lobby(lambda l: l['settings']['kilometers'] == '3')
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     driver.wait_lobby(lambda l: len(l['members']) == 2)
