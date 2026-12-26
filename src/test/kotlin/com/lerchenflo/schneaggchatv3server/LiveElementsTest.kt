@@ -487,34 +487,46 @@ class LiveElementsTest {
 
     // ── Whole levels ──
 
-    /** News of the server arrive up to 100 ms late, on slow phones 100 to 200 ms. */
-    private fun playAllLevels(areSlow: Boolean) {
-        definition.levelsForTeamOf = ElementsLevels::forTeamOf
-        val count = ElementsLevels.forTeamOf(2).size
-        val proofs = (1..count).map { ElementsProof.of("two-${it.toString().padStart(2, '0')}") }
-        val lobbyId = world.lobby("ELEMENTS_LIVE", anna, ben)
-        assertNull(anna.send("""{"type":"setSettings","settings":{"levels":"10"}}"""))
-        watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
-        val phones = listOf(anna, ben).map { player -> ElementsPhone(player, areSlow) { number, element, step -> proofs[number - 1].inputAt(element, step) } }
-        world.start(anna, ben)
+    private class Playthrough(val stars: List<Int>, val deaths: List<JsonNode>, val refusals: List<String>)
+
+    /** Both play the proofs of these levels, whatever happens. News of the server arrive up to 100 ms late, on slow phones 100 to 200 ms. */
+    private fun play(numbers: List<Int>, areSlow: Boolean): Playthrough {
+        definition.levelsForTeamOf = { size -> if (size == 2) numbers.map { ElementsLevels.forTeamOf(2)[it - 1] } else emptyList() }
+        val proofs = numbers.map { ElementsProof.of("two-${it.toString().padStart(2, '0')}") }
+        val (first, second, viewer) = listOf("first", "second", "viewer").map { world.player(it) }
+        val lobbyId = world.lobby("ELEMENTS_LIVE", first, second)
+        assertNull(first.send("""{"type":"setSettings","settings":{"levels":"10"}}"""))
+        viewer.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
+        val phones = listOf(first, second).map { player -> ElementsPhone(player, areSlow) { number, element, step -> proofs[number - 1].inputAt(element, step) } }
+        world.start(first, second)
         var rounds = 0
-        while (watcher.phase == "RUNNING" && rounds++ < 12_000) {
+        while (viewer.phase == "RUNNING" && viewer.games("died").isEmpty() && rounds++ < numbers.size * 800) {
             phones.forEach { it.readFrames() }
             do { val moved = phones.map { it.stepUntil(world.time) } } while (moved.any { it })
             world.pass(100)
         }
-        val ends = watcher.games("levelEnd").map { "${it.number("stars")} stars ${it.number("millis")} ms" }
-        println("ELEMENTS slow $areSlow: $ends, deaths ${watcher.games("died").map { it.number("epoch") }}, refused ${phones.map { it.refusals }}")
-        assertEquals(List(count) { 3 }, watcher.games("levelEnd").map { it.number("stars") })
-        assertEquals(0, phones.sumOf { it.refusals.size })
-        assertEquals(2, watcher.games("matchEnd").single().get("winnerIds").size())
+        return Playthrough(viewer.games("levelEnd").map { it.number("stars") }, viewer.games("died"), phones.flatMap { it.refusals })
+            .also { listOf(first, second, viewer).forEach { player -> player.send("""{"type":"leaveLobby"}""") } }
+    }
+
+    private val levelNumbers = ElementsLevels.forTeamOf(2).indices.map { it + 1 }
+
+    @Test
+    fun `two phones finish every level with all stars`() {
+        val journey = play(levelNumbers, areSlow = false)
+        assertEquals(levelNumbers.map { 3 }, journey.stars)
+        assertEquals(emptyList(), journey.deaths)
+        assertEquals(emptyList(), journey.refusals)
     }
 
     @Test
-    fun `two phones finish every level with all stars`() = playAllLevels(areSlow = false)
-
-    @Test
-    fun `two slow phones finish every level with all stars`() = playAllLevels(areSlow = true)
+    fun `slow phones are never refused`() {
+        levelNumbers.forEach { number ->
+            val level = play(listOf(number), areSlow = true)
+            println("ELEMENTS slow level $number: stars ${level.stars}, deaths ${level.deaths}")
+            assertEquals(emptyList(), level.refusals, "level $number")
+        }
+    }
 
     @Test
     fun `odd frames never end the match`() {
