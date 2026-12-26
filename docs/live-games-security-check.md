@@ -70,3 +70,16 @@ LOW, left as it is: a changed app can never report a crash and claim coins up to
 
 Also seen, older than the live games: comments in `SecurityConfig` explain why `/chefdev.html` and some dispatcher types are open.
 Listed because every opening that needs a comment should be looked at once by the owner.
+
+## Street race, Blackjack, Fire & Water (2026-12-26)
+
+Read in the same way; each has a hostile-frame test (6,000 frames). Game frames never name who acts or for which team: the seat and its team come from the connection.
+
+| Severity | Where | What | State |
+|---|---|---|---|
+| MEDIUM | Street race `drive` | Every frame allowed 5 m extra, so many small steps added up to any speed; a silent phone could never lose its last life | Fixed, `LiveRacerTest` |
+| LOW | Blackjack `bet` | Every change of a bet sent the whole table to everybody | Fixed: only to the own phone, `LiveBlackjackTest` |
+| LOW | Fire & Water takeover | Whoever took over a seat inherited the wish to give up of the player before | Fixed, `LiveElementsTest` |
+| LOW | Street race, Fire & Water | The own car or figure is the phone's: a changed app can leave out own crashes and deaths, or walk through walls at 25 fields a second | Accepted: no highscores |
+
+Fire & Water: gems, levers and doors have to be reachable from the last place and belong to the own element; frames of the other team's world can't be sent at all. Skipping levels gives no lead in a race.

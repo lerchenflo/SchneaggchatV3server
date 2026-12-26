@@ -131,7 +131,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'RACER_LIVE', 'BLACKJACK_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'RACER_LIVE', 'BLACKJACK_LIVE', 'ELEMENTS_LIVE'], 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -2076,6 +2076,54 @@ def blackjack(host, second, watcher):
     check(ends[0] and rounds and {p['userId']: p['chips'] for p in ends[0]['places']} == {s['userId']: s['chips'] for s in rounds[max(rounds)]['seats']}, 'blackjack: the chips of the last round count')
 
 
+def elements(host, second, watcher):
+    """Two people through three levels; the places are not walked, the server only checks what can be reached in the time."""
+    for player in (host, second, watcher):
+        player.connect()
+    make_lobby(host, second)
+    host.socket.send(type='setGame', gameId='ELEMENTS_LIVE')
+    lobby = host.wait_lobby(lambda l: l['gameId'] == 'ELEMENTS_LIVE')
+    watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
+    host.wait_lobby(lambda l: len(l['members']) == 3)
+    first = start(host, second, first='level')[0]
+    check(first and first['number'] == 1 and first['levels'] == 3 and first['level']['rows'] and first['level']['name']['de'], 'elements: the first level', first)
+    if not first:
+        return
+    equal(sorted(f['element'] for f in first['figures']), ['FIRE', 'WATER'], 'elements: one is fire, one is water')
+    time.sleep(max(0, first['startsAt'] / 1000 - time.time()) + .3)
+    rows = first['level']['rows']
+    row = next(i for i, text in enumerate(rows) if '1' in text)
+    place = dict(x=rows[row].index('1') + 1.0, y=row + 1.0, vx=7, vy=0, isGrounded=True, onLift=None, box=None)
+    fire, water = ((host, second) if first['figures'][0]['userId'] == host.id else (second, host)) if first['figures'][0]['element'] == 'FIRE' else ((second, host) if first['figures'][0]['userId'] == host.id else (host, second))
+    fire.game(t='moves', epoch=1, at=int(time.time() * 1000), **place)
+    moved = watcher.wait_game('moved', 5)
+    check(moved and moved['figures'][0]['userId'] == fire.id and moved['figures'][0]['x'] == place['x'], 'elements: everybody sees where somebody is', moved)
+    equal(watcher.ask_game(t='door', epoch=1, isInside=True), 'NOT_PLAYER', 'elements: a spectator has no figure')
+    equal(water.ask_game(t='gem', epoch=1, id=99), 'OUT_OF_REACH', 'elements: a gem that is not there')
+    fire.game(t='died', epoch=1, at=int(time.time() * 1000), cause='WATER')
+    check(second.wait_game('died', 5, userId=fire.id), 'elements: everybody sees who died')
+    again = watcher.wait_game('restart', 5)
+    check(again and again['epoch'] == 2 and again['deaths'] == 1, 'elements: the level starts again', again)
+    second.connect()
+    snapshot = second.wait_game('snapshot', 5)
+    check(snapshot and snapshot['level']['epoch'] == 2 and snapshot['deaths'] == 1, 'elements: who comes back sees the level as it is', snapshot)
+    epoch, starts = 2, again['startsAt'] if again else first['startsAt']
+    for number in (1, 2, 3):
+        time.sleep(max(0, starts / 1000 - time.time()) + 2)
+        for player in (host, second):
+            player.game(t='door', epoch=epoch, isInside=True)
+        end = watcher.wait_game('levelEnd', 5, epoch=epoch)
+        check(end and end['stars'] >= 1 and (end['nextAt'] is None) == (number == 3), f'elements: level {number} is finished', end)
+        if number < 3:
+            following = watcher.wait_game('level', 15, number=number + 1)
+            check(following and following['epoch'] == epoch + 1, f'elements: level {number + 1} comes by itself', following)
+            if not following:
+                return
+            epoch, starts = following['epoch'], following['startsAt']
+    ends = [p.wait_game('matchEnd', 10) for p in (host, second, watcher)]
+    check(ends[0] and all(e == ends[0] for e in ends) and sorted(ends[0]['winnerIds']) == sorted([host.id, second.id]), 'elements: both win', ends)
+
+
 def racer(driver, watcher):
     """One person alone drives 3 km at the lowest speed; the server sends the traffic and stops what is not possible."""
     for player in (driver, watcher):
@@ -2143,14 +2191,14 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 174)]
+    names = [f'live{i}' for i in range(1, 177)]
     users = create_users(*names)
     for _ in range(120):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (racer, 2), (blackjack, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (racer, 2), (blackjack, 3), (elements, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
 
     def run(part, own):
         try:
