@@ -91,3 +91,7 @@ Night and day of 2026-12-25 (nets grown to 128,256,128; 6.6 and 33.3 million rou
 - Day against today's player (`TarockBrain`): +45 ±8 / +8.2 ±1.0 / +21.8 ±3.2, with 0.07 ms a move instead of 3.3 ms. Against simple rules: +32.4 ±0.7 / +6.5 ±0.4 / +17.1 ±0.6.
 - It now bids all games, also the open ones and Zwiccolo. Weak spots: Solorufer (wins 43 to 49 %, loses points), Piccolo and Bettler without open cards (about even).
 - Levels: a random error on every guess, 0.3 of a game for medium and 0.8 for easy, a quarter of that for bids and announcements. The same error everywhere made easy bid far too high, because of many bids the one with the biggest error wins. Medium is about as strong as `TarockBrain` (0.35: -8 ±9, two and two).
+
+Second night, to 2026-12-26 (43.3 million more rounds, same size), two matches with different deals:
+- Against the net of the day: +2.2 ±2.0 / +1.15 ±0.6 / +2.2 ±1.2 and +3.8 ±1.6 / +1.5 ±0.6 / +2.6 ±1.0. More training still helps, but much less than before.
+- Better in the open games and Zwiccolo. Solorufer is about the same (wins 52 %, loses a little).
