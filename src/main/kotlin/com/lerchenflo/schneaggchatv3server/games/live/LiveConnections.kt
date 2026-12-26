@@ -19,7 +19,7 @@ class LiveConnections {
     fun add(connection: LiveConnection): Boolean {
         val isFull = greeted.size + waitingForHello.size >= LiveLimits.MAX_CONNECTIONS
         if (isFull && !isOnline(connection.userId)) return false
-        waitingForHello.put(connection.userId, connection)?.close(REPLACED)
+        waitingForHello.put(connection.userId, connection)?.close(REPLACED_BEFORE_HELLO)
         return true
     }
 
@@ -69,5 +69,8 @@ class LiveConnections {
         val TOO_MANY_FRAMES = CloseStatus(4003, "Too many frames")
         val RESTART: CloseStatus = CloseStatus.SERVICE_RESTARTED.withReason("The server restarts")
         val LOG_IN_AGAIN = CloseStatus(4004, "Connect again with a fresh token")
+
+        /** Most likely an own attempt that the phone gave up already, and no other device: the app just tries again. */
+        val REPLACED_BEFORE_HELLO = CloseStatus(4005, "Another connection came before the hello")
     }
 }

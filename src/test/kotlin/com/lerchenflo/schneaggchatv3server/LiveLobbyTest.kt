@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.FrameRateLimit
+import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
@@ -18,11 +19,14 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveD
 import com.lerchenflo.schneaggchatv3server.games.model.Game
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
+import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
+import org.springframework.web.socket.WebSocketSession
 import tools.jackson.databind.JsonNode
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
@@ -92,6 +96,15 @@ class LiveLobbyTest {
         assertEquals(listOf("TEST", "BIG"), welcome.get("games").toList().map { it.get("gameId").stringValue() })
         assertEquals(1, anna.all("online").size)
         assertEquals(1, anna.all("lobbies").size)
+    }
+
+    @Test
+    fun `a connection that never said hello is not told that there is another device`() {
+        val id = ObjectId()
+        val sessions = List(2) { mockk<WebSocketSession>(relaxed = true) { every { isOpen } returns true } }
+        sessions.forEach { world.connections.add(LiveConnection(id, null, it, DirectExecutor()) { world.time }) }
+        verify(exactly = 1) { sessions[0].close(LiveConnections.REPLACED_BEFORE_HELLO) }
+        verify(exactly = 0) { sessions[1].close(any()) }
     }
 
     @Test

@@ -126,13 +126,13 @@ Mappers go into `*Mapper.kt` files (house rule).
 
 - **Endpoint** `GET /gamews` (WebSocket). The handshake passes `JwtAuthFilter` like `/ws`: missing or dead token = 401 before the handler. The handler reads the user id from `session.principal.name` (Spring sets it from the authenticated request). If that turns out empty in step 2, a `HandshakeInterceptor` copies the id from `SecurityContextHolder` into the session attributes (still no import from `core`).
 - **Hello:** the client sends `hello` first. Wrong protocol: close 4001 ("update app"). No hello within 10 s: close 4002. Other frames before hello are ignored.
-- **One connection per user:** a new connection closes the old one with 4000 and takes over the lobby membership.
+- **One connection per user:** a new connection closes the old one with 4000 (4005 when that one never said `hello`) and takes over the lobby membership.
 - **Keepalive:** ping every 15 s, close when no pong for 40 s (own scheduler, same idea as `SocketConnectionHandler.keepaliveSweep`).
 - **Sends:** `ConcurrentWebSocketSessionDecorator`, send time limit 2 s, buffer 128 KB. A client that falls behind gets closed; in a round its snail gets a stand-in bot (D15).
 - **Frame limits:** text frames up to 4 KB (`session.textMessageSizeLimit`), bigger: close 1009 by the container. Rate limit per connection: 30 frames/s, burst 60; excess frames are dropped with one `error RATE_LIMITED` per second; 5 s of continuous excess: close 4003.
 - **Re-auth:** a connection older than 60 min is closed with 4004 while its user is not in a running round (client reconnects with a fresh token). Covers ended devices and logouts, since the game socket does not hear about them.
 - **Logging:** client mistakes are WARN at most (rate-limited per connection), never ERROR. The API test fails on unexpected ERROR lines.
-- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth, 1012 the server restarts (matches and lobbies are gone; connect again after a moment), 1013 the server is full, 4500 the app read too slowly or gave no pong.
+- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth, 4005 replaced before its `hello` (most likely an own attempt the phone gave up: just connect again), 1012 the server restarts (matches and lobbies are gone; connect again after a moment), 1013 the server is full, 4500 the app read too slowly or gave no pong.
 
 ---
 
