@@ -152,12 +152,11 @@ class ElementsTeam(
     private fun isEverybodyInDoor(): Boolean = seats.filterNot { it.isStone(now()) }.let { there -> there.isNotEmpty() && there.all { it.isInDoor } }
 
     private fun followWishes() {
-        val connected = seats.filter { it.isConnected }
-        if (connected.isNotEmpty() && connected.all { it.wantsAgain }) return startAgain()
-        // A short loss of the connection is no yes
-        val there = seats.filterNot { it.isStone(now()) }
-        if (there.isEmpty() || !there.all { it.givesUp }) return
-        val isIncomplete = there.size < seats.size
+        val awaited = seats.filter { it.isAwaited(now()) }
+        if (awaited.isEmpty()) return
+        if (awaited.all { it.wantsAgain }) return startAgain()
+        if (!awaited.all { it.givesUp }) return
+        val isIncomplete = awaited.size < seats.size
         when {
             !isIncomplete -> isOut = true
             outlet.maySkip(this) -> endLevel(isSkipped = true)

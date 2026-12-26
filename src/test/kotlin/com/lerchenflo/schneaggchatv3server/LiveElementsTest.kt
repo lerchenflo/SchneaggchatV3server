@@ -330,6 +330,22 @@ class LiveElementsTest {
     }
 
     @Test
+    fun `a short loss of the connection decides nothing, a long one lets the wish of the others through`() {
+        for ((wish, frame) in listOf("again" to "restart", "giveUp" to "levelEnd")) {
+            begin(anna, ben)
+            ben.disconnect()
+            anna.tell(wish, """"isWanted":true""")
+            world.pass(14_800)
+            assertEquals(0, anna.games(frame).size, wish)
+            world.pass(300)
+            assertEquals(1, anna.games(frame).size, wish)
+            assertEquals("RUNNING", anna.phase)
+            ben.connect()
+            listOf(ben, watcher, anna).forEach { it.send("""{"type":"leaveLobby"}""") }
+        }
+    }
+
+    @Test
     fun `a level that takes longer than ten minutes ends the match`() {
         begin(anna, ben)
         repeat(9) {

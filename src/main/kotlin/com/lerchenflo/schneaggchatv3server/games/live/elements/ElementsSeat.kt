@@ -60,7 +60,8 @@ class ElementsSeat(var userId: ObjectId, val element: ElementsElement) {
     /** Null while connected. */
     private var goneSince: Long? = null
 
-    val isConnected: Boolean get() = goneSince == null
+    /** A short loss of the connection: nothing gets decided without them. */
+    fun isAwaited(now: Long): Boolean = goneSince.let { it == null || now - it < AWAITED_MS }
 
     /** Gone for so long that the others go on without this figure. */
     fun isStone(now: Long): Boolean = goneSince.let { it != null && now - it >= STONE_AFTER_MS }
@@ -87,6 +88,7 @@ class ElementsSeat(var userId: ObjectId, val element: ElementsElement) {
     }
 
     private companion object {
+        const val AWAITED_MS = 15_000L
         const val STONE_AFTER_MS = 20_000L
     }
 }

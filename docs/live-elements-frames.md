@@ -43,8 +43,10 @@ All have `t` and `epoch`. `at` is the server time in ms at which it happened on 
 | `lever` | `id`, `at`, `isOn` | |
 | `died` | `at`, `cause` | `LAVA`, `WATER`, `THORNS`, `CURRENT`, `SLIME` |
 | `door` | `isInside` | at every change |
-| `again` | `isWanted` | when everybody who is connected wants it, the level starts again, no death |
-| `giveUp` | `isWanted` | when all want it: the match is over and nobody wins, in a race the other team wins. When somebody is a stone: the level is skipped without stars, in a race only once the other team has finished it |
+| `again` | `isWanted` | when all want it, the level starts again, no death |
+| `giveUp` | `isWanted` | when all want it: the match is over and nobody wins, in a race the other team wins. When somebody is missing: the level is skipped without stars, in a race only once the other team has finished it |
+
+Who lost the connection less than 15 s ago still counts for both wishes; after that, or after leaving, only the others do, and a wish they already have takes effect by itself.
 
 Errors: `OUT_OF_REACH` for a gem, lever or door that isn't there, is too far away or is another element's; `NOT_PLAYER` for who watches; `BAD_MESSAGE` for fields that are missing or wrong. A gem somebody else was faster at is no error: `taken` says who has it.
 
