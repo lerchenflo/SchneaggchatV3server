@@ -379,4 +379,34 @@ class LiveJassTest {
         assertNull(current!!.call("GEISS"))
         assertEquals("PLAYING", phase)
     }
+
+    private fun drops(cards: JsonNode): List<Any?> = cards.toList().map { card -> listOf("dropX", "dropY").map { name -> card.get(name).takeUnless { it.isNull }?.doubleValue() } }
+
+    private fun LivePlayer.playDropped(card: JsonNode, x: Double, y: Double) =
+        game("""{"t":"play","step":$step,"suit":"${card.text("suit")}","rank":"${card.text("rank")}","weis":false,"dropX":$x,"dropY":$y}""")
+
+    @Test
+    fun `a dropped card lies there for everybody, also in the pause and after a reconnect`() {
+        startMatch(humans = 4, settings = """"messyPile":true""")
+        assertNull(current!!.call(state.get("possibleCalls").get(0).stringValue()))
+        assertNull(current!!.run { playDropped(hand.get("playable").get(0), .5, -.25) })
+        assertNull(current!!.run { play(hand.get("playable").get(0)) })
+        assertNull(current!!.run { playDropped(hand.get("playable").get(0), 9.0, 0.0) })
+        val lying = listOf(listOf(.5, -.25), listOf(null, null), listOf(1.0, 0.0))
+        assertEquals(lying, drops(state.get("table")))
+        players[0].connect()
+        assertEquals(lying, drops(players[0].games("state").last().get("table")))
+        assertNull(current!!.run { play(hand.get("playable").get(0)) })
+        assertEquals("TRICK_DONE", phase)
+        assertEquals(lying.plusElement(listOf(null, null)), drops(state.get("table")))
+        assertEquals(drops(state.get("table")), drops(state.get("lastTrick").get("cards")))
+    }
+
+    @Test
+    fun `without a messy pile nobody hears where a card was dropped`() {
+        startMatch(humans = 4)
+        assertNull(current!!.call(state.get("possibleCalls").get(0).stringValue()))
+        assertNull(current!!.run { playDropped(hand.get("playable").get(0), .5, -.25) })
+        assertEquals(listOf<Any?>(listOf(null, null)), drops(state.get("table")))
+    }
 }

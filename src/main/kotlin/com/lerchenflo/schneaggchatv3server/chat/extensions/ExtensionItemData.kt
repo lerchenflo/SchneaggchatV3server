@@ -44,6 +44,8 @@ import kotlin.reflect.KClass
     JsonSubTypes.Type(value = ExtensionItemData.Quote::class,        name = "quote"),
     JsonSubTypes.Type(value = ExtensionItemData.RoutePoint::class,   name = "route_point"),
     JsonSubTypes.Type(value = ExtensionItemData.RoutePath::class,    name = "route_path"),
+    JsonSubTypes.Type(value = ExtensionItemData.Gift::class,         name = "gift"),
+    JsonSubTypes.Type(value = ExtensionItemData.GiftVote::class,     name = "gift_vote"),
 )
 sealed class ExtensionItemData {
 
@@ -176,7 +178,7 @@ sealed class ExtensionItemData {
         override fun validate(): List<String> = buildList {
             if (title.length > 100) add("title: length ${title.length} exceeds maximum 100")
             if (!isSettlement && title.isBlank()) add("title: required for an expense")
-            if (amountCents !in 0L..100_000_000L) add("amountCents: $amountCents is not within 0..100000000")
+            if (amountCents !in AMOUNT_CENTS) add("amountCents: $amountCents is not within 0..100000000")
             if (date < 0) add("date: must not be negative")
             if (shares.isEmpty() || shares.size > 100) add("shares: needs 1..100 participants")
             if (shares.values.any { it.weight !in 0..1000 }) add("shares: weight must be within 0..1000")
@@ -300,5 +302,56 @@ sealed class ExtensionItemData {
             ItemReference("fromItemId", fromItemId, RoutePoint::class),
             ItemReference("toItemId", toItemId, RoutePoint::class),
         )
+    }
+
+
+    /** GIFT_LIST: one item per present. Who added it is the item's `createdBy`. */
+    @TypeAlias("gift")
+    data class Gift(
+        val title: String,
+        val priceCents: Long? = null,             // estimated
+        val link: String? = null,
+        @get:JsonProperty("isImportant")
+        val isImportant: Boolean = false,         // for the birthday person
+    ) : ExtensionItemData() {
+        override val extensionType get() = ChatExtensionType.GIFT_LIST
+
+        override fun validate(): List<String> = buildList {
+            if (title.isBlank() || title.length > 100) add("title: must be 1..100 chars")
+            priceCents?.let { if (it !in AMOUNT_CENTS) add("priceCents: $it is not within 0..100000000") }
+            link?.let { if (it.length > 2_000 || !it.matches(WEB_LINK)) add("link: must be a http(s) address of at most 2000 chars") }
+        }
+
+        override fun referencedUserIds() = emptySet<String>()
+    }
+
+
+    /**
+     * GIFT_LIST: the item's `createdBy` helps to pay for the present [giftId]. An own item per person,
+     * so nobody gets lost when two join at once. Not cascaded: deleting the present leaves it dangling.
+     */
+    @TypeAlias("gift_vote")
+    data class GiftVote(
+        val giftId: String,
+        val boughtAt: Long? = null,               // this person bought it
+        val paidCents: Long? = null,              // the real price
+    ) : ExtensionItemData() {
+        override val extensionType get() = ChatExtensionType.GIFT_LIST
+
+        override fun validate(): List<String> = buildList {
+            if (!ValidationUtils.validateObjectId(giftId)) add("giftId: invalid id")
+            boughtAt?.let { if (it < 0) add("boughtAt: must not be negative") }
+            paidCents?.let { if (it !in AMOUNT_CENTS) add("paidCents: $it is not within 0..100000000") }
+        }
+
+        override fun referencedUserIds() = emptySet<String>()
+
+        override fun referencedItems() = listOf(ItemReference("giftId", giftId, Gift::class))
+    }
+
+
+    private companion object {
+        val AMOUNT_CENTS = 0L..100_000_000L
+        val WEB_LINK = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE)
     }
 }

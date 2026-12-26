@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessRegionService
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessService
@@ -44,15 +45,18 @@ class SchneaggguessLiveDefinition(
         listed = Listed(schneaggguessService.listedRegions().map { it.id }, now())
     }
 
+    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+
     override fun settings(): List<SettingSpec> {
         val regionIds = listed.regionIds
         return listOf(
             SettingSpec.choice("mode", GuessMode.entries.map { it.name }, GuessMode.POINTS.name, resetsReady = true),
             SettingSpec.choice("region", regionIds, DAILY_REGION_ID.takeIf { it in regionIds } ?: regionIds.firstOrNull().orEmpty(), resetsReady = true),
-            SettingSpec.choice("roundSeconds", listOf("30", "60", "90", "120"), "60", resetsReady = false),
+            SettingSpec.choice("roundSeconds", listOf("10", "20", "30", "60", "90", "120"), "30", resetsReady = false),
             SettingSpec.bool("rush", default = false, resetsReady = false),
             SettingSpec.bool("livePins", default = true, resetsReady = false),
             botCountSetting(maxPlayers),
+            joinRunningSetting(),
         )
     }
 

@@ -1,5 +1,5 @@
 # Compose files hardened - Plan
-Status: in progress · Date: 2026-12-24
+Status: done · Date: 2026-12-24
 
 ## Goal
 A mistake or a hole in one container must not open the whole database. Source: security review 2026-12-24, user chose it as the next item.
@@ -34,8 +34,8 @@ New in `.env`: `MONGODB_APP_USERNAME`, `MONGODB_APP_PASSWORD`. `SPRING_DATA_MONG
 
 ## Steps
 1. ✅ Repo: both compose files, `.env.example`, `README.md` (steps for a host), `Todo.md` (release checklist). 5 files. Check: `docker compose config` for both files; in throwaway containers create the user with exactly the command from the README on a MongoDB with login, start the server with it, register and log in, and prove that the user can't read other databases.
-2. Test server: the user follows the steps. Check: app works, `backup.sh` works, monitoring shows real client addresses.
-3. Production: the same, with the public release at the latest.
+2. ✅ (user, 2026-12-24) Test server: the user follows the steps. Check: app works, `backup.sh` works, monitoring shows real client addresses.
+3. ✅ (user, 2026-12-24) Production: the same, with the public release at the latest.
 
 ## Steps on a host
 README, "MongoDB user of the app" (command tested 2026-12-24 with MongoDB 9.0.2 and the server image).
@@ -46,6 +46,6 @@ README, "MongoDB user of the app" (command tested 2026-12-24 with MongoDB 9.0.2 
 - A backup made after the change can be read.
 
 ## Open points
-- MongoDB version on both hosts (decision 5).
+- MongoDB version on both hosts (decision 5): settled 2026-12-24, both run 9.0.
 - The compose file on a host differs from the repo (user 2026-12-24): other published ports, MongoDB port already closed, database page with login, `RATE_LIMIT_TRUSTED_PROXIES` without a default. The repo file should become the same as the real one, so that both can be compared.
 - Decision 7: `RATE_LIMIT_TRUSTED_PROXIES` is set on production (private ranges); narrowing it to the Nginx machine is up to the user.

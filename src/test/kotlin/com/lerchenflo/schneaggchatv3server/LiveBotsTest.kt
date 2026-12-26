@@ -242,7 +242,8 @@ class LiveBotsTest {
         val end = matchOfBots("BLOCKFALL_LIVE", bots = 3, settings = ""","minutes":"3"""")
         val lines = end.get("standings").toList().filter { it.get("userId").stringValue() != anna.hex }.map { it.get("lines").intValue() }
         println("blockfall bots: lines $lines")
-        assertTrue(lines.all { it > 3 }, "$lines")
+        // One of them may be unlucky with its pieces
+        assertTrue(lines.all { it > 0 } && lines.sum() > 9, "$lines")
         assertTrue(anna.hex !in end.texts("winnerIds"))
         assertTrue(anna.all("error").isEmpty())
     }

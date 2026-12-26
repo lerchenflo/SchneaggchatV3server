@@ -6,7 +6,7 @@ to fill a lobby with players:
   live_client.py --port 18090 --password PW --users night2,night3 --join LOBBY_ID      joins a lobby, gets ready, plays
   live_client.py --port 18090 --password PW --users night1,night2 --create [--mode DUEL] [--region AT-8]
                                                                   [--public] [--skill 0.8] [--wait 60]
-  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, SALT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE
+  live_client.py ... --users night1,night2 --create --game TIC_TAC_TOE_LIVE      or FOUR_IN_A_ROW_LIVE, ODD_ONE_OUT_LIVE, BOOM_GRID_LIVE, TOWER_LIVE, WHO_WROTE_IT_LIVE, MAZE_LIVE, CHESS_LIVE, SALT_LIVE, YATZI_LIVE, UNDERCOVER_LIVE, SCHNEAGG_IO, JASS_LIVE, SCHNEAGGO_LIVE
 
 With --create the first user makes the lobby (FRIENDS unless --public), prints its id, and starts the
 match once everybody in it is ready; --wait gives people in the app that many seconds to join.
@@ -194,10 +194,11 @@ class Player:
 
     def wait_lobby(self, test, timeout=10):
         """Waits until a lobby state passes the test; looks at the newest one first."""
+        seen = len(self.socket.frames)
         newest = self.lobby()
         if newest and test(newest):
             return newest
-        return self.socket.wait(lambda f: f['type'] == 'lobby' and test(f), timeout, start=len(self.socket.frames))
+        return self.socket.wait(lambda f: f['type'] == 'lobby' and test(f), timeout, start=seen)
 
 
 def place_of(photo, skill):
@@ -320,22 +321,22 @@ def boom_ring(tile):
 
 def play_boom_match(player):
     """Chooses random allowed moves and bombs, sometimes twice, until the match ends; the matchEnd payload, None when it stopped."""
-    seen, played = match_frames(player), 0
+    seen, played = match_frames(player), (0, 0)
     while True:
-        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played)
-                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 60, seen)
+        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'turnStart' and (f['payload']['round'], f['payload']['turn']) > played)
+                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > (0, 0), 60, seen)
         if frame is None or frame['type'] == 'lobby':
             return None
         start = frame['payload']
         if start['t'] == 'matchEnd':
             return start
-        played = start['round']
+        played = start['round'], start['turn']
         me = next(p for p in start['players'] if p['userId'] == player.id)
         tiles = [tile for tile in range(36) if boom_ring(tile) >= start['rings']]
         moves = [t for t in tiles if abs(t // 6 - me['tile'] // 6) + abs(t % 6 - me['tile'] % 6) == 1] if me['isAlive'] else []
         time.sleep(max(0, start['startsAt'] / 1000 - time.time()) + random.uniform(.05, 1))
         for _ in range(random.randint(1, 2)):
-            player.game(t='choose', round=played, move=random.choice(moves + [None]), bomb=random.choice(tiles))
+            player.game(t='choose', round=played[0], turn=played[1], move=random.choice(moves + [None]), bomb=random.choice(tiles))
 
 
 def play_tower_match(player, off=lambda: random.uniform(-14, 14), line=0.0):
@@ -387,20 +388,76 @@ def play_who_match(player, think=(.5, 3)):
         player.game(t='assign', round=played, guesses=dict(zip(texts, random.sample(others, len(others)))), isDone=True)
 
 
-def play_maze_match(player, think=(.1, .5)):
-    """Turns at random in every round until the match ends; the matchEnd payload, None when it stopped."""
-    seen, played = match_frames(player), 0
-    while True:
-        frame = player.socket.wait(lambda f: f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'roundStart' and f['payload']['round'] > played)
-                                   or f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0, 60, seen)
-        if frame is None or frame['type'] == 'lobby':
-            return None
-        if frame['payload']['t'] == 'matchEnd':
-            return frame['payload']
-        played, ends_at = frame['payload']['round'], frame['payload']['endsAt'] / 1000
-        time.sleep(max(0, frame['payload']['startsAt'] / 1000 - time.time()))
-        while time.time() < ends_at and player.wait_game('roundEnd', random.uniform(*think), start=seen, round=played) is None:
-            player.game(t='turn', round=played, direction=random.choice(('UP', 'DOWN', 'LEFT', 'RIGHT')))
+class Feet:
+    """Walks from tile to tile like the app does, by itself, and reports where it is every 50 ms."""
+
+    def __init__(self, player, columns):
+        self.player, self.columns = player, columns
+        self.x = self.y = self.put = 0
+        self.free_at = float('inf')
+
+    def place(self, put):
+        self.x, self.y, self.put, self.free_at = put['x'], put['y'], put['number'], put['at'] / 1000
+
+    def tile(self):
+        return round(self.y) * self.columns + round(self.x) % self.columns
+
+    def step(self, tile, seconds_per_tile):
+        """To the middle of a neighbour, also through a tunnel."""
+        row, column = divmod(tile, self.columns)
+        if abs(column - self.x) > self.columns / 2:
+            column += self.columns if column < self.x else -self.columns
+        from_x, from_y = self.x, self.y
+        began, seconds = time.time(), math.hypot(column - from_x, row - from_y) * seconds_per_tile
+        while seconds:
+            time.sleep(.05)
+            part = min(1, (time.time() - began) / seconds)
+            x = from_x + (column - from_x) * part
+            self.x, self.y = (x + .5) % self.columns - .5, from_y + (row - from_y) * part
+            self.player.game(t='move', x=round(self.x, 2), y=round(self.y, 2), put=self.put)
+            if part == 1:
+                break
+
+
+def play_maze_match(player):
+    """Walks at random in every round until the match ends; the matchEnd payload, None when it stopped."""
+    read, feet, own, scared_until = match_frames(player), Feet(player, 19), None, 0
+    until = time.time() + 900
+
+    def look():
+        nonlocal read, own, scared_until
+        frames = player.socket.frames
+        while read < len(frames):
+            frame = frames[read]
+            read += 1
+            if frame['type'] == 'lobby' and frame['phase'] == 'LOBBY' and own:
+                return {'t': 'stopped'}
+            p = frame['payload'] if frame['type'] == 'game' else {'t': None}
+            if p['t'] in ('roundStart', 'snapshot'):
+                own = next(a for a in p['actors'] if a['userId'] == player.id)
+                look.maze, feet.free_at = ''.join(p['maze']), float('inf')
+            elif p['t'] == 'put':
+                feet.place(p)
+            elif p['t'] == 'power':
+                scared_until = p['until'] / 1000
+            elif p['t'] == 'roundEnd' or p['t'] == 'caught' and p['id'] == own['id']:
+                feet.free_at = float('inf')
+            elif p['t'] == 'matchEnd':
+                return p
+        return None
+
+    while time.time() < until:
+        end = look()
+        if end:
+            return end if end['t'] == 'matchEnd' else None
+        if time.time() < feet.free_at:
+            time.sleep(.05)
+            continue
+        row, column = divmod(feet.tile(), 19)
+        ways = [r * 19 + c % 19 for r, c in ((row - 1, column), (row + 1, column), (row, column - 1), (row, column + 1))]
+        is_open = lambda tile: look.maze[tile] not in '#=' or look.maze[tile] == '=' and not own['isRunner'] and tile < feet.tile()
+        feet.step(random.choice([tile for tile in ways if is_open(tile)]), .19 if own['isRunner'] else .32 if time.time() < scared_until else .2)
+    return None
 
 
 def play_chess_match(player, think=(.5, 3), max_moves=None):
@@ -432,10 +489,9 @@ def play_chess_match(player, think=(.5, 3), max_moves=None):
 class SaltEyes:
     """What one player of "Salz!" knows from the frames: the farm, who is where, the own tasks."""
     COLUMNS = 27
-    WAYS = {'UP': -COLUMNS, 'DOWN': COLUMNS, 'LEFT': -1, 'RIGHT': 1}
 
     def __init__(self, player, seen):
-        self.player, self.read = player, seen
+        self.player, self.read, self.feet = player, seen, Feet(player, self.COLUMNS)
         self.phase, self.places, self.end, self.start, self.voted = None, {}, None, None, False
         self.tasks, self.partners, self.alive, self.is_out, self.salt_at, self.starts_at = [], [], [], False, None, 0
 
@@ -453,15 +509,17 @@ class SaltEyes:
         if kind in ('start', 'snapshot'):
             self.start, self.phase, self.starts_at = p, p.get('phase', 'PLAY'), p['startsAt']
             self.me = next(x['id'] for x in p['players'] if x['userId'] == self.player.id)
-            self.places = {x['id']: x['tile'] for x in p['players'] if x['tile'] is not None}
+            self.places = {x['id']: (x['x'], x['y']) for x in p['players'] if x['x'] is not None}
             self.tasks = [t['station'] for t in p['tasks'] if not t['isDone']]
             self.partners, self.alive, self.salt_at = p['partnerIds'], [x['id'] for x in p['players']], p['saltAt']
         if kind == 'back':
             self.phase, self.starts_at, self.salt_at, self.voted = 'PLAY', p['startsAt'], p['saltAt'], False
-            self.places = {x['id']: x['tile'] for x in p['players']}
-        for step in p.get('steps', ()):
-            self.places[step['id']] = step['to']
-        if kind == 'gone':
+            self.places = {x['id']: (x['x'], x['y']) for x in p['players']}
+        for snail in p.get('snails', ()):
+            self.places[snail['id']] = (snail['x'], snail['y'])
+        if kind == 'put':
+            self.feet.place(p)
+        elif kind == 'gone':
             for i in p['ids']:
                 self.places.pop(i, None)
         elif kind == 'taskDone':
@@ -481,16 +539,15 @@ class SaltEyes:
         return ''.join(self.start['map']).index(str(char))
 
     def way_to(self, target):
-        """The next direction, None when already there."""
-        farm, here = ''.join(self.start['map']), self.places[self.me]
+        """The next tile, None when already there."""
+        farm, here = ''.join(self.start['map']), self.feet.tile()
         found, waiting = {target: None}, [target]
         for tile in waiting:
             if tile == here:
                 return found[here]
-            for name, back in (('UP', 'DOWN'), ('DOWN', 'UP'), ('LEFT', 'RIGHT'), ('RIGHT', 'LEFT')):
-                other = tile + self.WAYS[name]
+            for other in (tile - self.COLUMNS, tile + self.COLUMNS, tile - 1, tile + 1):
                 if farm[other] != '#' and other not in found:
-                    found[other] = back
+                    found[other] = tile
                     waiting.append(other)
 
     def go_to(self, target, seconds=20):
@@ -500,21 +557,21 @@ class SaltEyes:
             self.look()
             if self.end or self.phase != 'PLAY':
                 return False
+            if time.time() < self.feet.free_at:
+                time.sleep(.05)
+                continue
             way = self.way_to(target)
-            self.player.game(t='walk', direction=way)
             if way is None:
-                time.sleep(.4)
                 return True
-            time.sleep(.1)
+            self.feet.step(way, .21)
             self.salt_somebody()
         return False
 
     def salt_somebody(self):
         if self.salt_at is None or self.is_out or time.time() * 1000 < self.salt_at:
             return
-        row, column = divmod(self.places[self.me], self.COLUMNS)
-        for i, tile in self.places.items():
-            if i != self.me and i not in self.partners and math.hypot(tile // self.COLUMNS - row, tile % self.COLUMNS - column) <= 1:
+        for i, (x, y) in self.places.items():
+            if i != self.me and i not in self.partners and math.hypot(x - self.feet.x, y - self.feet.y) <= 1:
                 self.player.game(t='salt', id=i)
                 self.salt_at += 1000  # not again before the answer is there
                 return
@@ -912,6 +969,37 @@ def play_swipe_match(player, react=lambda: random.uniform(.3, .6), last_right_ro
             player.game(t='swipe', round=played, directions=swipes, reactionMillis=int(reaction * 1000))
 
 
+def play_schneaggo_match(player, think=(.3, 1)):
+    """Plays Schneaggo with random cards, mostly calls out the last one, throws in and catches when it can; the matchEnd payload, None when it stopped."""
+    seen, played = match_frames(player), 0
+
+    def is_mine(hand):
+        return hand['step'] > played and (hand['playable'] or hand['throwable'] or hand['canDraw'] or hand['canPass'])
+    while True:
+        frame = player.socket.wait(lambda f: (f['type'] == 'game' and (f['payload']['t'] == 'matchEnd' or f['payload']['t'] == 'hand' and is_mine(f['payload'])))
+                                   or (f['type'] == 'lobby' and f['phase'] == 'LOBBY' and played > 0), 300, seen)
+        if frame is None or frame['type'] == 'lobby':
+            return None
+        hand = frame['payload']
+        if hand['t'] == 'matchEnd':
+            return hand
+        played = hand['step']
+        time.sleep(random.uniform(*think))
+        seats = next(s['seats'] for s in reversed(player.games('state')) if s['step'] == played)
+        for seat in seats:
+            if seat['isCatchable'] and seat['userId'] != player.id:
+                player.game(t='catch', seat=seat['seat'])
+        if hand['canCall'] and random.random() < .8:
+            player.game(t='call')
+        others = [s['seat'] for s in seats if s['userId'] != player.id]
+        if hand['playable']:
+            player.game(t='play', step=played, cardId=random.choice(hand['playable']), color=random.choice(['ORANGE', 'TEAL', 'PURPLE', 'PINK']), targetSeat=random.choice(others))
+        elif hand['throwable']:
+            player.game(t='throwIn', step=played, cardId=hand['throwable'][0])
+        else:
+            player.game(t='draw' if hand['canDraw'] else 'pass', step=played)
+
+
 def play_io_match(player, think=(.3, 1.2), extra_chance=0):
     """Drives around in Schneagg.io until the match ends: small loops, so some land is won; the matchEnd payload, None when it stopped.
     With [extra_chance] it tries to use an extra after a turn, whether it holds one or not."""
@@ -1027,6 +1115,8 @@ def main():
             ends[player.name] = play_tarock_match(player)
         elif player.lobby()['gameId'] == 'SWIPE_LIVE':
             ends[player.name] = play_swipe_match(player)
+        elif player.lobby()['gameId'] == 'SCHNEAGGO_LIVE':
+            ends[player.name] = play_schneaggo_match(player)
         elif player.lobby()['gameId'] == 'SCHNEAGG_IO':
             ends[player.name] = play_io_match(player)
         else:

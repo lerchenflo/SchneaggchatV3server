@@ -1,10 +1,21 @@
-package com.lerchenflo.schneaggchatv3server.games.live.tarock
+package com.lerchenflo.schneaggchatv3server.cardai
 
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.DoubleTarget
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.PAGAT
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TAROCK_SEATS
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBonus
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockCard
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockKind
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockPhase
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockRound
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockSeatView
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.resultOf
 import kotlin.random.Random
 
 /**
  * Decides for a computer player: deals the cards it can't see at random, plays the round to its end for every
- * option and takes what brought the most on average. Slow, so it must not run under a lock.
+ * option and takes what brought the most on average. Was the computer player before the trained one, now an opponent in the training and the arena.
  */
 class TarockBrain(private val random: Random) {
 

@@ -1,10 +1,13 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.blockfall.BlockfallLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.drawguess.DrawGuessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
+import com.lerchenflo.schneaggchatv3server.games.live.rodeo.RodeoLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.fourinarow.FourInARowLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.tictactoe.TicTacToeLiveDefinition
@@ -84,6 +87,49 @@ class LiveHostileInputTest {
         )
     }
 
+    @Test
+    fun `draw and guess`() = DrawGuessLiveDefinition().let { game ->
+        val color = numbers("color", 0..11)
+        attack(
+            game, { game.now = it }, 3, "turnStart",
+            HostileFrame("choose", field("turn"), numbers("index", 0..2)),
+            HostileFrame(
+                "draw", field("turn"), numbers("id", 1..40), texts("kind", "PEN", "PEN", "LINE", "OVAL"), numbers("color", 0..12), "width" to { listOf(6, 12, 24, 48) },
+                "isFilled" to { listOf(false, false, true) }, "points" to { listOf("[1,2,3,4]", "[0,0,1000,750]", "[5,5]") },
+            ),
+            HostileFrame("undo", field("turn")), HostileFrame("clear", field("turn")), HostileFrame("paper", field("turn"), color),
+            HostileFrame("guess", field("turn"), texts("text", "a", "ßßß", "\\uD83D\\uDE00")), HostileFrame("like", field("turn")),
+        )
+    }
+
+    @Test
+    fun rodeo() = RodeoLiveDefinition().let { game ->
+        attack(
+            game, { game.now = it }, 3, "start",
+            HostileFrame(
+                "ride", numbers("score", 0..200), numbers("distance", 0..2000), numbers("height", 0..40), texts("ride", "HORSE", "FOOT", "MINE_CART"),
+                numbers("wounds", 0..4), numbers("gap", 0..45),
+            ),
+            HostileFrame("charge", numbers("number", 1..3)), HostileFrame("struck", numbers("id", 1..3)),
+            HostileFrame("attack", "targetId" to { state -> state.get("riders").toList().map { it.get("userId") } }),
+        )
+    }
+
+    @Test
+    fun runner() = RunnerLiveDefinition().let { game ->
+        lateinit var clock: () -> Long
+        val at: Pair<String, (JsonNode) -> List<Any?>> = "at" to { listOf(clock()) }
+        val epoch = numbers("epoch", 0..3)
+        val id = numbers("id", 1..120)
+        attack(
+            game, { clock = it; game.now = it }, 3, "start",
+            HostileFrame("move", numbers("number", 1..200), epoch, at, texts("kind", "LANE", "JUMP", "DUCK"), numbers("lane", 0..4)),
+            HostileFrame("hit", epoch, at, id), HostileFrame("slip", epoch, at, id), HostileFrame("take", id),
+            HostileFrame("coins", "ids" to { listOf("[1,2,3]", "[40,41,41]", "[]") }), HostileFrame("push", texts("side", "LEFT", "RIGHT"), at), HostileFrame("use", at),
+            settings = """{"mode":"POINTS"}""",
+        )
+    }
+
     /** Whatever is in a lobby frame: it is carried out or refused, nothing else. */
     @Test
     fun `lobby frames`() {
@@ -103,6 +149,7 @@ class LiveHostileInputTest {
             "setVisibility" to listOf(visibility), "setGame" to listOf(game),
             "setSettings" to listOf("settings" to { listOf("{\"zone\":\"OFF\"}", "{\"zone\":true}", "{\"rounds\":\"10\"}", "{\"x\":\"y\"}", "{\"teams\":\"\"}") }),
             "setTeam" to listOf(team), "assignTeam" to listOf(id, team), "shuffleTeams" to emptyList(), "setReady" to listOf("ready" to { listOf("true", "false") }),
+            "setLook" to listOf("model" to { listOf("0", "7") }, "paint" to { listOf("0", "99") }),
             "setRole" to listOf("role" to { listOf("\"PLAYER\"", "\"SPECTATOR\"") }), "invite" to listOf(id, "message" to { listOf("\"hi\"") }),
             "answerInvite" to listOf(lobby, "accept" to { listOf("true", "false") }), "kick" to listOf(id), "voteKick" to listOf(id, "vote" to { listOf("true", "false") }), "suggestGame" to listOf(game), "chat" to listOf("text" to { listOf("\"hi\"", "\"\"") }),
             "start" to emptyList(), "cancelStart" to emptyList(), "toLobby" to emptyList(), "rematch" to emptyList(), "hello" to listOf("protocol" to { listOf("1") }),

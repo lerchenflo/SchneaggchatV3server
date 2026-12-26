@@ -2,9 +2,11 @@ package com.lerchenflo.schneaggchatv3server.games.live.chess
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.TAKEOVER_TURN_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.humanMillis
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
@@ -157,6 +159,13 @@ class ChessMatch(
         context.send(userId, state())
     }
 
+    override val botSeats: List<BotSeat> get() = context.botSeats(seats.sortedByDescending { it.wins }.map { it.userId })
+
+    override fun onSeatTaken(userId: ObjectId) {
+        val seat = current
+        if (roundOver == null && seat.userId == userId) seat.clockMillis += (TAKEOVER_TURN_MS - clockOf(seat)).coerceAtLeast(0)
+    }
+
     // ── Games ──
 
     override fun tick(nowMillis: Long) {
@@ -211,7 +220,7 @@ class ChessMatch(
 
     private fun finish(winner: Seat?, reason: EndReason, roundReason: ChessEndReason?) {
         val matchEnd = ChessFrame.MatchEnd(winner?.userId?.toHexString(), reason, roundReason, seatStates())
-        context.finish(matchEnd)
+        context.finish(matchEnd, listOfNotNull(matchEnd.winnerId))
     }
 
     // ── Bots ──

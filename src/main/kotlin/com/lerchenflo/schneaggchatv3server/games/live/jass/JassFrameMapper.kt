@@ -1,12 +1,14 @@
 package com.lerchenflo.schneaggchatv3server.games.live.jass
 
-fun JassRound.lastTrickFrame(): JassFrame.Trick? =
-    tricks.lastOrNull()?.let { JassFrame.Trick(playedCards(it.cards, it.leader), it.winner) }
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrops
 
-fun JassRound.tableFrame(): List<JassFrame.PlayedCard> = playedCards(table, leader)
+fun JassRound.lastTrickFrame(drops: CardDrops<JassCard>): JassFrame.Trick? =
+    tricks.lastOrNull()?.let { JassFrame.Trick(playedCards(it.cards, it.leader, drops), it.winner) }
 
-private fun JassRound.playedCards(cards: List<JassCard>, leader: Int) =
-    cards.mapIndexed { index, card -> JassFrame.PlayedCard((leader + index) % hands.size, card) }
+fun JassRound.tableFrame(drops: CardDrops<JassCard>): List<JassFrame.PlayedCard> = playedCards(table, leader, drops)
+
+private fun JassRound.playedCards(cards: List<JassCard>, leader: Int, drops: CardDrops<JassCard>) =
+    cards.mapIndexed { index, card -> JassFrame.PlayedCard((leader + index) % hands.size, card, drops[card]?.x, drops[card]?.y) }
 
 fun JassRound.weisFrames(): List<JassFrame.Weis> = announced.map { said ->
     JassFrame.Weis(

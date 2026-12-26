@@ -27,19 +27,20 @@ class PathFinder(private val map: IoMap) {
      * straight on first: a fixed order would pull all bots to the same side of the map.
      */
     private fun search(start: Int, heading: Double, isOpen: (Int) -> Boolean, isGoal: (Int) -> Boolean): Int {
-        val directions = directionSteps.sortedBy { (angle, _) -> abs(Movement.angleBetween(heading, angle)) }.map { (_, step) -> step }
+        val directions = directionSteps.sortedBy { (angle, _) -> abs(Movement.angleBetween(heading, angle)) }.map { (_, step) -> step }.toIntArray()
         cameFrom.fill(UNSEEN)
         cameFrom[start] = start
+        if (isGoal(start)) return start
         open[0] = start
         var count = 1
         var next = 0
         while (next < count) {
             val index = open[next++]
-            if (isGoal(index)) return index
             for (direction in directions) {
                 val neighbour = index + direction
                 if (map.isBlocking(neighbour) || cameFrom[neighbour] != UNSEEN || !isOpen(neighbour)) continue
                 cameFrom[neighbour] = index
+                if (isGoal(neighbour)) return neighbour
                 open[count++] = neighbour
             }
         }

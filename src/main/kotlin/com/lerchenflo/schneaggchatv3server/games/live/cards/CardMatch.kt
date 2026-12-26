@@ -1,15 +1,17 @@
 package com.lerchenflo.schneaggchatv3server.games.live.cards
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LATE_INPUT_MS
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
+import com.lerchenflo.schneaggchatv3server.games.live.engine.TAKEOVER_TURN_MS
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
 import org.bson.types.ObjectId
 import kotlin.random.Random
 
 /** [userId] is null for a computer player. */
-class CardSeat(var index: Int, val userId: ObjectId?) {
+class CardSeat(var index: Int, var userId: ObjectId?) {
     var missedMoves = 0
 
     /** Missed too many moves: the computer plays until the person is back. */
@@ -121,7 +123,21 @@ abstract class CardMatch(
 
     private fun broadcastState() {
         context.broadcast(stateFrame())
-        seats.forEach { seat -> if (seat.userId != null && seat.presence.goneSince == null) context.send(seat.userId, handFrame(seat)) }
+        seats.forEach { seat -> seat.userId?.takeIf { seat.presence.goneSince == null }?.let { context.send(it, handFrame(seat)) } }
+    }
+
+    /** Null without teams. */
+    protected abstract fun teamOf(seat: CardSeat): Int?
+
+    protected abstract fun pointsOf(seat: CardSeat): Int
+
+    override val botSeats: List<BotSeat> get() = seats.filter { it.userId == null }.sortedByDescending(::pointsOf).map { seat ->
+        val team = teamOf(seat)
+        BotSeat(team, peopleInTeam = if (team == null) 0 else seats.count { it.userId != null && teamOf(it) == team }) { seat.userId = it }
+    }
+
+    override fun onSeatTaken(userId: ObjectId) {
+        if (currentSeat()?.userId == userId) phaseEndsAt = maxOf(phaseEndsAt, now() + TAKEOVER_TURN_MS)
     }
 
     // ── Time ──

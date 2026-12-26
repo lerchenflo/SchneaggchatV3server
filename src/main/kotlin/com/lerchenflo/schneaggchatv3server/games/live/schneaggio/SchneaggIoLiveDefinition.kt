@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BOT_COUNT_SETTING
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
@@ -7,6 +8,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.engine.wantedBots
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.springframework.core.annotation.Order
@@ -36,6 +38,14 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
         SettingSpec.bool("extras", default = true, resetsReady = false),
         SettingSpec.choice("mapSize", MapSize.entries.map { it.name }, MapSize.AUTO.name, resetsReady = true),
         botCountSetting(IoTuning.MAX_SLOTS, default = 3),
+        joinRunningSetting(),
+    )
+
+    /** Two equal teams when that is possible, otherwise everybody alone. */
+    override fun partySettings(players: Int): Map<String, Any> = mapOf(
+        "mode" to (if (players >= 4 && players % 2 == 0) IoMode.TEAMS else IoMode.SOLO).name,
+        "teamCount" to "2",
+        BOT_COUNT_SETTING to "0",
     )
 
     override fun settings(): List<SettingSpec> = specs

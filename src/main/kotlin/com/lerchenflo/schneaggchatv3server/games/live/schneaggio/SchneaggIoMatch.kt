@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
@@ -14,13 +15,14 @@ import kotlin.random.Random
 /** Plays one [SchneaggIoRound] after the other: the steering of the players goes in, what changed goes out. */
 class SchneaggIoMatch(
     private val context: LiveGameContext,
-    private val seats: List<IoSeat>,
+    seats: List<IoSeat>,
     private val settings: IoSettings,
     seed: Long,
     private val now: () -> Long,
 ) : LiveGame {
 
-    private val playerIds = seats.mapNotNull { it.userId }.toSet()
+    private var seats = seats
+    private val playerIds: Set<String> get() = seats.mapNotNull { it.userId }.toSet()
 
     /** Players without a connection: a bot steers for them. */
     private val gone = HashSet<String>()
@@ -93,6 +95,32 @@ class SchneaggIoMatch(
         round?.let { it.setStandIn(it.slotOf(player), isGone) }
     }
 
+    /** Of the running round, so nobody gets a snail that is out. */
+    override val botSeats: List<BotSeat> get() {
+        val current = round ?: return emptyList()
+        val people = current.slots.filterNot { it.isBot }.groupingBy { it.team }.eachCount()
+        return current.botSlotsByRank().map { bot ->
+            val team = bot.team.takeIf { settings.mode == IoMode.TEAMS }
+            BotSeat(team, peopleInTeam = people[team] ?: 0) { userId -> takeSnail(current, bot.slot, userId.toHexString()) }
+        }
+    }
+
+    /** Between two rounds the next map is already being made for the old seats. */
+    override val canTakeSeatNow: Boolean get() = round?.result == null && round != null
+
+    override val isStateForAllAfterTakeover = false
+
+    private fun takeSnail(current: SchneaggIoRound, slot: Int, player: String) {
+        seats = seats.mapIndexed { index, seat ->
+            when {
+                index == slot -> seat.copy(userId = player)
+                seat.userId == player -> seat.copy(userId = null)
+                else -> seat
+            }
+        }
+        current.giveBot(slot, player, now())
+    }
+
     /** In a best of three the next round brings everybody back. */
     override fun isOut(userId: ObjectId): Boolean {
         val current = round ?: return false
@@ -112,8 +140,18 @@ class SchneaggIoMatch(
     private fun move(current: SchneaggIoRound, nowMillis: Long) {
         val changes = current.tick(nowMillis)
         livingSlots = changes.snails.map { it.slot }.toSet()
+        if (changes.slots != null) keepNewSlots(changes.slots)
         context.broadcast(changes.toFrame())
         changes.roundEnd?.let { endRound(it, current.slots, nowMillis) }
+    }
+
+    /** Whoever went on as a bot keeps that slot in the next rounds, or their rounds would count for two different slots. */
+    private fun keepNewSlots(slots: List<IoSlot>) {
+        seats.forEachIndexed { index, seat ->
+            val slot = slots.find { it.userId != null && it.userId == seat.userId } ?: return@forEachIndexed
+            if (slot.slot != index) score.move(old = slots[index], new = slot)
+        }
+        seats = slots.map { IoSeat(it.userId, it.team) }
     }
 
     private fun endRound(result: RoundResult, slots: List<IoSlot>, nowMillis: Long) {
@@ -127,7 +165,9 @@ class SchneaggIoMatch(
 
     private fun goOn(ended: SchneaggIoRound) {
         goesOnAt = null
-        if (score.isDecided) context.finish(score.toMatchEnd(ended.slots, settings.mode)) else prepareRound()
+        if (!score.isDecided) return prepareRound()
+        val matchEnd = score.toMatchEnd(ended.slots, settings.mode)
+        context.finish(matchEnd, winnerIds = ended.slots.filter { it.team == matchEnd.winnerTeam }.mapNotNull { it.userId })
     }
 
     private fun rememberLiving(snapshot: RoundSnapshot) {

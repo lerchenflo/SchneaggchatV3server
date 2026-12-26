@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveFeatures
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
@@ -26,8 +27,23 @@ class BoomGridLiveDefinition : LiveGameDefinition {
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 
-    override fun settings(): List<SettingSpec> = listOf(botCountSetting(maxPlayers))
+    private val specs = listOf(
+        SettingSpec.choice("rounds", listOf("1", "3", "5"), "3", resetsReady = true),
+        SettingSpec.bool("mustMove", default = false, resetsReady = true),
+        botCountSetting(maxPlayers),
+        joinRunningSetting(),
+    )
+
+    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+
+    override fun settings(): List<SettingSpec> = specs
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame =
-        BoomGridMatch(context, players.map { it.userId }, Random(seed), now)
+        BoomGridMatch(
+            context = context,
+            playerIds = players.map { it.userId },
+            setup = BoomGridSetup(rounds = (settings.getValue("rounds") as String).toInt(), mustMove = settings.getValue("mustMove") as Boolean),
+            random = Random(seed),
+            now = now,
+        )
 }

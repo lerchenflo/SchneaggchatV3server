@@ -1,9 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.engine
 
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.PlayerLook
 import org.bson.types.ObjectId
 
-data class LobbyPlayer(val userId: ObjectId, val team: Int?)
+data class LobbyPlayer(val userId: ObjectId, val team: Int?, val look: PlayerLook? = null)
 
 /** One game of the catalog. Every Spring bean of this type is offered in the lobbies. */
 interface LiveGameDefinition {
@@ -18,6 +19,9 @@ interface LiveGameDefinition {
     val featureForAllSeats: String? get() = null
     val seatsWithoutFeature: Int get() = maxPlayers
 
+    /** Apps without this feature don't know the game: they neither see nor join its lobbies. Null: all apps do. */
+    val requiredFeature: String? get() = null
+
     /** Called often and under the lobby lock, so it must not wait for anything. */
     fun settings(): List<SettingSpec>
 
@@ -30,6 +34,12 @@ interface LiveGameDefinition {
 
     /** At most [maxPlayers]; whoever finds no seat watches. */
     fun seatLimit(settings: Map<String, Any>): Int = maxPlayers
+
+    /**
+     * What differs from [defaults] in a party with so many people, for a match of about 3 to 6 minutes, without computer players
+     * where that works. Teams are not chosen there. Null: not a game for a party of this size.
+     */
+    fun partySettings(players: Int): Map<String, Any>? = null
 
     /** How many teams a player can choose from; 0 when these settings have no teams. */
     fun teamCount(settings: Map<String, Any>): Int = 0
@@ -52,3 +62,5 @@ interface LiveGameDefinition {
     /** Must not wait: slow preparation runs through [LiveGameContext.runInBackground]. */
     fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame
 }
+
+fun LiveGameDefinition.isKnownTo(features: Set<String>): Boolean = requiredFeature.let { it == null || it in features }

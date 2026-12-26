@@ -2,15 +2,20 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.jass.AnnouncedWeis
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_DECK
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JASS_SEATS
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBot
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassBrain
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCall
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCard
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassCustom
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassHabit
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRound
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassRules
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassScore
 import com.lerchenflo.schneaggchatv3server.games.live.jass.JassSeatView
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassTactics
+import com.lerchenflo.schneaggchatv3server.games.live.jass.JassTrick
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Rank
 import com.lerchenflo.schneaggchatv3server.games.live.jass.ScoreReason
 import com.lerchenflo.schneaggchatv3server.games.live.jass.Suit
@@ -291,6 +296,133 @@ class JassRulesTest {
         println("jass bots: medium against easy $medium, hard against medium $hard")
         assertTrue(medium[0] > medium[1] * 1.15, "medium against easy $medium")
         assertTrue(hard[0] > hard[1] * 1.1, "hard against medium $hard")
+    }
+
+    /** Seat 0 with [hand] is next, its partner is seat 2. Without a [table] it leads, else the others hold what is left. */
+    private fun choice(call: JassCall, hand: String, tricks: List<JassTrick> = emptyList(), table: String = "", without: JassHabit? = null): JassCard =
+        JassTactics(JassHabit.entries.toSet() - setOfNotNull(without)).chooseCard(moment(call, hand, tricks, table))
+
+    /** The card when the trained player likes [favorite] best, by [points]. */
+    private fun custom(favorite: String, points: Float, hand: String, tricks: List<JassTrick> = emptyList(), table: String = "", call: JassCall = JassCall.HERZ): JassCard {
+        val round = moment(call, hand, tricks, table)
+        val cards = round.playableCards
+        assertTrue(card(favorite) in cards, "$favorite may be played")
+        return JassCustom.choose(round, cards, FloatArray(cards.size) { if (cards[it] == card(favorite)) points else 0f })
+    }
+
+    private fun moment(call: JassCall, hand: String, tricks: List<JassTrick>, table: String): JassRound {
+        val own = cards(hand)
+        val onTable = cards(table)
+        val rest = JASS_DECK - own.toSet() - onTable.toSet() - tricks.flatMap { it.cards }.toSet()
+        val leader = (JASS_SEATS - onTable.size) % JASS_SEATS
+        var next = 0
+        val hands = List(JASS_SEATS) { seat ->
+            if (seat == 0) own else (own.size - if (seat >= leader && onTable.isNotEmpty()) 1 else 0).let { size -> rest.subList(next, next + size).also { next += size } }
+        }
+        assertEquals(rest.size, next, "every card is somewhere")
+        return JassRound(hands, starter = 0, call = call, leader = leader, table = onTable, tricks = tricks)
+    }
+
+    @Test
+    fun `the Sau is never wasted, whatever the trained player thinks`() {
+        assertEquals(card("E-7"), custom("E-A", 50f, "E-A E-7 L-7 L-8 S-7 S-8 S-9 L-9 L-U", table = "E-8 E-9 H-6"), "the opponents trumped, the trick is lost")
+        val nextHasNone = listOf(JassTrick(leader = 0, cards("E-6 L-6 E-7 E-9"), winner = 3))
+        assertEquals(card("E-8"), custom("E-A", 50f, "E-A E-8 L-7 L-8 L-9 S-7 S-8 S-9", nextHasNone, table = "E-U"), "the one after it trumps")
+    }
+
+    @Test
+    fun `a trick the partner has for sure gets the 10, no Sau and no trump`() {
+        val partnerWins = "L-7 L-A L-8"
+        assertEquals(card("E-10"), custom("H-7", 50f, "H-7 E-10 E-K S-A S-7 S-8 S-9 E-6 E-7", table = partnerWins))
+        assertEquals(card("E-10"), custom("S-A", 50f, "H-7 E-10 E-K S-A S-7 S-8 S-9 E-6 E-7", table = partnerWins), "Schmürba")
+        assertEquals(card("E-K"), custom("E-K", 50f, "H-7 E-10 E-K S-A S-7 S-8 S-9 E-6 E-7", table = partnerWins), "only when it costs next to nothing")
+        assertEquals(card("E-10"), custom("E-K", 2f, "H-7 E-10 E-K S-A S-7 S-8 S-9 E-6 E-7", table = partnerWins))
+    }
+
+    @Test
+    fun `the last one brings the Sau home, but a 10 that wins goes first`() {
+        assertEquals(card("E-A"), custom("E-K", 2f, "E-A E-K E-6 L-7 L-8 S-7 S-8 S-9 L-9", table = "E-8 E-7 E-U"))
+        assertEquals(card("E-10"), custom("E-A", 2f, "E-A E-10 E-6 L-7 L-8 S-7 S-8 S-U L-U", table = "E-8 E-7 E-9"))
+        assertEquals(card("E-A"), custom("E-6", 2f, "E-A E-10 E-6 L-7 L-8 S-7 S-8 S-U L-U", table = "E-8 E-7 E-O"), "the 10 is not enough")
+    }
+
+    @Test
+    fun `the Buur stays in the hand while another trump is enough`() {
+        assertEquals(card("H-9"), custom("H-U", 50f, "H-U H-9 H-7 E-7 E-8 E-9 L-7 L-8 S-7", table = "H-K E-6"), "the Nell has to be played when a trump is led, the Buur never")
+        assertEquals(card("H-9"), custom("H-U", 50f, "H-U H-9 H-7 E-A E-8 E-9 L-7 L-8 S-7"), "also when leading")
+        assertEquals(card("H-A"), custom("H-U", 50f, "H-U H-A E-7 E-8 E-9 L-7 L-8 S-7 S-8", table = "H-6 H-10 H-K"), "nobody plays after it")
+        assertEquals(card("H-7"), custom("H-U", 7f, "H-U H-7 E-7 E-8 E-9 L-7 L-8 S-7 S-8", table = "H-A H-6"), "the partner is winning")
+        assertEquals(card("H-U"), custom("H-U", 7f, "H-U H-7 E-7 E-8 E-9 L-7 L-8 S-7 S-8", table = "E-6 H-6 H-A"), "only the Buur wins")
+    }
+
+    @Test
+    fun `no trump on the partner's Sau, unless there is nothing else`() {
+        assertTrue(custom("H-U", 50f, "L-O H-9 H-U H-A S-7 S-8 S-9 E-7 E-8", table = "L-A L-10").let { it.suit == Suit.LAUB }, "the partner's Sau wins")
+        assertTrue(custom("H-7", 50f, "H-7 E-7 E-8 E-9 E-U S-7 S-8 S-9 S-U", table = "L-A L-10").suit != Suit.HERZ)
+        assertEquals(Suit.HERZ, custom("H-7", 50f, "H-7 H-8 H-10", tricksWithoutTrumps(), table = "L-A L-10").suit, "only trumps left")
+    }
+
+    /** Six tricks of the other suits. */
+    private fun tricksWithoutTrumps() = cards("E-6 E-7 E-8 E-9 E-10 E-U E-O E-K E-A S-6 S-7 S-8 S-9 S-10 S-U S-O S-K S-A L-6 L-7 L-8 L-9 L-U L-O").chunked(4).map { JassTrick(leader = 0, it, winner = 2) }
+
+    @Test
+    fun `in Slalom the Sau is not wasted, the middle goes first`() {
+        assertEquals(card("E-9"), custom("E-A", 9f, "E-A E-9 L-7 L-8 L-9 S-7 S-8 S-9 H-9", table = "E-6", call = JassCall.SLALOM_GEISS), "the 6 wins, the Sau would be gone")
+        assertTrue(custom("S-A", 7f, "S-A L-7 L-8 L-9 L-U H-7 H-8 H-9 S-9", table = "E-7 E-6 E-8", call = JassCall.SLALOM_GEISS).rank != Rank.SAU, "not to the partner either")
+        assertEquals(card("E-9"), custom("E-6", 2f, "E-6 E-9 L-7 L-8 L-9 S-7 S-8 S-9 H-9", table = "E-A", call = JassCall.SLALOM_BOCK), "the 6 wins the next trick")
+        assertEquals(card("E-A"), custom("E-A", 2f, "E-A E-9 L-7 L-8 L-9 S-7 S-8 S-9 H-9", table = "E-K", call = JassCall.SLALOM_BOCK), "here it wins")
+    }
+
+    @Test
+    fun `trumps are kept while they are worth something`() {
+        assertTrue(custom("H-7", 2f, "H-7 E-7 E-8 E-9 L-7 L-8 L-9 S-7 S-8").suit != Suit.HERZ, "a single trump is not led")
+        assertTrue(custom("H-7", 2f, "H-7 E-7 E-8 E-9 L-7 L-8 L-9 E-U L-U", table = "S-7 S-8 S-9").suit != Suit.HERZ, "not for a trick without points")
+        assertTrue(custom("H-U", 2f, "H-U H-9 H-7 E-7 E-8 E-9 L-7 L-8 L-9").suit != Suit.HERZ, "no strong cards to play afterwards")
+        assertEquals(card("H-9"), custom("H-9", 2f, "H-U H-9 H-7 E-A E-8 E-9 L-7 L-8 L-9"))
+        assertEquals(card("E-7"), custom("E-7", 2f, "E-A E-7 E-8 L-7 L-8 L-9 S-7 S-8 S-9", call = JassCall.BOCK), "without a trump only the trained player counts")
+    }
+
+    @Test
+    fun `computer players lead the partner's suit back, not the one of an opponent`() {
+        val sauFell = listOf(JassTrick(leader = 2, cards("E-7 E-8 E-A E-6"), winner = 0))
+        val hand = "E-U L-7 L-O S-7 S-K H-O H-U H-7"
+        assertEquals(card("E-U"), choice(JassCall.BOCK, hand, sauFell))
+        assertEquals(card("L-7"), choice(JassCall.BOCK, hand, sauFell, without = JassHabit.LEADS_BACK))
+        assertEquals(card("L-7"), choice(JassCall.SLALOM_BOCK, hand, sauFell), "low cards win the next trick, so the sign means nothing")
+
+        val sixFell = listOf(JassTrick(leader = 2, cards("E-K E-O E-6 E-A"), winner = 0))
+        assertEquals(card("E-U"), choice(JassCall.GEISS, "E-U L-9 L-K S-9 S-A H-O H-K H-9", sixFell), "mirrored")
+
+        val byOpponent = listOf(JassTrick(leader = 3, cards("E-7 E-A E-6 E-8"), winner = 0))
+        val low = "E-9 L-7 L-O S-7 S-K H-O H-U H-7"
+        assertEquals(card("L-7"), choice(JassCall.BOCK, low, byOpponent))
+        assertEquals(card("E-9"), choice(JassCall.BOCK, low, byOpponent, without = JassHabit.AVOIDS_OPPONENTS_SUIT))
+    }
+
+    @Test
+    fun `computer players leave the partner's trumps alone`() {
+        val onlyPartnerFollowed = listOf(JassTrick(leader = 0, cards("H-O E-6 H-7 E-8"), winner = 0))
+        val hand = "H-A H-K H-9 H-10 E-7 E-O L-7 S-7"
+        assertEquals(Suit.HERZ, choice(JassCall.HERZ, hand, onlyPartnerFollowed, without = JassHabit.LEAVES_PARTNERS_TRUMPS).suit)
+        assertTrue(choice(JassCall.HERZ, hand, onlyPartnerFollowed).suit != Suit.HERZ)
+    }
+
+    @Test
+    fun `computer players give the partner points, but keep the high cards`() {
+        val partnerWins = "E-7 E-A E-8"
+        assertEquals(card("L-10"), choice(JassCall.BOCK, "S-A H-K L-O L-10 L-7 S-7 S-8 H-7 H-8", table = partnerWins), "the 10 first")
+        assertEquals(card("L-O"), choice(JassCall.BOCK, "S-A H-K L-O L-9 L-7 S-7 S-6 H-7 H-6", table = partnerWins))
+        assertEquals(card("S-A"), choice(JassCall.BOCK, "S-A H-K L-O L-9 L-7 S-7 S-6 H-7 H-6", table = partnerWins, without = JassHabit.KEEPS_HIGH_CARDS))
+        assertEquals(card("L-10"), choice(JassCall.BOCK, "S-A H-K L-O L-10 L-7 S-7 S-8 H-7 H-8", table = "E-A E-8"), "the last one can't beat the Sau")
+        assertEquals(card("S-A"), choice(JassCall.GEISS, "S-A H-K L-O L-9 L-7 S-7 S-8 H-7 H-8", table = "E-7 E-6 E-8"), "worth nothing but points when low cards win")
+    }
+
+    @Test
+    fun `in Slalom computer players keep what wins the next trick`() {
+        val opponentWins = "E-A E-7 E-8"
+        val hand = "L-6 L-9 S-7 S-9 S-O H-7 H-9 H-O H-U"
+        assertEquals(card("L-9"), choice(JassCall.SLALOM_BOCK, hand, table = opponentWins))
+        assertEquals(card("L-6"), choice(JassCall.SLALOM_BOCK, hand, table = opponentWins, without = JassHabit.LOOKS_AT_NEXT_DIRECTION))
     }
 
     @Test

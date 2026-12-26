@@ -31,6 +31,10 @@ class UndercoverLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("voteSeconds", listOf("30", "60", "90"), "60", resetsReady = true),
     )
 
+    /** Everybody says a word in every round: with more people it takes too long. */
+    override fun partySettings(players: Int): Map<String, Any>? =
+        if (players <= 6) mapOf("clueSeconds" to "30", "voteSeconds" to "30") else null
+
     override fun settings(): List<SettingSpec> = specs
 
     override fun peopleNeeded(settings: Map<String, Any>): Int =

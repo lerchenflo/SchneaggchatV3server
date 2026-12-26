@@ -1,0 +1,188 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFrame
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMatch
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMode
+import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
+import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
+import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
+import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
+import com.lerchenflo.schneaggchatv3server.util.Json
+import org.bson.types.ObjectId
+import org.junit.jupiter.api.Test
+import kotlin.math.abs
+import kotlin.random.Random
+import kotlin.test.assertTrue
+
+/** Many whole races of computer drivers without a lobby: is every car worth it, do enough arrive, and what does it cost. */
+class RacerBalanceTest {
+
+    /** RACER_RACES=200 for real numbers, takes some minutes. */
+    private val races = System.getenv("RACER_RACES")?.toInt() ?: 12
+
+    private class Ended(val standings: List<RacerFrame.Standing>, val modelOf: Map<String, Int>, val outBy: List<String>, val tickNanos: List<Long>, val trafficBytes: Int, val seconds: Double)
+
+    /** Seven computer drivers with one car each. A person has to be there too: that one only rolls along far behind. */
+    private fun race(density: TrafficDensity, mode: RacerMode, seed: Int, countsBytes: Boolean = false): Ended {
+        val person = ObjectId()
+        var time = 1_000_000L
+        var end: RacerFrame.MatchEnd? = null
+        val modelOf = HashMap<String, Int>()
+        val outBy = mutableListOf<String>()
+        var bytes = 0
+        val context = object : LiveGameContext {
+            override fun broadcast(payload: Any) {
+                when (payload) {
+                    is RacerFrame.Start -> payload.drivers.forEach { modelOf[it.userId] = it.model }
+                    is RacerFrame.Hit -> if (payload.isOut) outBy += payload.kind.name
+                    is RacerFrame.Ram -> if (payload.isOut) outBy += "RAM"
+                    is RacerFrame.Traffic, is RacerFrame.Changed -> if (countsBytes) bytes += Json.mapper.writeValueAsBytes(payload).size
+                    else -> Unit
+                }
+            }
+            override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) = Unit
+            override fun send(userId: ObjectId, payload: Any) = Unit
+            override fun sendError(userId: ObjectId, code: String, message: String) = Unit
+            override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> = emptyList()
+            override fun seatOf(userId: ObjectId) = userId
+            override fun isBot(userId: ObjectId) = userId != person
+            override fun isHost(userId: ObjectId) = userId == person
+            override fun <T> runInBackground(work: () -> T, then: (T) -> Unit) = then(work())
+            override fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore>, summary: Any) {
+                end = matchEnd as RacerFrame.MatchEnd
+            }
+            override fun abort(code: String, message: String) = error(message)
+        }
+        val random = Random(seed)
+        val match = RacerMatch(
+            context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
+            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER),
+            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL), random, now = { time },
+        )
+        match.start()
+        val startsAt = time + RacerMatch.LEAD_MS
+        // The last one on the grid, anywhere else would be refused and the server would drive for this one
+        var place = -RacerMatch.ROW_LENGTH * (CARS.size / NORMAL_LANES)
+        var number = 0
+        val ticks = mutableListOf<Long>()
+        while (end == null && time < startsAt + 420_000) {
+            time += 50
+            val millis = time - startsAt
+            if (millis > 0 && millis % 100 == 0L) {
+                val speed = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
+                place += speed / 10
+                match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${laneX(2)},"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}"""))
+            }
+            val began = System.nanoTime()
+            match.tick(time)
+            ticks += System.nanoTime() - began
+        }
+        val bots = checkNotNull(end) { "never ends" }.standings.filter { it.userId != person.toHexString() }
+        return Ended(bots, modelOf, outBy, ticks, bytes, (time - startsAt) / 1000.0)
+    }
+
+    private fun racesOf(density: TrafficDensity, mode: RacerMode): List<Ended> = (1..races).toList().parallelStream().map { race(density, mode, it) }.toList()
+
+    @Test
+    fun `every car wins now and then, and about half of the computer drivers arrive`() {
+        val names = listOf("sports", "hatch", "estate", "offroad", "pickup", "van", "tractor")
+        val wins = IntArray(CARS.size)
+        var count = 0
+        for (mode in RacerMode.entries) for (density in TrafficDensity.entries) {
+            val ended = racesOf(density, mode)
+            val here = IntArray(CARS.size)
+            ended.forEach { race -> here[race.modelOf.getValue(race.standings.minBy { it.place }.userId)]++ }
+            here.forEachIndexed { model, won -> wins[model] += won }
+            count += ended.size
+            fun of(model: Int) = ended.map { race -> race.standings.single { race.modelOf[it.userId] == model } }
+            val cars = names.indices.joinToString { model ->
+                val all = of(model)
+                val times = all.mapNotNull { it.millis }.sorted()
+                "${names[model]} won ${here[model] * 100 / ended.size} % out ${all.count { it.isOut } * 100 / ended.size} % in ${times.getOrNull(times.size / 2)?.div(1000)} s"
+            }
+            val out = ended.sumOf { race -> race.standings.count { it.isOut } } / (7.0 * ended.size)
+            val early = ended.sumOf { race -> race.standings.count { it.isOut && it.metres < 1_000 } } / (7.0 * ended.size)
+            println("RACER balance $mode $density: out ${(out * 100).toInt()} %, in the first km ${(early * 100).toInt()} %, by ${ended.flatMap { it.outBy }.groupingBy { it }.eachCount()}, rams ${ended.sumOf { race -> race.standings.sumOf { it.rams } } / ended.size} a race, ${ended.map { it.seconds }.average().toInt()} s: $cars")
+            if (mode == RacerMode.FINISH && density == TrafficDensity.NORMAL) assertTrue(out in 0.1..0.6, "$out are out")
+            if (mode == RacerMode.FINISH) assertTrue(early < 0.2, "$density $early")
+        }
+        println("RACER wins of $count: ${names.indices.joinToString { "${names[it]} ${wins[it] * 1000 / count / 10.0} %" }}")
+        if (races >= 100) assertTrue(wins.all { it.toDouble() / count in 0.1..0.19 })
+    }
+
+    @Test
+    fun `a tick is quick and the traffic is not much data`() {
+        race(TrafficDensity.RUSH_HOUR, RacerMode.FINISH, seed = 1)
+        for (density in listOf(TrafficDensity.NORMAL, TrafficDensity.RUSH_HOUR)) {
+            val ended = (2..6).map { race(density, RacerMode.FINISH, it, countsBytes = true) }
+            val ticks = ended.flatMap { it.tickNanos }.sorted()
+            val average = ticks.average() / 1e6
+            val bytes = ended.sumOf { it.trafficBytes } / ended.sumOf { it.seconds }
+            println("RACER $density tick: average %.2f ms, 99 %% below %.2f ms, worst %.2f ms, traffic %.1f KB/s".format(average, ticks[ticks.size * 99 / 100] / 1e6, ticks.last() / 1e6, bytes / 1024))
+            // The goal is below 2 ms, but this also runs while the computer is busy with other things
+            assertTrue(average < 20, "$density: $average ms")
+            assertTrue(bytes < 15 * 1024, "$density: $bytes bytes a second")
+        }
+    }
+
+    /** Nobody flashes here: there is a way anyway, past jams and wrecks too. */
+    @Test
+    fun `there is a way through everywhere, and no long empty road`() {
+        for (density in TrafficDensity.entries) {
+            var closed = 0
+            var longest = 0
+            var emptiest = 0.0
+            val lost = mutableListOf<String>()
+            for (seed in 1..races * 3) {
+                val random = Random(seed)
+                val flow = RacerFlow(density, random).also { it.fill() }
+                val since = HashMap<Int, Int>()
+                val speed = 60.0
+                for (step in 0..1_600) {
+                    val millis = step * 50L
+                    val place = speed * millis / 1000
+                    if (step % 160 == 80) flow.leaveWreck("someone", CarState(random.nextDouble(-8.0, 10.0), place + 500, 50.0, 0.0), millis)
+                    flow.advance(millis, place, place, listOf(CarOnRoad(CarState(laneX(0), place, speed, 0.0), length = 4.5)))
+                    val own = flow.vehicles.filter { !it.isOncoming && it.placeAt(millis) - place in 0.0..600.0 }.sortedBy { it.placeAt(millis) }
+                    // The traffic in front of a jam drives away from it, that stretch does not count
+                    flow.vehicles.filter { !it.isOncoming && it.placeAt(millis) - place in -100.0..600.0 }.sortedBy { it.placeAt(millis) }
+                        .zipWithNext { one, next -> if (one.aside != null) 0.0 else next.placeAt(millis) - one.placeAt(millis) }.maxOrNull()?.let { emptiest = maxOf(emptiest, it) }
+                    val walls = own.filter { isClosedAt(it, own, millis) }.map { it.id }
+                    since.keys.retainAll(walls.toSet())
+                    walls.forEach { id ->
+                        val steps = since.merge(id, 1, Int::plus)!!
+                        longest = maxOf(longest, steps * 50)
+                        if (steps == 21) {
+                            closed++
+                            lost += "seed $seed at $millis: ${own.filter { abs(it.placeAt(millis) - flow.find(id)!!.placeAt(millis)) < 30 }}"
+                        }
+                    }
+                }
+            }
+            println("RACER way through $density: closed for more than 1 s $closed times in ${races * 3} races, longest $longest ms, longest empty stretch ${emptiest.toInt()} m")
+            // Now and then somebody has to brake or use the other side, that is wanted (user 2026-12-26). Here a wreck is left every 8 s
+            assertTrue(closed <= races * 3 && longest <= 6_000, "$density $longest ms, ${lost.firstOrNull()}")
+            assertTrue(emptiest < 300, "$density $emptiest")
+        }
+    }
+
+    /** No x at which a car fits through beside [first] within the length of a lane change. */
+    private fun isClosedAt(first: Vehicle, own: List<Vehicle>, millis: Long): Boolean {
+        val beside = own.filter { abs(it.placeAt(millis) - first.placeAt(millis)) < 6 + (it.kind.length + first.kind.length) / 2 }
+        if (beside.size < 3 || first.kind == VehicleKind.WRECK) return false
+        return generateSequence(CAR_WIDTH / 2 + 0.1) { it + 0.1 }.takeWhile { it < 11.9 - CAR_WIDTH / 2 }.none { x -> beside.all { gapTo(x, it, millis) > 0.15 } }
+    }
+}

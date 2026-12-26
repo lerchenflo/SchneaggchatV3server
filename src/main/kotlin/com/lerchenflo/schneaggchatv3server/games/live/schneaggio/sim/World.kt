@@ -3,6 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.OwnerRun
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
+import java.util.BitSet
+import java.util.stream.IntStream
 
 /** The board of a running round: who owns which tile, where the trails are and how far the zone reaches. */
 class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
@@ -12,6 +14,8 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
     var zoneRadius: Double = Double.POSITIVE_INFINITY
 
     private val owners = IntArray(map.tileCount) { NOBODY }
+    /** The same land once more by team, so nobody has to search the whole map for it. */
+    private val teamLand = Array(teamCount) { BitSet(map.tileCount) }
     /** One bit per slot: teammates' and protected snails' trails may cross. */
     private val trailBits = IntArray(map.tileCount)
     private val landTiles = IntArray(snails.size)
@@ -26,7 +30,15 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
     /** Land that can still be claimed, lost or used as a home. */
     fun isUsableLandOf(team: Int, index: Int): Boolean = teamAt(index) == team && !isFrozen(index)
 
-    fun hasUsableLand(team: Int): Boolean = owners.indices.any { isUsableLandOf(team, it) }
+    /** Nobody's, and somebody could own it. */
+    fun isFree(index: Int): Boolean = owners[index] == NOBODY && !map.isBlocking(index) && !isFrozen(index)
+
+    fun tileOf(snail: Snail): Int = map.geometry.indexAt(snail.pose.point)
+
+    /** All tiles of a team that are not frozen, in the order of the map. */
+    fun usableLandOf(team: Int): IntStream = teamLand[team].stream().filter { !isFrozen(it) }
+
+    fun hasUsableLand(team: Int): Boolean = usableLandOf(team).findFirst().isPresent
 
     fun landOf(slot: Int): Int = landTiles[slot]
 
@@ -40,11 +52,20 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
         if (before != NOBODY) {
             landTiles[before]--
             region[before]--
+            teamLand[snails[before].team].clear(index)
         }
         owners[index] = slot
+        teamLand[snails[slot].team].set(index)
         landTiles[slot]++
         region[slot]++
         changes.ownerChanged(index)
+        if (before != NOBODY) startTrailsOn(index, lostBy = snails[before].team)
+    }
+
+    /** Whoever stands on land their team just lost is outside from this tile on, else their trail would have a hole there. */
+    private fun startTrailsOn(index: Int, lostBy: Int) {
+        if (teamAt(index) == lostBy) return
+        snails.filter { it.isAlive && it.team == lostBy && tileOf(it) == index }.forEach { extendTrail(it, index) }
     }
 
     fun hasTrail(index: Int, slot: Int): Boolean = trailBits[index] and (1 shl slot) != 0

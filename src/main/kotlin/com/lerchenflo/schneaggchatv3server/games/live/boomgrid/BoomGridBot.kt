@@ -12,13 +12,13 @@ object BoomGridBot {
         val move = if (self.isAlive) chooseMove(grid, self, others, random) else null
         val ownTile = move ?: self.tile
         val aims = others.shuffled(random).firstOrNull()?.let { listOf(it.tile) + grid.neighbours(it.tile) }.orEmpty()
-        val bomb = aims.filterNot { self.isAlive && it == ownTile }.randomOrNull(random)
+        val bomb = aims.filter { grid.canAimAt(it) && !(self.isAlive && it == ownTile) }.randomOrNull(random)
         return BoomChoice(move, bomb)
     }
 
     /** Null: stay. */
     private fun chooseMove(grid: BoomGrid, self: BoomPlayer, others: List<BoomPlayer>, random: Random): Int? {
-        val options = grid.neighbours(self.tile) + self.tile
+        val options = grid.neighbours(self.tile) + listOfNotNull(self.tile.takeUnless { grid.mustMove })
         val falls = { tile: Int -> grid.fallsAfter && ringOf(tile, grid.size) == grid.rings }
         val safe = if (random.chance(OVERLOOKS_THE_FALL)) options else options.filterNot(falls).ifEmpty { options }
         val chosen = safe.maxBy { tile ->

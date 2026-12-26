@@ -85,6 +85,9 @@ class ChatExtensionModelTest {
                     continueTransportMode = "FOOT", pathId = ObjectId().toHexString()),
                 ExtensionItemData.RoutePath(name = "Über den Pass", description = "schöner", transportMode = "MOTORBIKE",
                     fromItemId = ObjectId().toHexString(), toItemId = ObjectId().toHexString(), memberIds = listOf(userA.toHexString()))),
+            extension(ChatExtensionType.GIFT_LIST, ExtensionSettings.GiftList(userB.toHexString(), "CHF"),
+                ExtensionItemData.Gift(title = "Buch", priceCents = 5000, link = "https://example.com/buch", isImportant = true),
+                ExtensionItemData.GiftVote(giftId = ObjectId().toHexString(), boughtAt = 4L, paidCents = 4500)),
         )
 
         payloads.forEach { original ->
@@ -274,6 +277,29 @@ class ChatExtensionModelTest {
         val point = ExtensionItemData.RoutePoint(coordinates = LatLong(47.0, 9.0), name = "X", sortIndex = 0, pathId = pathId)
         assertEquals(listOf(ExtensionItemData.ItemReference("pathId", pathId, ExtensionItemData.RoutePath::class)), point.referencedItems())
         assertTrue(point.copy(pathId = null).referencedItems().isEmpty())
+    }
+
+    @Test
+    @DisplayName("Presents: limits, web links only, a vote names its present")
+    fun `gift validation`() {
+        val gift = ExtensionItemData.Gift(title = "Buch")
+        assertTrue(gift.validate().isEmpty())
+        assertTrue(gift.copy(priceCents = 0, link = "HTTPS://example.com/a?b=c").validate().isEmpty())
+        val refused = listOf(
+            gift.copy(title = " "), gift.copy(title = "x".repeat(101)), gift.copy(priceCents = -1), gift.copy(priceCents = 100_000_001),
+            gift.copy(link = "javascript:alert(1)"), gift.copy(link = "https://"), gift.copy(link = "https://a b"), gift.copy(link = "https://a/" + "x".repeat(2_000)),
+        )
+        refused.forEach { assertEquals(1, it.validate().size, "$it") }
+        assertTrue(httpMapper.readTree(httpMapper.writeValueAsString(gift as ExtensionItemData)).has("isImportant"))
+
+        val giftId = ObjectId().toHexString()
+        val vote = ExtensionItemData.GiftVote(giftId = giftId)
+        assertTrue(vote.validate().isEmpty())
+        listOf(vote.copy(giftId = "nope"), vote.copy(boughtAt = -1), vote.copy(paidCents = -1)).forEach { assertEquals(1, it.validate().size, "$it") }
+        assertEquals(listOf(ExtensionItemData.ItemReference("giftId", giftId, ExtensionItemData.Gift::class)), vote.referencedItems())
+
+        assertTrue(ExtensionSettings.GiftList(giftId).validate().isEmpty())
+        assertEquals(2, ExtensionSettings.GiftList("nope", "eur").validate().size)
     }
 
     @Test

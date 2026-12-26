@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import org.bson.types.ObjectId
 import org.springframework.core.annotation.Order
@@ -35,6 +36,8 @@ class JassLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
         SettingSpec.choice("botLevel", JassBotLevel.entries.map { it.name }, JassBotLevel.MEDIUM.name, resetsReady = true),
+        SettingSpec.bool("messyPile", default = false, resetsReady = true),
+        joinRunningSetting(),
     )
 
     override fun settings(): List<SettingSpec> = specs
@@ -74,6 +77,7 @@ class JassLiveDefinition : LiveGameDefinition {
             isFirstRoundTrumpOnly = settings.getValue("firstRoundTrumpOnly") as Boolean,
             moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
             botLevel = JassBotLevel.valueOf(settings.getValue("botLevel") as String),
+            hasMessyPile = settings.getValue("messyPile") as Boolean,
             minBid = (settings.getValue("minBid") as String).toInt().takeIf { variantOf(settings) == JassVariant.STEIGERN },
         ),
         random = Random(seed),

@@ -15,4 +15,5 @@ enum class ChatExtensionType(val maxItems: Int, val settingsType: KClass<out Ext
     SPLIT(maxItems = 1000, settingsType = ExtensionSettings.Split::class),
     QUOTES(maxItems = 1000, settingsType = ExtensionSettings.None::class),
     ROUTE_PLANNER(maxItems = 1000, settingsType = ExtensionSettings.Route::class),
+    GIFT_LIST(maxItems = 1000, settingsType = ExtensionSettings.GiftList::class),
 }

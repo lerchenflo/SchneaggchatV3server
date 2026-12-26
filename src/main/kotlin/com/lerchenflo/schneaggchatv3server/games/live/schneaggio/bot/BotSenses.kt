@@ -44,9 +44,8 @@ class BotSenses(val world: World, private val zone: ZonePlan, private val respaw
     private fun distanceToTrail(snail: Snail, owner: Snail): Prey? =
         owner.trail.map { Prey(it, distanceTo(snail, it)) }.minByOrNull { it.distance }
 
-    private fun distanceHome(snail: Snail): Double = (0 until map.tileCount)
-        .filter { world.isUsableLandOf(snail.team, it) }
-        .minOfOrNull { distanceTo(snail, it) } ?: FAR
+    private fun distanceHome(snail: Snail): Double =
+        world.usableLandOf(snail.team).mapToDouble { distanceTo(snail, it) }.min().orElse(FAR)
 
     private fun distanceTo(snail: Snail, index: Int): Double = map.geometry.tileMiddle(index).distanceTo(snail.pose.point)
 

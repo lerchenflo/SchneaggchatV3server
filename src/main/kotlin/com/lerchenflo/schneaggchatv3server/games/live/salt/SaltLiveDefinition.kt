@@ -25,7 +25,10 @@ class SaltLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("impostors", listOf("1", "2"), "1", resetsReady = true),
         SettingSpec.choice("tasks", listOf("3", "4", "5"), "4", resetsReady = true),
         SettingSpec.choice("meetingSeconds", listOf("30", "60", "90"), "60", resetsReady = true),
+        SettingSpec.bool("vents", default = true, resetsReady = true),
     )
+
+    override fun partySettings(players: Int): Map<String, Any> = mapOf("tasks" to "3", "meetingSeconds" to "30")
 
     override fun settings(): List<SettingSpec> = specs
 
@@ -36,6 +39,7 @@ class SaltLiveDefinition : LiveGameDefinition {
             impostors = (settings.getValue("impostors") as String).toInt(),
             tasks = (settings.getValue("tasks") as String).toInt(),
             meetingSeconds = (settings.getValue("meetingSeconds") as String).toInt(),
+            hasVents = settings.getValue("vents") as Boolean,
         ),
         random = Random(seed),
         now = now,

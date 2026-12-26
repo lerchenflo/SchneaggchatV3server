@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.LiveConnection
 import com.lerchenflo.schneaggchatv3server.games.live.LiveConnections
 import com.lerchenflo.schneaggchatv3server.games.live.LiveContacts
 import com.lerchenflo.schneaggchatv3server.games.live.LiveFriends
+import com.lerchenflo.schneaggchatv3server.games.live.LiveGameShutdown
 import com.lerchenflo.schneaggchatv3server.games.live.LiveGameSocketHandler
 import com.lerchenflo.schneaggchatv3server.games.live.LiveLimits
 import com.lerchenflo.schneaggchatv3server.games.live.LiveSessions
@@ -200,6 +201,32 @@ class LiveSocketHandlerTest {
         assertEquals(2, world.connections.online().size)
         verify(exactly = 2) { refreshTokens.findAllById(any()) }
         verify(exactly = 1) { users.findAllById(any()) }
+    }
+
+    @Test
+    fun `when the server stops everybody is told, and nobody gets in any more`() {
+        val (player, silent) = Socket() to Socket(hello = false)
+        LiveGameShutdown(world.connections).apply { start() }.stop()
+        assertEquals(listOf(1012, 1012), listOf(player, silent).map { it.closedWith?.code })
+        assertEquals(1012, Socket().closedWith?.code)
+        assertTrue(world.connections.online().isEmpty() && world.connections.waiting().isEmpty())
+    }
+
+    @Test
+    fun `after a flood somebody comes back to the own lobby with a fresh limit`() {
+        val userId = ObjectId.get()
+        val first = Socket(userId)
+        first.send("""{"type":"createLobby","gameId":"SCHNEAGGGUESS_LIVE","visibility":"PUBLIC"}""")
+        while (first.closedWith == null) {
+            first.send("""{"type":"setReady","ready":true}""")
+            world.time += 5
+        }
+        assertEquals(LiveConnections.TOO_MANY_FRAMES, first.closedWith)
+        val again = Socket(userId)
+        assertTrue(again.sent.any { "\"lobby\"" in it })
+        repeat(10) { again.send("""{"type":"setReady","ready":${it % 2 == 0}}""") }
+        assertTrue(again.sent.none { "RATE_LIMITED" in it })
+        assertNull(again.closedWith)
     }
 
     @Test

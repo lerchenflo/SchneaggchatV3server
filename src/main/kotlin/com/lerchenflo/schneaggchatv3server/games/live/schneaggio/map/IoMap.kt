@@ -43,11 +43,12 @@ class IoMap(
     val tileCount: Int = geometry.tileCount
     val radius: Double = geometry.radius
 
+    private val blocking = BooleanArray(tileCount) { tiles[it].blocks }
     private val centerDistances = DoubleArray(tileCount) { geometry.middle.distanceTo(geometry.tileMiddle(it)) }
 
     fun tile(index: Int): TileType = tiles[index]
 
-    fun isBlocking(index: Int): Boolean = tiles[index].blocks
+    fun isBlocking(index: Int): Boolean = blocking[index]
 
     /** Region id of a tile, [NO_REGION] for VOID. */
     fun regionOf(index: Int): Int = regionIds[index]

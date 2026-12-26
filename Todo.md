@@ -8,15 +8,19 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-Nothing picked yet besides the release below.
+**This session (trained computer players)**
 
----
+- [x] Jass (`docs/jass-bot-rules-plan.md`): the bigger net from the night to 2026-12-25 plays hard: +3.5 points a round against the one before, +24 against the old simulating bot. Left: test matches against good players.
+- [ ] Tarock (`docs/tarock-agent-plan.md`; user, 2026-12-24): the trained net plays on the server with three levels like Jass (`botLevel`), hard beats the old `TarockBrain` by 22 points a round (two and two). The app shows the setting already. The old player is out of the server and the full test run was green (2026-12-26); how to train: `docs/card-ai-training.md`. Left: the test matches. The night to 2026-12-26 brought 2 to 4 more points alone against three, so longer training of this net brings less and less. Weak spot is Solorufer. Goal: professional players shall be astonished by it. Beating the old bot says little about that: let them play test matches and collect the rounds where the bot did something they find wrong.
+- [x] Schneaggo (user, 2026-12-25): a trained net plays on the server with three levels (`botLevel`, the app shows it already). With half of the players each, hard wins 60 % instead of 40 % against the old rules with 2 players, 28.7 % instead of 21.3 % with 4, and is better up to 50 players. Medium is about as strong as the old rules, easy clearly weaker. 40 minutes of training with trust 1.0 were enough; from 3 players on it is hardly better than after 12 minutes.
 
-## New game JASS_COUNTER
+**The other session**
 
-Source: client session 2026-12-21, approved by the user (Jass counter, plan `SchneaggchatV3/docs/jass-counter-plan.md`). Release order (user): deploy this before the app version with the Jass counter ships.
-
-- [x] New game id `"JASS_COUNTER"` for the highscore upload, same behaviour as `FOUR_IN_A_ROW`: every member of the winning team (only platform users) submits score `1`, `timeMillis` always `0`, difficulty always `MEDIUM`; the board shows the sum of wins; does not count for the global ranking. One upload carries at most one win per player (a game has one winner team). Older clients never send it. Please check nothing else lists game ids to older clients (they would not know `JASS_COUNTER`), then reply with the contract you built.
+- [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
+- [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
+- [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt` and `RunnerBody.kt` have to stay the same in both.
+- [ ] Party of 5 random games online (`docs/LIVE_GAMES_SERVER_PLAN.md`, 5.9; user, 2026-12-25): the server part is in work on `run/w-server-party`, the app is missing. Jass and Tarock are never drawn, a match of them takes too long.
+- [x] Schneaggman, are the computer ghosts too weak (`game-56`)? Measured on 2026-12-25 with simulated players, 300 rounds of 90 s each, and left as they are: against 4 computer ghosts a weak player wins 7 %, a middling one 40 %, a careful one 70 %; against 3 of them and a person who stands still 21 %, 51 % and 85 %. Ghosts that aim ahead of the runner or go astray less often change almost nothing, ghosts with 180 instead of 200 ms per tile leave the middling player 18 % and 35 %.
 
 ---
 
@@ -48,6 +52,9 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | `POST /users/settings` ignores `lastContributePopupShown` and `lastDismissedAnnouncementId` outside of `seen` | No | Sends both only inside `seen` |
 | New game `SCHNEAGGGUESS` (own routes, optional `regionId` / `dailyDay` on the score routes) | No | Never calls it, its own game scores work as before. The global ranking counts the new game too, so points and places in it can move |
 | New game `JASS_COUNTER` | No | Never calls it, not in the global ranking |
+| Online games (socket `/gamews`, `GET /games/live/overview`, invites) | No | Has no online games and never opens the socket |
+| New chat extension `GIFT_LIST` (settings `gift_list`, items `gift` and `gift_vote`) | No | Skips an extension of a type it does not know |
+| Error answers: only user mistakes keep their text, all others have an empty body | No | Shows its own text when the body is empty |
 | `WhatsApp` comparison gone from the website, 300 instead of 200 requests per minute per IP | No | Nothing changes for the app |
 | `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
 | `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
@@ -62,12 +69,28 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
   - Collections renamed to short names with a feature prefix (e.g. `games_scores`, `games_schneaggguess_photos`, `chat_messages`), so mongo-express groups them. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
   - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
 
+**Street race and online games: open points** (2026-12-26, for whoever goes on)
+
+- [ ] Street race with one lane: only tested by the computer. Play it once with people. 16 to 18 of 20 computer drivers get through 5 km.
+- [ ] Street race, balance of the cars: in 96 races of computer drivers the big van won 31 %, the pickup 18 %, the tractor 3 %. The values are in the shared file `RacerCars.kt`, so change them only together with the app.
+- [ ] Street race: a phone that thinks its boost is full while the server has less gets `NOT_READY`. When it boosts all the same, it is too fast for the server and is put back (`BAD_DRIVE`, `corrected`). 3 of 1200 simulated races with a lost connection. Decide with the app: no boost before the server's `boost` frame, or the fill in the `snapshot`.
+- [ ] Street race: once a simulated phone got `BAD_DRIVE` half a second after it had come back, cause not found (did not happen again in 1200 races). Because of these two `LiveRacerTest` "an honest phone with delay ..." fails now and then.
+- [ ] `LiveUndercoverTest` "Mr White guesses right and wins alone" fails by chance, 1 of 13 runs (expected MR_WHITE, was CIVILIANS).
+- [ ] `JassRulesTest` "no level looks at hidden cards ..." can fail on a busy computer: hard players try out their last cards only until a time limit (`LastCards.kt`), so the same hand can end in another card. Not a look at hidden cards. Give the test a fixed number of tries.
+- [ ] Snail Rush: who joins late gets the metres since the start of the match. Asked the app side whether that is wanted.
+- [ ] Remove the log `live_match_started` in the next release (user).
+- [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
+- [ ] Next update, not this release (user, 2026-12-26): curved roads (`game-94`, app and server) and smooth pushing between players (`game-95`, probably app only; question then: do `ram` and `separate` in `RacerMatch` push a second time).
+
+**Decided:** no function to report a player (user, 2026-12-24). The vote to kick is enough, so Undercover and Salt! keep their free text in public lobbies too. The vote has tests (`LiveLobbyTest`, `live_test.py`).
+
 **At the release** (user)
 
 - [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess photo pools finished / incomplete / FAILED" checked (which regions stay below 50 photos). Then production.
-- [ ] Set `MAPILLARY_TOKEN` in the `.env` of the production server, else Schneaggguess lists no region.
-- [ ] Both servers: the app gets its own MongoDB user, the database page is off (`docs/compose-hardening-plan.md`). Steps in the README, "MongoDB user of the app"; the test server first.
-- [ ] Both servers: MongoDB 8.2 (no security fixes since 2026-07-31) to 9.0 through 8.3. Steps in the README, "MongoDB version"; the test server first. Some weeks later its step 5.
+- [x] `MAPILLARY_TOKEN` is set in the `.env` of the production server (user, 2026-12-24).
+- [x] Online games: the proxy lets the WebSocket `/gamews` through, and game invites arrive (user, 2026-12-24).
+- [ ] **From 2027-01-07** (user, 2026-12-24): switch the MongoDB data format to 9.0 on both servers, `setFeatureCompatibilityVersion: "9.0"` (README, "MongoDB version", step 5). Only where 9.0 has run about two weeks without problems; moved later: count from that day. Backup first, afterwards there is no easy way back to 8.3.
+- [ ] **From 2027-01-23** (JWT secret changed on both servers 2026-12-24): empty `JWT_SECRET_OLD` in the `.env` of both servers, then `docker compose up -d schneaggchatv3server`. Until then the old secret still keeps people logged in; refresh tokens signed with it have run out after 30 days.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
 
 ### Release 3.1.2 (shipped 2026-12-20)
@@ -78,17 +101,9 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 ## New game SCHNEAGGGUESS (geo guesser)
 
-Source: client session 2026-12-21, approved by the user. Full client plan with every decision: `SchneaggchatV3/docs/geoguesser-plan.md` (read it, decisions are settled there). Release order (user): the server ships before app 3.1.3, which brings the game. Field names below are a proposal; design the server side yourself.
+Built and tested on the server (`docs/schneaggguess-plan.md`, app plan `SchneaggchatV3/docs/geoguesser-plan.md`). The server ships before app 3.1.3.
 
-- [x] **Plan first, interview the user** (user, 2026-12-21; done 2026-12-21: `docs/schneaggguess-plan.md` approved, contract sent to the client session): before any code, plan the server side with the `planning` skill and interview the user (AskUserQuestion) on every open server point until the feature is completely planned (e.g. photo picking and caching, Mapillary rate limits, region data script and storage, board key, daily storage, endpoint shapes, limits). Implementation is planned for 2026-12-22. Then reply to the client with the contract you built (live session via `SendMessage`, else `SchneaggchatV3/todo/games.md` item `game-12`).
-- [ ] **What the game is:** single player, 5 rounds: the app shows a street photo, the player guesses on a map where it was taken; points `5000 · e^(−10 · d / D)` (d = guess distance, D = diagonal of the region's bounding box, 5000 within 25 m), max 25,000 per game, time (ms, only while the photo is visible) as tiebreaker. The app computes the score itself and gets the real positions with the photos (accepted by the user: cheatable). Reject scores above 25,000.
-- [ ] **Mapillary:** photos come from the Mapillary API v4 (`graph.mapillary.com`, any photo, not only 360°). The access token lives **only on the server** (config/env, never sent to clients). Photo URLs (`thumb_1024_url` / `thumb_2048_url`) are signed `fbcdn.net` URLs that load without the token (checked 2026-12-21), refuse changed URLs, and expire after about 30 days (`oe` param): hand out fresh URLs on every game start, never store URLs long-term. Phones load the photos directly from `fbcdn.net` (user accepted, privacy note in the app). Credit: photographer name (CC-BY-SA).
-- [ ] **Regions:** fixed regions, outlines generated once by a script from OpenStreetMap admin boundaries (ODbL), simplified, stored on the server. Levels: WORLD, CONTINENT, COUNTRY, STATE, DISTRICT, MUNICIPALITY. First set: World, Europe, Austria, Vorarlberg, its 4 districts (Bregenz, Dornbirn, Feldkirch, Bludenz), about 10 bigger municipalities (Dornbirn, Bregenz, Feldkirch, Lustenau, Hohenems, Bludenz, Hard, Rankweil, Götzis, Mäder). More regions get added later without an app release. Only list regions where Mapillary coverage was checked and photos can be found. Client needs per region: `id`, `parentId`, `level`, names (en / de / it), simplified outline (polygon or multipolygon), `diagonalMeters`.
-- [ ] **Start game:** input region id or daily; output 5 photos, each `imageId`, `url`, `lat`, `long`, `photographer`, `mapillaryUrl`, `urlExpiresAt`. Photo picking: random point inside the outline, Mapillary search around it, retry until the photo's position (`computed_geometry`, else `geometry`) is inside the outline. Unchecked: how often `computed_geometry` is filled.
-- [ ] **Daily challenge:** the same 5 Vorarlberg photos for everyone per day, day starts 00:00 Europe/Vienna. Starting the daily uses it up for that user on every device; a later start returns the same attempt to resume, including which rounds are already done and their guesses. Each daily guess is uploaded right after its round: `round`, `lat`, `long`, `points`, `timeMillis`. Daily total = sum of the rounds, unplayed rounds count 0 (also after midnight). Daily ranking: today's daily results of all players (client highlights friends).
-- [ ] **Pins (daily only):** fetch the guesses of a daily round of every player who already guessed it (friends first, at most 50; user 2026-12-22, before: only accepted friends), and only once the caller has guessed it too (caller id only from the token).
-- [ ] **Leaderboards:** new game id `"SCHNEAGGGUESS"`. One board per region, all time only. A daily result also counts on the Vorarlberg board. Region overview for the selector map: per region the caller's best score (conquest colour: bronze ≥ 10,000, silver ≥ 17,500, gold ≥ 22,500, computed in the app) and the all-time #1 (`userId`, `score`). The shared leaderboard dialog and the global ranking see Schneaggguess as **one** board: each player's best game from any region or the daily, with the usual periods (DAILY / WEEKLY / YEARLY / ALL_TIME), so many region boards can't dominate the global ranking.
-- [ ] **Compatibility:** older clients don't know `SCHNEAGGGUESS` and never send it; leaderboard and global ranking calls of older clients must keep working (new board field optional with a default). Check nothing lists game ids to older clients in a way that breaks them.
+- [ ] Once the photo pools are filled ("At the release" above): send the app session the final region list with the levels and its real size.
 
 ---
 
@@ -135,14 +150,15 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 
 ---
 
-## Admin website (chefdev)
-
-
----
-
 ## Feedback seed (from the client changelog)
 - [ ] Seed update "image-messages": pictures (and voice messages, seedKey "voice-messages") stay on the device for good, also after the server deletes them after 60 days and across app updates; on Wi-Fi the whole chat history and the media of the last 60 days load by themselves while the app is open, on mobile data only the last 7 days (older ones with a tap); saving a picture says "Picture saved" or why it failed; on iPhone with full photo access pictures go into the album "Schneaggchat". Outdated now: nothing wrong, but the description does not say pictures are kept *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
+- [ ] Seed update "group-extensions": the description says the quotes collection is coming soon; it is built now: collect quotes with who said it, date and context, filter by person, show a random one *(client changelog 3.1.3, 2026-12-24)*
+- [ ] Seed update "group-extensions": also birthday presents: a list of gift ideas for one person in the group, with price and link, vote for them, mark what was bought and what it cost *(night run 2026-12-24)*
+- [ ] Seed new: Draw & Guess, online game in Spiele: one draws a word, the others guess it in time; German, English or Italian words, hints, rounds with a twist (one color, one line, mirrored, fading), a like for good drawings *(night run 2026-12-24)*
+- [ ] Seed update "game-schneagg-rodeo": also online with up to 8 riders: all start together, see each other on the track and send their ravens to somebody else; the last one in the saddle or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: Snail Rush (German "Schneagga-Rennen"), online game in Spiele: run through Vorarlberg on five lanes, dodge, jump and duck, collect coins and items, push the others off their lane; the last one running or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: Party, online in Spiele: 2 to 8 people play 5 random games in a row, whoever wins the most games wins the party *(night run 2026-12-24)*
 
 ## GitHub issues
 

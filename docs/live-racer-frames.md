@@ -1,0 +1,108 @@
+# Vollgas online: frames
+
+Draft 2026-12-25 for `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/racer/`.
+
+Game id `RACER_LIVE`, 1 to 8 drivers with the computer drivers, no teams, no highscores.
+
+**The own car is the phone's.** Steering, speed, hits with the traffic and close passes show at once on the own phone and are then told to the server, which checks them roughly; that is accepted because nothing counts for a highscore. The server owns the traffic, rams, places and the clock, and drives the computer drivers and everybody who is offline. **Nothing a phone sends decides about another driver:** rams come from the server alone, from the places it accepted.
+
+`RacerPhysics.kt`, `RacerCars.kt`, `RacerTraffic.kt`, `RacerHits.kt` and `RacerCar.kt` are the same files in the app and on the server, only the package differs (checksum test on both sides). **A change has to go into both**, and breaks matches with phones that don't have it yet.
+
+Meters, meters per second. `x` is sideways: 0 is the line in the middle of the road, positive the own side, negative the oncoming one. `place` is along the road from the start line, always the middle of a car. Lanes count from the middle of the road, 0 to 2, on both sides.
+
+## Settings
+
+All reset ready. Nobody can join a running race.
+
+| key | kind | values | default |
+|---|---|---|---|
+| `mode` | CHOICE | `"FINISH"`, `"LAST_DRIVER"` | `"FINISH"` |
+| `kilometers` | CHOICE | `"3"`, `"5"`, `"8"`; only counts in FINISH | `"5"` |
+| `traffic` | CHOICE | `"LIGHT"`, `"NORMAL"`, `"DENSE"`, `"RUSH_HOUR"` | `"NORMAL"` |
+| `lanes` | CHOICE | `"1"`, `"2"`, `"3"`, `"4"`: for each direction | `"3"` |
+| `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
+| `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
+
+## Client -> server (`game.payload`)
+
+Every `at` is the server time in ms at which it happened on the phone, at most 500 ms ago.
+
+| t | fields | |
+|---|---|---|
+| `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake` | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1 |
+| `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `RAIL` without |
+| `horn` | `at`, `isOn`? | light horn, held: `true` when it is pressed and again every 500 ms, `false` when it is let go. Missing = `true`. The server drops more than 5 `true` in a second without an answer, never a `false`, except when the horn is off already |
+| `boost` | `at` | uses the full boost |
+| `blinker` | `side` | `OFF`, `LEFT`, `RIGHT`, `HAZARD`: what the driver switched on, only when it changes. More than 5 in a second are dropped without an answer. Also possible before `startsAt` |
+| `car` | `model`, `paint` | the own car, numbers from 0 to 99, only before `startsAt`. `model` decides how it drives (`carOf` in `RacerCars.kt`), an unknown one drives like the estate; `paint` is only passed on. Whoever chose a look in the lobby (`setLook`) already starts with it |
+
+## Server -> client
+
+```
+start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle] }
+traffic     { t, vehicles: [vehicle] }                         new ones ahead
+changed     { t, vehicles: [vehicle] }                         known ones, anchored again (lane change, speed), at most every 200 ms; answers to the light horn at once
+driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake }
+hit         { t, userId, at, kind, id, protectedUntil, strength, health, isOut, wreckId }
+ram         { t, fromId, toId, at, sideways, forward, ownSideways, ownForward, fromHealth, toHealth, isOut, wreckId }
+horn        { t, userId, at, isOn }                            computer drivers let go after 250 ms, 3 of 10 flash twice
+jam         { t, at, from, to, isOncoming }                    a traffic jam about 900 m ahead of the first driver
+blinker     { t, userId, side }
+boost       { t, userId, at, until }
+corrected   { t, epoch, at, x, place, speed }                  only to the sender
+finished    { t, userId, at, place }
+car         { t, userId, model, paint }
+snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch }
+matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
+driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker }
+vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, lasts }, look, grumpy, hasHazards, driverId, aside: { at, from, to }, slide: { at, fromX, toX, fromTurns, toTurns, lasts } }
+```
+
+- What does not apply is `null`, never left out: `finish` in LAST_DRIVER, `change` without a lane change, `driverId` of everything but a wreck, `aside` of a vehicle that drives in the middle of its lane, `id` at the rail, `millis` of somebody who didn't finish.
+- `at` and `change.at` of a vehicle count from the start of the race, as in the shared files; every other time is server time.
+- `start` comes 4 s before `startsAt`: everybody stands side by side on the own side and goes off at 80 km/h.
+- `driven` goes to the others, for a car the server drives to everybody. `hit`, `ram`, `horn` and `boost` go to everybody.
+- `health` is what is left after it, in the points of the own car (`carOf(model).health` is full). `strength` of a `hit` is 0 to 1 with two digits, for the pictures. `isOut` of a `ram` is about `toId`; the one who rams never goes out by it.
+- `wreckId`: the vehicle that the car of whoever is out became. It comes right before that frame in `traffic`. Null when nobody is out, and when no wreck stays (inside a jam, or gone for good without a connection).
+- `kind` of a vehicle: `SMALL_CAR`, `VAN`, `TRUCK`, `COACH`, `CAR_WITH_TRAILER`, `WRECK`. `driverId`: whose car a `WRECK` was, for its model, color and picture.
+- `aside`: meters beside the middle of the lane, from `from` to `to` within 2 s from `at` on, positive is away from the middle of the road (`Vehicle.xAt`).
+- `jam`: `from` is the end a driver reaches first, `to` the other one. Both creep on a bit and `from` comes closer by those who queue up. No message when a jam is over, and none in `snapshot`.
+- `lanes` is a number, `impact` a text as in the settings.
+- `slide`: null, or the vehicle is out of control from `slide.at` on and stands there afterwards (`Vehicle.xAt`, `widthAt`). It comes as `changed`, at once after the `hit` that caused it, within 200 ms when another vehicle did.
+- `change.lasts` in milliseconds: 3000 for a change by chance (indicator 1.5 s before), 1800 for the light horn and around a wreck. A change by chance only starts when nobody is beside the vehicle in the third lane while it lasts.
+- `blinker` of somebody who is out or in the finish is `OFF`; no message tells that.
+- `ram`: `toId` adds `sideways` and `forward` to its own car, `fromId` the two `own...` values (`RacerCar.pushed`).
+- `corrected`: the server did not accept where the phone says it is. It goes on from these values, with the new `epoch`. Comes once per `epoch`, and not at all when `snapshot` already told it; frames with an older `epoch` don't count.
+- `snapshot` comes to everybody who joins or reconnects; `epoch` is the receiver's own. `matchEnd` is also the lobby's `results`.
+- `place` in `finished` and in `standings` is the rank.
+
+## Rules
+
+- **Cars:** every model has its own top speed, acceleration, steering, health and weight (`RacerCars.kt`); a boost is 50 km/h on top. Every model has its own `length` (user 2026-12-26): it counts for hits, close passes, rams and for how far everybody stays away. The width is the same for all. The lowest speed is 80 km/h.
+- **Lowest speed in LAST_DRIVER:** rises by 20 km/h a minute, the same for everybody, from 80 km/h at `startsAt` to 160 km/h (`lowestSpeed` in `RacerPhysics.kt`; the app creates its `RacerCar` with `isPaceRising = true`). Wherever these rules say "down to 80", it is down to the lowest speed of that moment.
+- **Traffic:** the server sends it about 900 m ahead of the first driver, and a vehicle is forgotten 150 m behind the last one. Own side 50 to 110 km/h, the slower the farther to the right; oncoming 70 to 110 km/h. Vehicles never drive into each other, and one that comes up behind a driver brakes. Denser with the distance of the first driver, in LAST_DRIVER lighter at the start and much denser later. With a middling driver such a race takes about 2 to 3 minutes.
+- **How much of it:** a vehicle per lane every 150 m (LIGHT), 90 m (NORMAL), 45 m (DENSE) or 32 m (RUSH_HOUR) on average at the start, in stretches of 300 to 900 m: calm (gaps × 1.5), mixed, thick (× 0.6) or many trucks (× 0.8), never the same twice in a row and never two hard ones in a row. The own side is hardly ever empty for more than 250 m, except in front of a jam: the traffic there drives away from it. Outside of the lane next to the middle about 1 in 8 pulls a trailer, at most 80 km/h.
+- **Traffic jams:** none in LIGHT, about every 5 km in NORMAL, 2.5 km in DENSE, 1.5 km in RUSH_HOUR, on the oncoming side a bit rarer, the first after 1.3 km at the earliest. 200 to 450 m long, 4 to 18 km/h. The lane next to the middle keeps to the middle, the two others away from it: between them an emergency lane of 3.35 m is open around `x` = 3.5 (oncoming -3.5). Whoever comes up from behind brakes, opens it 120 m before and switches the hazard lights on. Nobody changes lanes there or reacts to the light horn.
+- **Lanes (user 2026-12-26):** 1 to 4 for each direction. With one lane nobody can change it: the traffic there drives 82 to 95 km/h with bigger gaps, and whoever is flashed at pulls over to the shoulder for about 5 s (`aside`, over 2 s, back over 2 s) and stays there longer while a driver is beside or right behind. In a jam all of them stand on the shoulder, and the emergency lane of 2.3 m or more is around `x` = 1.15. Wrecks always end on the shoulder. Nothing falls back to keep a way open, the way past is the shoulder trick or the other side.
+- **Out of control (user 2026-12-26):** a vehicle that is hit hard enough slides (`slideAfter` in `RacerHits.kt`) and takes others along it slides into. The same two count once a second. Whoever comes up behind brakes with at most 10 m/s², so it can end in a pile-up. Afterwards it stands like a wreck: it is a REAR, the traffic goes around it. When such cars leave no lane open, they are moved to the edge of the road 3 s later (another `slide`, 2.5 s). A WRECK never slides.
+- **Impact (user 2026-12-26):** `share` and `deadlyFrom` in `CrashImpact` (`RacerHits.kt`). The points below are for HARD and are multiplied by `share`, those of a ram too. NONE costs no health at all, and with NONE and SOFT a HEAD_ON is never the end at once. Pushes and sliding traffic are the same in every setting.
+- **Wrecks:** the car of whoever is out stays as a `WRECK`, rolls out within 2 s and has its hazard lights on. Mostly in its lane, 1 in 4 on the shoulder, and always there when another wreck lies within 80 m. From the wrong side 4 of 10 slide back to the own side. The traffic changes lanes around it. Hitting it is a REAR and pushes it on a bit. It is gone 150 m behind the last driver.
+- **Mostly a way through:** three vehicles of the own side next to each other are avoided, wrecks counted: when their speeds or braking would lead there within 8 s, the last one falls back. It still happens now and then in dense traffic, then one has to brake or use the other side (wanted, user 2026-12-26). In a jam the emergency lane is the way.
+- **HEAD_ON:** out at once when enough of the car is hit (HARD: half, NORMAL: three quarters) (`isDeadly`), also right after another hit. With less it costs 50 points and more, up to 120 at full strength where it is not deadly: the car keeps 60 % of its speed, spins and is pushed aside. With less than 35 cm of the car in the way it is only a SCRAPE. The same from the side: whoever gets shoved in is hit.
+- **REAR:** by the strength, from the difference of the speeds (full from 150 km/h on) and how much of the car is hit: from a jolt of 5 km/h without a spin down to 80 km/h and 0.9 s of spin with 40 % of the steering and no gas. Then 0.6 to 1.5 s in which no vehicle of the own side can be hit again. When the protection ends inside a vehicle, that one is no new hit for 1 s more, or until the car is free of it.
+- **Slower after hard hits (user 2026-12-26):** a REAR from strength 0.5 on costs 4 to 10 % of the top speed for the rest of the race, a survived HEAD_ON 10 %, never below 70 % (`powerLost`, `RacerCar.power`). A boost stays as fast as in a new car. No frame tells it: every phone knows it of its own car, the server of those it drives.
+- **SCRAPE:** from the side: pushed away, 15 % slower. **RAIL:** slower as long as the car leans on it, one hit in 0.5 s at most.
+- **Health:** the same in both modes. REAR costs 4 to 34 points by its strength, RAIL 1 to 8, SCRAPE 1 to 5, a ram 3 to 12 for the one who is pushed (half as much again beside a jam) and a third of it for the one who rams (not below 1 point left). None of it heals. While a car is protected only HEAD_ON and rams cost something. At 0 the driver is out. While the server drives for somebody whose phone is silent, 1 point stays in the first 30 s of the silence.
+- **Ram:** decided by the server from the last places of both, and the same two only again after they were half a car's width apart. A heavier car pushes harder and is pushed less, by the weights in `RacerCars.kt`. Two cars in the same place without anybody ramming are moved apart with a soft `ram`, which does not count in the standings.
+- **Light horn:** no pause for the driver. It reaches 5 s ahead at the driver's speed, at least 90 m, and only the driver's own lane. About 8 of 10 vehicles there indicate at once and move over within 1.8 s, each with a delay of 0.15 to 0.8 s; trucks less often. Whoever has no room indicates, changes the speed a bit and moves as soon as there is some, within 3 s. Nobody else pulls into that lane for 4 s. About 1 in 15 is `grumpy`: it stays, or cuts in from the next lane, never so late that less than 1.5 s are left. A vehicle makes up its mind once for every driver, however often they flash. All of it comes as `changed`.
+- **Boost:** a pass with less than 0.8 m at 120 km/h or more fills 15 %, past an oncoming vehicle 25 %, past one in a jam 2 %, a second on the wrong side 8 %. Full: 3 s by the button. The server keeps its own count from the `drive` frames and allows for 20 % less.
+- **Checks:** a `drive` must be newer than the last one, in the road, and as far as 80 km/h and the top speed of the car (with a boost 50 more) allow since the last one, with 3 % and 6 m to spare; what was used of the 6 m comes back with 1 m a second. A `hit` must be near that vehicle at that time; an unknown or far one is ignored. Whoever drives through an oncoming vehicle without telling it is out all the same, when both the places before and after it say so.
+- **FINISH:** over the line first, the moment is worked out between two `drive` frames. The race ends 30 s after the first one who finishes, or when everybody is in or out. When nobody gets there, whoever came farthest wins. Who is not in is ranked behind by the distance, who is out behind those.
+- **LAST_DRIVER:** until one is left, at most 6 minutes; then the distance decides. Out within 300 ms: more distance is the better rank.
+- **Computer drivers:** take different cars. Three characters: careful ones stay on the own side and drive at 85 to 92 % of the top speed of their car, the others at 95 to 100 %. Racers overtake on the wrong side when nobody comes for long enough, and ram whoever is beside them anyway. Rammers get the heavy cars, go next to another driver and push when a vehicle or the oncoming traffic is on the other side, and now and then without any reason. Now and then the last two don't look at the oncoming traffic, so some go out. They flash when somebody slower is in their lane. Never two of them after the same driver, no ram in the first 5 s, and after a ram that driver has 5 to 9 s of calm. They go for whoever is nearest, a person counts as 30 m nearer.
+- **Alone** (1 driver without computer drivers): until the finish, or until out.
+- **Connection lost:** after 1 s without a `drive` the car rolls out in its lane, driven by the server; after 10 s a computer driver takes it over, after 30 s it is out.
+
+## Error codes (`error.code`)
+
+`BAD_DRIVE` (a `corrected` comes too), `NOT_READY` (boost not full). Others: `NOT_PLAYER`, `NOT_RUNNING`, `OUT`, `BAD_MESSAGE`.

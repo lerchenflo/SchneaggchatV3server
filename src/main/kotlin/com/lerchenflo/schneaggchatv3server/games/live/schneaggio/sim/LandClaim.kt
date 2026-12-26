@@ -1,6 +1,8 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.sim
 
-/** Closes a loop: everything enclosed by the team's land and the snail's trail becomes the snail's land. */
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
+
+/** Closes a loop: everything enclosed by the team's land and the snail's trail becomes the snail's land, and small gaps beside it. */
 class LandClaim(private val world: World) {
     private val reachedFromOutside = BooleanArray(world.map.tileCount)
     private val open = IntArray(world.map.tileCount)
@@ -8,10 +10,22 @@ class LandClaim(private val world: World) {
     /** Land of teammates inside the loop stays theirs; blocking and frozen tiles stay as they are. */
     fun claim(snail: Snail) {
         floodFromOutside(snail)
-        reachedFromOutside.indices
-            .filter { !reachedFromOutside[it] && world.teamAt(it) != snail.team }
-            .forEach { world.claimTile(it, snail.slot) }
+        val claimed = reachedFromOutside.indices.filter { !reachedFromOutside[it] && world.teamAt(it) != snail.team }
+        claimed.forEach { world.claimTile(it, snail.slot) }
         world.clearTrail(snail)
+        gapsBeside(claimed, snail.team).forEach { world.claimTile(it, snail.slot) }
+    }
+
+    /** Free tiles in a straight line between new land and the team's land. Enemy land and obstacles are no gap. */
+    private fun gapsBeside(claimed: List<Int>, team: Int): Set<Int> {
+        val size = world.map.size
+        return claimed.filter { world.teamAt(it) == team }.flatMapTo(linkedSetOf()) { start ->
+            listOf(-1, 1, -size, size).flatMap { step ->
+                val gap = generateSequence(start + step) { it + step }.take(IoTuning.SMALL_GAP_TILES + 1).takeWhile(world::isFree).toList()
+                val isSmall = gap.size <= IoTuning.SMALL_GAP_TILES && world.teamAt(start + step * (gap.size + 1)) == team
+                if (isSmall) gap else emptyList()
+            }
+        }
     }
 
     /** Starts at the grid's corner: the border is VOID and connects all sides. */

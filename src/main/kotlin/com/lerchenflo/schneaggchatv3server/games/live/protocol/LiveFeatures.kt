@@ -23,5 +23,14 @@ object LiveFeatures {
     /** The client frame `voteKick`, `kickVotes` in the lobby and the frame `kickVoteEnded`. */
     const val VOTE_KICK = "voteKick"
 
-    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE, OUT_CHAT, BOT_TAKEOVER, FIRST_ROUND_TRUMP, VOTE_KICK)
+    /** The client frame `joinMatch`, the setting `joinRunning`, `canJoin` and `waitsToJoin` in the lobby. */
+    const val JOIN_MATCH = "joinMatch"
+
+    /** Also in the `hello` of an app: the game `PARTY_LIVE`, and `party` in the lobby. */
+    const val PARTY = "party"
+
+    /** The client frame `setLook` and `look` of a member of the lobby. */
+    const val LOOK = "look"
+
+    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE, OUT_CHAT, BOT_TAKEOVER, FIRST_ROUND_TRUMP, VOTE_KICK, JOIN_MATCH, PARTY, LOOK)
 }

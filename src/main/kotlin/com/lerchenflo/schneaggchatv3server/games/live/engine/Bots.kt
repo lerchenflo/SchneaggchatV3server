@@ -32,6 +32,30 @@ fun botCountSetting(maxPlayers: Int, default: Int = 0) =
 
 fun wantedBots(settings: Map<String, Any>): Int = (settings[BOT_COUNT_SETTING] as? String)?.toInt() ?: 0
 
+/** Lobby setting of every game with computer players: who may take over one of them during a match. */
+const val JOIN_RUNNING_SETTING = "joinRunning"
+
+/** The names are values of a lobby setting. [EVERYONE]: also players who are out. */
+enum class JoinRunning { NOBODY, NEW_VIEWERS, EVERYONE }
+
+fun joinRunningSetting() =
+    SettingSpec.choice(JOIN_RUNNING_SETTING, JoinRunning.entries.map { it.name }, JoinRunning.NEW_VIEWERS.name, resetsReady = false)
+
+/** [JoinRunning.NOBODY] in a game without the setting. */
+fun joinRunningIn(settings: Map<String, Any>): JoinRunning = (settings[JOIN_RUNNING_SETTING] as? String)?.let(JoinRunning::valueOf) ?: JoinRunning.NOBODY
+
+/** The seat of a computer player somebody can take over: [give] puts them in it. */
+class BotSeat(val team: Int? = null, val peopleInTeam: Int = 0, val give: (ObjectId) -> Unit)
+
+/** Of seats in the order of the ranking: the team with the fewest people, and there the one in the middle. */
+fun List<BotSeat>.toTakeOver(): BotSeat? {
+    val team = minByOrNull { it.peopleInTeam }?.team ?: return getOrNull((size - 1) / 2)
+    return filter { it.team == team }.let { it[(it.size - 1) / 2] }
+}
+
+/** When somebody takes over in the middle of a turn, at least this much of it is left. */
+const val TAKEOVER_TURN_MS = 10_000L
+
 /**
  * Plays the computer players of one match. It may only use what a player in that seat can know, and its moves go
  * through [LiveGame.onInput] like those of a person.
@@ -48,7 +72,7 @@ interface BotPlayer {
 class BotMove(val at: Long, val payload: () -> Map<String, Any?>)
 
 /** Asks the [player] what the bots do and plays it when the time has come. */
-class BotDriver(private val botIds: List<ObjectId>, private val player: BotPlayer, private val random: Random, private val play: (ObjectId, JsonNode) -> Unit) {
+class BotDriver(private val botIds: () -> List<ObjectId>, private val player: BotPlayer, private val random: Random, private val play: (ObjectId, JsonNode) -> Unit) {
 
     private class Plan(val task: Any, val move: BotMove?) {
         var isPlayed = false
@@ -57,7 +81,7 @@ class BotDriver(private val botIds: List<ObjectId>, private val player: BotPlaye
     private val plans = HashMap<ObjectId, Plan>()
 
     fun tick(now: Long, isOver: () -> Boolean) {
-        for (botId in botIds) {
+        for (botId in botIds()) {
             if (isOver()) return
             val task = player.task(botId)
             if (task == null) {

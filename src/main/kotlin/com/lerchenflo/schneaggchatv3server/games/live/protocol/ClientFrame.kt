@@ -21,6 +21,8 @@ sealed interface ClientFrame {
     data class AssignTeam(val userId: ObjectId, val team: Int?) : ClientFrame
     data object ShuffleTeams : ClientFrame
     data class SetReady(val ready: Boolean) : ClientFrame
+    /** Null takes it back. */
+    data class SetLook(val look: PlayerLook?) : ClientFrame
     data class SetRole(val role: MemberRole) : ClientFrame
     /** [message]: the inviter's own text, "" = none. */
     data class Invite(val userId: ObjectId, val message: String) : ClientFrame
@@ -34,6 +36,8 @@ sealed interface ClientFrame {
     data object CancelStart : ClientFrame
     data object ToLobby : ClientFrame
     data object Rematch : ClientFrame
+    /** A viewer wants to play: for a computer player of the running match, or in the next match. [join] false takes a waiting join back. */
+    data class JoinMatch(val join: Boolean) : ClientFrame
     data class Game(val payload: JsonNode) : ClientFrame
 }
 

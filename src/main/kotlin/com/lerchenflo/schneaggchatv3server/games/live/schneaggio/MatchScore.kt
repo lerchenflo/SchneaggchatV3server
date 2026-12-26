@@ -12,6 +12,22 @@ class MatchScore(private val bestOf: Int) {
         rounds += result
     }
 
+    /** The player of [old] goes on in [new], and what they did in the rounds before goes with them. */
+    fun move(old: IoSlot, new: IoSlot) = rounds.replaceAll { it.withSwapped(old, new) }
+
+    private fun RoundResult.withSwapped(one: IoSlot, other: IoSlot): RoundResult {
+        fun swapped(index: Int, first: Int, second: Int) = when (index) {
+            first -> second
+            second -> first
+            else -> index
+        }
+        return copy(
+            winnerTeam = winnerTeam?.let { swapped(it, one.team, other.team) },
+            results = results.mapIndexed { slot, result -> results[swapped(slot, one.slot, other.slot)].copy(slot = result.slot) },
+            teamResults = teamResults.mapIndexed { team, result -> teamResults[swapped(team, one.team, other.team)].copy(team = result.team) },
+        )
+    }
+
     fun roundsWon(team: Int): Int = rounds.count { it.winnerTeam == team }
 
     val isDecided: Boolean get() = rounds.size == maxRounds || rounds.any { round -> round.winnerTeam?.let(::roundsWon) == roundsToWin }

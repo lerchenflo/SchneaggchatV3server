@@ -18,8 +18,9 @@ class SaltMeeting(val frame: SaltFrame.Meeting) {
         votes[id] = forId
     }
 
-    /** Only the votes of [aliveIds] count, also those for nobody. */
-    fun votesOf(aliveIds: Set<Int>): List<SaltFrame.Vote> = votes.filterKeys { it in aliveIds }.map { (id, forId) -> SaltFrame.Vote(id, forId) }
+    /** Only the votes of [aliveIds] for each other or for nobody count: somebody may have left after a vote. */
+    fun votesOf(aliveIds: Set<Int>): List<SaltFrame.Vote> =
+        votes.filter { (id, forId) -> id in aliveIds && (forId == null || forId in aliveIds) }.map { (id, forId) -> SaltFrame.Vote(id, forId) }
 
     companion object {
         /** Somebody who comes back gets the newest ones. */

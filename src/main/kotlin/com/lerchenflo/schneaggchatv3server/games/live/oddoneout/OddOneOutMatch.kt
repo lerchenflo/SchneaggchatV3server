@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.oddoneout
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotMove
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
@@ -124,6 +125,11 @@ class OddOneOutMatch(
         )
     }
 
+    override val botSeats: List<BotSeat> get() = context.botSeats(players.values.sortedWith(ORDER).map { it.id })
+
+    /** Viewers had more time to look at the grid. */
+    override val canTakeSeatNow: Boolean get() = round.end != null
+
     // ── Rounds ──
 
     override fun tick(nowMillis: Long) {
@@ -190,7 +196,7 @@ class OddOneOutMatch(
         val standings = standings()
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val matchEnd = OddOneOutFrame.MatchEnd(winners, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     /** Best first; players who are equal in everything share a place. */

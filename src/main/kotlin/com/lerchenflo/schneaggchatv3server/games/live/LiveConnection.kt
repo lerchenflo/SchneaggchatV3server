@@ -10,7 +10,9 @@ import org.springframework.web.socket.PingMessage
 import org.springframework.web.socket.TextMessage
 import org.springframework.web.socket.WebSocketMessage
 import org.springframework.web.socket.WebSocketSession
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 /**
  * One game socket. Frames wait in a queue and one writer at a time sends them, so [send] never waits
@@ -44,6 +46,7 @@ class LiveConnection(
     private var waitingChars = 0
     private var writing = false
     private var closed = false
+    private val sessionClosed = CountDownLatch(1)
 
     @Volatile private var writingSince: Long? = null
 
@@ -62,6 +65,9 @@ class LiveConnection(
 
     /** Closes after everything that is already waiting is sent. */
     fun close(status: CloseStatus) = enqueue(Close(status))
+
+    /** False when the close frame is still not out after [millis]. */
+    fun awaitClosed(millis: Long): Boolean = sessionClosed.await(millis, TimeUnit.MILLISECONDS)
 
     fun isStuck(): Boolean = writingSince?.let { now() - it > LiveLimits.SEND_TIMEOUT_MS } ?: false
 
@@ -131,6 +137,8 @@ class LiveConnection(
             session.close(status)
         } catch (e: Exception) {
             AppLogger.debug("Game socket was already gone: ${e.message}", user = userId)
+        } finally {
+            sessionClosed.countDown()
         }
     }
 }

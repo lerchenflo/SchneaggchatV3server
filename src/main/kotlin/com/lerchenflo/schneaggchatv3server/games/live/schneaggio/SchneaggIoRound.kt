@@ -140,20 +140,28 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     /** The player of the dead snail [lost] goes on as a bot, with everything that bot has. Without a bot left they are out. */
     private fun takeOverBot(lost: IoSlot, now: Long) {
         val bot = slots.filter { it.isBot && (settings.mode == IoMode.SOLO || it.team == lost.team) && world.snails[it.slot].isAlive }.randomOrNull(random) ?: return
+        giveBot(bot.slot, checkNotNull(lost.userId), now)
+        world.changes.happened(FeedEvent(FeedType.BOT_TAKEN, slot = bot.slot, by = lost.slot))
+    }
+
+    /** Living bots, best first. */
+    fun botSlotsByRank(): List<IoSlot> = slots.filter { it.isBot && world.snails[it.slot].isAlive }.sortedByDescending { world.snails[it.slot].points }
+
+    /** The bot in [slot] is [userId] from now on. An old snail of the same player becomes a bot. */
+    fun giveBot(slot: Int, userId: String, now: Long) {
         slots = slots.map {
-            when (it.slot) {
-                bot.slot -> it.copy(userId = lost.userId)
-                lost.slot -> it.copy(userId = null)
+            when {
+                it.slot == slot -> it.copy(userId = userId)
+                it.userId == userId -> it.copy(userId = null, standIn = false)
                 else -> it
             }
         }
         haveSlotsChanged = true
-        world.snails[bot.slot].apply {
+        world.snails[slot].apply {
             targetAngle = pose.angle
             reportedPath.reset()
             protectedUntil = maxOf(protectedUntil, now + IoTuning.RESPAWN_PROTECTION_MILLIS)
         }
-        world.changes.happened(FeedEvent(FeedType.BOT_TAKEN, slot = bot.slot, by = lost.slot))
     }
 
     /** Null while the round goes on. When the last teams die together, the best of them wins. */

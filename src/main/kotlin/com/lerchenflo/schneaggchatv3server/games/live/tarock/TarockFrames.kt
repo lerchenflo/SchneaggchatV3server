@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.live.tarock
 
+import com.lerchenflo.schneaggchatv3server.games.live.cards.CardDrop
+
 /**
  * Payloads of the `game` frames (docs/live-tarock-frames.md). [State] goes to everybody and only has what
  * lies on the table or was said; [Hand] only goes to its owner.
@@ -65,7 +67,8 @@ sealed class TarockFrame(val t: String) {
 
     data class Seat(val seat: Int, val userId: String?, val cardCount: Int, val tricks: Int, val goneSince: Long?, val isAway: Boolean)
 
-    data class PlayedCard(val seat: Int, val card: TarockCard)
+    /** [dropX] and [dropY]: where it was dropped, see [CardDrop]. */
+    data class PlayedCard(val seat: Int, val card: TarockCard, val dropX: kotlin.Double?, val dropY: kotlin.Double?)
 
     data class LastTrick(val winnerSeat: Int)
 

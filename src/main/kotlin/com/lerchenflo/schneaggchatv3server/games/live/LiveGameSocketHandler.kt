@@ -52,6 +52,7 @@ class LiveGameSocketHandler(
             session.close(CloseStatus.POLICY_VIOLATION.withReason("Not logged in"))
             return
         }
+        if (connections.isStopping) return session.close(LiveConnections.RESTART)
         session.textMessageSizeLimit = LiveLimits.MAX_FRAME_CHARS
         // JwtAuthFilter keeps the session id of the token there
         val sessionId = ((session.principal as? Authentication)?.details as? String)?.takeIf { ObjectId.isValid(it) }?.let { ObjectId(it) }
