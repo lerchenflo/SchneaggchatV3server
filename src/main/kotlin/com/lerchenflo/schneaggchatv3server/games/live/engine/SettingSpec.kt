@@ -21,6 +21,9 @@ data class SettingSpec(
         SettingKind.BOOL -> value is Boolean
     }
 
+    /** Of the right kind, but not offered. */
+    fun isOldOption(value: Any): Boolean = kind == SettingKind.CHOICE && value is String && !accepts(value)
+
     companion object {
         fun choice(key: String, options: List<String>, default: String, resetsReady: Boolean) =
             SettingSpec(key, SettingKind.CHOICE, options, default, resetsReady)
@@ -30,11 +33,14 @@ data class SettingSpec(
     }
 }
 
-/** [current] with the values of [patch]; an unknown key or value refuses the whole patch. */
+/**
+ * [current] with the values of [patch]; an unknown key or a value of the wrong kind refuses the whole patch. An option that is
+ * not offered (any more) is left out when others are fine: phones send what they remember from the last lobby.
+ */
 fun List<SettingSpec>.applyPatch(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> {
     patch.forEach { (key, value) ->
         val spec = find { it.key == key } ?: refuse(ErrorCode.BAD_SETTINGS, "Unknown setting ${key.take(30)}")
-        if (!spec.accepts(value)) refuse(ErrorCode.BAD_SETTINGS, "Value not allowed for $key")
+        if (!spec.accepts(value) && !(spec.isOldOption(value) && patch.size > 1)) refuse(ErrorCode.BAD_SETTINGS, "Value not allowed for $key")
     }
-    return current + patch
+    return current + patch.filter { (key, value) -> any { it.key == key && it.accepts(value) } }
 }

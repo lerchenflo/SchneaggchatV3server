@@ -3,8 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.blackjack
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
-/** Somebody at the table with their chips and what they do in this round. */
-class BlackjackSeat(val index: Int, val userId: ObjectId) {
+/** Somebody at the table with their chips and what they do in this round. Bets go up in steps of [betStep]. */
+class BlackjackSeat(val index: Int, val userId: ObjectId, startChips: Int, private val betStep: Int) {
     val hex: String = userId.toHexString()
     val presence = Presence()
 
@@ -16,9 +16,9 @@ class BlackjackSeat(val index: Int, val userId: ObjectId) {
         private set
 
     /** Without what lies on the table. */
-    var chips = START_CHIPS
+    var chips = startChips
         private set
-    var best = START_CHIPS
+    var best = startChips
         private set
     var blackjacks = 0
         private set
@@ -32,7 +32,7 @@ class BlackjackSeat(val index: Int, val userId: ObjectId) {
     /** 0: sits this round out. Null: nothing said yet. */
     var bet: Int? = null
         private set
-    private var lastBet = FIRST_BET
+    private var lastBet = FIRST_BET_STEPS * betStep
     private var hasSatOut = false
 
     /** 0: not wanted. Null: not said, or not asked. */
@@ -42,12 +42,15 @@ class BlackjackSeat(val index: Int, val userId: ObjectId) {
     var gained: Int? = null
         private set
 
+    /** Has seen the result and wants the next round. */
+    var isReady = false
+
     /** When the last card came or the last move was made. */
     var movedAt = 0L
 
     val isInRound: Boolean get() = hands.isNotEmpty()
     val currentHand: Int? get() = hands.indexOfFirst { it.isPlaying }.takeIf { it >= 0 }
-    val smallestBet: Int get() = minOf(BET_STEP, chips)
+    val smallestBet: Int get() = minOf(betStep, chips)
 
     fun isAbsent(now: Long): Boolean = isAway || !presence.isAwaited(now)
 
@@ -67,14 +70,15 @@ class BlackjackSeat(val index: Int, val userId: ObjectId) {
         bet = null
         insurance = null
         gained = null
+        isReady = false
         hands.clear()
     }
 
-    /** Whoever has less than ten or an odd rest can only get rid of it by betting everything. */
+    /** Whoever has less than one step or an odd rest can only get rid of it by betting everything. */
     fun mayBet(amount: Int): Boolean = when (amount) {
         0 -> !hasSatOut
         chips -> chips > 0
-        else -> amount in BET_STEP..chips && amount % BET_STEP == 0
+        else -> amount in betStep..chips && amount % betStep == 0
     }
 
     fun bet(amount: Int) {
@@ -143,9 +147,7 @@ class BlackjackSeat(val index: Int, val userId: ObjectId) {
     }
 
     companion object {
-        const val START_CHIPS = 1_000
-        const val BET_STEP = 10
-        const val FIRST_BET = 50
+        const val FIRST_BET_STEPS = 5
         const val MAX_MISSED_MOVES = 2
     }
 }

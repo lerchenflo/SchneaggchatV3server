@@ -25,7 +25,7 @@ class BlackjackRulesTest {
     private fun value(ranks: String) = cards(ranks).handValue()
 
     /** Somebody with this bet and these two cards. */
-    private fun seat(ranks: String, bet: Int = 100) = BlackjackSeat(0, ObjectId.get()).also { seat ->
+    private fun seat(ranks: String, bet: Int = 100) = BlackjackSeat(0, ObjectId.get(), startChips = 1_000, betStep = 10).also { seat ->
         seat.bet(bet)
         cards(ranks).let { (first, second) -> seat.deal(first, second) }
     }
@@ -110,7 +110,7 @@ class BlackjackRulesTest {
 
     @Test
     fun `bets go in tens or everything, and nobody sits out twice`() {
-        val seat = BlackjackSeat(0, ObjectId.get())
+        val seat = BlackjackSeat(0, ObjectId.get(), startChips = 1_000, betStep = 10)
         assertEquals(listOf(true, true, true, false, false, false), listOf(0, 10, 1_000, 5, 15, 1_010).map(seat::mayBet))
         assertFalse(seat.mayBet(-10))
         seat.bet(0)

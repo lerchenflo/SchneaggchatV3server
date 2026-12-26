@@ -285,7 +285,7 @@ interface LiveGameDefinition {
     val maxPlayers: Int
     val supportsTeams: Boolean
     val settings: List<SettingSpec>
-    fun normalize(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> // BAD_SETTINGS on invalid
+    fun normalize(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> // BAD_SETTINGS on invalid; an option that is not offered is left out when the patch has others
     fun botCount(players: List<LobbyPlayer>, settings: Map<String, Any>): Int
     fun startCheck(players: List<LobbyPlayer>, settings: Map<String, Any>): ErrorCode?
     fun create(ctx: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame

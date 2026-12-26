@@ -380,6 +380,11 @@ class LiveLobbyTest {
             assertEquals("BAD_SETTINGS", anna.send("""{"type":"setSettings","settings":$it}"""), it)
         }
         assertEquals("""{"mode":"B","rush":true}""", anna.lobby.get("settings").toString())
+        assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"C","rush":false}}"""), "an option that is gone, among others")
+        assertEquals("""{"mode":"B","rush":false}""", anna.lobby.get("settings").toString())
+        listOf("""{"mode":true,"rush":true}""", """{"nope":"A","rush":true}""").forEach {
+            assertEquals("BAD_SETTINGS", anna.send("""{"type":"setSettings","settings":$it}"""), it)
+        }
     }
 
     @Test

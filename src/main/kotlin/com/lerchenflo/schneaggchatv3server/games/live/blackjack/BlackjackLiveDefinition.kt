@@ -27,12 +27,13 @@ class BlackjackLiveDefinition : LiveGameDefinition {
 
     private val specs = listOf(
         SettingSpec.choice("rounds", listOf("5", "10", "20"), "10", resetsReady = true),
-        SettingSpec.choice("moveSeconds", listOf("10", "15", "30"), "15", resetsReady = true),
+        SettingSpec.choice("startChips", listOf("100", "200", "500", "1000", "2000", "5000", "10000"), "1000", resetsReady = true),
+        SettingSpec.choice("moveSeconds", listOf("15", "30", "45", "60"), "30", resetsReady = true),
         botCountSetting(maxPlayers),
         joinRunningSetting(),
     )
 
-    override fun partySettings(players: Int): Map<String, Any>? = if (players <= maxPlayers) mapOf("rounds" to "5", "moveSeconds" to "10") else null
+    override fun partySettings(players: Int): Map<String, Any>? = if (players <= maxPlayers) mapOf("rounds" to "5", "moveSeconds" to "15", "startChips" to "1000") else null
 
     override fun settings(): List<SettingSpec> = specs
 
@@ -43,6 +44,7 @@ class BlackjackLiveDefinition : LiveGameDefinition {
             context = context,
             playerIds = players.map { it.userId }.shuffled(random),
             rounds = number("rounds"),
+            startChips = number("startChips"),
             moveMillis = number("moveSeconds") * 1000L,
             shoe = newShoe(random),
             random = random,
