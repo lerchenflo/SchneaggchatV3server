@@ -10,18 +10,18 @@ import org.springframework.stereotype.Component
 @Component
 class LiveGameShutdown(private val connections: LiveConnections) : SmartLifecycle {
 
-    @Volatile private var isRunning = false
+    @Volatile private var hasStarted = false
 
     override fun start() {
-        isRunning = true
+        hasStarted = true
     }
 
     override fun stop() {
-        isRunning = false
+        hasStarted = false
         connections.stop(LONGEST_WAIT_MS)
     }
 
-    override fun isRunning(): Boolean = isRunning
+    override fun isRunning(): Boolean = hasStarted
 
     private companion object {
         const val LONGEST_WAIT_MS = 2_000L

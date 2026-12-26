@@ -45,13 +45,14 @@ class LiveConnections {
 
     fun waiting(): Collection<LiveConnection> = waitingForHello.values
 
+    @Volatile private var hasStopped = false
+
     /** From now on nobody gets in. */
-    @Volatile var isStopping = false
-        private set
+    val isStopping: Boolean get() = hasStopped
 
     /** Tells everybody that the server restarts, and waits up to [millis] until they all have been told. */
     fun stop(millis: Long) {
-        isStopping = true
+        hasStopped = true
         val all = online() + waiting()
         all.forEach { it.close(RESTART) }
         val until = TimeSource.Monotonic.markNow() + millis.milliseconds
