@@ -157,7 +157,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
             val x = from.x + (next.x - from.x) * share
             val place = from.place + (next.place - from.place) * share
             for (vehicle in vehicles) {
-                if (!isLevel(place, vehicle, at)) {
+                if (!isLevel(place, values.length, vehicle, at)) {
                     passing.remove(vehicle.id)?.let { passed(vehicle, it, next.speed) }
                     continue
                 }

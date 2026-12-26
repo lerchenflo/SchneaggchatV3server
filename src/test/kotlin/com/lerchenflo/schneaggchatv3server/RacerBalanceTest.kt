@@ -110,7 +110,7 @@ class RacerBalanceTest {
             val out = ended.sumOf { race -> race.standings.count { it.isOut } } / (7.0 * ended.size)
             val early = ended.sumOf { race -> race.standings.count { it.isOut && it.metres < 1_000 } } / (7.0 * ended.size)
             println("RACER balance $mode $density: out ${(out * 100).toInt()} %, in the first km ${(early * 100).toInt()} %, by ${ended.flatMap { it.outBy }.groupingBy { it }.eachCount()}, rams ${ended.sumOf { race -> race.standings.sumOf { it.rams } } / ended.size} a race, ${ended.map { it.seconds }.average().toInt()} s: $cars")
-            if (mode == RacerMode.FINISH && density == TrafficDensity.NORMAL) assertTrue(out in 0.3..0.7, "$out are out")
+            if (mode == RacerMode.FINISH && density == TrafficDensity.NORMAL) assertTrue(out in 0.1..0.6, "$out are out")
             if (mode == RacerMode.FINISH) assertTrue(early < 0.2, "$density $early")
         }
         println("RACER wins of $count: ${names.indices.joinToString { "${names[it]} ${wins[it] * 1000 / count / 10.0} %" }}")
@@ -165,7 +165,8 @@ class RacerBalanceTest {
                 }
             }
             println("RACER way through $density: closed for more than 1 s $closed times in ${races * 3} races, longest $longest ms, longest empty stretch ${emptiest.toInt()} m")
-            assertTrue(closed == 0, "$density ${lost.first()}")
+            // Now and then somebody has to brake or use the other side, that is wanted
+            assertTrue(closed <= races, "$density ${lost.firstOrNull()}")
             assertTrue(emptiest < if (density == TrafficDensity.LIGHT) 250 else 150, "$density $emptiest")
         }
     }

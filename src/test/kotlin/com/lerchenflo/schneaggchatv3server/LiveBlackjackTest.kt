@@ -153,7 +153,7 @@ class LiveBlackjackTest {
             world.pass(100)
             moves.forEach { assertNull(anna.move(it), it) }
             repeat(100) { if (state.text("phase") != "ROUND_DONE") world.pass(100) }
-            return state.seatOf(anna).int("gained").also { world.pass(5_100) }
+            return state.seatOf(anna).int("gained").also { world.pass(8_100) }
         }
         assertEquals(400, result(listOf("SPLIT", "SPLIT", "SPLIT", "HIT", "STAND", "STAND", "STAND", "HIT", "STAND")))
         assertEquals(-50, result(listOf("STAND"), insures = true))
@@ -189,7 +189,7 @@ class LiveBlackjackTest {
     fun `whoever says nothing bets as before, and after two times the computer plays the smallest bet`() {
         startMatch(2, """"rounds":"10"""")
         assertNull(ben.bet(50))
-        world.pass(16_100)
+        world.pass(31_100)
         assertEquals(50, anna.seat.int("bet"), "the first bet")
         playUntil(listOf(ben)) { anna.seat.isOn("isAway") }
         val from = round
@@ -197,6 +197,62 @@ class LiveBlackjackTest {
         assertEquals(minOf(10, anna.seat.int("chips") + 10), anna.seat.int("bet"))
         assertNull(anna.game("""{"t":"back"}"""))
         assertTrue(!anna.seat.isOn("isAway"))
+    }
+
+    @Test
+    fun `bets go in steps of a hundredth of the start chips`() {
+        for ((chips, step) in listOf(100 to 1, 1_000 to 10, 10_000 to 100)) {
+            startMatch(2, """"startChips":"$chips","moveSeconds":"15"""")
+            assertEquals(listOf(chips, step), listOf(state.int("startChips"), state.int("betStep")))
+            assertEquals(15_000, state.int("phaseMillis"))
+            assertEquals(chips, anna.seat.int("chips"))
+            if (step > 1) assertEquals("BAD_BET", anna.bet(step / 2))
+            assertNull(anna.bet(step))
+            world.pass(16_100)
+            assertEquals(listOf(step, 5 * step), listOf(anna, ben).map { state.seatOf(it).int("bet") }, "ben said nothing")
+            (players.take(2) + watcher).forEach { it.send("""{"type":"leaveLobby"}""") }
+        }
+    }
+
+    @Test
+    fun `the next round begins as soon as everybody who is there wants it`() {
+        fun LivePlayer.next(at: Int = round) = game("""{"t":"next","round":$at}""")
+        startMatch(3, """"rounds":"20","botCount":"2"""")
+        val people = players.take(3)
+        fun toResult() = playUntil(people, amount = { 10 }) { phase == "ROUND_DONE" }
+        assertNull(anna.next(), "too early is no mistake")
+        toResult()
+        assertEquals(8_000, state.int("phaseMillis"))
+        assertNull(anna.next(at = 7))
+        assertTrue(state.get("seats").none { it.isOn("isReady") })
+        assertNull(anna.next())
+        val step = state.int("step")
+        assertNull(anna.next())
+        assertEquals(step, state.int("step"), "twice changes nothing")
+        assertTrue(anna.seat.isOn("isReady") && !ben.seat.isOn("isReady"))
+        assertEquals("NOT_PLAYER", watcher.next())
+        ben.next()
+        world.pass(500)
+        assertEquals("ROUND_DONE", phase, "one is missing")
+        players[2].disconnect()
+        world.pass(200)
+        assertEquals(listOf("BETTING", "2"), listOf(phase, round.toString()), "nobody waits for who is gone")
+        assertTrue(state.get("seats").none { it.isOn("isReady") })
+        assertNull(anna.next(at = 1), "too late is no mistake")
+
+        players[2].connect()
+        toResult()
+        listOf(anna, ben).forEach { it.next() }
+        world.pass(7_500)
+        assertEquals("ROUND_DONE", phase)
+        world.pass(600)
+        assertEquals("BETTING", phase, "after its time by itself")
+    }
+
+    @Test
+    fun `an option from an older app doesn't take the others with it`() {
+        startMatch(1, """"rounds":"5","moveSeconds":"10","startChips":"500"""")
+        assertEquals(listOf(500, 30_000), listOf(state.int("startChips"), state.int("phaseMillis")))
     }
 
     @Test
@@ -235,11 +291,11 @@ class LiveBlackjackTest {
     @Test
     fun `coming back again and again gives no new time for a move`() {
         definition.newShoe = { BlackjackShoe(it, stacked = "5 9 6 8".split(' ')) }
-        startMatch(1, """"rounds":"5","moveSeconds":"10"""")
+        startMatch(1, """"rounds":"5","moveSeconds":"15"""")
         anna.bet(100)
         world.pass(200)
         assertEquals("PLAYING", phase)
-        repeat(12) {
+        repeat(17) {
             anna.disconnect()
             world.pass(500)
             anna.connect()
@@ -293,6 +349,7 @@ class LiveBlackjackTest {
             HostileFrame("bet", rounds, "amount" to { listOf(0, 10, 500) }),
             HostileFrame("insure", rounds, "isWanted" to { listOf(true, false) }),
             HostileFrame("move", rounds, "hand" to { listOf(0, 1, 2) }, "number" to { listOf(2, 3, 4) }, "kind" to { BlackjackMove.entries.map { "\"${it.name}\"" } }),
+            HostileFrame("next", rounds),
             HostileFrame("back"),
         )
     }

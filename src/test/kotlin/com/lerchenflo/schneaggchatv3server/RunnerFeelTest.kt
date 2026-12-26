@@ -24,7 +24,7 @@ class RunnerFeelTest {
     private fun runWithThreeLives(seed: Int, speed: RunnerSpeed, skill: RunnerSkill): Run {
         val random = Random(seed)
         val pace = RunnerPace(speed)
-        val track = RunnerTrack(speed, hasItems = false, random)
+        val track = RunnerTrack(speed, items = emptyList(), random)
         val body = RunnerBody(seed % LANES, pace)
         val bot = RunnerBot(pace, random, skill)
         val causes = mutableListOf<String>()

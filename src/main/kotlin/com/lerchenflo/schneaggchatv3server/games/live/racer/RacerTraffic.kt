@@ -1,7 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.racer
 
 const val INDICATOR_MS = 1_500L
-const val LANE_CHANGE_MS = 1_800L
+const val LANE_CHANGE_MS = 4_000L
+
+/** For somebody who makes room for the light horn. */
+const val QUICK_LANE_CHANGE_MS = 2_400L
 
 /** How long a vehicle takes to move within its lane, see [Aside]. */
 const val ASIDE_MS = 2_000L
@@ -13,11 +16,11 @@ enum class VehicleKind(val width: Double, val length: Double) {
     COACH(2.5, 12.5),
     CAR_WITH_TRAILER(2.0, 8.5),
 
-    /** The destroyed car of a driver. */
-    WRECK(CAR_WIDTH, CAR_LENGTH),
+    /** The destroyed car of a driver, whichever it was. */
+    WRECK(CAR_WIDTH, 4.5),
 }
 
-/** Changes to lane [to] at [at] within [lasts] ms, the indicator is on [INDICATOR_MS] before that until it is over. */
+/** Changes to lane [to] at [at] and takes [lasts] for it, the indicator is on [INDICATOR_MS] before that until it is over. */
 data class LaneChange(val at: Long, val to: Int, val lasts: Long = LANE_CHANGE_MS) {
     val endsAt: Long get() = at + lasts
 }

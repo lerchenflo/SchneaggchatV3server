@@ -5,6 +5,9 @@ import kotlin.math.roundToInt
 
 // Only on the server: the phones are told the health that is left.
 
+/** For distances to a car of which only the place is known. */
+const val USUAL_LENGTH = 4.5
+
 /** Enough for every car. */
 const val DEADLY = 1_000
 

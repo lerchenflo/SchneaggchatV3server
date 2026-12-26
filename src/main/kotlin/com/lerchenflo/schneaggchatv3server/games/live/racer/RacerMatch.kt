@@ -178,7 +178,7 @@ class RacerMatch(
         }
         val vehicle = id?.let(flow::find) ?: return
         val state = driver.stateAt(at)
-        val isNear = overlap(state.place - vehicle.placeAt(at), CAR_LENGTH, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
+        val isNear = overlap(state.place - vehicle.placeAt(at), driver.values.length, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
         if (!isNear || kind == HitKind.HEAD_ON && !vehicle.isOncoming || kind == HitKind.REAR && at < driver.protectedUntil) return
         hit(driver, kind, vehicle.id, at, hitStrength(kind, driver.stateBefore(at), vehicle, at))
     }
@@ -241,7 +241,7 @@ class RacerMatch(
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
             if (!one.isDriving || !other.isDriving) continue
             val pair = setOf(one.id, other.id)
-            val isApart = isApart(one.stateAt(millis), other.stateAt(millis))
+            val isApart = isApart(one, other, millis)
             if (isApart) joined -= pair
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
@@ -257,14 +257,16 @@ class RacerMatch(
         return true
     }
 
-    private fun isApart(one: CarState, other: CarState): Boolean =
-        -overlap(one.x - other.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(one.place - other.place, CAR_LENGTH, CAR_LENGTH) >= APART_GAP
+    private fun isApart(one: RacerDriver, other: RacerDriver, millis: Long): Boolean {
+        val (a, b) = one.stateAt(millis) to other.stateAt(millis)
+        return -overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(a.place - b.place, one.values.length, other.values.length) >= APART_GAP
+    }
 
     /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. */
     private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
         val (a, b) = one.stateAt(millis) to other.stateAt(millis)
         val sideways = overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH)
-        val along = overlap(a.place - b.place, CAR_LENGTH, CAR_LENGTH)
+        val along = overlap(a.place - b.place, one.values.length, other.values.length)
         if (sideways <= 0 || along <= 0) return
         if (sideways <= along) {
             val away = sideOf(b.x, a.x) * APART

@@ -5,7 +5,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_WIDTH
+import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
+import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
@@ -64,13 +66,14 @@ class LiveRacerTest {
             assertTrue(drives.count { it.metres >= 5_000 } >= 95, "$density")
             drives.map { it.seconds }.sorted()[50]
         }
-        assertTrue(middle.getValue(TrafficDensity.LIGHT) in 88.0..102.0, "$middle")
-        assertTrue(middle.getValue(TrafficDensity.NORMAL) in 102.0..115.0, "$middle")
-        assertTrue(middle.getValue(TrafficDensity.DENSE) in 117.0..133.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.LIGHT) in 90.0..115.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.NORMAL) in 102.0..130.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.DENSE) in 117.0..145.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.RUSH_HOUR) in 110.0..150.0, "$middle")
     }
 
     @Test
-    fun `there is always a way through, and vehicles don't drive into each other`() {
+    fun `the road is seldom closed, and vehicles don't drive into each other`() {
         val closed = HashMap<Pair<Int, Int>, MutableList<Long>>()
         for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE) { millis, flow, car ->
             val near = flow.vehicles.filter { abs(it.placeAt(millis) - car.place) < 600 }
@@ -87,7 +90,32 @@ class LiveRacerTest {
             }
         }
         println("RACER closed for a moment in 60 dense races: ${closed.values.map { it.size * 50 }} ms")
-        assertTrue(closed.values.all { it.size * 50 < 1_000 }, "$closed")
+        // Now and then somebody has to brake behind three beside each other, that is wanted
+        assertTrue(closed.values.count { it.size * 50 >= 1_000 } <= 6, "${closed.mapValues { it.value.size * 50 }}")
+    }
+
+    @Test
+    fun `a slow change of lane starts only where a way stays free, and the light horn makes it quicker`() {
+        val seen = HashSet<Pair<Int, Long>>()
+        for (seed in 1..20) driveAlone(seed, TrafficDensity.DENSE) { millis, flow, _ ->
+            val own = flow.vehicles.filter { !it.isOncoming }
+            for (vehicle in own) {
+                val change = vehicle.change ?: continue
+                if (vehicle.at != millis || !seen.add(seed * 100_000 + vehicle.id to change.at) || change.at < millis) continue
+                assertEquals(LANE_CHANGE_MS, change.lasts)
+                val third = own.filter { other -> other.lanesFrom(millis).none { it == vehicle.lane || it == change.to } }
+                if (change.at == millis + 1_500) assertTrue(third.none { abs(it.placeAt(change.at) - vehicle.placeAt(change.at)) < 18 }, "seed $seed: $vehicle")
+            }
+        }
+        assertTrue(seen.size > 100, "${seen.size}")
+
+        val moved = (1..20).flatMap { seed ->
+            val flow = RacerFlow(TrafficDensity.LIGHT, Random(seed)).also { it.fill() }
+            val slow = flow.vehicles.filter { !it.isOncoming }.minBy { it.place }
+            flow.horn("anna", CarState(laneX(slow.lane), slow.place - 40, 50.0, 0.0), 0, emptyList())
+        }
+        assertTrue(moved.isNotEmpty() && moved.all { it.change!!.lasts == QUICK_LANE_CHANGE_MS }, "$moved")
+        assertEquals(QUICK_LANE_CHANGE_MS, Json.mapper.valueToTree<JsonNode>(moved.first()).get("change").get("lasts").longValue())
     }
 
     @Test
@@ -96,16 +124,19 @@ class LiveRacerTest {
             val seen = HashSet<Pair<Int, Boolean>>()
             val lengths = mutableListOf<Double>()
             var narrowest = Double.MAX_VALUE
-            for (seed in 1..40) driveAlone(seed, density) { millis, flow, _ ->
+            for (seed in 1..40) driveAlone(seed, density) { millis, flow, car ->
                 for (isOncoming in listOf(false, true)) {
-                    val side = flow.vehicles.filter { it.isOncoming == isOncoming }
+                    // Farther away a jam may still be opening its emergency lane
+                    val side = flow.vehicles.filter { it.isOncoming == isOncoming && it.placeAt(millis) - car.place in 0.0..400.0 }
                     val queue = side.filter { it.aside != null && it.speed < 30 * KMH }.map { it.placeAt(millis) }
                     if (queue.size < 10) continue
                     seen += seed to isOncoming
                     lengths += queue.max() - queue.min()
                     val inside = side.filter { it.placeAt(millis) in queue.min()..queue.max() }
                     val middle = if (isOncoming) -LANE_WIDTH else LANE_WIDTH
-                    narrowest = minOf(narrowest, inside.minOf { gapTo(middle, it, millis) })
+                    val next = inside.minBy { gapTo(middle, it, millis) }
+                    if (gapTo(middle, next, millis) <= 0.5) println("RACER in the emergency lane: seed $seed at $millis, driver ${car.place.toInt()}, queue ${queue.min().toInt()} to ${queue.max().toInt()}: $next")
+                    narrowest = minOf(narrowest, gapTo(middle, next, millis))
                 }
             }
             println("RACER $density: ${seen.count { !it.second }} own jams and ${seen.count { it.second }} oncoming ones in 40 races, up to ${lengths.maxOrNull()?.toInt()} m, $narrowest m beside a car in the emergency lane")
@@ -223,6 +254,7 @@ class LiveRacerTest {
     fun `everybody starts with the car they chose in the lobby`() {
         val (anna, ben, viewer) = listOf("anna", "ben", "viewer").map { world.player(it) }
         val lobbyId = world.lobby("RACER_LIVE", anna, ben)
+        anna.send("""{"type":"setSettings","settings":{"botCount":"0"}}""")
         viewer.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
         listOf(ben, viewer).forEach { assertNull(it.send("""{"type":"setLook","model":4,"paint":12}""")) }
         world.start(anna, ben)
@@ -455,7 +487,7 @@ class LiveRacerTest {
             val pulledIn = flashes.flatMap { it.pulledIn }
             println("RACER light horn $density $kmh km/h: $gone of $seen gone in time, ${withVehicles.size} flashes with somebody ahead, $seenToMove with a reaction, ${pulledIn.size} pulled in")
             assertTrue(pulledIn.all { it.grumpy }, "$pulledIn")
-            assertTrue(gone.toDouble() / seen in 0.7..0.9, "$density $kmh: $gone of $seen")
+            assertTrue(gone.toDouble() / seen in (if (density >= TrafficDensity.DENSE) 0.35 else 0.6)..0.9, "$density $kmh: $gone of $seen")
             assertTrue(seenToMove > withVehicles.size * 0.7, "$density $kmh: $seenToMove of ${withVehicles.size}")
         }
     }

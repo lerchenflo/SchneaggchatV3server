@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ContactKind
+import com.lerchenflo.schneaggchatv3server.games.live.runner.LANDING_SAFE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.runner.MoveKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ObjectKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerBody
@@ -69,7 +70,13 @@ class LiveRunnerPhonesTest {
                     isOut = frame.get("isOut").booleanValue()
                     if (objects[frame.get("id").asInt(0)]?.kind == ObjectKind.PLATFORM) body.putOnPlatform()
                 }
-                "took" -> if (frame.text("userId") == player.hex && frame.text("item") == "SHIELD") shieldUntil = frame.get("until").longValue()
+                "took" -> if (frame.text("userId") == player.hex) when (frame.text("item")) {
+                    "SHIELD" -> shieldUntil = frame.get("until").longValue()
+                    "PROPELLER" -> frame.get("until").longValue().let { until ->
+                        body.fly(world.time - startsAt, until - startsAt)
+                        protectedUntil = maxOf(protectedUntil, until + LANDING_SAFE_MS)
+                    }
+                }
                 "moveRefused" -> refusedMoves++
                 "matchEnd" -> isOut = true
             }
@@ -112,7 +119,7 @@ class LiveRunnerPhonesTest {
             if (isOut) return
             if (coins.isNotEmpty()) tell("""{"t":"coins","ids":$coins}""")
             bot.decide(now, body, near, protectedUntil - startsAt)?.let(::move)
-            if (!isAway && random.nextInt(60) == 0) player.game("""{"t":"push","side":"${if (random.nextBoolean()) "LEFT" else "RIGHT"}","at":${world.time}}""")
+            if (!isAway && !body.isFlying() && random.nextInt(60) == 0) player.game("""{"t":"push","side":"${if (random.nextBoolean()) "LEFT" else "RIGHT"}","at":${world.time}}""")
         }
 
         private fun crash(thing: RunnerObject, at: Long) {

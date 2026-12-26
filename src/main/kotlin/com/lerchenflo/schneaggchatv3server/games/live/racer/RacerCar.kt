@@ -127,7 +127,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
     }
 
     private fun meet(vehicle: Vehicle, before: CarState, beforeAt: Long, events: DriveEvents) {
-        if (!isLevel(state.place, vehicle, time)) {
+        if (!isLevel(state.place, values.length, vehicle, time)) {
             touching -= vehicle.id
             val gap = passing.remove(vehicle.id) ?: return
             if (gap !in 0.0..CLOSE_PASS_GAP || state.speed < CLOSE_PASS_SPEED) return
@@ -140,7 +140,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         if (gap >= FREE_GAP) touching -= vehicle.id
         if (gap >= 0) return
         if (isProtected(time) && !vehicle.isOncoming) touching[vehicle.id] = protectedUntil + PROTECTED_INSIDE_MS
-        val kind = hitKind(state.x, vehicle, time, wasBeside = isLevel(before.place, vehicle, beforeAt))
+        val kind = hitKind(state.x, vehicle, time, wasBeside = isLevel(before.place, values.length, vehicle, beforeAt))
         val isKnown = time < (touching[vehicle.id] ?: 0)
         if (isKnown && (kind != HitKind.HEAD_ON || vehicle.id in grazed)) {
             if (!vehicle.isOncoming && -gap < HELD_BESIDE) holdBeside(vehicle)

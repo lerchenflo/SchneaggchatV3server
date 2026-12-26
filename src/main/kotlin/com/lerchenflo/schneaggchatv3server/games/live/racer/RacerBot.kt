@@ -48,7 +48,7 @@ class Prey(val car: CarState, val isCalm: Boolean)
  * A computer driver: looks for the lane with the most room and goes around the other drivers. Lanes as in a [Vehicle], and
  * [WRONG_SIDE] is the one next to the middle on the other side.
  */
-class RacerBot(private val skill: RacerSkill, private val random: Random, values: CarValues) {
+class RacerBot(private val skill: RacerSkill, private val random: Random, private val values: CarValues) {
     private val topSpeed = values.topSpeed * skill.pace
     private var isStarted = false
     private var lane = 0
@@ -92,10 +92,10 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
         val isLinedUp = abs(off) < JAM_LINED_UP
         val wayAhead = vehicles.filter { it.placeAt(millis) > car.place && overlap(it.xAt(millis) - RacerJams.EMERGENCY_LANE_X, CAR_WIDTH, it.kind.width) > 0 }
             .map { it.placeAt(millis) - it.kind.length / 2 to it.velocity } +
-            others.filter { it.place > car.place && overlap(it.x - RacerJams.EMERGENCY_LANE_X, CAR_WIDTH, CAR_WIDTH) > 0 }.map { it.place - CAR_LENGTH / 2 to it.speed }
+            others.filter { it.place > car.place && overlap(it.x - RacerJams.EMERGENCY_LANE_X, CAR_WIDTH, CAR_WIDTH) > 0 }.map { it.place - USUAL_LENGTH / 2 to it.speed }
         val isBlocked = wayAhead.any { (place, speed) ->
             val closing = (car.speed - speed).coerceAtLeast(0.0)
-            place - car.place - CAR_LENGTH / 2 < closing * closing / (2 * BRAKE_FORCE) + closing * CHANGE_SECONDS + BESIDE_ROOM
+            place - car.place - values.length / 2 < closing * closing / (2 * BRAKE_FORCE) + closing * CHANGE_SECONDS + BESIDE_ROOM
         }
         val hasToWait = !isLinedUp && next < car.speed * JAM_SECONDS
         lane = 0
@@ -135,10 +135,10 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
 
     /** Until the car has to brake for something in this lane, or has to be out of the way of somebody oncoming. */
     private fun secondsFree(lane: Int, millis: Long, car: CarState, vehicles: Collection<Vehicle>): Double = vehicles.mapNotNull {
-        val room = it.placeAt(millis) - car.place - (CAR_LENGTH + it.kind.length) / 2
+        val room = it.placeAt(millis) - car.place - (values.length + it.kind.length) / 2
         val closing = car.speed - it.velocity
         when {
-            lane !in it.roadLanes(millis) || room < -CAR_LENGTH || closing <= 0 -> null
+            lane !in it.roadLanes(millis) || room < -values.length || closing <= 0 -> null
             it.isOncoming -> if (millis < blindUntil) null else room / closing - ONCOMING_RESERVE
             room < skill.sight -> room / closing - closing / (2 * BRAKE_FORCE)
             else -> null
@@ -146,7 +146,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
     }.minOrNull() ?: FREE_SECONDS
 
     private fun isFreeBeside(lane: Int, millis: Long, car: CarState, vehicles: Collection<Vehicle>): Boolean = vehicles.none {
-        val room = abs(it.placeAt(millis) - car.place) - (CAR_LENGTH + it.kind.length) / 2
+        val room = abs(it.placeAt(millis) - car.place) - (values.length + it.kind.length) / 2
         lane in it.roadLanes(millis) && room < maxOf(BESIDE_ROOM, (car.speed - it.velocity) * CHANGE_SECONDS)
     }
 
@@ -158,7 +158,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
 
     /** Level with the prey in the next lane, and something comes on its other side. Without that only now and then, just to push. */
     private fun wantRam(millis: Long, car: CarState, prey: CarState, vehicles: Collection<Vehicle>) {
-        val isLevel = abs(car.place - prey.place) < CAR_LENGTH * 0.7
+        val isLevel = abs(car.place - prey.place) < USUAL_LENGTH * 0.7
         val gap = abs(car.x - prey.x) - CAR_WIDTH
         if (!isLevel || gap !in 0.0..LANE_WIDTH) return
         val side = sideOf(prey.x, car.x)

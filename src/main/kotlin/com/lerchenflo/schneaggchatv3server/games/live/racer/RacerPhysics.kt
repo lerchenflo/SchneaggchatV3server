@@ -16,7 +16,6 @@ const val RAIL_X = LANES_PER_SIDE * LANE_WIDTH + SHOULDER_WIDTH
 
 /** The same for every car somebody drives, however it looks. */
 const val CAR_WIDTH = 1.85
-const val CAR_LENGTH = 4.4
 
 const val KMH = 1 / 3.6
 const val MIN_SPEED = 80 * KMH

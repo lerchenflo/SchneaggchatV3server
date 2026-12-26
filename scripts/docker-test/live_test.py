@@ -942,6 +942,7 @@ def runner(host, second, watcher):
     check(snapshot and snapshot['epoch'] >= 1 and snapshot['objects'], 'a reconnect brings the track back', snapshot and len(snapshot['objects']))
     end = watcher.wait_game('matchEnd', 100)
     check(end and end == host.wait_game('matchEnd', 5) and len(end['standings']) == 2, 'it ends when the time is up', end)
+    check(end and all(s['points'] >= s['metres'] > 1000 for s in end['standings']), 'runner: the meters are points at the end', end)
     pieces = watcher.games('track')
     check(all(a['to'] == b['from'] for a, b in zip(pieces, pieces[1:])), 'no hole in the track')
     late = [p['from'] for p in pieces if p['from'] < 80]
@@ -2036,13 +2037,14 @@ def blackjack(host, second, watcher):
     make_lobby(host, second)
     host.socket.send(type='setGame', gameId='BLACKJACK_LIVE')
     lobby = host.wait_lobby(lambda l: l['gameId'] == 'BLACKJACK_LIVE')
-    host.socket.send(type='setSettings', settings={'rounds': '5', 'moveSeconds': '10', 'botCount': '2'})
-    host.wait_lobby(lambda l: l['settings']['rounds'] == '5' and l['botCount'] == 2)
+    host.socket.send(type='setSettings', settings={'rounds': '5', 'moveSeconds': '10', 'startChips': '2000', 'botCount': '2'})
+    host.wait_lobby(lambda l: l['settings']['rounds'] == '5' and l['settings']['moveSeconds'] == '30' and l['botCount'] == 2)
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     host.wait_lobby(lambda l: len(l['members']) == 3)
     first = start(host, second, first='state')[0]
     check(first and first['phase'] == 'BETTING' and len(first['seats']) == 4, 'blackjack: starts with the bets', first)
-    equal(host.ask_game(t='bet', round=1, amount=15), 'BAD_BET', 'blackjack: only steps of ten')
+    equal((first and first['startChips'], first and first['betStep'], first and first['phaseMillis']), (2000, 20, 30000), 'blackjack: chips, steps and time from the settings, an old option is left out')
+    equal(host.ask_game(t='bet', round=1, amount=30), 'BAD_BET', 'blackjack: only whole steps')
     equal(host.ask_game(t='move', round=1, hand=0, number=2, kind='HIT'), 'TOO_LATE', 'blackjack: no card before the bets')
     equal(watcher.ask_game(t='bet', round=1, amount=10), 'NOT_PLAYER', 'blackjack: a spectator can not bet')
 
@@ -2062,6 +2064,8 @@ def blackjack(host, second, watcher):
             elif seat['currentHand'] is not None:
                 hand = seat['hands'][seat['currentHand']]
                 player.game(t='move', round=state['round'], hand=seat['currentHand'], number=len(hand['cards']), kind='HIT' if hand['value'] < 15 else 'STAND')
+            elif state['phase'] == 'ROUND_DONE' and not seat['isReady'] and not seat['isOut']:
+                player.game(t='next', round=state['round'])
             else:
                 continue
             done = state['step']
@@ -2076,6 +2080,7 @@ def blackjack(host, second, watcher):
     check(hidden and all(state['dealer']['cards'][1] is None for state in hidden), 'blackjack: the hidden card stays hidden')
     rounds = {state['round']: state for state in states if state['phase'] == 'ROUND_DONE'}
     equal(sorted(rounds), [1, 2, 3, 4, 5], 'blackjack: five rounds')
+    check(any(s['isReady'] for state in rounds.values() for s in state['seats']), 'blackjack: who wants the next round is seen')
     check(ends[0] and rounds and {p['userId']: p['chips'] for p in ends[0]['places']} == {s['userId']: s['chips'] for s in rounds[max(rounds)]['seats']}, 'blackjack: the chips of the last round count')
 
 

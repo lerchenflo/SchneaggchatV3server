@@ -23,13 +23,15 @@ class BlackjackMatch(
     private val context: LiveGameContext,
     playerIds: List<ObjectId>,
     private val rounds: Int,
+    private val startChips: Int,
     private val moveMillis: Long,
     private val shoe: BlackjackShoe,
     private val random: Random,
     private val now: () -> Long,
 ) : LiveGame {
 
-    private val seats = playerIds.mapIndexed(::BlackjackSeat)
+    private val betStep = startChips / BET_STEPS
+    private val seats = playerIds.mapIndexed { index, id -> BlackjackSeat(index, id, startChips, betStep) }
     private var isShuffled = true
     private val bank = mutableListOf<BlackjackCard>()
     private var isBankOpen = false
@@ -37,6 +39,7 @@ class BlackjackMatch(
     private var step = 0
     private var phase = BlackjackPhase.BETTING
     private var phaseEndsAt = 0L
+    private var phaseMillis = 0L
 
     /** How much of their chips the computer players bet, one of three characters each. */
     private val betShares = playerIds.associateWith { BET_SHARES.random(random) }
@@ -44,7 +47,7 @@ class BlackjackMatch(
     override val tickMillis = 100L
     override val botPlayer = Bots()
 
-    override fun start() = enter(BlackjackPhase.BETTING, BETTING_MS)
+    override fun start() = enter(BlackjackPhase.BETTING, moveMillis)
 
     // ── Input ──
 
@@ -55,6 +58,7 @@ class BlackjackMatch(
             "bet" -> bet(seat, fields.int("round"), fields.int("amount"))
             "insure" -> insure(seat, fields.int("round"), fields.boolean("isWanted"))
             "move" -> move(seat, fields.int("round"), fields.int("hand"), fields.int("number"), fields.enum<BlackjackMove>("kind"))
+            "next" -> wantNextRound(seat, fields.int("round"))
             "back" -> comeBack(seat)
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
@@ -89,6 +93,14 @@ class BlackjackMatch(
         if (!seat.move(kind, shoe::draw)) return context.sendError(seat.userId, BAD_MOVE, "This is not allowed")
         seat.isBack()
         seat.movedAt = now()
+        changed()
+    }
+
+    /** Too late or twice is no mistake: the round may just have ended by itself. */
+    private fun wantNextRound(seat: BlackjackSeat, sentRound: Int) {
+        if (phase != BlackjackPhase.ROUND_DONE || sentRound != round || seat.isOut || seat.isReady) return
+        seat.isBack()
+        seat.isReady = true
         changed()
     }
 
@@ -135,7 +147,10 @@ class BlackjackMatch(
         seat.presence.back()
         seat.isBack()
         seat.movedAt = now()
-        if (phase == BlackjackPhase.BETTING || phase == BlackjackPhase.INSURANCE) phaseEndsAt = maxOf(phaseEndsAt, now() + TAKEOVER_TURN_MS)
+        seat.isReady = false
+        if (phase != BlackjackPhase.BETTING && phase != BlackjackPhase.INSURANCE) return
+        phaseEndsAt = maxOf(phaseEndsAt, now() + TAKEOVER_TURN_MS)
+        phaseMillis = maxOf(phaseMillis, phaseEndsAt - now())
     }
 
     // ── Time ──
@@ -146,13 +161,19 @@ class BlackjackMatch(
             BlackjackPhase.INSURANCE -> if (isAnswered(nowMillis) { !it.canInsure }) endInsurance()
             BlackjackPhase.PLAYING -> playForOthers(nowMillis)
             BlackjackPhase.DEALER -> if (nowMillis >= phaseEndsAt) goOnWithBank()
-            BlackjackPhase.ROUND_DONE -> if (nowMillis >= phaseEndsAt) endRound()
+            BlackjackPhase.ROUND_DONE -> if (nowMillis >= phaseEndsAt || isNextWanted(nowMillis)) endRound()
         }
     }
 
     /** Nobody waits for those who are gone. */
     private fun isAnswered(nowMillis: Long, hasAnswered: (BlackjackSeat) -> Boolean): Boolean =
         nowMillis >= phaseEndsAt + LATE_INPUT_MS || seats.all { hasAnswered(it) || isPlayedForAbsent(it, nowMillis) }
+
+    /** By everybody who is there. Without anybody to ask, the result stays for its time. */
+    private fun isNextWanted(nowMillis: Long): Boolean {
+        val asked = seats.filter { !it.isOut && !context.isBot(it.userId) && it.presence.goneSince == null && !it.isAbsent(nowMillis) }
+        return asked.isNotEmpty() && asked.all { it.isReady }
+    }
 
     private fun isPlayedForAbsent(seat: BlackjackSeat, nowMillis: Long): Boolean = !context.isBot(seat.userId) && seat.isAbsent(nowMillis)
 
@@ -198,7 +219,7 @@ class BlackjackMatch(
         val second = betting.map { shoe.draw() }
         bank += shoe.draw()
         betting.forEachIndexed { index, seat -> seat.deal(first[index], second[index]) }
-        if (bank.first().rank == ACE && seats.any { it.canInsure }) enter(BlackjackPhase.INSURANCE, INSURANCE_MS) else endInsurance()
+        if (bank.first().rank == ACE && seats.any { it.canInsure }) enter(BlackjackPhase.INSURANCE, maxOf(moveMillis / 2, LEAST_INSURANCE_MS)) else endInsurance()
     }
 
     /** With an ace or a ten the bank looks at its hidden card. */
@@ -235,11 +256,12 @@ class BlackjackMatch(
         isBankOpen = false
         isShuffled = shoe.shuffleWhenLow()
         seats.forEach { it.beginRound() }
-        enter(BlackjackPhase.BETTING, BETTING_MS)
+        enter(BlackjackPhase.BETTING, moveMillis)
     }
 
     private fun enter(next: BlackjackPhase, millis: Long) {
         phase = next
+        phaseMillis = millis
         phaseEndsAt = now() + millis
         changed()
     }
@@ -293,8 +315,8 @@ class BlackjackMatch(
 
         private fun wantedBet(seat: BlackjackSeat, random: Random): Int {
             val share = betShares.getValue(seat.userId) * random.nextDouble(0.8, 1.2)
-            val steps = (seat.chips * share / BlackjackSeat.BET_STEP).toInt().coerceAtLeast(1)
-            return minOf(steps * BlackjackSeat.BET_STEP, seat.chips)
+            val steps = (seat.chips * share / betStep).toInt().coerceAtLeast(1)
+            return minOf(steps * betStep, seat.chips)
         }
     }
 
@@ -317,6 +339,9 @@ class BlackjackMatch(
         rounds = rounds,
         phase = phase,
         phaseEndsAt = if (phase == BlackjackPhase.PLAYING) seats.mapNotNull(::moveEndsAt).maxOrNull() ?: phaseEndsAt else phaseEndsAt,
+        phaseMillis = phaseMillis,
+        startChips = startChips,
+        betStep = betStep,
         dealer = dealerFrame(),
         seats = seats.map { seatFrame(it, showsBet = phase != BlackjackPhase.BETTING || it === viewer) },
         shoeShare = shoe.share,
@@ -353,6 +378,7 @@ class BlackjackMatch(
         isOut = seat.isOut,
         goneSince = seat.presence.goneSince,
         isAway = seat.isAway,
+        isReady = phase == BlackjackPhase.ROUND_DONE && seat.isReady,
     )
 
     private fun handFrame(seat: BlackjackSeat, index: Int, hand: BlackjackHand): BlackjackFrame.Hand {
@@ -372,10 +398,11 @@ class BlackjackMatch(
     }
 
     companion object {
-        const val BETTING_MS = 15_000L
-        const val INSURANCE_MS = 8_000L
+        /** The smallest bet is one of so many parts of the start chips. */
+        const val BET_STEPS = 100
+        const val LEAST_INSURANCE_MS = 8_000L
         const val BANK_CARD_MS = 1_000L
-        const val ROUND_DONE_MS = 5_000L
+        const val ROUND_DONE_MS = 8_000L
         const val BANK_STANDS = 17
 
         const val BOT_MOVE_MS = 1_500L
