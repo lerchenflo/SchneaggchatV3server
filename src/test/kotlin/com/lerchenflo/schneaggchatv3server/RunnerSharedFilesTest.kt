@@ -12,9 +12,9 @@ import kotlin.test.assertEquals
 class RunnerSharedFilesTest {
 
     private val checksums = mapOf(
-        "RunnerPhysics" to "5a604e48c2a292c078f4ee9814043925a6089e424be025762d876fa74ccfe6df",
-        "RunnerObjects" to "c29a3c5a7c382303ab959c6c277e98b701da18b650fb06288d27b3dd9f85f118",
-        "RunnerBody" to "e7db86c1d66164f63b69d9dd2f8b4480e29ecf8b8f6e2fe18dcc972ca566fe9a",
+        "RunnerPhysics" to "1ee1024587a2b25610522840aeca8ec2de9574c4741fffe84332d887197fa34e",
+        "RunnerObjects" to "ad7698bb7e6673938dcd6fcca310e2611d9e5081c86e805d6ad48a35da1afc45",
+        "RunnerBody" to "e7375781a8980f2b5c6854c158f5eb367c669529717c5731c23ecb34846036b9",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

@@ -139,7 +139,7 @@ class RunnerMatch(
         follow(runner, at)
         if (!runner.isShielded(at)) {
             runner.body.stumble(at - startsAt)
-            if (mode == RunnerMode.POINTS) runner.earn(-CRASH_COST) else runner.lives--
+            if (mode == RunnerMode.POINTS) runner.lose(CRASH_COST) else runner.lives--
         }
         if (thing?.kind == ObjectKind.PLATFORM) runner.body.putOnPlatform()
         runner.protectedUntil = at + PROTECTED_MS
@@ -166,11 +166,12 @@ class RunnerMatch(
 
     /** On slime, or against the side of a platform. */
     private fun slip(runner: Runner, at: Long, thing: RunnerObject) {
+        if (thing.kind == ObjectKind.SLIME && runner.isFlying(at)) return
         follow(runner, at)
         runner.body.stumble(at - startsAt)
         if (thing.kind == ObjectKind.SLIME) {
             runner.slowUntil = at + SLOW_MS
-            runners.find { it.hex == thing.by && it !== runner }?.earn(SLIME_POINTS)
+            runners.find { it.hex == thing.by && it !== runner }?.earn(SLIME_POINTS, at)
         }
         context.broadcast(RunnerFrame.Slipped(runner.hex, at, thing.id, runner.body.lane))
     }
@@ -190,7 +191,7 @@ class RunnerMatch(
         val found = ids.mapNotNull(track::find).filter { it.kind == ObjectKind.COIN && isInReach(runner, it) && runner.used.add(it.id) }
         if (found.isEmpty()) return
         runner.coins += found.size
-        runner.earn(found.size * COIN_POINTS)
+        runner.earn(found.size * COIN_POINTS, now())
         runner.hasNewCoins = true
     }
 
@@ -204,6 +205,11 @@ class RunnerMatch(
             RunnerItem.MAGNET -> (time + MAGNET_MS).also { runner.magnetUntil = it }
             RunnerItem.SHIELD -> (time + SHIELD_MS).also { runner.shieldUntil = it }
             RunnerItem.HIGH_JUMP -> (time + HIGH_JUMPS_MS).also { runner.highJumpUntil = it }
+            RunnerItem.PROPELLER -> (time + FLY_MS).also {
+                follow(runner, time)
+                runner.fly(time, it, startsAt)
+            }
+            RunnerItem.DOUBLE_POINTS -> (time + DOUBLE_POINTS_MS).also { runner.doubleUntil = it }
             RunnerItem.SLIME, RunnerItem.STRONG_PUSH -> null.also { runner.held = item }
         }
         context.broadcast(RunnerFrame.Took(runner.hex, id, item, until))
@@ -228,6 +234,7 @@ class RunnerMatch(
     private fun push(runner: Runner, side: PushSide, target: Runner?) {
         val time = now()
         if (time < runner.pushReadyAt) return context.sendError(runner.id, BAD_PUSH, "Too early for another push")
+        if (runner.isFlying(time)) return context.sendError(runner.id, BAD_PUSH, "Nobody is in reach up there")
         runner.pushReadyAt = time + PUSH_PAUSE_MS
         val isStrong = runner.held == RunnerItem.STRONG_PUSH
         if (target == null) return context.broadcast(RunnerFrame.Push(runner.hex, null, side, time, null, null, isHit = false, isBlocked = false))
@@ -237,7 +244,7 @@ class RunnerMatch(
             return context.broadcast(RunnerFrame.Push(runner.hex, target.hex, side, time, target.body.lane, target.epoch, isHit = false, isBlocked = true))
         }
         runner.pushes++
-        runner.earn(PUSH_POINTS)
+        runner.earn(PUSH_POINTS, time)
         shove(runner, target, side, lanes = if (isStrong) 2 else 1, time)
     }
 
@@ -337,7 +344,7 @@ class RunnerMatch(
         val runner = runnerOf(userId) ?: return
         runner.presence.back()
         runner.body.advance(now() - startsAt, emptyList(), isJudged = false)
-        runner.protectedUntil = maxOf(startsAt, now()) + PROTECTED_MS
+        runner.protectedUntil = maxOf(runner.protectedUntil, maxOf(startsAt, now()) + PROTECTED_MS)
         runner.epoch++
     }
 
@@ -391,7 +398,7 @@ class RunnerMatch(
             carryOut(runner, RunnerFrame.LastMove((runner.lastMove?.number ?: 0) + 1, time, it.kind, it.lane))
         }
         if (runner.held == RunnerItem.SLIME && random.chance(BOT_THROWS_PER_TICK)) use(runner)
-        if (time < runner.pushReadyAt || !random.chance(BOT_PUSHES_PER_TICK)) return
+        if (time < runner.pushReadyAt || runner.isFlying(time) || !random.chance(BOT_PUSHES_PER_TICK)) return
         // Many are exactly level, and the nearest of them would always be the first in the list
         PushSide.entries.flatMap { side -> inReach(runner, side, PUSH_REACH).map { side to it } }.randomOrNull(random)?.let { (side, target) -> push(runner, side, target) }
     }
@@ -418,15 +425,19 @@ class RunnerMatch(
 
     private fun finish() {
         val standings = runners.ranked(order()) { runner, place ->
-            val metres = runner.body.distanceAt((runner.outAt ?: minOf(now(), endsAt)) - startsAt).toInt().coerceAtLeast(0)
-            RunnerFrame.Standing(runner.hex, place, runner.points, runner.coins, runner.pushes, metres, runner.lives)
+            RunnerFrame.Standing(runner.hex, place, totalOf(runner), runner.coins, runner.pushes, metresOf(runner), runner.lives)
         }
         val matchEnd = RunnerFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
         context.finish(matchEnd, matchEnd.winnerIds)
     }
 
+    private fun metresOf(runner: Runner): Int = runner.body.distanceAt((runner.outAt ?: minOf(now(), endsAt)) - startsAt).toInt().coerceAtLeast(0)
+
+    /** With POINTS every meter is one too. The phones add them up by themselves on the way. */
+    private fun totalOf(runner: Runner): Int = runner.points + if (mode == RunnerMode.POINTS) metresOf(runner) else 0
+
     private fun order(): Comparator<Runner> {
-        if (mode == RunnerMode.POINTS) return compareByDescending { it.points }
+        if (mode == RunnerMode.POINTS) return compareByDescending(::totalOf)
         val outOrder = runners.outOrder(SAME_MOMENT_MS) { it.outAt }
         return compareByDescending<Runner> { outOrder.getValue(it) }.thenByDescending { it.lives }
             .thenByDescending { if (it.isRunning) it.points else it.coins }
@@ -462,6 +473,7 @@ class RunnerMatch(
         const val MAGNET_MS = 8_000L
         const val SHIELD_MS = 20_000L
         const val HIGH_JUMPS_MS = 8_000L
+        const val DOUBLE_POINTS_MS = 10_000L
         const val SLIME_AHEAD_MS = 1_400L
 
         private const val MAX_RUNNERS = 8

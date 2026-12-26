@@ -22,7 +22,7 @@ class RunnerLiveDefinition : LiveGameDefinition {
 
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
-    internal var track: (RunnerSpeed, Boolean, Random) -> RunnerTrack = { speed, hasItems, random -> RunnerTrack(speed, hasItems, random) }
+    internal var track: (RunnerSpeed, List<RunnerItem>, Random) -> RunnerTrack = ::RunnerTrack
 
     private val specs = listOf(
         SettingSpec.choice("mode", RunnerMode.entries.map { it.name }, RunnerMode.LAST_RUNNER.name, resetsReady = true),
@@ -47,7 +47,7 @@ class RunnerLiveDefinition : LiveGameDefinition {
             mode = mode,
             speed = speed,
             matchMillis = if (mode == RunnerMode.POINTS) (settings.getValue("seconds") as String).toLong() * 1000 else RunnerMatch.LONGEST_MS,
-            track = track(speed, settings.getValue("items") as Boolean, random),
+            track = track(speed, if (settings.getValue("items") as Boolean) mode.items else emptyList(), random),
             random = random,
             now = now,
         )

@@ -21,6 +21,11 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace) {
     var shieldUntil = 0L
     var magnetUntil = 0L
     var highJumpUntil = 0L
+
+    /** With the propeller. */
+    var flyUntil = 0L
+        private set
+    var doubleUntil = 0L
     var slowUntil = 0L
 
     /** SLIME or STRONG_PUSH. */
@@ -35,9 +40,23 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace) {
     val used = HashSet<Int>()
     var hasNewCoins = false
 
-    fun earn(gained: Int) {
-        points = maxOf(0, points + gained)
+    /** Counts twice with DOUBLE_POINTS. */
+    fun earn(gained: Int, at: Long) {
+        points += if (at < doubleUntil) 2 * gained else gained
     }
+
+    fun lose(cost: Int) {
+        points = maxOf(0, points - cost)
+    }
+
+    /** Both in server time, and nothing harms the runner until shortly after the landing. */
+    fun fly(at: Long, until: Long, startsAt: Long) {
+        body.fly(at - startsAt, until - startsAt)
+        flyUntil = until
+        protectedUntil = maxOf(protectedUntil, until + LANDING_SAFE_MS)
+    }
+
+    fun isFlying(at: Long): Boolean = at < flyUntil
 
     /** Uses the shield up. */
     fun isShielded(at: Long): Boolean = (at < shieldUntil).also { if (it) shieldUntil = 0 }
@@ -50,6 +69,8 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace) {
         shieldUntil = shieldUntil.takeIf { it > now },
         magnetUntil = magnetUntil.takeIf { it > now },
         highJumpUntil = highJumpUntil.takeIf { it > now },
+        flyUntil = flyUntil.takeIf { it > now },
+        doubleUntil = doubleUntil.takeIf { it > now },
         held = held, outAt = outAt, lastMove = lastMove,
     )
 

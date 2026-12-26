@@ -77,6 +77,8 @@ sealed class RunnerFrame(val t: String) {
         val shieldUntil: Long?,
         val magnetUntil: Long?,
         val highJumpUntil: Long?,
+        val flyUntil: Long?,
+        val doubleUntil: Long?,
         val held: RunnerItem?,
         val outAt: Long?,
         val lastMove: LastMove?,
@@ -84,11 +86,18 @@ sealed class RunnerFrame(val t: String) {
 
     data class LastMove(val number: Int, val at: Long, val kind: MoveKind, val lane: Int)
 
+    /** [points]: with POINTS also one per meter, which no other frame counts. */
     data class Standing(val userId: String, val place: Int, val points: Int, val coins: Int, val pushes: Int, val metres: Int, val lives: Int)
 }
 
 /** LAST_RUNNER: the last one running wins. POINTS: the most points when the time is up. */
-enum class RunnerMode { LAST_RUNNER, POINTS }
+enum class RunnerMode {
+    LAST_RUNNER,
+    POINTS;
+
+    /** What lies on the track. */
+    val items: List<RunnerItem> get() = RunnerItem.entries.filter { it != RunnerItem.DOUBLE_POINTS || this == POINTS }
+}
 
 enum class MoveKind { LANE, JUMP, DUCK }
 

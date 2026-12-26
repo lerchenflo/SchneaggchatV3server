@@ -3,7 +3,10 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.runner.Contact
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ContactKind
+import com.lerchenflo.schneaggchatv3server.games.live.runner.FLY_MS
 import com.lerchenflo.schneaggchatv3server.games.live.runner.JUMP_HEIGHT
+import com.lerchenflo.schneaggchatv3server.games.live.runner.JUMP_MS
+import com.lerchenflo.schneaggchatv3server.games.live.runner.LANDING_SAFE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.runner.LANES
 import com.lerchenflo.schneaggchatv3server.games.live.runner.MoveKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ObjectKind
@@ -13,6 +16,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerBody
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerBot
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerItem
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerMode
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerObject
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerPace
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerSkill
@@ -35,7 +39,8 @@ class LiveRunnerTest {
         const val PUSH_FELT_MS = 2_500L
     }
 
-    private val world: LiveWorld = LiveWorld(RunnerLiveDefinition().apply { now = { world.time } })
+    private val definition = RunnerLiveDefinition().apply { now = { world.time } }
+    private val world: LiveWorld = LiveWorld(definition)
     private val anna = world.player("anna")
     private val ben = world.player("ben")
     private val cleo = world.player("cleo")
@@ -104,9 +109,9 @@ class LiveRunnerTest {
     fun `a jump, a duck and a change of the lane`() {
         val body = RunnerBody(2, RunnerPace(RunnerSpeed.EASY))
         body.jump(1_000)
-        assertEquals(JUMP_HEIGHT, body.heightAt(1_350), 1e-6)
-        body.advance(1_750, emptyList())
-        assertEquals(0.0, body.heightAt(1_750))
+        assertEquals(JUMP_HEIGHT, body.heightAt(1_000 + JUMP_MS / 2), 1e-6)
+        body.advance(1_800, emptyList())
+        assertEquals(0.0, body.heightAt(1_800))
         body.changeLane(2_000, 3)
         assertEquals(listOf(2, 3), listOf(body.laneAt(2_050), body.laneAt(2_120)))
         body.jump(2_200)
@@ -206,14 +211,14 @@ class LiveRunnerTest {
 
     // ── Track ──
 
-    private fun wholeTrack(speed: RunnerSpeed, seed: Int, seconds: Int, hasItems: Boolean = true): RunnerTrack =
-        RunnerTrack(speed, hasItems, Random(seed)).apply { while (until < RunnerPace(speed).distanceAt(seconds * 1000L)) build() }
+    private fun wholeTrack(speed: RunnerSpeed, seed: Int, seconds: Int, items: List<RunnerItem> = RunnerItem.entries): RunnerTrack =
+        RunnerTrack(speed, items, Random(seed)).apply { while (until < RunnerPace(speed).distanceAt(seconds * 1000L)) build() }
 
     /** Runs without a mistake, and with [isPushed] gets pushed now and then. Tells what went wrong. */
     private fun crashesOnTrack(seed: Int, speed: RunnerSpeed, seconds: Int, isPushed: Boolean = false): List<String> {
         val random = Random(seed)
         val pace = RunnerPace(speed)
-        val track = RunnerTrack(speed, hasItems = true, random)
+        val track = RunnerTrack(speed, RunnerItem.entries, random)
         val body = RunnerBody(seed % LANES, pace)
         val bot = RunnerBot(pace, random, RunnerSkill.PERFECT)
         var nextPushAt = 8_000L
@@ -320,11 +325,48 @@ class LiveRunnerTest {
     fun `items come early and of every kind`() {
         for (seed in 1..300) {
             val pace = RunnerPace(RunnerSpeed.NORMAL)
-            val items = wholeTrack(RunnerSpeed.NORMAL, seed, seconds = 60).objects.filter { it.kind == ObjectKind.ITEM }
+            val items = wholeTrack(RunnerSpeed.NORMAL, seed, seconds = 90).objects.filter { it.kind == ObjectKind.ITEM }
             assertTrue(pace.secondsAt(items.first().at) <= 12, "seed $seed: the first after ${pace.secondsAt(items.first().at)} s")
-            assertEquals(RunnerItem.entries.toSet(), items.take(5).map { it.item }.toSet(), "seed $seed")
+            assertEquals(RunnerItem.entries.toSet(), items.take(7).map { it.item }.toSet(), "seed $seed")
         }
-        assertTrue(wholeTrack(RunnerSpeed.NORMAL, 1, seconds = 60, hasItems = false).objects.none { it.kind == ObjectKind.ITEM })
+        assertTrue(wholeTrack(RunnerSpeed.NORMAL, 1, seconds = 60, items = emptyList()).objects.none { it.kind == ObjectKind.ITEM })
+    }
+
+    /** The coins in the air for one propeller. */
+    private fun skyCoins(objects: List<RunnerObject>, propeller: RunnerObject, pace: RunnerPace) = objects.filter {
+        it.kind == ObjectKind.COIN && it.height!! >= RunnerTrack.SKY_COIN_HEIGHT && pace.secondsAt(it.at) - pace.secondsAt(propeller.at) in 0.0..6.0
+    }.sortedBy { it.at }
+
+    @Test
+    fun `the coins in the air can be followed with the propeller, and only with it`() {
+        val counts = mutableListOf<Int>()
+        for (seed in 1..150) {
+            val speed = RunnerSpeed.entries[seed % 3]
+            val pace = RunnerPace(speed)
+            val objects = wholeTrack(speed, seed, seconds = 120).objects
+            for (propeller in objects.filter { it.item == RunnerItem.PROPELLER && pace.secondsAt(it.at) < 100 }) {
+                val coins = skyCoins(objects, propeller, pace)
+                counts += coins.size
+                assertTrue(coins.zipWithNext().all { (one, next) -> abs(one.lane - next.lane) <= 1 }, "seed $seed")
+                fun got(isFlying: Boolean): Int {
+                    val body = RunnerBody(propeller.lane, pace)
+                    val takenAt = (pace.secondsAt(propeller.at) * 1000).toLong()
+                    body.advance(takenAt, emptyList())
+                    if (isFlying) body.fly(takenAt, takenAt + FLY_MS) else body.jump(takenAt)
+                    val found = HashSet<Int>()
+                    for (now in takenAt..takenAt + FLY_MS step 50) {
+                        found += body.advance(now, coins).map { it.what.id }
+                        val next = coins.firstOrNull { it.at > body.distanceAt(now) } ?: break
+                        if (next.lane != body.lane) body.changeLane(now, next.lane)
+                    }
+                    return found.size
+                }
+                assertEquals(listOf(coins.size, 0), listOf(got(isFlying = true), got(isFlying = false)), "seed $seed")
+            }
+        }
+        println("RUNNER coins in the air for a propeller: ${counts.min()} to ${counts.max()}, ${counts.average()} on average, ${counts.size} propellers")
+        assertTrue(counts.size > 100 && counts.min() >= 20 && counts.max() <= 30)
+        assertTrue(RunnerItem.DOUBLE_POINTS !in RunnerMode.LAST_RUNNER.items && RunnerItem.DOUBLE_POINTS in RunnerMode.POINTS.items)
     }
 
     @Test
@@ -579,6 +621,111 @@ class LiveRunnerTest {
         repeat(100) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
         assertEquals(1, places()[ben.hex])
         assertTrue(watcher.games("hit").none { it.get("isOut").booleanValue() })
+    }
+
+    /** Runs on to the first item, takes it and tells until when it lasts. */
+    private fun LivePlayer.takeFirst(item: RunnerItem): Long {
+        val id = objects.first { it.get("item").toString() == "\"$item\"" }
+        val pace = RunnerPace(RunnerSpeed.NORMAL)
+        val startsAt = watcher.games("start").single().get("startsAt").longValue()
+        while (pace.distanceAt(world.time - startsAt) < id.get("at").doubleValue()) world.pass(100)
+        assertNull(game("""{"t":"take","id":${id.number("id")}}"""))
+        return watcher.games("took").last { it.text("userId") == hex }.also { assertEquals(item.name, it.text("item")) }.get("until").longValue()
+    }
+
+    private fun runnerInSnapshot(player: LivePlayer): JsonNode {
+        watcher.disconnect(); watcher.connect()
+        return watcher.games("snapshot").last().get("runners").toList().single { it.text("userId") == player.hex }
+    }
+
+    @Test
+    fun `with the propeller nobody can push, be pushed, crash or slip until shortly after the landing`() {
+        definition.track = { speed, _, random -> RunnerTrack(speed, listOf(RunnerItem.PROPELLER), random) }
+        startMatch(anna, ben, settings = """{"mode":"POINTS"}""")
+        val until = anna.takeFirst(RunnerItem.PROPELLER)
+        assertEquals(world.time + FLY_MS, until)
+        runnerInSnapshot(anna).let { assertEquals(listOf(until, until + LANDING_SAFE_MS), listOf(it.get("flyUntil").longValue(), it.get("protectedUntil").longValue())) }
+        world.pass(1_000)
+        assertEquals("BAD_PUSH", anna.push("LEFT"))
+        ben.push("RIGHT")
+        assertTrue(watcher.games("push").last().get("toId").isNull, "nobody in reach")
+        assertNull(anna.move(1, lane = 1))
+        assertNull(anna.move(2, lane = 1, kind = "DUCK"), "allowed, but does nothing")
+        val id = reach(lane = 1, setOf("BLOCK", "LOW", "HIGH"))
+        assertTrue(world.time < until + LANDING_SAFE_MS)
+        anna.hit(id)
+        assertTrue(watcher.games("hit").none { it.text("userId") == anna.hex })
+        while (world.time < until + LANDING_SAFE_MS) world.pass(100)
+        assertTrue(runnerInSnapshot(anna).get("flyUntil").isNull)
+        assertNull(anna.push("LEFT"))
+    }
+
+    @Test
+    fun `everything earned counts twice for a while, a crash costs the same`() {
+        definition.track = { speed, _, random -> RunnerTrack(speed, listOf(RunnerItem.DOUBLE_POINTS), random) }
+        startMatch(anna, ben, settings = """{"mode":"POINTS"}""")
+        ben.push("RIGHT")
+        val until = anna.takeFirst(RunnerItem.DOUBLE_POINTS)
+        assertEquals(world.time + 10_000, until)
+        assertEquals(until, runnerInSnapshot(anna).get("doubleUntil").longValue())
+        val epoch = runnerInSnapshot(anna).let { watcher.games("push").last().number("epoch") }
+        val before = runnerInSnapshot(anna).number("points")
+        assertNull(anna.move(1, lane = 2, epoch = epoch))
+        // Until ben is in reach again
+        world.pass(3_000)
+        assertNull(anna.push("LEFT"))
+        assertEquals(ben.hex, pushedLast)
+        val pushed = 100
+        assertEquals(before + pushed, runnerInSnapshot(anna).number("points"))
+        val coin = objects.first { it.text("kind") == "COIN" && it.get("at").doubleValue() > RunnerPace(RunnerSpeed.NORMAL).distanceAt(world.time - watcher.games("start").single().get("startsAt").longValue()) }
+        anna.game("""{"t":"coins","ids":[${coin.number("id")}]}""")
+        assertEquals(before + pushed + 20, runnerInSnapshot(anna).number("points"))
+        while (world.time < until) world.pass(100)
+        val crash = reach(lane = runnerInSnapshot(anna).number("lane"), setOf("BLOCK", "LOW", "HIGH"))
+        val had = runnerInSnapshot(anna).number("points")
+        anna.hit(crash, epoch)
+        assertEquals(maxOf(0, had - 100), runnerInSnapshot(anna).number("points"))
+    }
+
+    @Test
+    fun `the meters only count at the end, and then for the places too`() {
+        startMatch(anna, ben, settings = """{"mode":"POINTS","seconds":"90"}""")
+        ben.push("RIGHT")
+        repeat(100) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
+        val standings = end.get("standings").toList().associateBy { it.text("userId") }
+        val earned = listOf(anna, ben).associate { it.hex to runnerPoints(it) }
+        for ((user, standing) in standings) assertEquals(earned.getValue(user) + standing.number("metres"), standing.number("points"))
+        assertTrue(standings.getValue(anna.hex).number("metres") > 1_000)
+        assertEquals(standings.values.sortedByDescending { it.number("points") }.map { it.text("userId") }, end.get("standings").toList().map { it.text("userId") })
+    }
+
+    /** As the frames told them. */
+    private fun runnerPoints(player: LivePlayer): Int =
+        watcher.received.filter { it.text("type") == "game" }.map { it.get("payload") }.fold(0) { points, frame ->
+            when (frame.text("t")) {
+                "collected", "hit" -> if (frame.text("userId") == player.hex) frame.number("points") else points
+                "push" -> if (frame.text("fromId") == player.hex && !frame.get("toId").isNull) points + 50 else points
+                else -> points
+            }
+        }
+
+    @Test
+    fun `a computer player flies after the coins and lands well`() {
+        definition.track = { speed, _, random -> RunnerTrack(speed, listOf(RunnerItem.PROPELLER), random) }
+        startMatch(anna, settings = """{"botCount":"7","mode":"POINTS","seconds":"180"}""")
+        repeat(182) { if (watcher.games("matchEnd").isEmpty()) world.pass(1_000) }
+        val took = watcher.games("took").filter { it.text("userId") != anna.hex }
+        val coins = took.map { flight ->
+            val times = watcher.received.filter { it.text("type") == "game" }.map { it.get("payload") }
+            val from = times.indexOf(flight)
+            val own = times.drop(from).filter { it.text("t") == "collected" && it.text("userId") == flight.text("userId") }
+            val before = times.take(from).lastOrNull { it.text("t") == "collected" && it.text("userId") == flight.text("userId") }?.number("coins") ?: 0
+            (own.getOrNull(12) ?: own.lastOrNull())?.let { it.number("coins") - before } ?: 0
+        }
+        val crashed = took.count { flight -> watcher.games("hit").any { it.text("userId") == flight.text("userId") && it.get("at").longValue() - flight.get("until").longValue() in -FLY_MS..LANDING_SAFE_MS - 1 } }
+        println("RUNNER ${took.size} flights of computer players, coins in the time after: ${coins.sorted()}, crashes on them: $crashed")
+        assertEquals(0, crashed)
+        assertTrue(took.size > 5 && coins.average() > 10, "$coins")
     }
 
     @Test

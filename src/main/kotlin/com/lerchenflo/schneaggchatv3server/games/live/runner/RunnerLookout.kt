@@ -34,6 +34,12 @@ class RunnerLookout(
             val begin = thing.placeAt(millis + STEP_MS, pace) - MARGIN
             val end = thing.placeAt(millis, pace) + (thing.length ?: 0.0) + MARGIN
             if (distances[step + 1] < begin || distances[step] > end) continue
+            val isSkyCoin = thing.kind == ObjectKind.COIN && (thing.height ?: 0.0) >= RunnerTrack.SKY_COIN_HEIGHT
+            // With the propeller nothing else is in reach or in the way until after the landing
+            if (body.isFlying() && millis <= protectedUntil || isSkyCoin) {
+                if (body.isFlying() && isSkyCoin) gains[GROUND][thing.lane][step] += COIN_GAIN
+                continue
+            }
             when (thing.kind) {
                 ObjectKind.BLOCK -> if (millis + STEP_MS > protectedUntil) isSolid[thing.lane][step] = true
                 ObjectKind.PLATFORM -> {
@@ -53,7 +59,7 @@ class RunnerLookout(
     /** Where to go now. The next change is possible in [waitMillis]. */
     fun bestLane(waitMillis: Long): Int {
         // Whoever just ran off a roof is too low for the next one in a moment
-        val level = if (body.isOnRoof(now) && body.isOnRoof(now + SINK_MS)) ROOF else GROUND
+        val level = if (!body.isFlying() && body.isOnRoof(now) && body.isOnRoof(now + SINK_MS)) ROOF else GROUND
         val wait = ((waitMillis + STEP_MS - 1) / STEP_MS).toInt().coerceIn(0, WAIT_STEPS)
         if (wait > 0) return body.lane
         val stay = stayCost(0, body.lane, level, wait)

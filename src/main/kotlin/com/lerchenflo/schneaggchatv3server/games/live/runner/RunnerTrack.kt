@@ -37,7 +37,7 @@ class RunnerDifficulty(
  */
 class RunnerTrack(
     speed: RunnerSpeed,
-    private val hasItems: Boolean,
+    private val items: List<RunnerItem>,
     private val random: Random,
     private val difficulty: RunnerDifficulty = RunnerDifficulty.of(speed),
 ) {
@@ -63,6 +63,7 @@ class RunnerTrack(
     private var nextMomentAt = FIRST_MOMENT_AT
     private var nextItemAt = FIRST_ITEM_AT
     private val itemBag = ArrayDeque<RunnerItem>()
+    private var lastItem: RunnerItem? = null
 
     /** By lane: up to there something comes towards the runners. */
     private val trafficUntil = DoubleArray(LANES)
@@ -251,13 +252,30 @@ class RunnerTrack(
         }
     }
 
-    private fun isItemDue(at: Double, sinceSeconds: Double = 0.0): Boolean = hasItems && pace.secondsAt(at) >= nextItemAt + sinceSeconds
+    private fun isItemDue(at: Double, sinceSeconds: Double = 0.0): Boolean = items.isNotEmpty() && pace.secondsAt(at) >= nextItemAt + sinceSeconds
 
-    /** Each kind comes up once before any comes again. */
+    /** Each kind comes up once before any comes again, and never twice in a row: the coins of two propellers would cross. */
     private fun addItem(lane: Int, at: Double, ground: Double = 0.0) {
-        if (itemBag.isEmpty()) itemBag += RunnerItem.entries.shuffled(random)
-        plan(ObjectKind.ITEM, lane, at, height = ground + ITEM_HEIGHT, item = itemBag.removeFirst())
+        if (itemBag.isEmpty()) itemBag += items.shuffled(random).let { if (it.first() == lastItem) it.reversed() else it }
+        val item = itemBag.removeFirst().also { lastItem = it }
+        plan(ObjectKind.ITEM, lane, at, height = ground + ITEM_HEIGHT, item = item)
+        if (item == RunnerItem.PROPELLER) addSkyCoins(lane, pace.secondsAt(at))
         nextItemAt = pace.secondsAt(at) + ITEM_PAUSE + random.nextDouble() * MORE_ITEM_PAUSE
+    }
+
+    /** In the air for whoever takes the propeller at [takenAt], a few in a row and then over to the next lane. */
+    private fun addSkyCoins(startLane: Int, takenAt: Double) {
+        var lane = startLane
+        var seconds = takenAt + SKY_COINS_AFTER
+        while (true) {
+            repeat(random.nextInt(4, 7)) {
+                if (seconds > takenAt + SKY_COINS_UNTIL) return
+                plan(ObjectKind.COIN, lane, pace.metersAfter(seconds), height = SKY_COIN_HEIGHT)
+                seconds += SKY_COIN_PAUSE
+            }
+            lane = listOf(lane - 1, lane + 1).filter { it in 0 until LANES }.random(random)
+            seconds += SKY_COIN_PAUSE
+        }
     }
 
     private fun plan(kind: ObjectKind, lane: Int, at: Double, length: Double? = null, height: Double? = null, speed: Double? = null, item: RunnerItem? = null) {
@@ -302,6 +320,9 @@ class RunnerTrack(
         private const val TRAIN_SEEN_SECONDS = 4.0
 
         private const val COIN_HEIGHT = 0.5
+
+        /** Higher than any along a jump, also from a roof. */
+        const val SKY_COIN_HEIGHT = FLY_HEIGHT + COIN_HEIGHT
         private const val ITEM_HEIGHT = 0.8
         private const val FIRST_ITEM_AT = 4.0
         private const val ITEM_PAUSE = 4.0
@@ -309,6 +330,11 @@ class RunnerTrack(
         /** Without a place made for it, it takes the one of some coins. */
         private const val ITEM_LATE = 3.0
         private const val MORE_ITEM_PAUSE = 4.0
+
+        /** In seconds from the propeller on. */
+        private const val SKY_COINS_AFTER = 1.0
+        private const val SKY_COINS_UNTIL = 5.7
+        private const val SKY_COIN_PAUSE = 0.16
         private const val LOOKS = 8
 
         private const val ROOF = "#@+"
