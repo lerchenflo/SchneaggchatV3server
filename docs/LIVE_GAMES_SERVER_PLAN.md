@@ -132,7 +132,7 @@ Mappers go into `*Mapper.kt` files (house rule).
 - **Frame limits:** text frames up to 4 KB (`session.textMessageSizeLimit`), bigger: close 1009 by the container. Rate limit per connection: 30 frames/s, burst 60; excess frames are dropped with one `error RATE_LIMITED` per second; 5 s of continuous excess: close 4003.
 - **Re-auth:** a connection older than 60 min is closed with 4004 while its user is not in a running round (client reconnects with a fresh token). Covers ended devices and logouts, since the game socket does not hear about them.
 - **Logging:** client mistakes are WARN at most (rate-limited per connection), never ERROR. The API test fails on unexpected ERROR lines.
-- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth.
+- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth, 1012 the server restarts (matches and lobbies are gone; connect again after a moment), 1013 the server is full, 4500 the app read too slowly or gave no pong.
 
 ---
 

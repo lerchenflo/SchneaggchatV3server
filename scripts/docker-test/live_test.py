@@ -3,14 +3,14 @@
 Test of the live games socket (/gamews) against a running server: connection rules, lobbies, rights,
 broken frames, and whole Schneaggguess matches. Started by `run.sh live`, standard library only.
 
-Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD
+Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD SERVER_CONTAINER, which it stops at the end
 """
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
 from live_client import Http, LiveSocket, Player, SaltEyes, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_salt_match, play_schneaggo_match, play_swipe_match, play_tarock_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wanted_swipes, wordle_colors, yatzi_points
 
-LOG, MONGO, PORT, PASSWORD = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+LOG, MONGO, PORT, PASSWORD, SERVER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 http = Http(PORT)
 results = []
 GUESS = 'SCHNEAGGGUESS_LIVE'
@@ -170,6 +170,9 @@ def broken_frames(p):
     codes = [f['code'] for f in p.socket.frames if f['type'] == 'error']
     check(codes and set(codes) == {'RATE_LIMITED'} and len(codes) <= 7, 'too many frames: RATE_LIMITED, once per second', codes)
     equal(p.socket.close_code, 4003, 'a flood of 5 s: 4003')
+    p.connect()
+    check(p.wait_type('lobby', 5), 'after the flood: back in the own lobby')
+    equal(p.ask(type='setReady', ready='x'), 'BAD_MESSAGE', 'after the flood: with a fresh limit')
 
 
 def lobby_rights(host, friend, stranger):
@@ -2213,6 +2216,7 @@ def main():
                 if player.socket and not player.socket.closed.is_set():
                     player.socket.send(type='leaveLobby')
     threads = []
+    last = users[0]
     for part, count in parts:
         own, users = users[:count], users[count:]
         threads.append(threading.Thread(target=run, args=(part, own), name=part.__name__))
@@ -2229,6 +2233,10 @@ def main():
     errors = [re.sub(r'\x1b\[[0-9;]*m', '', line)[:240] for line in open(LOG, errors='ignore')
               if re.search(r'\bERROR\b', line) and not any(tag in line for tag in ALLOWED_ERRORS)]
     equal(errors, [], 'no ERROR line in the server log')
+    last.connect()
+    subprocess.run(['docker', 'stop', '-t', '30', SERVER], capture_output=True)
+    last.socket.closed.wait(5)
+    equal(last.socket.close_code, 1012, 'the server stops: 1012')
     failed = [label for ok, label in results if not ok]
     if failed:
         print(f'To play the same again: SEED={SEED} for this script, and in the server')
