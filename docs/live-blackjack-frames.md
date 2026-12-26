@@ -16,7 +16,7 @@ All but `joinRunning` reset ready. In a party: 5 rounds, 10 s for a move, 1 to 7
 ## Client to server
 
 ```
-bet     { t, round, amount }                     0: sit this round out. Can be changed until everybody has bet
+bet     { t, round, amount }                     0: sit this round out. Can be changed until everybody has bet; only the own phone gets a `state` for a change
 insure  { t, round, isWanted }
 move    { t, round, hand, number, kind }         kind HIT | STAND | DOUBLE | SPLIT, hand: index, number: how many cards the hand has
 back    { t }                                    the computer stops playing for me

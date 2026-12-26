@@ -63,9 +63,16 @@ class BlackjackMatch(
     private fun bet(seat: BlackjackSeat, sentRound: Int, amount: Int) {
         if (seat.isOut || phase != BlackjackPhase.BETTING || sentRound != round) return tooLate(seat)
         if (!seat.mayBet(amount)) return context.sendError(seat.userId, BAD_BET, "This bet is not allowed")
+        val isFirst = seat.bet == null
         seat.isBack()
         seat.bet(amount)
-        changed()
+        if (isFirst) changed() else showChangedBet(seat)
+    }
+
+    /** The others can't see it, and one phone could flood them with changes. */
+    private fun showChangedBet(seat: BlackjackSeat) {
+        step++
+        context.send(seat.userId, stateFrame(viewer = seat))
     }
 
     private fun insure(seat: BlackjackSeat, sentRound: Int, isWanted: Boolean) {

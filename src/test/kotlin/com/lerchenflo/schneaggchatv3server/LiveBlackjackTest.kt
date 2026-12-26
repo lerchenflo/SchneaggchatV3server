@@ -148,10 +148,12 @@ class LiveBlackjackTest {
         assertEquals("BAD_BET", anna.bet(1_010))
         assertEquals("TOO_LATE", anna.bet(100, at = 2))
         assertNull(anna.bet(100))
+        val toldBen = ben.games("state").size
         assertNull(anna.bet(0))
         assertEquals(0, anna.games("state").last().seatOf(anna).int("bet"))
         assertNull(anna.bet(300))
         assertEquals(300, anna.games("state").last().seatOf(anna).int("bet"))
+        assertEquals(toldBen, ben.games("state").size)
         val seen = ben.games("state").last().seatOf(anna)
         assertTrue(seen.get("bet").isNull && seen.isOn("hasBet") && seen.int("chips") == 1_000)
         assertNull(ben.bet(50))
