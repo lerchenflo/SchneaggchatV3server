@@ -21,8 +21,9 @@ sealed class RacerFrame(val t: String) {
         val brake: Boolean,
     ) : RacerFrame("driven")
 
-    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val lives: Int?, val isOut: Boolean) : RacerFrame("hit")
+    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean) : RacerFrame("hit")
 
+    /** [isOut]: the pushed one. */
     data class Ram(
         val fromId: String,
         val toId: String,
@@ -31,6 +32,9 @@ sealed class RacerFrame(val t: String) {
         val forward: Double,
         val ownSideways: Double,
         val ownForward: Double,
+        val fromHealth: Int,
+        val toHealth: Int,
+        val isOut: Boolean,
     ) : RacerFrame("ram")
 
     data class Horn(val userId: String, val at: Long) : RacerFrame("horn")
@@ -65,7 +69,7 @@ sealed class RacerFrame(val t: String) {
         val paint: Int,
         val boostUntil: Long?,
         val protectedUntil: Long?,
-        val lives: Int?,
+        val health: Int,
         val outAt: Long?,
         val finishedAt: Long?,
         val lastNumber: Int,

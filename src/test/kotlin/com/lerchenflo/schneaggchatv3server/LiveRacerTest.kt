@@ -12,8 +12,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
+import com.lerchenflo.schneaggchatv3server.games.live.racer.damageOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
-import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -28,6 +28,7 @@ class LiveRacerTest {
 
     private companion object {
         const val ESTATE = 2
+        const val RACES = 40
     }
 
     private class Drive(val seconds: Double, val metres: Double, val hits: List<HitKind>)
@@ -211,7 +212,7 @@ class LiveRacerTest {
         return players.mapIndexed { index, player -> Phone(player, world, "LAST_DRIVER" in settings, index + 1) }
     }
 
-    private fun List<Phone>.driveToTheEnd() {
+    private fun List<Phone>.driveToTheEnd(world: LiveWorld = this@LiveRacerTest.world) {
         repeat(6_000) {
             if (first().player.phase != "RUNNING") return
             forEach { it.step() }
@@ -436,8 +437,8 @@ class LiveRacerTest {
     }
 
     @Test
-    fun `three crashes into the own side are too many without a line, and cost nothing but time with one`() {
-        for ((mode, lives) in listOf("LAST_DRIVER" to listOf(2, 1, 0), "FINISH" to listOf(null, null, null))) {
+    fun `every crash costs health by its strength, and without any the driver is out in both modes`() {
+        for (mode in listOf("LAST_DRIVER", "FINISH")) {
             val game = RacerLiveDefinition()
             val world = LiveWorld(game).also { game.now = { it.time } }
             val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
@@ -453,13 +454,13 @@ class LiveRacerTest {
             var number = 0
             var place = 0.0
             var x = laneX(1)
-            while (hits.size < 3 && world.time - startsAt < 200_000) {
+            while (hits.lastOrNull()?.get("isOut")?.booleanValue() != true && world.time - startsAt < 80_000) {
                 phone.step()
                 world.pass(100)
                 val millis = world.time - startsAt
                 ben.received.toList().filter { it.get("type").stringValue() == "game" }.map { it.get("payload") }.filter { it.has("vehicles") }
                     .flatMap { it.get("vehicles").toList() }.forEach { node -> Json.mapper.treeToValue(node, Vehicle::class.java).let { vehicles[it.id] = it } }
-                val speed = lowestSpeed(millis, isPaceRising = mode == "LAST_DRIVER") + 8
+                val speed = 60.0
                 place += speed * 0.1
                 x = minOf(laneX(2), x + 1)
                 assertNull(anna.drive(++number, place, x, speed, at = world.time))
@@ -468,8 +469,48 @@ class LiveRacerTest {
                 hits.clear()
                 hits += ben.games("hit").filter { it.get("userId").stringValue() == anna.hex }
             }
-            assertEquals(lives, hits.map { hit -> hit.get("lives").takeUnless { it.isNull }?.intValue() }, mode)
-            assertEquals(mode == "LAST_DRIVER", hits.last().get("isOut").booleanValue(), mode)
+            val health = hits.map { it.get("health").intValue() }
+            val strengths = hits.map { it.get("strength").doubleValue() }
+            println("RACER $mode health $health after hits of $strengths")
+            val lost = (listOf(carOf(0).health) + health).zipWithNext { before, after -> before - after }
+            strengths.zip(lost).dropLast(1).forEach { (strength, points) -> assertTrue(abs(points - damageOf(HitKind.REAR, strength)) <= 1, "$strength cost $points") }
+            assertEquals(0, health.last(), mode)
+            assertTrue(hits.size >= 3 && hits.map { it.get("isOut").booleanValue() } == health.map { it == 0 }, "$hits")
+        }
+    }
+
+    private class Balance(val botsIn: Int, val outAfterKm: List<Double>, val outBy: Map<String, Int>, val isPersonIn: Boolean, val isPersonOut: Boolean)
+
+    /** One person who plays now and then against seven computer drivers over 5 km. */
+    private fun balance(traffic: String, seed: Int): Balance {
+        val game = RacerLiveDefinition()
+        val world = LiveWorld(game).also { game.now = { it.time } }
+        val anna = world.player("anna")
+        world.lobby("RACER_LIVE", anna)
+        assertNull(anna.send("""{"type":"setSettings","settings":{"kilometers":"5","traffic":"$traffic","botCount":"7"}}"""))
+        world.start(anna)
+        listOf(Phone(anna, world, isPaceRising = false, seed)).driveToTheEnd(world)
+        val standings = anna.games("matchEnd").single().get("standings").toList()
+        val (person, bots) = standings.partition { it.get("userId").stringValue() == anna.hex }
+        val out = bots.filter { it.get("isOut").booleanValue() }
+        val lastHits = anna.games("hit").filter { it.get("isOut").booleanValue() }.map { "${it.get("kind").stringValue()} ${it.get("strength").doubleValue() >= 0.5}" } +
+            anna.games("ram").filter { it.get("isOut").booleanValue() }.map { "RAM" }
+        return Balance(
+            botsIn = bots.size - out.size, out.map { it.get("metres").intValue() / 1000.0 }, lastHits.groupingBy { it }.eachCount(),
+            isPersonIn = !person.single().get("millis").isNull, isPersonOut = person.single().get("isOut").booleanValue(),
+        )
+    }
+
+    @Test
+    fun `about half of the computer drivers reach the finish, and hardly any is out after a kilometer`() {
+        for (traffic in TrafficDensity.entries.map { it.name }) {
+            val races = (1..RACES).toList().parallelStream().map { balance(traffic, it) }.toList()
+            val share = races.sumOf { it.botsIn } / (7.0 * RACES)
+            val early = races.sumOf { race -> race.outAfterKm.count { it < 1 } } / (7.0 * RACES)
+            val outBy = races.flatMap { it.outBy.entries }.groupingBy { it.key }.fold(0) { sum, entry -> sum + entry.value }
+            println("RACER balance $traffic: ${(share * 100).toInt()} % of the computer drivers still in at the end, ${(early * 100).toInt()} % out in the first kilometer, person in ${races.count { it.isPersonIn }} out ${races.count { it.isPersonOut }} of $RACES, out by $outBy")
+            if (traffic == TrafficDensity.NORMAL.name) assertTrue(share in 0.4..0.65, "$share")
+            assertTrue(early < 0.15, "$traffic $early")
         }
     }
 
@@ -482,7 +523,7 @@ class LiveRacerTest {
             phones.last().step()
             world.pass(100)
         }
-        val losses = ben.games("hit").filter { it.get("userId").stringValue() == anna.hex && it.get("lives").intValue() == 0 }
+        val losses = ben.games("hit").filter { it.get("userId").stringValue() == anna.hex && it.get("health").intValue() == 0 }
         println("RACER silent phone out after ${losses.map { it.get("at").longValue() - startsAt }}")
         assertTrue(losses.all { it.get("at").longValue() - startsAt >= 30_000 })
         assertTrue(losses.isNotEmpty() || ben.games("matchEnd").isNotEmpty())

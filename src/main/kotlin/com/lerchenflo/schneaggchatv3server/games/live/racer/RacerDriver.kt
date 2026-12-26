@@ -4,7 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
 /** Somebody in the race, as the server knows them. Times in milliseconds since the start of the race. */
-class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean, lives: Int?) {
+class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean) {
     val hex: String = id.toHexString()
     val presence = Presence()
 
@@ -45,13 +45,18 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     var rams = 0
     var closePasses = 0
 
-    /** Null in a race with a line, where a crash only costs time. */
-    var lives = lives
-        private set
+    private var damage = 0
+
+    /** In the points of the own car. Without any the driver is out. */
+    val health: Int get() = (values.health - damage).coerceAtLeast(0)
+    var railHitAgainAt = 0L
 
     var outAt: Long? = null
     var finishedAt: Long? = null
     val isDriving: Boolean get() = outAt == null && finishedAt == null
+
+    /** Oncoming ones the car has hit already without being out. */
+    val grazed = HashSet<Int>()
 
     /** The smallest gap to every vehicle that is level with the car. */
     private val passing = HashMap<Int, Double>()
@@ -88,7 +93,11 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     fun goesOnFromSnapshot(place: Double, millis: Long): Boolean =
         snapshotAt?.let { millis - it <= SNAPSHOT_COUNTS_MS } == true && place >= snapshotPlace - 1
 
+    private val earlier = ArrayDeque<Pair<CarState, Long>>()
+
     fun moveTo(next: CarState, millis: Long) {
+        if (earlier.size == MOST_EARLIER) earlier.removeFirst()
+        earlier += next to millis
         state = next
         stateAt = millis
     }
@@ -107,11 +116,19 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         epoch++
     }
 
-    /** For somebody whose phone is silent the last life stays: nobody comes back from a tunnel to a lost race. */
-    fun loseLife(millis: Long, keepsLast: Boolean) {
-        val left = lives ?: return
-        lives = (left - 1).coerceAtLeast(if (keepsLast) 1 else 0)
-        if (lives == 0) outAt = millis
+    /** At 0 the driver is out, so [least] is 1 for whoever must not be. */
+    fun hurt(points: Int, millis: Long, least: Int) {
+        damage += minOf(points, health - least).coerceAtLeast(0)
+        if (health == 0) outAt = millis
+    }
+
+    fun putOut(millis: Long) = hurt(DEADLY, millis, least = 0)
+
+    /** The car right before [millis]: what the phone tells with a hit is already the car after it. */
+    fun stateBefore(millis: Long): CarState {
+        val (state, at) = earlier.lastOrNull { it.second < millis } ?: earlier.firstOrNull() ?: (state to stateAt)
+        val seconds = (millis - at).coerceIn(0, LONGEST_GUESS_MS) / 1000.0
+        return state.copy(x = state.x + state.sideways * seconds, place = state.place + state.speed * seconds)
     }
 
     fun giveWheelBack() {
@@ -137,7 +154,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
                 }
                 val gap = gapTo(x, vehicle, at)
                 passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
-                if (vehicle.isOncoming && -gap > SURELY_INSIDE) return vehicle
+                if (vehicle.isOncoming && -gap > SURELY_INSIDE && vehicle.kind != VehicleKind.WRECK && vehicle.id !in grazed) return vehicle
             }
         }
         if (next.x < 0 && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
@@ -159,12 +176,15 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
             userId = hex, x = it.x, place = it.place, speed = it.speed, sideways = it.sideways, model = model, paint = paint,
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
-            lives = lives, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
+            health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
         )
     }
 
     private companion object {
         const val LONGEST_GUESS_MS = 600L
+
+        /** A hit may be told 500 ms late, and there are 12 to 20 places a second. */
+        const val MOST_EARLIER = 16
         const val SNAPSHOT_COUNTS_MS = 1_000L
         const val MOST_HORNS_PER_SECOND = 5
         const val LOOK_MS = 20L
@@ -173,6 +193,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
 
         /** The phone and the server don't see quite the same place. */
         const val PASS_TOLERANCE = 0.15
-        const val SURELY_INSIDE = 0.9
+        const val SURELY_INSIDE = CAR_WIDTH * DEADLY_FROM
     }
 }
