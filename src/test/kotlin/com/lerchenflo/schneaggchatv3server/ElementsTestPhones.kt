@@ -83,10 +83,11 @@ private fun ElementsLevel.gemsAt(figure: ElementsFigure): List<Int> = gems.indic
 private fun ElementsLevel.hasInDoor(figure: ElementsFigure): Boolean = doors.any { it.isDoorOf(figure.element, figure.body.x, figure.body.y) }
 
 /** What the app does: moves its own figure by itself, tells the server, and follows what the server says (docs/live-elements-frames.md). */
-internal class ElementsPhone(private val player: LivePlayer, private val inputAt: (levelNumber: Int, element: ElementsElement, step: Int) -> ElementsInput) {
+internal class ElementsPhone(private val player: LivePlayer, private val isSlow: Boolean, private val inputAt: (levelNumber: Int, element: ElementsElement, step: Int) -> ElementsInput) {
     private class OthersPush(val at: Long, val x: Double, val y: Double)
 
     private var read = 0
+    private var arrivedBefore = 0
     private lateinit var level: ElementsLevel
     private lateinit var world: ElementsWorld
     private lateinit var figure: ElementsFigure
@@ -107,9 +108,12 @@ internal class ElementsPhone(private val player: LivePlayer, private val inputAt
     /** Codes of refused frames. */
     val refusals = mutableListOf<String>()
 
+    /** Called every 100 ms. A slow phone gets everything once more so late. */
     fun readFrames() {
         val frames = player.received
-        while (read < frames.size) frames[read++].takeIf { it.text("type") == "game" }?.get("payload")?.let(::handle)
+        val arrived = if (isSlow) arrivedBefore else frames.size
+        arrivedBefore = frames.size
+        while (read < arrived) frames[read++].takeIf { it.text("type") == "game" }?.get("payload")?.let(::handle)
     }
 
     private fun handle(frame: JsonNode) {

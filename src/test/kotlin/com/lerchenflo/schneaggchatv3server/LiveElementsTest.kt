@@ -487,25 +487,34 @@ class LiveElementsTest {
 
     // ── Whole levels ──
 
-    /** Everything arrives up to 100 ms late, as on a real phone. */
-    @Test
-    fun `two phones finish every level with all stars`() {
+    /** News of the server arrive up to 100 ms late, on slow phones 100 to 200 ms. */
+    private fun playAllLevels(areSlow: Boolean) {
         definition.levelsForTeamOf = ElementsLevels::forTeamOf
-        val proofs = ElementsLevels.forTeamOf(2).indices.map { ElementsProof.of("two-0${it + 1}") }
+        val count = ElementsLevels.forTeamOf(2).size
+        val proofs = (1..count).map { ElementsProof.of("two-${it.toString().padStart(2, '0')}") }
         val lobbyId = world.lobby("ELEMENTS_LIVE", anna, ben)
+        assertNull(anna.send("""{"type":"setSettings","settings":{"levels":"10"}}"""))
         watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
-        val phones = listOf(anna, ben).map { player -> ElementsPhone(player) { number, element, step -> proofs[number - 1].inputAt(element, step) } }
+        val phones = listOf(anna, ben).map { player -> ElementsPhone(player, areSlow) { number, element, step -> proofs[number - 1].inputAt(element, step) } }
         world.start(anna, ben)
-        repeat(3_000) {
+        var rounds = 0
+        while (watcher.phase == "RUNNING" && rounds++ < 12_000) {
             phones.forEach { it.readFrames() }
             do { val moved = phones.map { it.stepUntil(world.time) } } while (moved.any { it })
             world.pass(100)
         }
-        println("ELEMENTS ${watcher.games("levelEnd")} ${watcher.games("died")} ${phones.map { it.refusals }}")
-        assertEquals(listOf(3, 3, 3), watcher.games("levelEnd").map { it.number("stars") })
+        val ends = watcher.games("levelEnd").map { "${it.number("stars")} stars ${it.number("millis")} ms" }
+        println("ELEMENTS slow $areSlow: $ends, deaths ${watcher.games("died").map { it.number("epoch") }}, refused ${phones.map { it.refusals }}")
+        assertEquals(List(count) { 3 }, watcher.games("levelEnd").map { it.number("stars") })
         assertEquals(0, phones.sumOf { it.refusals.size })
         assertEquals(2, watcher.games("matchEnd").single().get("winnerIds").size())
     }
+
+    @Test
+    fun `two phones finish every level with all stars`() = playAllLevels(areSlow = false)
+
+    @Test
+    fun `two slow phones finish every level with all stars`() = playAllLevels(areSlow = true)
 
     @Test
     fun `odd frames never end the match`() {
