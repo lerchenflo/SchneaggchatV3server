@@ -211,9 +211,10 @@ class SchneaggoMatch(
         broadcastState()
     }
 
-    private fun finish() = context.finish(
-        SchneaggoFrame.MatchEnd(seats.ranked(compareByDescending { it.points }) { seat, place -> SchneaggoFrame.Place(seat.hex, place, seat.points) }),
-    )
+    private fun finish() {
+        val places = seats.ranked(compareByDescending { it.points }) { seat, place -> SchneaggoFrame.Place(seat.hex, place, seat.points) }
+        context.finish(SchneaggoFrame.MatchEnd(places), winnerIds = places.filter { it.place == 1 }.map { it.userId })
+    }
 
     // ── Bots ──
 

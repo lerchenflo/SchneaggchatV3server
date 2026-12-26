@@ -8,12 +8,16 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.RunningMatch
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
 import com.lerchenflo.schneaggchatv3server.games.live.lobby.LiveOverview
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrame
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.Game
+import com.lerchenflo.schneaggchatv3server.util.AppLogLevel
+import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
 import io.mockk.verify
 import org.bson.types.ObjectId
@@ -36,6 +40,7 @@ class LiveLobbyTest {
     ) : LiveGameDefinition {
         override val supportsTeams = true
         val events = mutableListOf<String>()
+        var tickTakes = 0L
 
         override fun settings() = listOf(
             SettingSpec.choice("mode", listOf("A", "B"), "A", resetsReady = true),
@@ -48,13 +53,13 @@ class LiveLobbyTest {
             override val tickMillis = 100L
             override fun onInput(userId: ObjectId, payload: JsonNode) {
                 when (payload.get("t").stringValue()) {
-                    "finish" -> context.finish(mapOf("won" to userId.toHexString()), listOf(ServerScore(userId, Game.SCHNEAGG_IO, 1, 0)))
+                    "finish" -> context.finish(mapOf("won" to userId.toHexString()), listOf(userId.toHexString()), listOf(ServerScore(userId, Game.SCHNEAGG_IO, 1, 0)))
                     "crash" -> error("bug")
                     "shout" -> context.broadcast(mapOf("t" to "shout"))
                     else -> context.sendError(userId, "NO_SUCH_MOVE", "?")
                 }
             }
-            override fun tick(nowMillis: Long) = Unit
+            override fun tick(nowMillis: Long) = Thread.sleep(tickTakes)
             override fun onDisconnect(userId: ObjectId) { events += "gone $userId" }
             override fun onArrive(userId: ObjectId) {
                 events += "here $userId"
@@ -477,6 +482,25 @@ class LiveLobbyTest {
         verify(exactly = 0) { world.results.write(any()) }
     }
 
+    private fun slowTickLogs() = AppLogger.drain(Int.MAX_VALUE).filter { it.tag == "live_tick_slow" }.map { it.level }
+
+    @Test
+    fun `a slow tick is in the log, once a minute`() {
+        world.lobby("TEST", anna, ben)
+        world.start(anna, ben)
+        slowTickLogs()
+        world.pass(500)
+        assertEquals(emptyList(), slowTickLogs())
+        game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
+        world.pass(500)
+        assertEquals(listOf(AppLogLevel.WARN), slowTickLogs())
+        game.tickTakes = 0
+        world.pass(RunningMatch.SLOW_TICK_LOG_PAUSE_MS)
+        game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
+        world.pass(200)
+        assertEquals(1, slowTickLogs().size)
+    }
+
     @Test
     fun `players get their seat back, and broadcasts only after the snapshot`() {
         val lobbyId = world.lobby("TEST", anna, ben)
@@ -585,6 +609,59 @@ class LiveLobbyTest {
         assertEquals(0, dora.lobby.get("invites").size())
     }
 
+    private val LivePlayer.seenInvites get() = lobby.get("invites").toList().map { it.get("userId").stringValue() }
+    private fun LivePlayer.invite(who: LivePlayer) = send("""{"type":"invite","userId":"${who.hex}"}""")
+
+    @Test
+    fun `only friends, the sender and other invited people see who is invited`() {
+        val host = world.player("host", friends = setOf(anna.id, ben.id))
+        val friendOfAnna = world.player("friend", friends = setOf(anna.id))
+        val stranger = cleo
+        val lobbyId = world.lobby("BIG", host, friendOfAnna, stranger)
+
+        assertNull(host.invite(anna))
+        assertNull(host.invite(ben))
+        assertEquals(listOf(anna.hex, ben.hex), host.seenInvites)
+        assertEquals(listOf(anna.hex), friendOfAnna.seenInvites)
+        assertEquals(emptyList(), stranger.seenInvites)
+        assertTrue(anna.all("lobby").isEmpty() && ben.all("lobby").isEmpty(), "the lobby state is only for members")
+
+        assertNull(anna.send("""{"type":"answerInvite","lobbyId":"$lobbyId","accept":true}"""))
+        assertEquals(listOf(ben.hex), anna.seenInvites, "invited too, also after joining")
+        assertEquals(emptyList(), friendOfAnna.seenInvites)
+
+        assertNull(ben.send("""{"type":"answerInvite","lobbyId":"$lobbyId","accept":false}"""))
+        assertEquals(listOf(ben.hex), anna.seenInvites)
+        assertEquals(emptyList(), stranger.seenInvites, "no sign of a declined invite either")
+    }
+
+    @Test
+    fun `invites during a match stay hidden from strangers`() {
+        val host = world.player("host", friends = setOf(anna.id))
+        world.lobby("TEST", host, ben)
+        cleo.join(host.lobby.get("lobbyId").stringValue(), asSpectator = true)
+        world.start(host, ben)
+        assertEquals("RUNNING", host.phase)
+
+        assertNull(host.invite(anna))
+        assertEquals(listOf(anna.hex), host.seenInvites)
+        listOf(ben, cleo).forEach { assertEquals(emptyList(), it.seenInvites, it.name) }
+    }
+
+    @Test
+    fun `the sender still sees the own invite after the friendship ended, a new friend sees it too`() {
+        val host = world.player("host", friends = setOf(anna.id))
+        world.lobby("BIG", host, cleo)
+        assertNull(host.invite(anna))
+
+        host.connection.contacts = LiveContacts()
+        world.manager.contactsChanged(host.connection)
+        assertEquals(listOf(anna.hex), host.seenInvites)
+        cleo.connection.contacts = LiveContacts(friends = setOf(anna.id))
+        world.manager.contactsChanged(cleo.connection)
+        assertEquals(listOf(anna.hex), cleo.seenInvites)
+    }
+
     @Test
     fun `a friend outside the area gets a notification and finds the invite on arrival`() {
         val dora = world.player("dora", friends = setOf(anna.id, ben.id))
@@ -638,6 +715,59 @@ class LiveLobbyTest {
         world.pass(10_000)
         assertNull(invite())
         assertEquals(2, anna.all("invite").size)
+    }
+
+    // ── Look ──
+
+    private fun LivePlayer.chooseLook(model: Int, paint: Int) = send("""{"type":"setLook","model":$model,"paint":$paint}""")
+    private fun LivePlayer.look(of: LivePlayer): Pair<Int, Int>? = member(of)?.get("look")?.takeUnless { it.isNull }?.let { it.get("model").intValue() to it.get("paint").intValue() }
+
+    @Test
+    fun `everybody sees the look somebody chose, also who comes later or comes back`() {
+        assertTrue("look" in anna.last("welcome").get("features").toList().map { it.stringValue() })
+        val lobbyId = world.lobby("TEST", anna, ben)
+        assertNull(anna.look(ben))
+        ben.ready()
+        assertNull(ben.chooseLook(3, 99))
+        assertEquals(3 to 99, anna.look(ben))
+        assertNull(anna.look(anna))
+        assertEquals(true, anna.isReady(ben))
+        assertEquals("BAD_MESSAGE", ben.chooseLook(100, 0))
+        assertEquals("BAD_MESSAGE", ben.chooseLook(0, -1))
+        assertEquals("NOT_MEMBER", cleo.chooseLook(1, 1))
+        cleo.join(lobbyId, asSpectator = true)
+        assertEquals(3 to 99, cleo.look(ben))
+        assertNull(cleo.chooseLook(5, 6))
+        assertEquals(5 to 6, ben.look(cleo))
+        ben.disconnect()
+        ben.connect()
+        assertEquals(3 to 99, ben.look(ben))
+        assertNull(ben.send("""{"type":"setLook"}"""))
+        assertNull(anna.look(ben))
+    }
+
+    @Test
+    fun `a look stays for the rematch and goes with the game or the member`() {
+        val lobbyId = world.lobby("TEST", anna, ben)
+        anna.chooseLook(1, 2)
+        ben.chooseLook(3, 4)
+        world.start(anna, ben)
+        assertEquals("WRONG_PHASE", ben.chooseLook(5, 5))
+        anna.game("""{"t":"finish"}""")
+        assertNull(ben.chooseLook(6, 7))
+        anna.rematch()
+        ben.rematch()
+        world.pass(3_200)
+        assertEquals("RUNNING", anna.phase)
+        assertEquals(listOf(1 to 2, 6 to 7), listOf(anna, ben).map { anna.look(it) })
+        anna.game("""{"t":"finish"}""")
+        anna.send("""{"type":"toLobby"}""")
+        ben.send("""{"type":"leaveLobby"}""")
+        ben.join(lobbyId)
+        assertNull(anna.look(ben))
+        assertEquals(1 to 2, anna.look(anna))
+        anna.send("""{"type":"setGame","gameId":"BIG"}""")
+        assertNull(anna.look(anna))
     }
 
     // ── Rematch ──
@@ -721,6 +851,26 @@ class LiveLobbyTest {
         assertEquals("ENDED", dora.phase)
     }
 
+    @Test
+    fun `no rematch when those who stayed can't play with these settings any more`() {
+        val io = LiveWorld(SchneaggIoLiveDefinition())
+        val people = listOf("dora", "emil", "fritz", "gerda").map { io.player(it) }
+        val (dora, emil, fritz, gerda) = people
+        io.lobby("SCHNEAGG_IO", *people.toTypedArray())
+        assertNull(dora.send("""{"type":"setSettings","settings":{"mode":"TEAMS","teamCount":"2","teamAssignment":"PICK","botCount":"0"}}"""))
+        people.forEachIndexed { index, player -> assertNull(player.send("""{"type":"setTeam","team":${index / 2}}""")) }
+        io.start(*people.toTypedArray())
+        assertEquals("RUNNING", dora.phase)
+        repeat(300) { if (dora.phase == "RUNNING") io.pass(1_000) }
+        assertEquals("ENDED", dora.phase)
+
+        listOf(dora, emil).forEach { assertNull(it.rematch()) }
+        listOf(fritz, gerda).forEach { it.send("""{"type":"leaveLobby"}""") }
+        io.pass(5_000)
+        assertEquals("ENDED", dora.phase, "nobody is left in the other team")
+        assertTrue(dora.all("error").isEmpty())
+    }
+
     // ── Limits ──
 
     @Test
@@ -772,6 +922,7 @@ class LiveLobbyTest {
             """{"type":"joinLobby","lobbyId":"$id"}""", """{"type":"setVisibility","visibility":"FRIENDS"}""",
             """{"type":"setGame","gameId":"TEST"}""", """{"type":"setSettings","settings":{"a":"b"}}""",
             """{"type":"assignTeam","userId":"$id"}""", """{"type":"setReady","ready":true}""", """{"type":"setRole","role":"PLAYER"}""",
+            """{"type":"setLook","model":3,"paint":7}""",
             """{"type":"invite","userId":"$id"}""", """{"type":"answerInvite","lobbyId":"$id","accept":true}""",
             """{"type":"kick","userId":"$id"}""", """{"type":"voteKick","userId":"$id","vote":true}""", """{"type":"joinMatch","join":true}""", """{"type":"game","payload":{"t":"x"}}""",
         )

@@ -3,7 +3,7 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.live.undercover.UndercoverLanguage
 import com.lerchenflo.schneaggchatv3server.games.live.undercover.UndercoverLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.undercover.UndercoverWords
-import com.lerchenflo.schneaggchatv3server.games.live.undercover.givesAway
+import com.lerchenflo.schneaggchatv3server.games.live.engine.givesAway
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random

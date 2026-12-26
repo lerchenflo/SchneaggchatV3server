@@ -1,0 +1,51 @@
+package com.lerchenflo.schneaggchatv3server.games.live.racer
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
+import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import org.springframework.core.annotation.Order
+import org.springframework.stereotype.Component
+import kotlin.random.Random
+import kotlin.time.Clock
+
+/** No highscores: a phone drives its own car, so a changed app could always win. */
+@Component
+@Order(23)
+class RacerLiveDefinition : LiveGameDefinition {
+
+    override val gameId = "RACER_LIVE"
+    override val minPlayers = 1
+    override val maxPlayers = 8
+
+    /** Replaced in tests. */
+    internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
+
+    private val specs = listOf(
+        SettingSpec.choice("mode", RacerMode.entries.map { it.name }, RacerMode.FINISH.name, resetsReady = true),
+        SettingSpec.choice("kilometers", listOf("3", "5", "8"), "5", resetsReady = true),
+        SettingSpec.choice("traffic", TrafficDensity.entries.map { it.name }, TrafficDensity.NORMAL.name, resetsReady = true),
+        botCountSetting(maxPlayers),
+    )
+
+    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+
+    override fun settings(): List<SettingSpec> = specs
+
+    override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame {
+        val random = Random(seed)
+        val mode = RacerMode.valueOf(settings.getValue("mode") as String)
+        return RacerMatch(
+            context = context,
+            driverIds = players.map { it.userId }.shuffled(random),
+            looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
+            mode = mode,
+            finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null,
+            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String).gap, random, isEndless = mode == RacerMode.LAST_DRIVER),
+            random = random,
+            now = now,
+        )
+    }
+}

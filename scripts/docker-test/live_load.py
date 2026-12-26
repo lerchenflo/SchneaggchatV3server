@@ -14,6 +14,7 @@ from live_client import (Http, Player, play_blockfall_match, play_guess_match, p
 
 LOG, MONGO, PORT, PASSWORD, SERVER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 TICK_MILLIS = 66
+RUNNER_LANES, RUNNER_SEATS = 5, 8
 SECONDS_ALONE, SECONDS_FULL = 60, 180
 WORDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/main/resources/games/wordle/de.txt')
 
@@ -27,6 +28,41 @@ def play_io(player):
     play_io_match(player, extra_chance=.2)
 
 
+def play_runner(player):
+    """A move every half a second, half of them into another lane, with pushes and coins. The own crashes stay untold."""
+    seen = len(player.socket.frames)
+    start = player.wait_game('start', 60, start=seen)
+    if not start:
+        return
+    lane, epoch, number, coins = next(r['lane'] for r in start['runners'] if r['userId'] == player.id), 0, 0, {}
+    while not player.socket.closed.is_set():
+        frames = player.socket.frames[seen:]
+        seen += len(frames)
+        for frame in (f['payload'] for f in frames if f['type'] == 'game'):
+            coins.update({o['id']: o['at'] for o in frame.get('objects', []) if o['kind'] == 'COIN'})
+            if frame['t'] == 'push' and frame['toId'] == player.id:
+                lane, epoch = frame['toLane'], frame['epoch']
+            elif frame['t'] == 'moveRefused':
+                lane, epoch = frame['lane'], frame['epoch']
+            elif frame['t'] == 'matchEnd':
+                return
+        now = int(time.time() * 1000)
+        seconds = (now - start['startsAt']) / 1000
+        if seconds > 0:
+            number += 1
+            kind = 'LANE' if number % 2 else random.choice(['JUMP', 'DUCK'])
+            if kind == 'LANE':
+                lane = random.choice([other for other in (lane - 1, lane + 1) if 0 <= other < RUNNER_LANES])
+            player.game(t='move', number=number, epoch=epoch, at=now, kind=kind, lane=lane)
+            player.game(t='push', side=random.choice(['LEFT', 'RIGHT']), at=now)
+            metres = 11 * seconds + .05 * seconds ** 2  # RunnerSpeed.NORMAL
+            near = [coin for coin, at in coins.items() if abs(at - metres) < 5]
+            if near:
+                player.game(t='coins', ids=near)
+                [coins.pop(coin) for coin in near]
+        time.sleep(random.uniform(.4, .6))
+
+
 # (game, people per lobby, how they play), one entry per lobby. The server runs at most 30 matches.
 IO = ('SCHNEAGG_IO', 8, play_io)
 IO_WITH_BOTS = ('SCHNEAGG_IO', 2, play_io)
@@ -37,6 +73,10 @@ LOBBIES = ([IO] * 5 + [IO_WITH_BOTS] * 5 + [JASS] * 5 + [JASS_WITH_BOTS] * 5 + [
            + [('ODD_ONE_OUT_LIVE', 4, play_odd_match)] + [('YATZI_LIVE', 3, play_yatzi_match)]
            + [('UNDERCOVER_LIVE', 5, play_undercover_match)] + [('WORDLE_LIVE', 4, play_wordle)]
            + [('BLOCKFALL_LIVE', 4, play_blockfall_match)] * 2)
+# Only five full matches of the runner, the game with the most work per tick: with computer players, or with people in all seats
+RUNNER_PEOPLE = {'runner': 2, 'runner-people': RUNNER_SEATS}.get(os.environ.get('LOAD_GAME'))
+if RUNNER_PEOPLE:
+    LOBBIES = [('RUNNER_LIVE', RUNNER_PEOPLE, play_runner)] * 5
 
 
 def run_lobby(number, names, stop_at, ready, begin, answers):
@@ -50,6 +90,8 @@ def run_lobby(number, names, stop_at, ready, begin, answers):
         player.socket.send(type='joinLobby', lobbyId=lobby_id)
     if game == 'SCHNEAGG_IO':  # all snails stay in the game
         host.socket.send(type='setSettings', settings={'respawn': 'FREE'})
+    if game == 'RUNNER_LIVE':
+        host.socket.send(type='setSettings', settings={'mode': 'POINTS', 'seconds': '180', 'botCount': str(RUNNER_SEATS - len(players))})
     host.wait_lobby(lambda l: len(l['members']) == len(players), 30)
     ready.release()
     begin.wait()
@@ -176,6 +218,7 @@ def main():
     closed = [code for row in rows for code in row['closed']]
     errors = [re.sub(r'\x1b\[[0-9;]*m', '', line)[:200] for line in open(LOG, errors='ignore') if re.search(r'ERROR.*\[live_|live_too_slow', line)]
     print(f'lost connections: {closed}')
+    print(f"slow ticks: {[line.strip()[-80:] for line in open(LOG, errors='ignore') if 'live_tick_slow' in line]}")
     print('\n'.join(['server log:', *errors[:60]]))
     is_fine = not closed and not errors
     print(f'RESULT {"PASS" if is_fine else "FAIL"}')

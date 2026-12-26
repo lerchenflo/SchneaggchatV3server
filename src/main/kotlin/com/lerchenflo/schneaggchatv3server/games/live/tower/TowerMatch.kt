@@ -185,7 +185,7 @@ class TowerMatch(
         val standings = standings()
         val winners = standings.filter { it.place == 1 }.map { it.userId }
         val matchEnd = TowerFrame.MatchEnd(winners, standings, results.toList())
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Bots ──

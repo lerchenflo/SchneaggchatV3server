@@ -2705,7 +2705,8 @@ check((new, gone) == ([(undo, 'Original')], []), f'map sync after the changes of
 # ─── Chat extensions (group chat) ─────────────────────────────────────────────────────────
 ext = {}
 for etype, settings_ in [('SHARED_TEXT', {'_class': 'none'}), ('SPLIT', {'_class': 'split', 'currency': 'EUR'}),
-                         ('QUOTES', {'_class': 'none'}), ('ROUTE_PLANNER', {'_class': 'route', 'transportMode': 'car', 'startDate': NOW + DAY})]:
+                         ('QUOTES', {'_class': 'none'}), ('ROUTE_PLANNER', {'_class': 'route', 'transportMode': 'car', 'startDate': NOW + DAY}),
+                         ('GIFT_LIST', {'_class': 'gift_list', 'birthdayUserId': c, 'currency': 'EUR'})]:
     code, x = call('POST', '/chatextensions/upsert', ta, body={'extensionId': None, 'chatId': group, 'type': etype,
                                                                'title': etype.title(), 'settings': settings_}, ok=200)
     ext[etype] = x.get('id') if isinstance(x, dict) else None
@@ -2773,6 +2774,23 @@ rejected_for(item_upsert(tb, ext['ROUTE_PLANNER'], {'_class': 'route_point', 'co
                                                      'sortIndex': 0, 'kind': 'STOP', 'plannedAt': None, 'mapEntryId': None, 'transportMode': None},
                          400), 'coordinates: invalid', 'route point coordinates')
 rejected_for(item_upsert(tb, ext['QUOTES'], quote, 404, item_id='0' * 24), 'Item not found', 'update of an unknown item')
+
+# Presents: two people are in, one of them bought it
+gift = {'_class': 'gift', 'title': 'Buch', 'priceCents': 5000, 'link': 'https://example.com/buch', 'isImportant': True}
+x = item_upsert(tb, ext['GIFT_LIST'], gift, 200)
+gift_id = next((i['id'] for i in x.get('items', [])), None) if isinstance(x, dict) else None
+vote = {'_class': 'gift_vote', 'giftId': gift_id, 'boughtAt': None, 'paidCents': None}
+item_upsert(ta, ext['GIFT_LIST'], vote, 200)
+x = item_upsert(tb, ext['GIFT_LIST'], {**vote, 'boughtAt': NOW, 'paidCents': 4500}, 200)
+rows = x.get('items', []) if isinstance(x, dict) else []
+check([(i.get('createdBy'), i.get('data')) for i in rows] == [(b, gift), (a, vote), (b, {**vote, 'boughtAt': NOW, 'paidCents': 4500})],
+      f'presents: who added it, who is in and who bought it: {rows}')
+for change, why in [({'title': ' '}, 'title'), ({'priceCents': -1}, 'priceCents'), ({'priceCents': 100_000_001}, 'priceCents'), ({'link': 'javascript:alert(1)'}, 'link'),
+                    ({'link': 'https://a/' + 'x' * 2000}, 'link')]:
+    rejected_for(item_upsert(tb, ext['GIFT_LIST'], {**gift, **change}, 400), why, f'present {list(change)}')
+for change, why in [({'giftId': 'nope'}, 'giftId: invalid id'), ({'giftId': '0' * 24}, 'no Gift item'), ({'boughtAt': -1}, 'boughtAt'), ({'paidCents': -1}, 'paidCents')]:
+    rejected_for(item_upsert(tb, ext['GIFT_LIST'], {**vote, **change}, 400), why, f'present vote {list(change)}')
+rejected_for(item_upsert(td, ext['GIFT_LIST'], gift, 403), 'CHAT_NOT_MEMBER', 'present in a group dave is not in')
 quote_item = next((i for e_id, i in item_ids if e_id == ext['QUOTES']), None)
 if quote_item:
     code, x = call('DELETE', '/chatextensions/items/delete', tc, params={'extensionid': ext['QUOTES'], 'itemid': quote_item}, ok=400)
@@ -5305,6 +5323,8 @@ deny('Invalid chat ID', 'POST', '/chatextensions/upsert', tm, 'extension: chat n
 deny('None settings do not fit a SPLIT extension', 'POST', '/chatextensions/upsert', tm, 'extension: settings of another type', body=ext_body(type='SPLIT'))
 deny('Invalid settings: currency: must be an ISO 4217 code', 'POST', '/chatextensions/upsert', tm, 'extension: bad currency', body=ext_body(type='SPLIT', settings={'_class': 'split', 'currency': 'eur'}))
 deny('Invalid settings', 'POST', '/chatextensions/upsert', tm, 'extension: transport mode over 30', body=ext_body(type='ROUTE_PLANNER', settings={'_class': 'route', 'transportMode': 't' * 31}))
+for settings_ in ({'birthdayUserId': 'nope', 'currency': 'EUR'}, {'birthdayUserId': '0' * 24, 'currency': 'eur'}):
+    deny('Invalid settings', 'POST', '/chatextensions/upsert', tm, f'extension: gift list {settings_}', body=ext_body(type='GIFT_LIST', settings={'_class': 'gift_list', **settings_}))
 call('POST', '/chatextensions/upsert', tm, body=ext_body(type='NOPE'), ok=400)
 check((call('POST', '/chatextensions/upsert', tm, body=ext_body(chatId=MN), ok=200)[1] or {}).get('chatId') == MN,
       'extension in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md)')

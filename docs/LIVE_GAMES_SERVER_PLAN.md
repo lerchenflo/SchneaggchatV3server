@@ -24,6 +24,9 @@ Changes while building:
 - **`GET /games/live/overview`** (login token) -> `{ playersOnline, openLobbies, runningMatches }`: connected people in a lobby or match, lobbies the user may see and whose match has not started, all matches of the server.
 - **Schneagg.io frames** (7.3): everybody gets a `snapshot` right after `roundStart`, it has the homes. `snapshot` also has `regionOwners: [[regionId, team]]`. In `tick` and in `feed` a field without news is missing, not null. `matchEnd` comes 2 s after `roundEnd`. `hillFactor` is 1 (slower hills are not built).
 - **Out players, bot takeover, votes (2026-12-24).** Contract in [live-lobby-rules-plan.md](live-lobby-rules-plan.md): `chat.outOnly`, `respawn` = `BOT` with the feed event `BOT_TAKEN`, `firstRoundTrumpOnly` in Jass, `voteKick` with `LobbyState.kickVotes` and `kickVoteEnded`.
+- **Party (2026-12-25).** Five random games in a row in one lobby, section 5.9. Feature `party` in `welcome.features` and in the app's `hello.features`, game `PARTY_LIVE`, `lobby.party`.
+- **Street race, Blackjack, Fire & Water (2026-12-26).** `RACER_LIVE` ([frames](live-racer-frames.md)), `BLACKJACK_LIVE` ([frames](live-blackjack-frames.md)), `ELEMENTS_LIVE` ([frames](live-elements-frames.md)).
+- **Look in the lobby (2026-12-26).** Feature `look` in `welcome.features`, client frame `setLook`, `look` of every member. General, so far only the street race starts with it.
 - **Joining a running match (2026-12-24).** Contract in [join-running-game-plan.md](join-running-game-plan.md): feature `joinMatch`, client frame `joinMatch`, setting `joinRunning`, `lobby.canJoin` and `lobby.waitsToJoin`. A viewer takes over a computer player, or plays the rematch.
 - **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`, `boomGridSize`. An app does the same in `hello.features` (optional, at most 50 short texts), so far only `boomGridSize`. Client frame `time { id }` is answered with `time { id, serverTime }`.
 - `steer` takes optional `x` and `y` (tile units, both or none): where the app has its own snail. The server's snail then follows these positions instead of driving by itself. It never gets faster, enters every tile on the way and stays out of rocks. Reports more than 5 tiles apart, an app more than 500 ms behind or one that stands still: the server drives on by `angle`, until a report is ahead of its snail and near it. All numbers: `IoTuning`.
@@ -129,7 +132,7 @@ Mappers go into `*Mapper.kt` files (house rule).
 - **Frame limits:** text frames up to 4 KB (`session.textMessageSizeLimit`), bigger: close 1009 by the container. Rate limit per connection: 30 frames/s, burst 60; excess frames are dropped with one `error RATE_LIMITED` per second; 5 s of continuous excess: close 4003.
 - **Re-auth:** a connection older than 60 min is closed with 4004 while its user is not in a running round (client reconnects with a fresh token). Covers ended devices and logouts, since the game socket does not hear about them.
 - **Logging:** client mistakes are WARN at most (rate-limited per connection), never ERROR. The API test fails on unexpected ERROR lines.
-- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth.
+- **Close codes:** 4000 replaced, 4001 protocol mismatch, 4002 no hello, 4003 rate limit, 4004 re-auth, 1012 the server restarts (matches and lobbies are gone; connect again after a moment), 1013 the server is full, 4500 the app read too slowly or gave no pong.
 
 ---
 
@@ -152,6 +155,7 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `assignTeam` | `userId`, `team: Int?` | host | |
 | `shuffleTeams` | - | host | |
 | `setReady` | `ready: Boolean` | player | |
+| `setLook` | `model: Int?`, `paint: Int?` | self, also spectators, phase LOBBY or ENDED | what the own car or the like looks like, each 0 to 99; both missing or null takes it back. Ready stays. Dropped by `setGame` and on leaving, stays for a rematch. Only servers with `look` in `welcome.features` know it |
 | `setRole` | `role: PLAYER \| SPECTATOR` | self, phase LOBBY | PLAYER only with a free seat |
 | `invite` | `userId` | member | own friend, on the game screen, not a member |
 | `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
@@ -188,7 +192,7 @@ LobbyState      { lobbyId, version: Long, gameId, visibility, hostId, phase, sta
                   settings: {key: value}, members: [Member], maxPlayers: Int, botCount: Int,
                   invites: [Invite], suggestions: [{userId, gameId}], results: {...}?,
                   canJoin: [userId], waitsToJoin: [userId] }
-Member          { userId, role: PLAYER | SPECTATOR, ready, team: Int?, connected, joinedAt }
+Member          { userId, role: PLAYER | SPECTATOR, ready, team: Int?, connected, joinedAt, look: { model, paint }? }
 Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 ```
 
@@ -240,7 +244,8 @@ Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 ### 5.5 Invites
 
 - Any member invites a friend of their own (`NOT_FRIENDS` otherwise) who is not a member (`ALREADY_MEMBER`), not already invited (`ALREADY_INVITED`). Max 10 pending per lobby.
-- Valid 60 s. Declined invites stay in the lobby state (`declined: true`) until they expire, so everyone sees who declined.
+- Valid 60 s. Declined invites stay in the lobby state (`declined: true`) until they expire, so everyone who sees the invite sees who declined.
+- `lobby.invites` differs per member (user 2026-12-24): a friend of the invited person, the sender, and whoever was invited to this lobby too (also after joining) see an invite. Everybody else gets nothing about it.
 
 ### 5.6 Disconnects
 
@@ -257,6 +262,17 @@ Invite          { userId, invitedBy, expiresAt, declined: Boolean }
 ### 5.8 Limits (`LiveLimits`)
 
 500 connections, 100 lobbies, 30 running games (`SERVER_FULL` beyond), 16 members, 10 pending invites, 50 items in `lobbies` (newest first, the user's own and invited lobbies always included).
+
+### 5.9 Party
+
+The host chooses the game `PARTY_LIVE` (2 to 8 people, no settings). The lobby stays the same one and plays 5 games that the server draws; whoever has the most wins at the end wins the party.
+
+- **Frames:** `lobby.party` is null outside of a party, also before its first countdown: `{ number, total: 5, games: [gameId], winners: [[userId]], wins: { userId: n }, nextAt, winnerIds }`. `number` (from 1) is the game that starts, runs or has just ended, the last one of `games`. `winners` has one entry for every game that is over. `nextAt` is only set between two games, `winnerIds` only when the party is over. `lobby.gameId` and `lobby.settings` are those of the drawn game from STARTING to ENDED, in LOBBY it is `PARTY_LIVE`.
+- **Draw:** right before each countdown, among the games that fit the people who are there and their apps. A game says in `partySettings(players)` with which settings it can be in a party; null: not with so many. No game twice; when too few fit, never twice in a row.
+- **Wins:** every person in the `winnerIds` a game gives to `context.finish` gets one, a computer player's counts for nobody. A game that breaks off counts without a winner, and the next one begins at once. After 10 minutes every game of a party is broken off like that, for the case that nobody plays on.
+- **Between two games** (ENDED): `rematch` = "next game". The countdown (6 s) begins when everybody there has sent it, at the latest at `nextAt` (20 s). It can't be cancelled (`cancelStart` and `setReady`: `WRONG_PHASE`) and goes on when somebody leaves; the game gets the settings for those who are left, or another one is drawn. Whoever joins between two games gets a seat, whoever joins later watches until the next one. Whoever is not connected when the game starts watches it.
+- **End:** after 5 games, or when fewer than two people are left for the next one. Whoever has left can't win any more, but keeps the wins for coming back before the end. `rematch` then starts a new party, `toLobby` (also between two games) opens the lobby again with `PARTY_LIVE`.
+- **Old apps:** without the feature an app doesn't get the game in `welcome.games`, doesn't see party lobbies, gets `LOBBY_FULL` when joining and `UNKNOWN_GAME` when choosing it. A lobby with such an app in it can't change to a party (`NOT_ALLOWED`).
 
 ---
 

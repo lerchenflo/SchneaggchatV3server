@@ -48,6 +48,8 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
         val canJoin: List<String>,
         /** Who gets the seat of a computer player at the end of the round. */
         val waitsToJoin: List<String>,
+        /** Null outside of a party, also before its first countdown. */
+        val party: PartyState?,
     ) : ServerFrame("lobby")
 
     data class LobbyLeft(val lobbyId: String, val reason: LeaveReason) : ServerFrame("lobbyLeft")
@@ -68,6 +70,21 @@ sealed class ServerFrame(@get:JsonProperty("type") val type: String) {
     /** [code]: an [ErrorCode] or a code of the running game. */
     data class Error(val code: String, val message: String, val ref: String?) : ServerFrame("error")
 }
+
+/**
+ * [number] from 1: the game that starts, runs or has just ended, the last one of [games]. [winners]: of every game that is over.
+ * [wins]: of everybody who has played along. [nextAt]: when the next countdown begins at the latest. [winnerIds] is null
+ * until the party is over.
+ */
+data class PartyState(
+    val number: Int,
+    val total: Int,
+    val games: List<String>,
+    val winners: List<List<String>>,
+    val wins: Map<String, Int>,
+    val nextAt: Long?,
+    val winnerIds: List<String>?,
+)
 
 data class GameInfo(
     val gameId: String,
@@ -99,8 +116,11 @@ data class Member(
     val team: Int?,
     val connected: Boolean,
     val joinedAt: Long,
+    /** Null: nothing chosen. */
+    val look: PlayerLook?,
 )
 
+/** Only for friends of [userId], for [invitedBy] and for whoever was invited to the lobby as well. */
 data class InviteState(val userId: String, val invitedBy: String, val expiresAt: Long, val declined: Boolean)
 
 /** A running vote against [userId]. [voters] are the votes that count right now, [needed] of them kick. */

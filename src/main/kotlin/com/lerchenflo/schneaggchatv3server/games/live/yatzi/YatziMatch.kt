@@ -166,7 +166,7 @@ class YatziMatch(
             standings = standings,
             players = playerFrames(),
         )
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     /** Best first, equal totals share a place. The [lastPlayer] is first whatever the points say. */

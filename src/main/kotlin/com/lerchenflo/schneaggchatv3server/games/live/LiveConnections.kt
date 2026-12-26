@@ -5,6 +5,8 @@ import org.bson.types.ObjectId
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.CloseStatus
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /** Who is connected to `/gamews`: at most one greeted connection per user, plus one that has not said hello yet. */
 @Component
@@ -43,6 +45,19 @@ class LiveConnections {
 
     fun waiting(): Collection<LiveConnection> = waitingForHello.values
 
+    /** From now on nobody gets in. */
+    @Volatile var isStopping = false
+        private set
+
+    /** Tells everybody that the server restarts, and waits up to [millis] until they all have been told. */
+    fun stop(millis: Long) {
+        isStopping = true
+        val all = online() + waiting()
+        all.forEach { it.close(RESTART) }
+        val until = TimeSource.Monotonic.markNow() + millis.milliseconds
+        all.forEach { it.awaitClosed((-until.elapsedNow()).inWholeMilliseconds.coerceAtLeast(0)) }
+    }
+
     fun send(userId: ObjectId, frame: ServerFrame) {
         of(userId)?.send(frame)
     }
@@ -52,6 +67,7 @@ class LiveConnections {
         val WRONG_PROTOCOL = CloseStatus(4001, "Protocol mismatch, update the app")
         val NO_HELLO = CloseStatus(4002, "No hello")
         val TOO_MANY_FRAMES = CloseStatus(4003, "Too many frames")
+        val RESTART: CloseStatus = CloseStatus.SERVICE_RESTARTED.withReason("The server restarts")
         val LOG_IN_AGAIN = CloseStatus(4004, "Connect again with a fresh token")
     }
 }

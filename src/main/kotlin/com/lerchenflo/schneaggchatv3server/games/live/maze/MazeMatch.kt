@@ -212,7 +212,7 @@ class MazeMatch(
         val standings = players.ranked(compareByDescending { it.points }) { player, place -> MazeFrame.Standing(player.hex, place, player.points, player.dots, player.catches) }
         val winners = standings.filter { it.place == 1 && it.points > 0 }.map { it.userId }
         val matchEnd = MazeFrame.MatchEnd(winners, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Frames ──

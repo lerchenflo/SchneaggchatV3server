@@ -48,6 +48,9 @@ class SaltMatch(
     /** Everything on the farm has happened until then. */
     private var time = now()
     private val actors = cast(playerIds)
+
+    /** When somebody last did something, an app that is only open doesn't count. */
+    private var playedAt = startsAt
     private var lastPutNumber = 0
     private val views = actors.map(::View) + View(null)
     private val puddles = mutableListOf<SaltFrame.Puddle>()
@@ -107,7 +110,9 @@ class SaltMatch(
     private fun move(actor: SaltActor, spot: Spot, putNumber: Int) {
         val time = now()
         if (phase != SaltPhase.PLAY || time < startsAt || putNumber != actor.putNumber || actor.hiding != null) return
+        val goalBefore = actor.walker.goal
         if (!actor.walker.goTo(spot, SaltActor.MILLIS_PER_TILE)) put(actor, time)
+        if (actor.walker.goal != goalBefore) playedAt = time
     }
 
     /** Tells the player that the server has decided where the snail is. */
@@ -134,7 +139,8 @@ class SaltMatch(
     override fun onInput(userId: ObjectId, payload: JsonNode) {
         val actor = actorOf(userId) ?: return context.refuseSpectator(userId)
         val fields = FrameFields(payload)
-        when (fields.string("t")) {
+        val type = fields.string("t")
+        when (type) {
             "move" -> move(actor, Spot(fields.double("x"), fields.double("y")), fields.int("put"))
             "taskStart" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { startTask(actor, it) } }
             "taskDone" -> fields.int("station").let { inPhase(actor, SaltPhase.PLAY) { finishTask(actor, it) } }
@@ -148,6 +154,7 @@ class SaltMatch(
             "vote" -> (if (fields.has("id")) fields.int("id") else null).let { inPhase(actor, SaltPhase.MEETING) { vote(actor, it) } }
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
         }
+        if (type != "move") playedAt = now()
     }
 
     private fun inPhase(actor: SaltActor, wanted: SaltPhase, action: () -> Unit) =
@@ -189,10 +196,12 @@ class SaltMatch(
         actor.saltedCount++
         actor.saltAt = time + SALT_PAUSE_MS
         puddles += SaltFrame.Puddle(victim.id, victim.tile)
+        val outBefore = outIds()
         lose(victim, SaltEndReason.SALTED)
         for (view in views) {
             val viewer = view.actor
-            if (viewer == null || viewer.isOut || viewer === actor) send(view, SaltFrame.Salted(victim.id, actor.id.takeIf { viewer != null }))
+            if (knowsLosses(view) || viewer === actor) send(view, SaltFrame.Salted(victim.id, actor.id.takeIf { viewer != null }))
+            if (viewer === victim) outBefore.forEach { send(view, SaltFrame.Salted(it, byId = null)) }
         }
         context.send(actor.userId, SaltFrame.SaltAt(actor.saltAt))
         showChanges()
@@ -357,14 +366,19 @@ class SaltMatch(
         if (gone.isEmpty()) return
         gone.forEach {
             it.hasLeft = true
-            if (!it.isOut) lose(it, SaltEndReason.LEFT)
+            if (!it.isOut) {
+                lose(it, SaltEndReason.LEFT)
+                views.filter(::knowsLosses).forEach { view -> send(view, SaltFrame.Salted(it.id, byId = null)) }
+            }
         }
+        if (phase != SaltPhase.PLAY) knownOutIds = outIds()
         broadcastProgress()
     }
 
     // ── Time ──
 
     override fun tick(nowMillis: Long) {
+        if (nowMillis - playedAt >= IDLE_MS) return context.abort(ErrorCode.MATCH_ABORTED.name, "Nobody is playing any more")
         removeGone(nowMillis)
         when (phase) {
             SaltPhase.PLAY -> {
@@ -416,7 +430,7 @@ class SaltMatch(
             SaltFrame.Standing(actor.hex, place, if (actor.isImpostor) 0 else actor.tasks.count { it.isDone }, actor.saltedCount, actor.isImpostor)
         }
         val matchEnd = SaltFrame.MatchEnd(winner, reason, actors.filter { it.isImpostor }.map { it.hex }, actors.filter(::hasWon).map { it.hex }, standings)
-        context.finish(matchEnd)
+        context.finish(matchEnd, matchEnd.winnerIds)
     }
 
     // ── Sight ──
@@ -428,6 +442,9 @@ class SaltMatch(
         if (viewer == null || viewer.isOut) return shown
         return shown.filter { it === viewer || !it.isOut && viewer.distanceTo(it.spot) <= sightOf(viewer) && SaltSight.canSee(viewer.spot, it.spot) }
     }
+
+    /** While they walk, the living only hear of a loss at the next meeting. */
+    private fun knowsLosses(view: View): Boolean = phase != SaltPhase.PLAY || view.actor.let { it == null || it.isOut }
 
     private fun sightOf(viewer: SaltActor): Double = when {
         viewer.isImpostor -> IMPOSTOR_SIGHT
@@ -521,7 +538,6 @@ class SaltMatch(
         findPuddles(view)
         findTrails(view)
         val start = startFor(view)
-        val seesAll = view.actor.let { it == null || it.isOut }
         return SaltFrame.Snapshot(
             phase = phase,
             startsAt = start.startsAt,
@@ -539,7 +555,7 @@ class SaltMatch(
             bellLeft = start.bellLeft,
             meetingSeconds = start.meetingSeconds,
             busy = visible.mapNotNull { actor -> actor.work?.let { SaltFrame.Busy(actor.id, it.station) } },
-            aliveIds = actors.map { it.id } - (if (seesAll) outIds() else knownOutIds),
+            aliveIds = actors.map { it.id } - (if (knowsLosses(view)) outIds() else knownOutIds),
             puddles = view.puddles.toList(),
             trails = view.trails.toSet(),
             meeting = meeting?.frame,
@@ -554,6 +570,9 @@ class SaltMatch(
     companion object {
         /** From start and back until everybody can walk. */
         const val LEAD_MS = 4_000L
+
+        /** No clock ends this game, and an idle one would keep its place on the server for ever. */
+        const val IDLE_MS = 10 * 60_000L
         const val FIRST_SALT_MS = 20_000L
         const val SALT_PAUSE_MS = 25_000L
         const val SABOTAGE_MS = 12_000L

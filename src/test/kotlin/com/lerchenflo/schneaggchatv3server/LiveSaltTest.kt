@@ -54,6 +54,23 @@ class LiveSaltTest {
         world.pass(4_000)
     }
 
+    @Test
+    fun `ends without a winner when nobody does anything for ten minutes`() {
+        startMatch()
+        world.pass(9 * 60_000L)
+        val from = spotOf(players[0])
+        world.pass(50_000)
+        assertEquals("RUNNING", watcher.phase)
+        assertNull(players[0].move(stepTo(from, SaltMap.spotOf(MazeDirection.entries.firstNotNullOf { neighbour(tileOf(players[0]), it) }))))
+        world.pass(9 * 60_000L + 50_000)
+        assertEquals("RUNNING", watcher.phase, "one step keeps it alive")
+        assertNull(players[1].move(spotOf(players[1])), "the same place again is no step")
+        world.pass(20_000)
+        assertEquals("LOBBY", watcher.phase)
+        assertEquals("MATCH_ABORTED", watcher.last("error").text("code"))
+        assertTrue(watcher.games("matchEnd").isEmpty())
+    }
+
     private fun neighbour(tile: Int, direction: MazeDirection): Int? = (tile + direction.row * SaltMap.COLUMNS + direction.column).takeUnless(SaltMap::isWall)
     private fun JsonNode.spot() = Spot(get("x").doubleValue(), get("y").doubleValue())
     private fun JsonNode.long(name: String): Long = get(name).longValue()
@@ -506,6 +523,35 @@ class LiveSaltTest {
         world.pass(200)
         assertEquals("SNAILS" to "VOTED", matchEnd.text("winner") to matchEnd.text("reason"))
         assertTrue(watcher.games("back").isEmpty())
+    }
+
+    @Test
+    fun `somebody leaves during a meeting - everybody hears of it, votes for them are none`() {
+        startMatch(7)
+        val (ringer, leaver, other) = snails
+        val stayers = players - leaver
+        walkTo(ringer to SaltMap.BELL)
+        world.pass(15_000)
+        assertNull(ringer.act("bell"))
+        allVote(leaver, listOf(ringer, impostor))
+        allVote(impostor, listOf(other))
+        leaver.send("""{"type":"leaveLobby"}""")
+        world.pass(100)
+        for (player in stayers + watcher) {
+            val told = player.games("salted").single()
+            assertEquals(leaver.number to null, told.int("id") to told.int("byId"), player.name)
+        }
+        assertEquals("BAD_VOTE", snails.last().vote(leaver))
+        assertEquals("NOT_READY", ringer.vote(null), "the app lets nobody vote twice")
+        other.disconnect()
+        other.connect()
+        assertTrue(leaver.number !in other.games("snapshot").last().ints("aliveIds"))
+
+        allVote(null, stayers - setOf(ringer, impostor, other, snails.last()))
+        assertTrue(watcher.games("voteEnd").isEmpty())
+        allVote(impostor, listOf(snails.last()))
+        val result = watcher.games("voteEnd").single()
+        assertEquals(stayers.size - 2, result.get("votes").size(), "without the two for the leaver")
     }
 
     @Test

@@ -220,7 +220,7 @@ class ChessMatch(
 
     private fun finish(winner: Seat?, reason: EndReason, roundReason: ChessEndReason?) {
         val matchEnd = ChessFrame.MatchEnd(winner?.userId?.toHexString(), reason, roundReason, seatStates())
-        context.finish(matchEnd)
+        context.finish(matchEnd, listOfNotNull(matchEnd.winnerId))
     }
 
     // ── Bots ──

@@ -41,6 +41,7 @@ class RunningMatch(
     private var ended = false
     private var ticks: ScheduledFuture<*>? = null
     private var currentRef: String? = null
+    private var nextSlowTickLogAt = 0L
 
     /** Players who can only watch until the end. Read without the lock. */
     @Volatile
@@ -79,9 +80,20 @@ class RunningMatch(
         if (!ended) ticks = scheduler.every(created.tickMillis) { tick() }
     }
 
-    fun tick() = guarded {
-        game?.tick(now())
-        if (!ended) bots?.tick(now(), isOver = { ended })
+    fun tick() {
+        val beganAt = System.nanoTime()
+        guarded {
+            game?.tick(now())
+            if (!ended) bots?.tick(now(), isOver = { ended })
+        }
+        tellIfSlow((System.nanoTime() - beganAt) / 1_000_000)
+    }
+
+    /** The ticks of all matches share a few threads, so a slow one holds up the others too. */
+    private fun tellIfSlow(millis: Long) {
+        if (millis < SLOW_TICK_MS || now() < nextSlowTickLogAt) return
+        nextSlowTickLogAt = now() + SLOW_TICK_LOG_PAUSE_MS
+        AppLogger.warn("A tick of ${definition.gameId} with ${players.size} players took $millis ms", tag = "live_tick_slow")
     }
 
     fun input(userId: ObjectId, connection: LiveConnection, payload: JsonNode, ref: String?) = guarded(connection, ref) {
@@ -202,6 +214,8 @@ class RunningMatch(
 
         override fun isHost(userId: ObjectId): Boolean = this@RunningMatch.isHost(seatIds.userIn(userId))
 
+        override fun seatOf(userId: ObjectId): ObjectId = seatIds.seatOf(userId)
+
         override fun isBot(userId: ObjectId): Boolean = BotIds.isBot(seatIds.userIn(userId))
 
         override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> =
@@ -214,14 +228,21 @@ class RunningMatch(
             }
         }
 
-        override fun finish(matchEnd: Any, scores: List<ServerScore>) {
+        override fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore>, summary: Any) {
             broadcast(matchEnd)
-            val summary = Json.mapper.readTree(seatIds.shown(Json.mapper.writeValueAsString(matchEnd)))
+            val shownSummary = Json.mapper.readTree(seatIds.shown(Json.mapper.writeValueAsString(summary)))
             // Whoever plays against bots chooses how hard it gets, so it counts for no highscore
             val counted = if (players.any { BotIds.isBot(it.userId) }) emptyList() else scores
-            end(GameResults(summary, counted), error = null)
+            val winners = winnerIds.map { seatIds.userIn(ObjectId(it)) }.filterNot(BotIds::isBot).toSet()
+            end(GameResults(shownSummary, winners, counted), error = null)
         }
 
         override fun abort(code: String, message: String) = this@RunningMatch.abort(code, message)
+    }
+
+    companion object {
+        /** Twice the time between two ticks of the fastest games. */
+        const val SLOW_TICK_MS = 100L
+        const val SLOW_TICK_LOG_PAUSE_MS = 60_000L
     }
 }

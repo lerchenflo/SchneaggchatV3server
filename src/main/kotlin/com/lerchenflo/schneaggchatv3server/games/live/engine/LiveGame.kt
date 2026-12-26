@@ -42,7 +42,7 @@ interface LiveGame {
 
     // ── Joining a running match ──
 
-    /** Computer players who are still in, best first. */
+    /** Computer players who are still in, best first, or free seats of a game without computer players. */
     val botSeats: List<BotSeat> get() = emptyList()
 
     /** False while a round runs in which a viewer knows more than the players: they wait for its end. */
@@ -69,6 +69,9 @@ interface LiveGameContext {
     /** For games whose computer players have an id from [BotIds]: the seats of those among [bestFirst]. The game keeps the id for the seat. */
     fun botSeats(bestFirst: List<ObjectId>): List<BotSeat>
 
+    /** The id the game knows [userId] by, for an id from a payload: whoever took over a computer player has another one. */
+    fun seatOf(userId: ObjectId): ObjectId
+
     /** No person sits there right now. */
     fun isBot(userId: ObjectId): Boolean
 
@@ -78,8 +81,11 @@ interface LiveGameContext {
     /** [work] runs without the match lock, [then] under it, unless the match is over by then. */
     fun <T> runInBackground(work: () -> T, then: (T) -> Unit)
 
-    /** Sends [matchEnd] to everybody and ends the match. The lobby keeps it as `results`, [scores] go to the highscore boards. */
-    fun finish(matchEnd: Any, scores: List<ServerScore> = emptyList())
+    /**
+     * Sends [matchEnd] to everybody and ends the match. [winnerIds]: everybody who shares the first place or is in the team
+     * that won. The lobby keeps [summary] as `results`, [scores] go to the highscore boards.
+     */
+    fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore> = emptyList(), summary: Any = matchEnd)
 
     /** Ends the match without results; every member gets [code]. */
     fun abort(code: String, message: String)
@@ -90,4 +96,5 @@ fun LiveGameContext.refuseSpectator(userId: ObjectId) = sendError(userId, "NOT_P
 /** What the app sends in the last moment of a turn or round still has to arrive. */
 const val LATE_INPUT_MS = 1_000L
 
-class GameResults(val summary: Any, val scores: List<ServerScore>)
+/** [winners] are only people. */
+class GameResults(val summary: Any, val winners: Set<ObjectId>, val scores: List<ServerScore>)

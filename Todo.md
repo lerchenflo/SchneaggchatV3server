@@ -16,12 +16,11 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 **The other session**
 
-- [ ] New online game: draw and guess (user, 2026-12-24), app and server; details in the app's `todo/games.md`, `game-54`.
-- [ ] Lobby: who sees the invited people (user, 2026-12-24; replaces the suggestion in `docs/live-games-security-check.md`). Today every member, strangers in a public lobby too, gets their user ids in `lobby.invites`.
-  - Sees an invited person: a friend of that person, and whoever was invited to this lobby too, also after joining. Everybody else in the lobby gets nothing about them, no id and no number.
-  - Whoever sent an invite always sees that one.
-  - `Lobby.toState()` is one text for all members today, `invites` has to differ per member. An invite is removed when the person joins, so the lobby has to remember who came in by one. Same field and shape, so the app needs no change: it lists the invited people it gets (`LiveLobbySeats.kt:108`) and leaves them out of the friends to invite (`LiveGamesState.kt:112`).
-  - Tests: stranger, friend, invited person before and after joining, sender; in a public lobby and during a match.
+- [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
+- [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
+- [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt` and `RunnerBody.kt` have to stay the same in both.
+- [ ] Party of 5 random games online (`docs/LIVE_GAMES_SERVER_PLAN.md`, 5.9; user, 2026-12-25): the server part is in work on `run/w-server-party`, the app is missing. Jass and Tarock are never drawn, a match of them takes too long.
+- [x] Schneaggman, are the computer ghosts too weak (`game-56`)? Measured on 2026-12-25 with simulated players, 300 rounds of 90 s each, and left as they are: against 4 computer ghosts a weak player wins 7 %, a middling one 40 %, a careful one 70 %; against 3 of them and a person who stands still 21 %, 51 % and 85 %. Ghosts that aim ahead of the runner or go astray less often change almost nothing, ghosts with 180 instead of 200 ms per tile leave the middling player 18 % and 35 %.
 
 ---
 
@@ -54,6 +53,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | New game `SCHNEAGGGUESS` (own routes, optional `regionId` / `dailyDay` on the score routes) | No | Never calls it, its own game scores work as before. The global ranking counts the new game too, so points and places in it can move |
 | New game `JASS_COUNTER` | No | Never calls it, not in the global ranking |
 | Online games (socket `/gamews`, `GET /games/live/overview`, invites) | No | Has no online games and never opens the socket |
+| New chat extension `GIFT_LIST` (settings `gift_list`, items `gift` and `gift_vote`) | No | Skips an extension of a type it does not know |
 | Error answers: only user mistakes keep their text, all others have an empty body | No | Shows its own text when the body is empty |
 | `WhatsApp` comparison gone from the website, 300 instead of 200 requests per minute per IP | No | Nothing changes for the app |
 | `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
@@ -141,6 +141,11 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 - [ ] Seed update "image-messages": pictures (and voice messages, seedKey "voice-messages") stay on the device for good, also after the server deletes them after 60 days and across app updates; on Wi-Fi the whole chat history and the media of the last 60 days load by themselves while the app is open, on mobile data only the last 7 days (older ones with a tap); saving a picture says "Picture saved" or why it failed; on iPhone with full photo access pictures go into the album "Schneaggchat". Outdated now: nothing wrong, but the description does not say pictures are kept *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed new: Schneaggguess, geo guesser in Spiele: guess where a street photo (Mapillary) was taken, 5 rounds, points by distance; the region is picked on a map that starts at Vorarlberg (zoom out for Austria, Europe, World, zoom in for districts and municipalities); a daily challenge with the same 5 Vorarlberg photos for everyone comes first each day; region outlines turn bronze / silver / gold with your best game *(client changelog 3.1.3, 2026-12-21)*
 - [ ] Seed update "group-extensions": the description says the quotes collection is coming soon; it is built now: collect quotes with who said it, date and context, filter by person, show a random one *(client changelog 3.1.3, 2026-12-24)*
+- [ ] Seed update "group-extensions": also birthday presents: a list of gift ideas for one person in the group, with price and link, vote for them, mark what was bought and what it cost *(night run 2026-12-24)*
+- [ ] Seed new: Draw & Guess, online game in Spiele: one draws a word, the others guess it in time; German, English or Italian words, hints, rounds with a twist (one color, one line, mirrored, fading), a like for good drawings *(night run 2026-12-24)*
+- [ ] Seed update "game-schneagg-rodeo": also online with up to 8 riders: all start together, see each other on the track and send their ravens to somebody else; the last one in the saddle or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: Snail Rush (German "Schneagga-Rennen"), online game in Spiele: run through Vorarlberg on five lanes, dodge, jump and duck, collect coins and items, push the others off their lane; the last one running or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: Party, online in Spiele: 2 to 8 people play 5 random games in a row, whoever wins the most games wins the party *(night run 2026-12-24)*
 
 ## GitHub issues
 

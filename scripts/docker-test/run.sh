@@ -254,7 +254,7 @@ run_live_test() {
     echo "== Live games test"
     COV_NAME=live start_server -e RATE_LIMIT_ENABLED=false
     local status=0
-    python3 -I "$HERE/live_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" || status=$?
+    python3 -I "$HERE/live_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"
 }
 
