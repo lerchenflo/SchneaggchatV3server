@@ -2212,7 +2212,8 @@ def main():
         own, users = users[:count], users[count:]
         threads.append(threading.Thread(target=run, args=(part, own), name=part.__name__))
     # The server runs 30 matches at once, so some parts wait until some of the others are over
-    later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner')]
+    later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner', 'racer', 'blackjack', 'elements', 'swipe', 'schneaggo', 'maze',
+                                           'salt', 'jass_with_bots', 'schneagg_io_best_of_three')]
     others = [t for t in threads if t not in later]
     [t.start() for t in others]
     while sum(t.is_alive() for t in others) > len(others) // 3:
