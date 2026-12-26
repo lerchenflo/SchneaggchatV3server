@@ -370,6 +370,24 @@ class LiveRacerTest {
         assertEquals(15, horns())
     }
 
+    @Test
+    fun `everybody sees who blinks, also after coming back, and a flood is dropped`() {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(""""kilometers":"3"""", anna, ben)
+        world.pass(4_100)
+        fun seen() = ben.games("blinker").filter { it.get("userId").stringValue() == anna.hex }.map { it.get("side").stringValue() }
+        for (side in listOf("LEFT", "LEFT", "HAZARD")) assertNull(anna.game("""{"t":"blinker","side":"$side"}"""))
+        assertEquals(listOf("LEFT", "HAZARD"), seen())
+        ben.disconnect()
+        ben.connect()
+        fun blinkers() = ben.games("snapshot").last().get("drivers").toList().associate { it.get("userId").stringValue() to it.get("blinker").stringValue() }
+        assertEquals(mapOf(anna.hex to "HAZARD", ben.hex to "OFF"), blinkers())
+        world.pass(1_100)
+        repeat(6) { assertNull(anna.game("""{"t":"blinker","side":"${if (it % 2 == 0) "LEFT" else "RIGHT"}"}""")) }
+        assertEquals(7, seen().size)
+        assertEquals("BAD_MESSAGE", anna.game("""{"t":"blinker","side":"UP"}"""))
+    }
+
     private class Flash(val seen: Set<Int>, val gone: Set<Int>, val pulledIn: List<Vehicle>, val grumpy: Set<Int>)
 
     /** Straight on in [lane] with [speed], the light horn every [every] ms for 4 s, until everything it reached is passed. */

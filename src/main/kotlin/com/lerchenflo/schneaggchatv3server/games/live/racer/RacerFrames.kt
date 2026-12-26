@@ -39,6 +39,8 @@ sealed class RacerFrame(val t: String) {
 
     data class Horn(val userId: String, val at: Long) : RacerFrame("horn")
 
+    data class Blink(val userId: String, val side: Blinker) : RacerFrame("blinker")
+
     data class Boost(val userId: String, val at: Long, val until: Long) : RacerFrame("boost")
 
     data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double) : RacerFrame("corrected")
@@ -73,6 +75,7 @@ sealed class RacerFrame(val t: String) {
         val outAt: Long?,
         val finishedAt: Long?,
         val lastNumber: Int,
+        val blinker: Blinker,
     )
 
     data class Standing(
@@ -85,6 +88,9 @@ sealed class RacerFrame(val t: String) {
         val isOut: Boolean,
     )
 }
+
+/** The names are the values in the frames. */
+enum class Blinker { OFF, LEFT, RIGHT, HAZARD }
 
 /** FINISH: first over the line. LAST_DRIVER: the last one driving. The names are values of a lobby setting. */
 enum class RacerMode { FINISH, LAST_DRIVER }

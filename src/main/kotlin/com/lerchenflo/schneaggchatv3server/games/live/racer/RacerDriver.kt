@@ -41,7 +41,11 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     var protectedUntil = 0L
     /** Only for a car the server drives. */
     var hornReadyAt = 0L
-    private val hornsAt = ArrayDeque<Long>()
+    val horns = PerSecond()
+    val blinks = PerSecond()
+
+    /** Only what the driver switched on. That a phone blinks by itself at a lane change needs no server. */
+    var blinker = Blinker.OFF
     var rams = 0
     var closePasses = 0
 
@@ -102,12 +106,17 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         stateAt = millis
     }
 
-    /** False: too many light horns within a second. */
-    fun mayHorn(millis: Long): Boolean {
-        while (hornsAt.isNotEmpty() && hornsAt.first() <= millis - 1_000) hornsAt.removeFirst()
-        if (hornsAt.size >= MOST_HORNS_PER_SECOND) return false
-        hornsAt += millis
-        return true
+    /** Against a flood from one phone. */
+    class PerSecond {
+        private val at = ArrayDeque<Long>()
+
+        /** False: too many within a second. */
+        fun mayGo(millis: Long): Boolean {
+            while (at.isNotEmpty() && at.first() <= millis - 1_000) at.removeFirst()
+            if (at.size >= MOST_PER_SECOND) return false
+            at += millis
+            return true
+        }
     }
 
     fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), values, millis, isPaceRising).also {
@@ -177,6 +186,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
+            blinker = if (isDriving) blinker else Blinker.OFF,
         )
     }
 
@@ -186,7 +196,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         /** A hit may be told 500 ms late, and there are 12 to 20 places a second. */
         const val MOST_EARLIER = 16
         const val SNAPSHOT_COUNTS_MS = 1_000L
-        const val MOST_HORNS_PER_SECOND = 5
+        const val MOST_PER_SECOND = 5
         const val LOOK_MS = 20L
         const val MOST_SPARE = 6.0
         const val SPARE_PER_SECOND = 1.0

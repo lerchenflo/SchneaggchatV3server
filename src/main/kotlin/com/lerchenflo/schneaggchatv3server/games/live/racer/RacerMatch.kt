@@ -79,6 +79,7 @@ class RacerMatch(
         val type = fields.string("t")
         if (type == "car") return dress(driver, fields.int("model"), fields.int("paint"))
         if (!driver.isDriving) return context.sendError(userId, OUT, "Your race is over")
+        if (type == "blinker") return blink(driver, fields.enum<Blinker>("side"))
         if (now() < startsAt) return context.sendError(userId, ErrorCode.NOT_RUNNING.name, "The race has not started")
         when (type) {
             "drive" -> drive(driver, fields)
@@ -195,14 +196,20 @@ class RacerMatch(
     private fun leastHealth(driver: RacerDriver, millis: Long): Int =
         if (driver.car != null && !context.isBot(driver.id) && millis - driver.phoneDroveAt < LAST_HEALTH_KEPT_MS) 1 else 0
 
-    // ── Light horn and boost ──
+    // ── Light horn, blinkers and boost ──
 
     private fun horn(driver: RacerDriver) {
         val millis = millisNow()
-        if (!driver.mayHorn(millis)) return
+        if (!driver.horns.mayGo(millis)) return
         context.broadcast(RacerFrame.Horn(driver.hex, now()))
         val moved = flow.horn(driver.hex, driver.stateAt(millis), millis, cars(millis))
         if (moved.isNotEmpty()) context.broadcast(RacerFrame.Changed(moved))
+    }
+
+    private fun blink(driver: RacerDriver, side: Blinker) {
+        if (side == driver.blinker || !driver.blinks.mayGo(millisNow())) return
+        driver.blinker = side
+        context.broadcast(RacerFrame.Blink(driver.hex, side))
     }
 
     private fun boost(driver: RacerDriver) {
