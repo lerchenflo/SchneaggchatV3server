@@ -21,6 +21,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
 
     private val rows = listOf(false, true).flatMap { side -> (0 until LANES_PER_SIDE).map { Row(side, it) } }
     private val all = LinkedHashMap<Int, Vehicle>()
+    private val sawHornAt = HashMap<Int, Long>()
     private var lastId = 0
     private var movedAt = 0L
     private var wallsSoughtAt = 0L
@@ -45,6 +46,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
     /** [first] and [last]: places of the drivers. */
     fun advance(millis: Long, first: Double, last: Double, cars: List<CarState>): News {
         all.values.removeAll { it.placeAt(millis) !in last - KEPT_BEHIND..first + GONE_AHEAD }
+        sawHornAt.keys.retainAll(all.keys)
         val added = rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
         val changed = LinkedHashMap<Int, Vehicle>()
         for (vehicle in all.values.toList()) follow(vehicle, millis, cars)?.let { changed[it.id] = it }
@@ -61,11 +63,15 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         return News(added, changed.values.toList())
     }
 
-    /** Vehicles in front of a driver at the light horn move over where there is room. */
+    /**
+     * Vehicles in front of a driver at the light horn move over where there is room. Whoever saw one looks at the next only after a
+     * pause, no matter from whom: hammering the light horn does not clear a lane.
+     */
     fun horn(driver: CarState, millis: Long, cars: List<CarState>): List<Vehicle> = all.values.filter {
         val ahead = it.placeAt(millis) - driver.place
-        !it.isOncoming && ahead in 0.0..HORN_REACH && overlap(it.xAt(millis) - driver.x, CAR_WIDTH, it.kind.width) > 0
-    }.mapNotNull { moveOver(it, millis, at = millis + HORN_REACTION_MS, cars) }
+        !it.isOncoming && ahead in 0.0..HORN_REACH && overlap(it.xAt(millis) - driver.x, CAR_WIDTH, it.kind.width) > 0 &&
+            millis >= (sawHornAt[it.id] ?: -HORN_PAUSE_MS) + HORN_PAUSE_MS
+    }.onEach { sawHornAt[it.id] = millis }.mapNotNull { moveOver(it, millis, at = millis + HORN_REACTION_MS, cars) }
 
     // ── New ones ──
 
@@ -217,6 +223,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         private const val CAR_BESIDE = 14.0
         private const val CHANGES_PER_SECOND = 0.02
         private const val HORN_REACTION_MS = 400L
+        private const val HORN_PAUSE_MS = 4_000L
         private const val LOOKS = 12
     }
 }

@@ -342,9 +342,40 @@ class LiveRacerTest {
         assertNull(anna.game("""{"t":"hit","epoch":0,"at":${world.time},"kind":"HEAD_ON","id":1}"""))
         assertTrue(ben.games("hit").isEmpty())
         assertEquals("NOT_READY", anna.game("""{"t":"boost","at":${world.time}}"""))
-        assertNull(anna.game("""{"t":"horn","at":${world.time}}"""))
-        assertEquals("NOT_READY", anna.game("""{"t":"horn","at":${world.time}}"""))
         assertEquals("BAD_MESSAGE", anna.game("""{"t":"fly"}"""))
+    }
+
+    @Test
+    fun `the light horn needs no pause, only a flood of it is dropped`() {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(""""kilometers":"3"""", anna, ben)
+        world.pass(4_100)
+        fun horns() = ben.games("horn").count { it.get("userId").stringValue() == anna.hex }
+        repeat(10) {
+            assertNull(anna.game("""{"t":"horn","at":${world.time}}"""))
+            world.pass(200)
+        }
+        assertEquals(10, horns())
+        world.pass(1_000)
+        repeat(8) { assertNull(anna.game("""{"t":"horn","at":${world.time}}""")) }
+        assertEquals(15, horns())
+    }
+
+    @Test
+    fun `a vehicle looks at a light horn once in four seconds, whoever flashes`() {
+        var moved = 0
+        for (seed in 1..40) {
+            val flow = RacerFlow(TrafficDensity.LIGHT.gap, Random(seed)).also { it.fill() }
+            val slow = flow.vehicles.filter { !it.isOncoming && it.lane == 1 }.minBy { it.place }
+            val driver = CarState(laneX(1), slow.place - 40, 50.0, 0.0)
+            fun hornAt(millis: Long) = slow.id in flow.horn(driver.copy(place = slow.placeAt(millis) - 40), millis, emptyList()).map { it.id }
+            if (!hornAt(0)) continue
+            moved++
+            val next = driver.copy(x = laneX(flow.find(slow.id)!!.change!!.to))
+            fun hornBehindIt(millis: Long) = slow.id in flow.horn(next.copy(place = flow.find(slow.id)!!.placeAt(millis) - 40), millis, emptyList()).map { it.id }
+            assertTrue((2_000L..3_900L step 100).none(::hornBehindIt), "seed $seed")
+        }
+        assertTrue(moved > 10, "$moved")
     }
 
     @Test

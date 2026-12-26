@@ -194,8 +194,7 @@ class RacerMatch(
 
     private fun horn(driver: RacerDriver) {
         val millis = millisNow()
-        if (millis < driver.hornReadyAt) return context.sendError(driver.id, NOT_READY, "Too early for the light horn")
-        driver.hornReadyAt = millis + HORN_PAUSE_MS
+        if (!driver.mayHorn(millis)) return
         context.broadcast(RacerFrame.Horn(driver.hex, now()))
         val moved = flow.horn(driver.stateAt(millis), millis, cars(millis))
         if (moved.isNotEmpty()) context.broadcast(RacerFrame.Changed(moved))
@@ -323,7 +322,10 @@ class RacerMatch(
         val others = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
         car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey)
-        if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) horn(driver)
+        if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) {
+            driver.hornReadyAt = millis + BOT_HORN_PAUSE_MS
+            horn(driver)
+        }
         if (car.boost()) {
             driver.boostUntil = car.boostUntil
             context.broadcast(RacerFrame.Boost(driver.hex, now(), startsAt + car.boostUntil))
@@ -405,6 +407,7 @@ class RacerMatch(
 
         private const val BOT_LOOKS = 12
         private const val BOT_HORNS_PER_TICK = 0.004
+        private const val BOT_HORN_PAUSE_MS = 4_000L
 
         const val BAD_DRIVE = "BAD_DRIVE"
         const val NOT_READY = "NOT_READY"

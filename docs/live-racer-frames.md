@@ -29,7 +29,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 |---|---|---|
 | `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake` | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1 |
 | `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `RAIL` without |
-| `horn` | `at` | light horn |
+| `horn` | `at` | light horn, as often as one likes. The app leaves 200 ms between two, the server drops more than 5 in a second without an answer |
 | `boost` | `at` | uses the full boost |
 | `car` | `model`, `paint` | what the own car looks like, numbers from 0 to 99, only before `startsAt`; the server only passes them on. Whoever chose a look in the lobby (`setLook`) already starts with it |
 
@@ -72,7 +72,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to }, 
 - **REAR:** down to 80 km/h, 0.9 s of spin with 40 % of the steering and no gas, 1.5 s in which no vehicle of the own side can be hit again. When the protection ends inside a vehicle, that one is no new hit for 1 s more, or until the car is free of it.
 - **SCRAPE:** from the side: pushed away, 15 % slower. **RAIL:** slower as long as the car leans on it.
 - **Ram:** decided by the server from the last places of both, and the same two only again after they were half a car's width apart. Two cars in the same place without anybody ramming are moved apart with a soft `ram`, which does not count in the standings.
-- **Light horn:** 4 s pause. Vehicles of the own side in the driver's lane within 90 m ahead change the lane when there is room, 0.4 s later, the rest stays. They come as `changed`.
+- **Light horn:** no pause for the driver. Vehicles of the own side in the driver's lane within 90 m ahead change the lane when there is room, 0.4 s later, the rest stays. They come as `changed`. One vehicle looks at a light horn once every 4 s, whoever flashes.
 - **Boost:** a pass with less than 0.8 m at 120 km/h or more fills 15 %, past an oncoming vehicle 25 %, a second on the wrong side 8 %. Full: 3 s by the button. The server keeps its own count from the `drive` frames and allows for 20 % less.
 - **Checks:** a `drive` must be newer than the last one, in the road, and as far as 80 to 290 km/h allow since the last one, with 3 % and 6 m to spare; what was used of the 6 m comes back with 1 m a second. A `hit` must be near that vehicle at that time; an unknown or far one is ignored. Whoever drives through an oncoming vehicle without telling it is out all the same, when both the places before and after it say so.
 - **FINISH:** over the line first, the moment is worked out between two `drive` frames. The race ends 30 s after the first one who finishes, or when everybody is in or out. Who is not in is ranked behind by the distance, who is out behind those.
@@ -84,4 +84,4 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to }, 
 
 ## Error codes (`error.code`)
 
-`BAD_DRIVE` (a `corrected` comes too), `NOT_READY` (light horn in its pause, boost not full). Others: `NOT_PLAYER`, `NOT_RUNNING`, `OUT`, `BAD_MESSAGE`.
+`BAD_DRIVE` (a `corrected` comes too), `NOT_READY` (boost not full). Others: `NOT_PLAYER`, `NOT_RUNNING`, `OUT`, `BAD_MESSAGE`.

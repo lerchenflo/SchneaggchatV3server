@@ -38,7 +38,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     var boostFill = 0.0
     var boostUntil = 0L
     var protectedUntil = 0L
+    /** Only for a car the server drives. */
     var hornReadyAt = 0L
+    private val hornsAt = ArrayDeque<Long>()
     var rams = 0
     var closePasses = 0
 
@@ -88,6 +90,14 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     fun moveTo(next: CarState, millis: Long) {
         state = next
         stateAt = millis
+    }
+
+    /** False: too many light horns within a second. */
+    fun mayHorn(millis: Long): Boolean {
+        while (hornsAt.isNotEmpty() && hornsAt.first() <= millis - 1_000) hornsAt.removeFirst()
+        if (hornsAt.size >= MOST_HORNS_PER_SECOND) return false
+        hornsAt += millis
+        return true
     }
 
     fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), millis, isPaceRising).also {
@@ -155,6 +165,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     private companion object {
         const val LONGEST_GUESS_MS = 600L
         const val SNAPSHOT_COUNTS_MS = 1_000L
+        const val MOST_HORNS_PER_SECOND = 5
         const val LOOK_MS = 20L
         const val MOST_SPARE = 6.0
         const val SPARE_PER_SECOND = 1.0
