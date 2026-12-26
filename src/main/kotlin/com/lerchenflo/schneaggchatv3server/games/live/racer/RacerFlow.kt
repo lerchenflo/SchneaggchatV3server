@@ -54,7 +54,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         movedAt = millis
         for (vehicle in all.values.toList()) {
             if (vehicle.isOncoming || vehicle.id in changed || !random.chance(CHANGES_PER_SECOND * seconds)) continue
-            moveOver(vehicle, millis, at = millis + INDICATOR_MS, cars)?.let { changed[it.id] = it }
+            moveOver(vehicle, millis, at = millis + INDICATOR_MS, lasts = LANE_CHANGE_MS, cars) { leavesAWay(vehicle, it, millis) }?.let { changed[it.id] = it }
         }
         if (millis - wallsSoughtAt >= WALLS_EVERY_MS) {
             wallsSoughtAt = millis
@@ -71,7 +71,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         val ahead = it.placeAt(millis) - driver.place
         !it.isOncoming && ahead in 0.0..HORN_REACH && overlap(it.xAt(millis) - driver.x, CAR_WIDTH, it.kind.width) > 0 &&
             millis >= (sawHornAt[it.id] ?: -HORN_PAUSE_MS) + HORN_PAUSE_MS
-    }.onEach { sawHornAt[it.id] = millis }.mapNotNull { moveOver(it, millis, at = millis + HORN_REACTION_MS, cars) }
+    }.onEach { sawHornAt[it.id] = millis }.mapNotNull { moveOver(it, millis, at = millis + HORN_REACTION_MS, lasts = QUICK_LANE_CHANGE_MS, cars) }
 
     // ── New ones ──
 
@@ -158,16 +158,17 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         return if (vehicle.speed <= most + 0.1) null else anchored(vehicle, millis, speed = most)
     }
 
-    private fun moveOver(vehicle: Vehicle, millis: Long, at: Long, cars: List<CarState>): Vehicle? {
+    private fun moveOver(vehicle: Vehicle, millis: Long, at: Long, lasts: Long, cars: List<CarState>, isAllowed: (LaneChange) -> Boolean = { true }): Vehicle? {
         val lanes = vehicle.lanesFrom(millis)
         if (vehicle.isOncoming || lanes.size > 1) return null
         val lane = lanes.single()
-        val to = listOf(lane + 1, lane - 1).firstOrNull { it in 0 until LANES_PER_SIDE && hasRoom(vehicle, it, millis, at, cars) } ?: return null
-        return anchored(vehicle, millis, change = LaneChange(at, to))
+        val change = listOf(lane + 1, lane - 1).filter { it in 0 until LANES_PER_SIDE }.map { LaneChange(at, it, lasts) }.firstOrNull { hasRoom(vehicle, it, millis, cars) && isAllowed(it) }
+        return change?.let { anchored(vehicle, millis, change = it) }
     }
 
-    private fun hasRoom(vehicle: Vehicle, lane: Int, millis: Long, at: Long, cars: List<CarState>): Boolean {
-        val end = at + LANE_CHANGE_MS
+    private fun hasRoom(vehicle: Vehicle, change: LaneChange, millis: Long, cars: List<CarState>): Boolean {
+        val lane = change.to
+        val end = change.endsAt
         val isFree = inLane(vehicle.isOncoming, lane, millis).all { other ->
             val room = (other.kind.length + vehicle.kind.length) / 2 + KEPT_GAP
             val before = other.placeAt(millis) - vehicle.placeAt(millis)
@@ -178,6 +179,12 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
             abs(car.x - laneX(lane)) < LANE_WIDTH && abs(car.place - vehicle.placeAt(millis)) < CAR_BESIDE + vehicle.kind.length / 2
         }
         return isFree && !isDriverBeside && wallAt(vehicle, lane, millis, WALL_SOON_SECONDS) == null
+    }
+
+    /** It needs two lanes while it changes, so nobody may be beside it in the third one. The light horn doesn't ask, it would hardly clear a lane. */
+    private fun leavesAWay(vehicle: Vehicle, change: LaneChange, millis: Long): Boolean {
+        val others = (0 until LANES_PER_SIDE).filter { it != change.to && it !in vehicle.lanesFrom(millis) }.flatMap { inLane(isOncoming = false, it, millis) }
+        return (change.at..change.endsAt step 500).none { at -> others.any { it.isBesideAt(at, vehicle) } }
     }
 
     private fun anchored(vehicle: Vehicle, millis: Long, speed: Double = vehicle.speed, change: LaneChange? = vehicle.change): Vehicle {
@@ -221,7 +228,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         private const val KEPT_GAP = 10.0
         private const val BRAKE_SECONDS = 1.0
         private const val CAR_BESIDE = 14.0
-        private const val CHANGES_PER_SECOND = 0.02
+        private const val CHANGES_PER_SECOND = 0.03
         private const val HORN_REACTION_MS = 400L
         private const val HORN_PAUSE_MS = 4_000L
         private const val LOOKS = 12

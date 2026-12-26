@@ -13,7 +13,7 @@ class RacerSharedFilesTest {
 
     private val checksums = mapOf(
         "RacerPhysics" to "095f383ba721f2cd1a0fa9b93360ac612a829e1787ed2847c0b1f88f34c7ce35",
-        "RacerTraffic" to "0468a73a26ac705995557ff6890710025e33d6aa3037491d3a349894310ff062",
+        "RacerTraffic" to "dc4412513bed94df700a5e1f5d922dd42972995d236164f6df09dafbb99517a7",
         "RacerHits" to "879a9b816641f269bb715f2cce07d9fcda7338c6b9361cbea443489b89ad86e7",
         "RacerCar" to "c562f4b057e4b1906e899b2e0f16361a5181e22ee1b6c46df2de62083ee87232",
     )

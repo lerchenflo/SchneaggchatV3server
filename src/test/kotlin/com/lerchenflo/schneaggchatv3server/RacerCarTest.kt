@@ -8,6 +8,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LaneChange
+import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RAIL_X
@@ -206,6 +207,9 @@ class RacerCarTest {
         assertEquals(laneX(1), changing.xAt(3_000))
         assertEquals(laneX(0), changing.xAt(3_000 + LANE_CHANGE_MS))
         assertEquals(setOf(0, 1), changing.lanesFrom(2_000))
-        assertEquals(setOf(0), changing.lanesFrom(5_000))
+        assertEquals(setOf(0), changing.lanesFrom(3_000 + LANE_CHANGE_MS))
+        val quick = changing.copy(change = LaneChange(at = 3_000, to = 0, lasts = QUICK_LANE_CHANGE_MS))
+        assertEquals(laneX(0), quick.xAt(3_000 + QUICK_LANE_CHANGE_MS))
+        assertTrue(quick.xAt(4_000) < changing.xAt(4_000))
     }
 }

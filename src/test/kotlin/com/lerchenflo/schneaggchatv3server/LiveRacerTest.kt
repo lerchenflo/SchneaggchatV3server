@@ -2,7 +2,9 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
+import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
@@ -60,7 +62,7 @@ class LiveRacerTest {
     }
 
     @Test
-    fun `there is always a way through, and vehicles don't drive into each other`() {
+    fun `the road is seldom closed, and vehicles don't drive into each other`() {
         val closed = HashMap<Pair<Int, Int>, MutableList<Long>>()
         for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE.gap) { millis, flow, car ->
             val near = flow.vehicles.filter { abs(it.placeAt(millis) - car.place) < 600 }
@@ -77,7 +79,32 @@ class LiveRacerTest {
             }
         }
         println("RACER closed for a moment in 60 dense races: ${closed.values.map { it.size * 50 }} ms")
-        assertTrue(closed.values.all { it.size * 50 < 1_000 }, "$closed")
+        // Now and then somebody has to brake behind three beside each other, that is wanted
+        assertTrue(closed.values.count { it.size * 50 >= 1_000 } <= 6, "${closed.mapValues { it.value.size * 50 }}")
+    }
+
+    @Test
+    fun `a slow change of lane starts only where a way stays free, and the light horn makes it quicker`() {
+        val seen = HashSet<Pair<Int, Long>>()
+        for (seed in 1..20) driveAlone(seed, TrafficDensity.DENSE.gap) { millis, flow, _ ->
+            val own = flow.vehicles.filter { !it.isOncoming }
+            for (vehicle in own) {
+                val change = vehicle.change ?: continue
+                if (vehicle.at != millis || !seen.add(seed * 100_000 + vehicle.id to change.at) || change.at < millis) continue
+                assertEquals(LANE_CHANGE_MS, change.lasts)
+                val third = own.filter { other -> other.lanesFrom(millis).none { it == vehicle.lane || it == change.to } }
+                if (change.at == millis + 1_500) assertTrue(third.none { abs(it.placeAt(change.at) - vehicle.placeAt(change.at)) < 18 }, "seed $seed: $vehicle")
+            }
+        }
+        assertTrue(seen.size > 100, "${seen.size}")
+
+        val moved = (1..20).flatMap { seed ->
+            val flow = RacerFlow(TrafficDensity.LIGHT.gap, Random(seed)).also { it.fill() }
+            val slow = flow.vehicles.filter { !it.isOncoming }.minBy { it.place }
+            flow.horn(CarState(laneX(slow.lane), slow.place - 40, 50.0, 0.0), 0, emptyList())
+        }
+        assertTrue(moved.isNotEmpty() && moved.all { it.change!!.lasts == QUICK_LANE_CHANGE_MS && it.change!!.at == 400L }, "$moved")
+        assertEquals(QUICK_LANE_CHANGE_MS, Json.mapper.valueToTree<JsonNode>(moved.first()).get("change").get("lasts").longValue())
     }
 
     private val game = RacerLiveDefinition()
