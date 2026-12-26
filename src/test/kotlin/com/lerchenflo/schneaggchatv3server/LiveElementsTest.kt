@@ -487,7 +487,7 @@ class LiveElementsTest {
 
     // ── Whole levels ──
 
-    private class Playthrough(val stars: List<Int>, val deaths: List<JsonNode>, val refusals: List<String>)
+    private class Playthrough(val stars: List<Int>, val deaths: List<JsonNode>, val refusals: List<String>, val ending: String)
 
     /** A team plays the proofs of these levels until somebody dies. News of the server arrive up to 100 ms late, on slow phones 100 to 200 ms. */
     private fun play(teamSize: Int, numbers: List<Int>, areSlow: Boolean): Playthrough {
@@ -506,7 +506,7 @@ class LiveElementsTest {
             do { val moved = phones.map { it.stepUntil(world.time) } } while (moved.any { it })
             world.pass(100)
         }
-        return Playthrough(viewer.games("levelEnd").map { it.number("stars") }, viewer.games("died"), phones.flatMap { it.refusals })
+        return Playthrough(viewer.games("levelEnd").map { it.number("stars") }, viewer.games("died"), phones.flatMap { it.refusals }, phones.joinToString { it.whereItEnded })
             .also { (team + viewer).forEach { player -> player.send("""{"type":"leaveLobby"}""") } }
     }
 
@@ -514,23 +514,28 @@ class LiveElementsTest {
 
     private val playedTeamSizes = FILE_NAMES.keys.filter { ElementsLevels.forTeamOf(it).isNotEmpty() }
 
+    private fun playAlone(areSlow: Boolean): Map<String, Playthrough> = playedTeamSizes.flatMap { teamSize ->
+        levelNumbers(teamSize).map { "${FILE_NAMES[teamSize]}-$it" to play(teamSize, listOf(it), areSlow) }
+    }.toMap().onEach { (name, level) -> println("ELEMENTS ${if (areSlow) "slow" else "normal"} $name: ${level.stars}${if (level.stars == listOf(3)) "" else " " + level.ending}") }
+
+    @Test
+    fun `two phones finish all levels in one match with all stars`() {
+        val journey = play(2, levelNumbers(2), areSlow = false)
+        assertEquals(levelNumbers(2).map { 3 }, journey.stars, "deaths ${journey.deaths}")
+        assertEquals(emptyList(), journey.deaths)
+        assertEquals(emptyList(), journey.refusals)
+    }
+
     @Test
     fun `phones finish every level with all stars`() {
-        playedTeamSizes.forEach { teamSize ->
-            val journey = play(teamSize, levelNumbers(teamSize), areSlow = false)
-            assertEquals(levelNumbers(teamSize).map { 3 }, journey.stars, "team of $teamSize, deaths ${journey.deaths}")
-            assertEquals(emptyList(), journey.deaths)
-            assertEquals(emptyList(), journey.refusals)
-        }
+        val levels = playAlone(areSlow = false)
+        assertEquals(emptyMap(), levels.filterValues { it.refusals.isNotEmpty() }.mapValues { it.value.refusals })
+        assertEquals(emptyMap(), levels.filterValues { it.stars != listOf(3) }.mapValues { it.value.ending })
     }
 
     @Test
     fun `slow phones are never refused`() {
-        for (teamSize in playedTeamSizes) for (number in levelNumbers(teamSize)) {
-            val level = play(teamSize, listOf(number), areSlow = true)
-            println("ELEMENTS slow, team of $teamSize, level $number: stars ${level.stars}, deaths ${level.deaths}")
-            assertEquals(emptyList(), level.refusals, "team of $teamSize, level $number")
-        }
+        assertEquals(emptyMap(), playAlone(areSlow = true).filterValues { it.refusals.isNotEmpty() }.mapValues { it.value.refusals })
     }
 
     @Test

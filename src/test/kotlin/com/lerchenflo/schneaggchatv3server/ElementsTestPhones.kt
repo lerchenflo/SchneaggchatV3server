@@ -108,6 +108,11 @@ internal class ElementsPhone(private val player: LivePlayer, private val isSlow:
     /** Codes of refused frames. */
     val refusals = mutableListOf<String>()
 
+    val whereItEnded: String get() {
+        val boxes = world.boxes.joinToString("") { " ${it.start.id} %.2f/%.2f".format(it.body.x, it.body.y) }
+        return "${figure.element}${if (isDead) " died" else ""} step $steps at %.2f/%.2f, its boxes:".format(figure.body.x, figure.body.y) + boxes
+    }
+
     /** Called every 100 ms. A slow phone gets everything once more so late. */
     fun readFrames() {
         val frames = player.received
