@@ -34,6 +34,8 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     /** What a vehicle does about somebody's light horn. It makes up its mind once: hammering the button changes nothing. */
     private enum class Mood { MAKES_ROOM, STAYS, GRUMPY }
 
+    private class RollingWreck(val speed: Double, val from: Long)
+
     private class Wish(val flasher: String, val until: Long)
 
     /** The lane in front of somebody who flashed: for a while nobody pulls into it. */
@@ -56,6 +58,10 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     private val wishes = HashMap<Int, Wish>()
     private val jams = RacerJams(density.jamEvery, random)
     private val waveStart = random.nextDouble(WAVE_LENGTH)
+
+    /** What each one drives on a free road, less for somebody who had to fall back. */
+    private val wantedSpeeds = HashMap<Int, Double>()
+    private val rollingWrecks = HashMap<Int, RollingWreck>()
     private var lastId = 0
     private var movedAt = 0L
     private var wallsSoughtAt = 0L
@@ -80,18 +86,21 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     /** [first] and [last]: places of the drivers. */
     fun advance(millis: Long, first: Double, last: Double, cars: List<CarState>): News {
         all.values.removeAll { it.placeAt(millis) !in last - KEPT_BEHIND..first + GONE_AHEAD }
+        wantedSpeeds.keys.retainAll(all.keys)
         moods.keys.retainAll { (id, _) -> id in all }
         wishes.keys.retainAll(all.keys)
         val newJams = jams.comeUp(first + SENT_AHEAD)
         val added = rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
         val changed = LinkedHashMap<Int, Vehicle>()
+        rollOut(millis).forEach { changed[it.id] = it }
         joinJams(millis).forEach { changed[it.id] = it }
-        for (vehicle in all.values.toList()) follow(vehicle, millis, cars)?.let { changed[it.id] = it }
+        goAroundWrecks(millis, cars).forEach { changed[it.id] = it }
+        for (vehicle in all.values.toList()) if (vehicle.kind != VehicleKind.WRECK) follow(vehicle, millis, cars)?.let { changed[it.id] = it }
         for (id in wishes.keys.toList()) lookForRoom(all.getValue(id), millis, cars)?.let { changed[it.id] = it }
         val seconds = (millis - movedAt) / 1000.0
         movedAt = millis
         for (vehicle in all.values.toList()) {
-            if (vehicle.isOncoming || vehicle.aside != null || vehicle.id in changed || vehicle.id in wishes || !random.chance(CHANGES_PER_SECOND * seconds)) continue
+            if (vehicle.isOncoming || vehicle.isQueued || vehicle.kind == VehicleKind.WRECK || vehicle.id in changed || vehicle.id in wishes || !random.chance(CHANGES_PER_SECOND * seconds)) continue
             moveOver(vehicle, millis, CALM_CHANGE, cars)?.let { changed[it.id] = it }
         }
         if (millis - wallsSoughtAt >= WALLS_EVERY_MS) {
@@ -111,7 +120,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         clearedLanes[flasher] = cleared
         val ahead = all.values.filter {
             val isTooLate = it.placeAt(millis) - driver.place < (driver.speed - it.speed) * LAST_REACTION_SECONDS
-            !it.isOncoming && it.aside == null && !isTooLate && cleared.reaches(it.placeAt(millis), millis)
+            !it.isOncoming && !it.isQueued && it.kind != VehicleKind.WRECK && !isTooLate && cleared.reaches(it.placeAt(millis), millis)
         }
         return ahead.sortedBy { it.placeAt(millis) }.mapNotNull { vehicle ->
             val goesTo = vehicle.change?.takeIf { millis < it.at && vehicle.id !in wishes }?.to
@@ -183,6 +192,59 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     private fun isCleared(lane: Int, vehicle: Vehicle, millis: Long): Boolean =
         clearedLanes.values.any { it.lane == lane && it.reaches(vehicle.placeAt(millis), millis) }
 
+    // ── Wrecks ──
+
+    /**
+     * The destroyed car of a driver rolls out for a moment and stays as an obstacle: mostly in its lane, on the shoulder when there would
+     * be no way through any more. Null: in a jam there is no room for one.
+     */
+    fun leaveWreck(driverId: String, car: CarState, millis: Long): Vehicle? {
+        val isNearJam = all.values.any { it.isQueued && abs(it.placeAt(millis) - car.place) < NO_WRECK_NEAR_JAM }
+        if (isNearJam) return null
+        val slidesBack = car.x < 0 && random.chance(SLIDES_BACK)
+        val isOncoming = car.x < 0 && !slidesBack
+        val lane = if (slidesBack) 0 else floor(abs(car.x) / LANE_WIDTH).toInt().coerceAtMost(LANES_PER_SIDE - 1)
+        val isTight = all.values.any { it.kind == VehicleKind.WRECK && it.isOncoming == isOncoming && abs(it.placeAt(millis) - car.place) < NEXT_WRECK }
+        val isOnShoulder = isTight || random.chance(TO_SHOULDER)
+        val restsIn = if (isOnShoulder) LANES_PER_SIDE - 1 else lane
+        val x = if (isOncoming) -car.x else car.x
+        val aside = Aside(millis, from = x - laneX(restsIn), to = if (isOnShoulder) SHOULDER_ASIDE else 0.0)
+        val speed = if (isOncoming) THROWN_BACK else minOf(car.speed, WRECK_FASTEST) * WRECK_KEEPS
+        val wreck = Vehicle(++lastId, VehicleKind.WRECK, isOncoming, restsIn, millis, car.place, speed, change = null, look = 0, hasHazards = true, driverId = driverId, aside = aside)
+        rollingWrecks[wreck.id] = RollingWreck(speed, millis)
+        return show(wreck)
+    }
+
+    /** Somebody drove into it. */
+    fun pushWreck(id: Int, speed: Double, millis: Long) {
+        if (all[id]?.kind == VehicleKind.WRECK) rollingWrecks[id] = RollingWreck(speed * PUSHED_WITH, millis)
+    }
+
+    private fun rollOut(millis: Long): List<Vehicle> {
+        rollingWrecks.keys.retainAll(all.keys)
+        return rollingWrecks.toList().mapNotNull { (id, rolling) ->
+            val wreck = all.getValue(id)
+            if (millis < wreck.at + ROLL_STEP_MS) return@mapNotNull null
+            val left = (1 - (millis - rolling.from).toDouble() / ROLL_OUT_MS).coerceAtLeast(0.0)
+            if (left == 0.0) rollingWrecks -= id
+            anchored(wreck, millis, speed = rolling.speed * left)
+        }
+    }
+
+    private val Vehicle.isOnShoulder: Boolean get() = kind == VehicleKind.WRECK && (aside?.to ?: 0.0) >= SHOULDER_ASIDE
+
+    /** Everybody who comes up to a wreck in their lane looks for another lane, also on the other side of the road. */
+    private fun goAroundWrecks(millis: Long, cars: List<CarState>): List<Vehicle> {
+        val wrecks = all.values.filter { it.kind == VehicleKind.WRECK && !it.isOnShoulder }
+        if (wrecks.isEmpty()) return emptyList()
+        return all.values.filter { vehicle ->
+            val direction = if (vehicle.isOncoming) -1 else 1
+            vehicle.kind != VehicleKind.WRECK && !vehicle.isQueued && vehicle.id !in wishes && wrecks.any {
+                it.isOncoming == vehicle.isOncoming && it.lane == vehicle.laneAt(millis) && (it.placeAt(millis) - vehicle.placeAt(millis)) * direction in 0.0..SEES_WRECK
+            }
+        }.mapNotNull { moveOver(it, millis, AROUND_WRECK, cars) }
+    }
+
     // ── New ones ──
 
     private fun comeNext(row: Row, horizon: Double, millis: Long): Vehicle? {
@@ -208,7 +270,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     /** Whoever comes up behind a jam opens the emergency lane before the queue closes, and switches the hazard lights on. */
     private fun joinJams(millis: Long): List<Vehicle> = listOf(false, true).flatMap { isOncoming ->
         val direction = if (isOncoming) -1 else 1
-        val (queued, coming) = all.values.filter { it.isOncoming == isOncoming }.partition { it.aside != null }
+        val (queued, coming) = all.values.filter { it.isOncoming == isOncoming }.filter { it.kind != VehicleKind.WRECK }.partition { it.isQueued }
         // Not behind one that is still on its way to the jam, or all traffic would line up one after the other
         val places = queued.filter { it.speed < JAM_SPEED }.map { it.placeAt(millis) }
         coming.filter { vehicle ->
@@ -245,14 +307,15 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         val speed = if (nearest == null) wanted else ((place - nearest.placeAt(millis)) / MEET_SECONDS).let { room ->
             when {
                 !row.isOncoming -> maxOf(wanted, nearest.speed - room)
-                nearest.aside != null -> wanted
+                nearest.isQueued -> wanted
                 else -> minOf(wanted, nearest.speed + room)
             }
         }
         val vehicle = Vehicle(lastId + 1, kind, row.isOncoming, row.lane, millis, place, speed, change = null, look = random.nextInt(LOOKS))
         if (!row.isOncoming && wallAt(vehicle, row.lane, millis, openSeconds) != null) return null
         lastId++
-        return vehicle.also { all[it.id] = it }
+        wantedSpeeds[vehicle.id] = speed
+        return show(vehicle)
     }
 
     private fun inLane(isOncoming: Boolean, lane: Int, millis: Long): List<Vehicle> =
@@ -261,12 +324,16 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     private fun Vehicle.laneAt(millis: Long): Int = usedLanes(millis).last()
 
     /** Whoever only looks for room does not need the other lane yet. */
-    private fun Vehicle.usedLanes(millis: Long): Set<Int> = if (id in wishes) setOf(lane) else lanesFrom(millis)
+    private fun Vehicle.usedLanes(millis: Long): Set<Int> = when {
+        isOnShoulder -> emptySet()
+        id in wishes -> setOf(lane)
+        else -> lanesFrom(millis)
+    }
 
     /** Around the emergency lane of a jam there are no walls. When all three lanes are closed at the same place with [vehicle] in [lane], within the next [seconds]. Null: never. */
     private fun wallAt(vehicle: Vehicle, lane: Int, millis: Long, seconds: Int): Long? {
-        if (vehicle.aside != null) return null
-        val others = (0 until LANES_PER_SIDE).filter { it != lane }.map { other -> inLane(isOncoming = false, other, millis).filter { it.id != vehicle.id && it.aside == null } }
+        if (vehicle.isQueued) return null
+        val others = (0 until LANES_PER_SIDE).filter { it != lane }.map { other -> inLane(isOncoming = false, other, millis).filter { it.id != vehicle.id && !it.isQueued } }
         return (0..seconds * 2).map { millis + it * 500L }.firstOrNull { at ->
             others.all { row -> row.any { it.isBesideAt(at, vehicle) } }
         }
@@ -274,14 +341,16 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /** Whoever brakes on the way can close the road later: then the last of the three falls back in time. */
     private fun openWalls(millis: Long): List<Vehicle> {
-        val own = all.values.filter { !it.isOncoming && it.aside == null }
+        val own = all.values.filter { !it.isOncoming && !it.isQueued && !it.isOnShoulder }
         val last = own.mapNotNull { vehicle ->
             val at = wallAt(vehicle, vehicle.laneAt(millis), millis, WALL_SOON_SECONDS) ?: return@mapNotNull null
-            own.filter { it.isBesideAt(at, vehicle) }.minBy { it.placeAt(at) } to at
+            (own.filter { it.isBesideAt(at, vehicle) && it.kind != VehicleKind.WRECK }.minByOrNull { it.placeAt(at) } ?: return@mapNotNull null) to at
         }
         return last.sortedBy { (_, at) -> at }.distinctBy { (vehicle, _) -> vehicle.id }.filter { (vehicle, _) -> vehicle.speed > SLOWEST }.map { (vehicle, at) ->
             val less = if (at - millis < URGENT_MS) FALL_BACK_FAST else FALL_BACK
-            anchored(vehicle, millis, speed = maxOf(SLOWEST, vehicle.speed - less))
+            val speed = maxOf(SLOWEST, vehicle.speed - less)
+            wantedSpeeds[vehicle.id] = speed
+            anchored(vehicle, millis, speed)
         }
     }
 
@@ -291,27 +360,36 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     // ── On the way ──
 
-    /** Brakes behind a slower vehicle or a driver. */
+    /** Brakes behind a slower vehicle or a driver, and drives on once the road is free again. */
     private fun follow(vehicle: Vehicle, millis: Long, cars: List<CarState>): Vehicle? {
         val place = vehicle.placeAt(millis)
         val lanes = vehicle.usedLanes(millis)
         val direction = if (vehicle.isOncoming) -1 else 1
-        val slowestVehicle = all.values.filter { other ->
+        val inFront = all.values.filter { other ->
             other.id != vehicle.id && other.isOncoming == vehicle.isOncoming && (other.placeAt(millis) - place) * direction > 0 &&
-                other.speed < vehicle.speed && other.usedLanes(millis).any { it in lanes }
-        }.mapNotNull { other ->
+                other.usedLanes(millis).any { it in lanes }
+        }.map { other ->
             val room = (other.placeAt(millis) - place) * direction - (other.kind.length + vehicle.kind.length) / 2 - KEPT_GAP
-            val most = other.speed + sqrt(2 * CALM_BRAKE * room.coerceAtLeast(0.0))
-            // In steps, so that not every moment of braking is a message
-            if (vehicle.speed <= most + if (room > 0) BRAKE_STEP else 0.0) null else maxOf(other.speed, most - BRAKE_STEP)
-        }.minOrNull()
+            InFront(other.speed, room, most = other.speed + sqrt(2 * CALM_BRAKE * room.coerceAtLeast(0.0)))
+        }
+        // In steps, so that not every moment of braking is a message
+        val slowestVehicle = inFront.filter { it.speed < vehicle.speed && vehicle.speed > it.most + if (it.room > 0) BRAKE_STEP else 0.0 }.minOfOrNull { maxOf(it.speed, it.most - BRAKE_STEP) }
         val slowestCar = if (vehicle.isOncoming) null else cars.filter { car ->
             val ahead = car.place - place
             ahead > 0 && overlap(car.x - vehicle.xAt(millis), CAR_WIDTH, vehicle.kind.width) > -0.3 &&
                 ahead - (CAR_LENGTH + vehicle.kind.length) / 2 < KEPT_GAP + (vehicle.speed - car.speed) * BRAKE_SECONDS
         }.minOfOrNull { it.speed - 1 }
-        val most = listOfNotNull(slowestVehicle, slowestCar).minOrNull() ?: return null
+        val most = listOfNotNull(slowestVehicle, slowestCar).minOrNull() ?: return speedUp(vehicle, millis, inFront)
         return if (vehicle.speed <= most + 0.1) null else anchored(vehicle, millis, speed = most)
+    }
+
+    private class InFront(val speed: Double, val room: Double, val most: Double)
+
+    private fun speedUp(vehicle: Vehicle, millis: Long, inFront: List<InFront>): Vehicle? {
+        val wanted = wantedSpeeds[vehicle.id] ?: return null
+        val next = minOf(wanted, vehicle.speed + SPEED_UP_STEP)
+        val isFree = inFront.all { next <= it.most }
+        return if (vehicle.isQueued || next < vehicle.speed + 0.5 || millis < vehicle.at + SPEED_UP_EVERY_MS || !isFree) null else anchored(vehicle, millis, speed = next)
     }
 
     /** How a vehicle changes the lane: after [delay] ms within [lasts] ms, with [gap] meters to the others and no wall for [wallSeconds]. */
@@ -320,14 +398,14 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     private fun lanesBeside(lane: Int): List<Int> = listOf(lane + 1, lane - 1).filter { it in 0 until LANES_PER_SIDE }
 
     private fun moveOver(vehicle: Vehicle, millis: Long, haste: Haste, cars: List<CarState>): Vehicle? {
-        if (vehicle.isOncoming || vehicle.lanesFrom(millis).size > 1 || isJamAhead(vehicle, millis)) return null
-        val to = lanesBeside(vehicle.laneAt(millis)).firstOrNull { !isCleared(it, vehicle, millis) && hasRoom(vehicle, it, millis, haste, cars) } ?: return null
+        if (vehicle.lanesFrom(millis).size > 1 || isJamAhead(vehicle, millis)) return null
+        val to = lanesBeside(vehicle.laneAt(millis)).firstOrNull { (vehicle.isOncoming || !isCleared(it, vehicle, millis)) && hasRoom(vehicle, it, millis, haste, cars) } ?: return null
         return anchored(vehicle, millis, change = LaneChange(millis + haste.delay, to, haste.lasts))
     }
 
     /** Nobody changes lanes in front of a jam. */
     private fun isJamAhead(vehicle: Vehicle, millis: Long): Boolean =
-        all.values.any { it.aside != null && !it.isOncoming && it.placeAt(millis) - vehicle.placeAt(millis) in 0.0..NO_CHANGES_AHEAD }
+        all.values.any { it.isQueued && it.isOncoming == vehicle.isOncoming && (it.placeAt(millis) - vehicle.placeAt(millis)) * (if (it.isOncoming) -1 else 1) in 0.0..NO_CHANGES_AHEAD }
 
     private fun hasRoom(vehicle: Vehicle, lane: Int, millis: Long, haste: Haste, cars: List<CarState>): Boolean {
         val end = millis + haste.delay + haste.lasts
@@ -341,9 +419,9 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         val isInTheWay = cars.any { car ->
             val ahead = vehicle.placeAt(millis) - car.place
             val room = CAR_BESIDE + vehicle.kind.length / 2
-            abs(car.x - laneX(lane)) < LANE_WIDTH * NEAR_LANE && ahead > -room && ahead < room + (car.speed - vehicle.speed).coerceAtLeast(0.0) * (changeSeconds + TIME_TO_REACT)
+            abs(car.x - laneX(lane, vehicle.isOncoming)) < LANE_WIDTH * NEAR_LANE && ahead > -room && ahead < room + (car.speed - vehicle.velocity).coerceAtLeast(0.0) * (changeSeconds + TIME_TO_REACT)
         }
-        return isFree && !isInTheWay && wallAt(vehicle, lane, millis, haste.wallSeconds) == null
+        return isFree && !isInTheWay && (vehicle.isOncoming || wallAt(vehicle, lane, millis, haste.wallSeconds) == null)
     }
 
     private fun anchored(vehicle: Vehicle, millis: Long, speed: Double = vehicle.speed, change: LaneChange? = vehicle.change): Vehicle {
@@ -429,6 +507,23 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
         private const val CUT_IN_DELAY_MS = 1_000L
         private const val CUT_IN_PAUSE_MS = 8_000L
+        private const val SPEED_UP_STEP = 2.0
+        private const val SPEED_UP_EVERY_MS = 600L
+
+        /** Of the wrecks from the wrong side, so that they matter now and then. */
+        private const val SLIDES_BACK = 0.4
+        private const val TO_SHOULDER = 0.25
+        private const val SHOULDER_ASIDE = 2.1
+        private const val NEXT_WRECK = 80.0
+        private const val NO_WRECK_NEAR_JAM = 90.0
+        private const val WRECK_FASTEST = 120 * KMH
+        private const val WRECK_KEEPS = 0.7
+        private const val THROWN_BACK = 5.0
+        private const val PUSHED_WITH = 0.2
+        private const val ROLL_OUT_MS = 2_000L
+        private const val ROLL_STEP_MS = 200L
+        private const val SEES_WRECK = 250.0
+        private val AROUND_WRECK = Haste(500, LANE_CHANGE_MS, QUICK_GAP, QUICK_WALL_SECONDS)
         private val CALM_CHANGE = Haste(INDICATOR_MS, LANE_CHANGE_MS, KEPT_GAP, WALL_SOON_SECONDS)
         private const val LOOKS = 12
     }

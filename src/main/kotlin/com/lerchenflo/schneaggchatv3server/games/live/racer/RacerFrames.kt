@@ -21,9 +21,9 @@ sealed class RacerFrame(val t: String) {
         val brake: Boolean,
     ) : RacerFrame("driven")
 
-    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean) : RacerFrame("hit")
+    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
 
-    /** [isOut]: the pushed one. */
+    /** [isOut]: the pushed one. [wreckId]: the vehicle its car became, as in a [Hit]. */
     data class Ram(
         val fromId: String,
         val toId: String,
@@ -35,6 +35,7 @@ sealed class RacerFrame(val t: String) {
         val fromHealth: Int,
         val toHealth: Int,
         val isOut: Boolean,
+        val wreckId: Int?,
     ) : RacerFrame("ram")
 
     /** Comes when the first driver is about 900 m before [from]. */

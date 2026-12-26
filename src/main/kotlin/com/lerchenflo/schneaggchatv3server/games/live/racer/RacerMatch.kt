@@ -188,8 +188,20 @@ class RacerMatch(
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
         if (!isProtected || kind == HitKind.HEAD_ON) driver.hurt(damageOf(kind, strength), at, if (isDeadly(kind, strength)) 0 else leastHealth(driver, at))
         if (kind == HitKind.REAR) driver.protectedUntil = at + protectedMillis(strength)
+        if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
         val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
-        context.broadcast(RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, (strength * 100).roundToInt() / 100.0, driver.health, isOut = driver.outAt != null))
+        val wreckId = leaveWreck(driver)
+        context.broadcast(
+            RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, (strength * 100).roundToInt() / 100.0, driver.health, isOut = driver.outAt != null, wreckId),
+        )
+    }
+
+    /** The phones get it before the frame that says who it was. Null: still driving, or no room for one. */
+    private fun leaveWreck(driver: RacerDriver): Int? {
+        if (driver.outAt == null) return null
+        val wreck = flow.leaveWreck(driver.hex, driver.stateAt(millisNow()), millisNow()) ?: return null
+        context.broadcast(RacerFrame.Traffic(listOf(wreck)))
+        return wreck.id
     }
 
     /** Nobody comes back from a tunnel to a lost race. */
@@ -269,10 +281,11 @@ class RacerMatch(
         to.car?.pushed(push.pushedSideways, push.pushedForward)
         to.hurt(damage, millis, leastHealth(to, millis))
         from.hurt(ownDamage, millis, least = 1)
+        val wreckId = leaveWreck(to)
         context.broadcast(
             RacerFrame.Ram(
                 from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward,
-                fromHealth = from.health, toHealth = to.health, isOut = to.outAt != null,
+                fromHealth = from.health, toHealth = to.health, isOut = to.outAt != null, wreckId,
             ),
         )
     }
@@ -310,7 +323,7 @@ class RacerMatch(
             }
             if (driver.isDriving && driver.presence.isGoneForGood(nowMillis)) {
                 driver.putOut(millis)
-                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, strength = 1.0, driver.health, isOut = true))
+                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, strength = 1.0, driver.health, isOut = true, wreckId = null))
             }
         }
         ramEachOther(millis)

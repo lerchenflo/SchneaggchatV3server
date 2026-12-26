@@ -5,6 +5,9 @@ import kotlin.random.Random
 /** Where a traffic jam stood when it came into sight. [from] is the end a driver reaches first. */
 class Jam(val isOncoming: Boolean, val from: Double, val to: Double, val speed: Double)
 
+/** Stands in a jam or comes up to one, with the emergency lane open beside it. */
+val Vehicle.isQueued: Boolean get() = aside != null && kind != VehicleKind.WRECK
+
 /** Only on the server: where the traffic jams are. [every]: meters from one to the next on the own side, null for none. */
 class RacerJams(private val every: Double?, private val random: Random) {
 

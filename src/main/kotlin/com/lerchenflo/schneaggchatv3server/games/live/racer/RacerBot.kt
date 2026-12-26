@@ -85,7 +85,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
 
     /** Along the emergency lane, slower than on a free road. Null: there is no jam ahead, or no way into the emergency lane. */
     private fun throughJam(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarState>): Controls? {
-        val queue = vehicles.filter { !it.isOncoming && it.aside != null && it.placeAt(millis) > car.place - JAM_BESIDE }
+        val queue = vehicles.filter { !it.isOncoming && it.isQueued && it.placeAt(millis) > car.place - JAM_BESIDE }
         val next = queue.minOfOrNull { it.placeAt(millis) - car.place }?.takeIf { it < JAM_SIGHT } ?: return null
         if (car.x < CAR_WIDTH / 2 && next < JAM_BESIDE) return null
         val off = RacerJams.EMERGENCY_LANE_X - car.x
