@@ -777,4 +777,16 @@ class LiveRunnerTest {
         assertEquals(listOf(watcher.hex, "0", "2"), runners.last().let { listOf(it.text("userId"), it.get("points").toString(), it.get("lane").toString()) })
         assertNull(watcher.move(1, lane = 3, epoch = 1))
     }
+
+    @Test
+    fun `a magnet pulls coins from the other lanes, but not down from the sky`() {
+        fun picksUp(height: Double, lane: Int, isUpThere: Boolean = false): Boolean {
+            val body = RunnerBody(1, RunnerPace(RunnerSpeed.NORMAL))
+            if (isUpThere) body.fly(0, 6_000)
+            val coin = RunnerObject(1, ObjectKind.COIN, lane, at = body.distanceAt(2_000), height = height)
+            return body.advance(4_000, listOf(coin), hasMagnet = true).any { it.kind == ContactKind.PICKUP }
+        }
+        assertEquals(listOf(true, true, false, false), listOf(picksUp(0.5, lane = 0), picksUp(3.0, lane = 2), picksUp(RunnerTrack.SKY_COIN_HEIGHT, lane = 0), picksUp(RunnerTrack.SKY_COIN_HEIGHT, lane = 1)))
+        assertTrue(picksUp(RunnerTrack.SKY_COIN_HEIGHT, lane = 0, isUpThere = true))
+    }
 }
