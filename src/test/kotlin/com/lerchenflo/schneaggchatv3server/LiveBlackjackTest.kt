@@ -233,6 +233,22 @@ class LiveBlackjackTest {
     }
 
     @Test
+    fun `coming back again and again gives no new time for a move`() {
+        definition.newShoe = { BlackjackShoe(it, stacked = "5 9 6 8".split(' ')) }
+        startMatch(1, """"rounds":"5","moveSeconds":"10"""")
+        anna.bet(100)
+        world.pass(200)
+        assertEquals("PLAYING", phase)
+        repeat(12) {
+            anna.disconnect()
+            world.pass(500)
+            anna.connect()
+            world.pass(500)
+        }
+        assertTrue(phase != "PLAYING", "the time for the hand is over")
+    }
+
+    @Test
     fun `somebody comes back in every phase and sees the table`() {
         startMatch(2, """"rounds":"20"""")
         val seen = HashSet<String>()

@@ -117,9 +117,10 @@ class BlackjackMatch(
     override fun onArrive(userId: ObjectId) {
         val seat = seatOf(userId)
         if (seat?.presence?.goneSince != null) {
+            // A short loss gives no new time, or somebody could hold up the table by coming back again and again
+            if (seat.isAbsent(now())) seat.movedAt = now()
             seat.presence.back()
             seat.isBack()
-            seat.movedAt = now()
             broadcastState()
         }
         context.send(userId, stateFrame(viewer = seat))

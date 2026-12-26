@@ -66,7 +66,7 @@ class LivePartyGamesTest {
     }
 
     private val service = mockk<SchneaggguessService> { every { listedRegions() } answers { listOf(schneaggguessTestRegions.find("AT-8")!!) } }
-    /** Without Salt!, which goes on for ever when nobody does anything. */
+    /** Without Salt!, which goes on for ten minutes when nobody does anything. */
     private val world: LiveWorld by lazy { LiveWorld(*definitions.filter { it !is SaltLiveDefinition }.toTypedArray()) }
     private val definitions: List<LiveGameDefinition> = realGames { world.time }
 
@@ -212,6 +212,7 @@ class LivePartyGamesTest {
 
             val idle = places.startWithFewest(game)
             val untouched = places.secondsUntilFree()
+            assertEquals(0, places.manager.takenMatchPlaces, "${game.gameId}: nobody plays")
             idle.forEach { it.send("""{"type":"leaveLobby"}""") }
             println("PLACES ${game.gameId}: lost connection $afterLoss s, only a watcher $afterLeaving s, connected but nobody plays $untouched s")
         }

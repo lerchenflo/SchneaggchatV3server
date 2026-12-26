@@ -80,6 +80,12 @@ Read in the same way; each has a hostile-frame test (6,000 frames). Game frames 
 | MEDIUM | Street race `drive` | Every frame allowed 5 m extra, so many small steps added up to any speed; a silent phone could never lose its last life | Fixed, `LiveRacerTest` |
 | LOW | Blackjack `bet` | Every change of a bet sent the whole table to everybody | Fixed: only to the own phone, `LiveBlackjackTest` |
 | LOW | Fire & Water takeover | Whoever took over a seat inherited the wish to give up of the player before | Fixed, `LiveElementsTest` |
+| MEDIUM | Street race `drive` | Every frame could go back up to 5 m, so a changed app could stay in place for ever: a race with a line would never end | Fixed, `LiveRacerTest` |
+| MEDIUM | Blackjack `onArrive` | Every return after a lost connection gave the whole time for a move again: coming back every few seconds held up the table | Fixed: only after a long loss, `LiveBlackjackTest` |
+| LOW | Fire & Water `door` | A figure stayed "in the door" while it walked on, and could hold a button for the others at the same time | Fixed, `LiveElementsTest` |
+| LOW | Salt! | With all apps open and nobody playing it never ended and kept one of the 30 places | Fixed: aborted after 10 minutes, `LiveSaltTest` |
+| LOW | Blackjack takeover | Somebody who takes a computer's seat, leaves and takes it again gives the table new time every time | Open: the host can kick them |
+| LOW | Fire & Water race | Two teams that finish within the same 50 ms: the first team wins | Open |
 | LOW | Street race, Fire & Water | The own car or figure is the phone's: a changed app can leave out own crashes and deaths, or walk through walls at 25 fields a second | Accepted: no highscores |
 
 Fire & Water: gems, levers and doors have to be reachable from the last place and belong to the own element; frames of the other team's world can't be sent at all. Skipping levels gives no lead in a race.

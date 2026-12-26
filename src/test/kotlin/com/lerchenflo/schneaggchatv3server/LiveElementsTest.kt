@@ -114,6 +114,25 @@ class LiveElementsTest {
     }
 
     @Test
+    fun `whoever walks away from the door is not in it any more`() {
+        begin(anna, ben)
+        val (fire, water) = playerOf("FIRE") to playerOf("WATER")
+        val doorX = 8.5
+        world.pass(1_000)
+        assertNull(fire.moveTo(doorX))
+        assertNull(fire.tell("door", """"isInside":true"""))
+        world.pass(1_000)
+        assertNull(fire.moveTo(2.5))
+        assertNull(water.tell("door", """"isInside":true"""))
+        world.pass(500)
+        assertEquals(0, fire.games("levelEnd").size)
+        assertNull(fire.moveTo(doorX))
+        assertNull(fire.tell("door", """"isInside":true"""))
+        world.pass(500)
+        assertEquals(1, fire.games("levelEnd").size)
+    }
+
+    @Test
     fun `many small steps are not faster than one long one`() {
         begin(anna, ben)
         val fire = playerOf("FIRE")

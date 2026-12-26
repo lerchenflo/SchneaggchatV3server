@@ -247,6 +247,7 @@ class ElementsTeam(
         if (isFromTheFuture || !isInside(place.x, place.y) || !seat.trace.moveTo(place.x, place.y, place.at)) return
         seat.place = place.copy(onLift = place.onLift?.takeIf { id -> level.movers.any { it.id == id } }, box = place.box?.takeIf { push(seat, it, place.at) })
         seat.hasMoved = true
+        if (seat.isInDoor && !isAtDoor(seat)) seat.isInDoor = false
         if (isPlaying) work()
     }
 
@@ -276,8 +277,13 @@ class ElementsTeam(
         work()
     }
 
+    private fun doorOf(seat: ElementsSeat) = level.doors.first { it.element == seat.element }
+
+    /** Nobody stays in the door and holds a button somewhere else. */
+    private fun isAtDoor(seat: ElementsSeat): Boolean = doorOf(seat).let { seat.trace.distanceTo(it.x, it.y) <= DOOR_REACH }
+
     private fun stepIntoDoor(seat: ElementsSeat, isInside: Boolean) {
-        val door = level.doors.first { it.element == seat.element }
+        val door = doorOf(seat)
         if (isInside && !seat.trace.canBeNear(door.x, door.y, now())) return outlet.refuse(seat, "The door is out of reach")
         seat.isInDoor = isInside
     }
@@ -332,6 +338,7 @@ class ElementsTeam(
 
         const val CLOCK_DIFFERENCE_MS = 1_000L
         const val PUSH_REACH = 3.0
+        const val DOOR_REACH = 3.0
         const val FASTEST_SHOWN = 30.0
     }
 }

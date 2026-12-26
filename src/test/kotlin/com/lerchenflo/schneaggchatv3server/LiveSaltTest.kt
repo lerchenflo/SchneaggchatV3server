@@ -54,6 +54,23 @@ class LiveSaltTest {
         world.pass(4_000)
     }
 
+    @Test
+    fun `ends without a winner when nobody does anything for ten minutes`() {
+        startMatch()
+        world.pass(9 * 60_000L)
+        val from = spotOf(players[0])
+        world.pass(50_000)
+        assertEquals("RUNNING", watcher.phase)
+        assertNull(players[0].move(stepTo(from, SaltMap.spotOf(MazeDirection.entries.firstNotNullOf { neighbour(tileOf(players[0]), it) }))))
+        world.pass(9 * 60_000L + 50_000)
+        assertEquals("RUNNING", watcher.phase, "one step keeps it alive")
+        assertNull(players[1].move(spotOf(players[1])), "the same place again is no step")
+        world.pass(20_000)
+        assertEquals("LOBBY", watcher.phase)
+        assertEquals("MATCH_ABORTED", watcher.last("error").text("code"))
+        assertTrue(watcher.games("matchEnd").isEmpty())
+    }
+
     private fun neighbour(tile: Int, direction: MazeDirection): Int? = (tile + direction.row * SaltMap.COLUMNS + direction.column).takeUnless(SaltMap::isWall)
     private fun JsonNode.spot() = Spot(get("x").doubleValue(), get("y").doubleValue())
     private fun JsonNode.long(name: String): Long = get(name).longValue()

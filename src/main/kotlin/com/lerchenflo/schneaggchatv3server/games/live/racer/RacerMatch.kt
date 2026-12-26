@@ -129,8 +129,8 @@ class RacerMatch(
         fun lowest(millis: Long) = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
         return next.speed in lowest(at) - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
             abs(next.x - driver.state.x) <= MOST_SIDEWAYS * seconds + 1 &&
-            way >= lowest(driver.stateAt) * seconds * 0.85 - PLACE_ROOM &&
-            driver.useSpare(way - maxOf(driver.state.speed, next.speed) * seconds * 1.03, seconds)
+            driver.spareBehind.use(lowest(driver.stateAt) * seconds * 0.85 - way, seconds) &&
+            driver.spareAhead.use(way - maxOf(driver.state.speed, next.speed) * seconds * 1.03, seconds)
     }
 
     private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
@@ -394,7 +394,6 @@ class RacerMatch(
 
         /** A push from behind makes faster than the gas can. */
         private const val PUSH_ROOM = 12.0
-        private const val PLACE_ROOM = 5.0
         private const val MOST_SIDEWAYS = 25.0
         private const val NEAR_ALONG = 14.0
         private const val NEAR_BESIDE = 1.5

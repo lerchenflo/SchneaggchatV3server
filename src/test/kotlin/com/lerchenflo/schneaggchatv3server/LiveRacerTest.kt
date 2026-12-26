@@ -285,6 +285,20 @@ class LiveRacerTest {
     }
 
     @Test
+    fun `nobody can stand still or drive back in small steps`() {
+        val anna = world.player("anna")
+        race(""""kilometers":"3"""", anna)
+        world.pass(4_500)
+        var place = anna.games("start").single().get("drivers").get(0).get("place").doubleValue()
+        val answers = (1..20).map { number ->
+            world.pass(100)
+            place -= 1
+            anna.drive(number, place)
+        }
+        assertTrue("BAD_DRIVE" in answers.take(5), "$answers")
+    }
+
+    @Test
     fun `three crashes into the own side are too many without a line, and cost nothing but time with one`() {
         for ((mode, lives) in listOf("LAST_DRIVER" to listOf(2, 1, 0), "FINISH" to listOf(null, null, null))) {
             val game = RacerLiveDefinition()

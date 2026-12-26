@@ -51,16 +51,23 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         state.copy(x = (state.x + state.sideways * it).coerceIn(-RAIL_X, RAIL_X), place = state.place + state.speed * it)
     }
 
-    /** Meters the phone may still be ahead of what its speed allows, for clocks that don't agree. Comes back slowly: many small steps are no shortcut. */
-    private var spareMetres = MOST_SPARE
+    /** Meters that don't fit the speed, for clocks that don't agree. They come back slowly: many small steps are no shortcut. */
+    class Spare {
+        private var left = MOST_SPARE
 
-    /** False: more than is left. */
-    fun useSpare(metres: Double, seconds: Double): Boolean {
-        val spare = minOf(MOST_SPARE, spareMetres + SPARE_PER_SECOND * seconds)
-        if (metres > spare) return false
-        spareMetres = spare - metres.coerceAtLeast(0.0)
-        return true
+        /** False: more than is left. */
+        fun use(metres: Double, seconds: Double): Boolean {
+            val spare = minOf(MOST_SPARE, left + SPARE_PER_SECOND * seconds)
+            if (metres > spare) return false
+            left = spare - metres.coerceAtLeast(0.0)
+            return true
+        }
     }
+
+    val spareAhead = Spare()
+
+    /** Nobody can stand still or drive back, or a race would never end. */
+    val spareBehind = Spare()
 
     fun moveTo(next: CarState, millis: Long) {
         state = next
