@@ -80,7 +80,7 @@ class LiveElementsTest {
     fun `everybody gets the level as it is in its file and who is which element`() {
         begin(anna, ben)
         val level = anna.games("level").single()
-        assertEquals(listOf(1, 1, 3, 20, 0), listOf("epoch", "number", "levels", "targetSeconds", "team").map(level::number))
+        assertEquals(listOf(1, 1, 3, 20, 0), listOf("epoch", "number", "levels", "targetSeconds", "team").map { level.number(it) })
         assertEquals(small.rows, level.get("level").texts("rows"))
         assertEquals(small.machines, level.get("level").texts("machines"))
         assertEquals("Klein", level.get("level").get("name").text("de"))
@@ -368,6 +368,7 @@ class LiveElementsTest {
         begin(anna, ben)
         assertEquals("NO_FREE_SEAT", watcher.send("""{"type":"joinMatch","join":true}"""))
         val element = anna.games("level").single().get("figures").toList().single { it.text("userId") == ben.hex }.text("element")
+        ben.tell("giveUp", """"isWanted":true""")
         ben.send("""{"type":"leaveLobby"}""")
         world.pass(200)
         assertNull(watcher.send("""{"type":"joinMatch","join":true}"""))
@@ -375,6 +376,7 @@ class LiveElementsTest {
         val figures = anna.games("snapshot").last().get("level").get("figures").toList()
         assertEquals(element, figures.single { it.text("userId") == watcher.hex }.text("element"))
         assertEquals(emptyList(), anna.games("snapshot").last().texts("stoneIds"))
+        assertEquals(emptyList(), anna.games("snapshot").last().texts("giveUp"))
         finishLevel(anna, watcher)
         assertEquals(1, anna.games("levelEnd").size)
     }

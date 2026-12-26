@@ -135,7 +135,11 @@ class ElementsMatch(
         }
 
     override fun onSeatTaken(userId: ObjectId) {
-        seatOf(userId)?.back()
+        val seat = seatOf(userId) ?: return
+        seat.back()
+        // What the player before wanted
+        seat.wantsAgain = false
+        seat.givesUp = false
     }
 
     private companion object {
