@@ -37,6 +37,9 @@ sealed class RacerFrame(val t: String) {
         val isOut: Boolean,
     ) : RacerFrame("ram")
 
+    /** Comes when the first driver is about 900 m before [from]. */
+    data class JamAhead(val at: Long, val from: Double, val to: Double, val isOncoming: Boolean) : RacerFrame("jam")
+
     data class Horn(val userId: String, val at: Long) : RacerFrame("horn")
 
     data class Blink(val userId: String, val side: Blinker) : RacerFrame("blinker")

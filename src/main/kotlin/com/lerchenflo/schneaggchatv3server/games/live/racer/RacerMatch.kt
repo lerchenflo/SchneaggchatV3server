@@ -317,6 +317,7 @@ class RacerMatch(
         val places = cars(millis).map { it.place }
         if (places.isNotEmpty()) {
             val news = flow.advance(millis, places.max(), places.min(), cars(millis))
+            news.jams.forEach { context.broadcast(RacerFrame.JamAhead(nowMillis, it.from, it.to, it.isOncoming)) }
             if (news.added.isNotEmpty()) context.broadcast(RacerFrame.Traffic(news.added))
             if (news.changed.isNotEmpty()) context.broadcast(RacerFrame.Changed(news.changed))
         }

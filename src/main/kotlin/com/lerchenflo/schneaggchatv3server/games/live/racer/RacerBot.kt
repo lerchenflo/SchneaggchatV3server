@@ -75,11 +75,31 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
         }
         val beside = hunted ?: mayRam.takeIf { skill.character == RacerCharacter.RACER }?.minByOrNull { abs(it.place - car.place) }
         if (beside != null && millis >= ramsUntil) wantRam(millis, car, beside, vehicles)
+        throughJam(millis, car, vehicles, others)?.let { return it }
         val wanted = prey?.let { speedBeside(car, it) } ?: topSpeed
         val isTooFast = prey != null && car.speed > wanted + CATCH_UP_ROOM
         if (millis < ramsUntil) return Controls(ramSide, hasGas = car.speed < wanted, hasBrake = isTooFast)
         val steer = ((laneX(0) + lane * LANE_WIDTH - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
         return Controls(steer, hasGas = !brakes && car.speed < wanted, hasBrake = brakes || isTooFast)
+    }
+
+    /** Along the emergency lane, slower than on a free road. Null: there is no jam ahead, or no way into the emergency lane. */
+    private fun throughJam(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarState>): Controls? {
+        val queue = vehicles.filter { !it.isOncoming && it.aside != null && it.placeAt(millis) > car.place - JAM_BESIDE }
+        val next = queue.minOfOrNull { it.placeAt(millis) - car.place }?.takeIf { it < JAM_SIGHT } ?: return null
+        if (car.x < CAR_WIDTH / 2 && next < JAM_BESIDE) return null
+        val off = RacerJams.EMERGENCY_LANE_X - car.x
+        val isLinedUp = abs(off) < JAM_LINED_UP
+        val wayAhead = vehicles.filter { it.placeAt(millis) > car.place && overlap(it.xAt(millis) - RacerJams.EMERGENCY_LANE_X, CAR_WIDTH, it.kind.width) > 0 }
+            .map { it.placeAt(millis) - it.kind.length / 2 to it.velocity } +
+            others.filter { it.place > car.place && overlap(it.x - RacerJams.EMERGENCY_LANE_X, CAR_WIDTH, CAR_WIDTH) > 0 }.map { it.place - CAR_LENGTH / 2 to it.speed }
+        val isBlocked = wayAhead.any { (place, speed) ->
+            val closing = (car.speed - speed).coerceAtLeast(0.0)
+            place - car.place - CAR_LENGTH / 2 < closing * closing / (2 * BRAKE_FORCE) + closing * CHANGE_SECONDS + BESIDE_ROOM
+        }
+        val hasToWait = !isLinedUp && next < car.speed * JAM_SECONDS
+        lane = 0
+        return Controls((off / STEER_ROOM).coerceIn(-1.0, 1.0), hasGas = !isBlocked && !hasToWait && car.speed < topSpeed * JAM_PACE, hasBrake = isBlocked || hasToWait)
     }
 
     private fun speedBeside(car: CarState, prey: Prey): Double {
@@ -176,6 +196,12 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, values
         /** At every tick beside the prey. */
         const val HARMLESS_PUSH = 0.08
         const val RAM_MS = 700L
+
+        const val JAM_SIGHT = 190.0
+        const val JAM_BESIDE = 9.0
+        const val JAM_LINED_UP = 0.5
+        const val JAM_SECONDS = 1.5
+        const val JAM_PACE = 0.8
 
         const val STEER_ROOM = 1.6
         const val LANE_COST = 0.4

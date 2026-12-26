@@ -3,6 +3,8 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
+import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
@@ -13,6 +15,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.damageOf
+import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.junit.jupiter.api.Test
@@ -34,9 +37,9 @@ class LiveRacerTest {
     private class Drive(val seconds: Double, val metres: Double, val hits: List<HitKind>)
 
     /** A middling driver alone, for five kilometers or until an oncoming car. */
-    private fun driveAlone(seed: Int, gap: Double, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
+    private fun driveAlone(seed: Int, density: TrafficDensity, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
         val random = Random(seed)
-        val flow = RacerFlow(gap, random).also { it.fill() }
+        val flow = RacerFlow(density, random).also { it.fill() }
         val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), carOf(ESTATE))
         val driver = RacerBot(RacerSkill.MIDDLING, random, carOf(ESTATE))
         val hits = mutableListOf<HitKind>()
@@ -54,7 +57,7 @@ class LiveRacerTest {
     @Test
     fun `a middling driver gets through the traffic, slower the denser it is`() {
         val middle = TrafficDensity.entries.associateWith { density ->
-            val drives = (1..100).map { driveAlone(it, density.gap) }
+            val drives = (1..100).map { driveAlone(it, density) }
             val rear = drives.sumOf { drive -> drive.hits.count { it == HitKind.REAR } } / 100.0
             val out = drives.count { HitKind.HEAD_ON in it.hits }
             println("RACER $density: 5 km in ${drives.map { it.seconds }.sorted()[50]} s, $rear crashes into the own side, $out of 100 out, best ${drives.minOf { it.seconds }} s")
@@ -69,7 +72,7 @@ class LiveRacerTest {
     @Test
     fun `there is always a way through, and vehicles don't drive into each other`() {
         val closed = HashMap<Pair<Int, Int>, MutableList<Long>>()
-        for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE.gap) { millis, flow, car ->
+        for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE) { millis, flow, car ->
             val near = flow.vehicles.filter { abs(it.placeAt(millis) - car.place) < 600 }
             for ((_, lane) in near.groupBy { it.isOncoming to if (it.change?.let { change -> millis < change.at } == true) it.lane else it.lanesFrom(millis).last() }) {
                 lane.sortedBy { it.placeAt(millis) }.zipWithNext { one, next ->
@@ -77,7 +80,7 @@ class LiveRacerTest {
                     assertTrue(room > 0, "seed $seed at $millis: $one $next")
                 }
             }
-            val own = near.filter { !it.isOncoming && it.placeAt(millis) - car.place in 0.0..150.0 }
+            val own = near.filter { !it.isOncoming && it.aside == null && it.placeAt(millis) - car.place in 0.0..150.0 }
             for (first in own.filter { it.lane == 0 }) {
                 fun isBeside(lane: Int) = own.any { it.lane == lane && it.change == null && abs(it.placeAt(millis) - first.placeAt(millis)) < 8 + (it.kind.length + first.kind.length) / 2 }
                 if (first.change == null && isBeside(1) && isBeside(2)) closed.getOrPut(seed to first.id) { mutableListOf() } += millis
@@ -85,6 +88,29 @@ class LiveRacerTest {
         }
         println("RACER closed for a moment in 60 dense races: ${closed.values.map { it.size * 50 }} ms")
         assertTrue(closed.values.all { it.size * 50 < 1_000 }, "$closed")
+    }
+
+    @Test
+    fun `every jam has an open emergency lane from one end to the other`() {
+        for (density in listOf(TrafficDensity.NORMAL, TrafficDensity.DENSE, TrafficDensity.RUSH_HOUR)) {
+            val seen = HashSet<Pair<Int, Boolean>>()
+            val lengths = mutableListOf<Double>()
+            var narrowest = Double.MAX_VALUE
+            for (seed in 1..40) driveAlone(seed, density) { millis, flow, _ ->
+                for (isOncoming in listOf(false, true)) {
+                    val side = flow.vehicles.filter { it.isOncoming == isOncoming }
+                    val queue = side.filter { it.aside != null && it.speed < 30 * KMH }.map { it.placeAt(millis) }
+                    if (queue.size < 10) continue
+                    seen += seed to isOncoming
+                    lengths += queue.max() - queue.min()
+                    val inside = side.filter { it.placeAt(millis) in queue.min()..queue.max() }
+                    val middle = if (isOncoming) -LANE_WIDTH else LANE_WIDTH
+                    narrowest = minOf(narrowest, inside.minOf { gapTo(middle, it, millis) })
+                }
+            }
+            println("RACER $density: ${seen.count { !it.second }} own jams and ${seen.count { it.second }} oncoming ones in 40 races, up to ${lengths.maxOrNull()?.toInt()} m, $narrowest m beside a car in the emergency lane")
+            assertTrue(seen.size >= 20 && narrowest > 0.5, "$density")
+        }
     }
 
     private val game = RacerLiveDefinition()
@@ -392,8 +418,8 @@ class LiveRacerTest {
     private class Flash(val seen: Set<Int>, val gone: Set<Int>, val pulledIn: List<Vehicle>, val grumpy: Set<Int>)
 
     /** Straight on in [lane] with [speed], the light horn every [every] ms for 4 s, until everything it reached is passed. */
-    private fun flashOnce(seed: Int, lane: Int, speed: Double, gap: Double, every: Long = 5_000): Flash {
-        val flow = RacerFlow(gap, Random(seed)).also { it.fill() }
+    private fun flashOnce(seed: Int, lane: Int, speed: Double, density: TrafficDensity, every: Long = 5_000): Flash {
+        val flow = RacerFlow(density, Random(seed)).also { it.fill() }
         val start = 300.0
         fun driverAt(millis: Long) = CarState(laneX(lane), start + speed * millis / 1000, speed, 0.0)
         fun isInLane(vehicle: Vehicle, millis: Long) = abs(vehicle.xAt(millis) - laneX(lane)) < (CAR_WIDTH + vehicle.kind.width) / 2
@@ -420,7 +446,7 @@ class LiveRacerTest {
     @Test
     fun `whoever stays in the lane and flashes gets it cleared, and only grumpy ones pull in`() {
         for (density in TrafficDensity.entries) for (kmh in listOf(200, 240)) {
-            val flashes = (1..300).map { flashOnce(it, lane = it % 3, kmh / 3.6, density.gap) }
+            val flashes = (1..300).map { flashOnce(it, lane = it % 3, kmh / 3.6, density) }
             val withVehicles = flashes.filter { it.seen.isNotEmpty() }
             val seen = withVehicles.sumOf { it.seen.size }
             val gone = withVehicles.sumOf { it.gone.size }
@@ -435,7 +461,7 @@ class LiveRacerTest {
 
     @Test
     fun `hammering the light horn clears no more than one flash`() {
-        fun gone(every: Long) = (1..300).sumOf { flashOnce(it, lane = it % 3, 200 / 3.6, TrafficDensity.NORMAL.gap, every).gone.size }
+        fun gone(every: Long) = (1..300).sumOf { flashOnce(it, lane = it % 3, 200 / 3.6, TrafficDensity.NORMAL, every).gone.size }
         val (once, hammered) = gone(5_000) to gone(200)
         println("RACER light horn: $once gone after one flash, $hammered after hammering")
         assertTrue(hammered < once * 1.2, "$once, $hammered")
