@@ -443,10 +443,13 @@ class LobbyManager(
             onEnd = { match, results, error -> matchEnded(lobby, match, results, error) },
         )
         lobby.run(match, now())
+        val people = lobby.players.map { it.userId }
+        val started = "Started a match of ${lobby.definition.gameId}: ${people.size} people (${people.joinToString { AppLogger.nameOf(it) }}) and ${lobby.botCount} computer players${if (lobby.party != null) ", in a party" else ""}"
+        val host = lobby.hostId
         changed(lobby)
         afterwards += {
             val seed = Random.nextLong()
-            AppLogger.debug("A match of ${lobby.definition.gameId} started with seed $seed", tag = "live_match_started")
+            AppLogger.debug("$started, seed $seed", user = host, tag = "live_match_started")
             match.launch(seed)
         }
     }
