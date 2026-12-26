@@ -9,29 +9,29 @@ enum class RacerCharacter {
     /** Stays on the own side. */
     CAREFUL,
 
-    /** Overtakes on the wrong side when nobody comes for long enough. */
+    /** Overtakes on the wrong side when nobody comes for long enough, and rams whoever is beside it anyway. */
     RACER,
 
-    /** Pushes somebody next to it when something is in the way there. */
+    /** Goes after somebody and pushes when something is in the way there. */
     RAMMER,
 }
 
 /**
- * [topSpeed]: more this one doesn't dare. [reactionMillis]: between two looks at the road. [mistakes]: chance at every look to change
+ * [pace]: the share of its car's top speed that this one dares. [reactionMillis]: between two looks at the road. [mistakes]: chance at every look to change
  * lanes for no reason. [carelessness]: chance at every look not to see the oncoming traffic for a while.
  */
 class RacerSkill(
-    val character: RacerCharacter, val topSpeed: Double, val reactionMillis: Long, val sight: Double, val mistakes: Double, val carelessness: Double = 0.0,
+    val character: RacerCharacter, val pace: Double, val reactionMillis: Long, val sight: Double, val mistakes: Double, val carelessness: Double = 0.0,
 ) {
     companion object {
         /** Somebody who plays now and then. */
-        val MIDDLING = RacerSkill(RacerCharacter.CAREFUL, topSpeed = 200 * KMH, reactionMillis = 350, sight = 170.0, mistakes = 0.03)
+        val MIDDLING = RacerSkill(RacerCharacter.CAREFUL, pace = 0.88, reactionMillis = 350, sight = 170.0, mistakes = 0.03)
 
         fun random(character: RacerCharacter, random: Random): RacerSkill {
             val isCareful = character == RacerCharacter.CAREFUL
             return RacerSkill(
                 character = character,
-                topSpeed = (if (isCareful) random.nextInt(160, 201) else random.nextInt(190, 236)) * KMH,
+                pace = if (isCareful) random.nextDouble(0.85, 0.92) else random.nextDouble(0.95, 1.0),
                 reactionMillis = random.nextLong(200, 451),
                 sight = random.nextDouble(130.0, 230.0),
                 mistakes = random.nextDouble(0.0, 0.05),
@@ -48,7 +48,8 @@ class Prey(val car: CarState, val isCalm: Boolean)
  * A computer driver: looks for the lane with the most room and goes around the other drivers. Lanes as in a [Vehicle], and
  * [WRONG_SIDE] is the one next to the middle on the other side.
  */
-class RacerBot(private val skill: RacerSkill, private val random: Random) {
+class RacerBot(private val skill: RacerSkill, private val random: Random, values: CarValues) {
+    private val topSpeed = values.topSpeed * skill.pace
     private var isStarted = false
     private var lane = 0
     private var looksAt = 0L
@@ -60,7 +61,11 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
 
     val isRammer: Boolean get() = skill.character == RacerCharacter.RAMMER
 
-    fun decide(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarState> = emptyList(), prey: Prey? = null): Controls {
+    /** Somebody slower is in the own lane, close enough to flash at. */
+    var isHeldUp = false
+        private set
+
+    fun decide(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarState> = emptyList(), prey: Prey? = null, mayRam: List<CarState> = emptyList()): Controls {
         val hunted = prey?.takeUnless { it.isCalm }?.car
         if (!isStarted) lane = laneOf(car.x)
         isStarted = true
@@ -68,8 +73,9 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
             looksAt = millis + (skill.reactionMillis * random.nextDouble(0.7, 1.5)).toLong()
             look(millis, car, vehicles + others.map { asVehicle(it, millis) }, hunted)
         }
-        if (hunted != null && millis >= ramsUntil) wantRam(millis, car, hunted, vehicles)
-        val wanted = prey?.let { speedBeside(car, it) } ?: skill.topSpeed
+        val beside = hunted ?: mayRam.takeIf { skill.character == RacerCharacter.RACER }?.minByOrNull { abs(it.place - car.place) }
+        if (beside != null && millis >= ramsUntil) wantRam(millis, car, beside, vehicles)
+        val wanted = prey?.let { speedBeside(car, it) } ?: topSpeed
         val isTooFast = prey != null && car.speed > wanted + CATCH_UP_ROOM
         if (millis < ramsUntil) return Controls(ramSide, hasGas = car.speed < wanted, hasBrake = isTooFast)
         val steer = ((laneX(0) + lane * LANE_WIDTH - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
@@ -103,6 +109,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
         }
         if (free(lane) < CALM_SECONDS || lane !in reachable || lane == WRONG_SIDE || prey != null) lane = reachable.maxByOrNull(::worth) ?: own
         if (random.chance(skill.mistakes)) lane = reachable.filter { it >= 0 }.randomOrNull(random) ?: lane
+        isHeldUp = own != WRONG_SIDE && free(own) < FLASH_SECONDS
         brakes = minOf(free(own), free(lane).coerceAtLeast(if (lane == own) 0.0 else CHANGE_SECONDS)) < BRAKE_SECONDS
     }
 
@@ -154,6 +161,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
         const val BLIND_LEAST_MS = 800L
         const val BLIND_MOST_MS = 2_200L
 
+        const val FLASH_SECONDS = 4.0
         const val HUNT_SECONDS = 0.8
         const val HUNT_BONUS = 9.0
 
@@ -166,7 +174,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random) {
         const val DANGER_SECONDS = 4.0
 
         /** At every tick beside the prey. */
-        const val HARMLESS_PUSH = 0.04
+        const val HARMLESS_PUSH = 0.08
         const val RAM_MS = 700L
 
         const val STEER_ROOM = 1.6

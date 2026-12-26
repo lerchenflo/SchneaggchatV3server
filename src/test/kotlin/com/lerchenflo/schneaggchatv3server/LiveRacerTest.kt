@@ -38,7 +38,7 @@ class LiveRacerTest {
         val random = Random(seed)
         val flow = RacerFlow(gap, random).also { it.fill() }
         val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), carOf(ESTATE))
-        val driver = RacerBot(RacerSkill.MIDDLING, random)
+        val driver = RacerBot(RacerSkill.MIDDLING, random, carOf(ESTATE))
         val hits = mutableListOf<HitKind>()
         var millis = 0L
         while (car.state.place < 5_000 && HitKind.HEAD_ON !in hits && millis < 300_000) {
@@ -91,14 +91,14 @@ class LiveRacerTest {
     private val world = LiveWorld(game).also { game.now = { it.time } }
 
     /** Knows only what arrives in frames, and drives with the shared files as the app does. */
-    private class Phone(val player: LivePlayer, private val world: LiveWorld, private val isPaceRising: Boolean, seed: Int, private val hasDelay: Boolean = false) {
+    private class Phone(val player: LivePlayer, private val world: LiveWorld, private val isPaceRising: Boolean, private val seed: Int, private val hasDelay: Boolean = false) {
         private class Sent(val arrivesAt: Long, val payload: String)
 
         private val delays = Random(seed)
         private val onTheWay = ArrayDeque<Sent>()
         private val receivedUntil = ArrayDeque<Pair<Long, Int>>()
         private val vehicles = HashMap<Int, Vehicle>()
-        private val driver = RacerBot(RacerSkill.MIDDLING, Random(seed))
+        private lateinit var driver: RacerBot
         private var car: RacerCar? = null
         private var read = 0
         private var number = 0
@@ -164,6 +164,7 @@ class LiveRacerTest {
                     val me = frame.get("drivers").toList().find { it.get("userId").stringValue() == player.hex } ?: return
                     number = me.get("lastNumber").intValue()
                     model = me.get("model").intValue()
+                    if (!::driver.isInitialized) driver = RacerBot(RacerSkill.MIDDLING, Random(seed), carOf(model))
                     place(me, maxOf(0, world.time - startsAt))
                 }
                 "traffic", "changed" -> frame.get("vehicles").forEach(::keep)

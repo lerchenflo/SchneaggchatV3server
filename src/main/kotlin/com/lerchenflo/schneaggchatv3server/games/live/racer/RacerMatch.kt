@@ -35,8 +35,7 @@ class RacerMatch(
     private val bots = HashMap<ObjectId, RacerBot>()
     private val hunts = RacerHunts(random, context::isBot)
 
-    /** Dealt out in turn, so that every race has all of them. */
-    private val characters = RacerCharacter.entries.shuffled(random)
+    private val characters by lazy(LazyThreadSafetyMode.NONE, ::dealCharacters)
 
     /** Server time from which two drivers can ram each other again. */
     private val ramReadyAt = HashMap<Set<ObjectId>, Long>()
@@ -54,8 +53,9 @@ class RacerMatch(
     override fun start() {
         startsAt = now() + LEAD_MS
         flow.fill()
-        drivers.filter { context.isBot(it.id) }.forEach {
-            it.model = random.nextInt(CARS.size)
+        val models = CARS.indices.shuffled(random)
+        drivers.filter { context.isBot(it.id) }.forEachIndexed { index, it ->
+            it.model = models[index % models.size]
             it.paint = random.nextInt(BOT_PAINTS)
         }
         looks.forEach { (userId, look) ->
@@ -338,11 +338,14 @@ class RacerMatch(
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random), random) }
-        val others = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) }
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random), random, driver.values) }
+        val others = drivers.filter { it !== driver && it.isDriving }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
-        car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey)
-        if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) {
+        car.controls = bot.decide(
+            millis, car.state, flow.vehicles, others.map { it.stateAt(millis) }, prey,
+            mayRam = others.filter { hunts.mayBeRammed(it, millis) }.map { it.stateAt(millis) },
+        )
+        if (bot.isHeldUp && context.isBot(driver.id) && millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) {
             driver.hornReadyAt = millis + BOT_HORN_PAUSE_MS
             horn(driver)
         }
@@ -354,7 +357,16 @@ class RacerMatch(
 
     /** Whoever drives for a person takes no risks. */
     private fun characterFor(driver: RacerDriver): RacerCharacter =
-        if (context.isBot(driver.id)) characters[bots.size % characters.size] else RacerCharacter.CAREFUL
+        if (context.isBot(driver.id)) characters.getValue(driver.id) else RacerCharacter.CAREFUL
+
+    /** Every race has all of them, and the heavy cars go to those who ram. */
+    private fun dealCharacters(): Map<ObjectId, RacerCharacter> {
+        val bots = drivers.filter { context.isBot(it.id) }.sortedBy { it.values.weight }
+        val shuffled = RacerCharacter.entries.filter { it != RacerCharacter.RAMMER }.shuffled(random)
+        return bots.withIndex().associate { (index, bot) ->
+            bot.id to if (bots.size - index <= (bots.size + 1) / RacerCharacter.entries.size) RacerCharacter.RAMMER else shuffled[index % shuffled.size]
+        }
+    }
 
     // ── End ──
 
@@ -425,7 +437,7 @@ class RacerMatch(
         private const val NEAR_BESIDE = 1.5
 
         private const val BOT_PAINTS = 12
-        private const val BOT_HORNS_PER_TICK = 0.004
+        private const val BOT_HORNS_PER_TICK = 0.03
         private const val BOT_HORN_PAUSE_MS = 4_000L
 
         const val BAD_DRIVE = "BAD_DRIVE"
