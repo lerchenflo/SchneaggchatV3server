@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
@@ -69,7 +70,7 @@ class LiveRacerTest {
         val closed = HashMap<Pair<Int, Int>, MutableList<Long>>()
         for (seed in 1..60) driveAlone(seed, TrafficDensity.DENSE.gap) { millis, flow, car ->
             val near = flow.vehicles.filter { abs(it.placeAt(millis) - car.place) < 600 }
-            for ((_, lane) in near.groupBy { it.isOncoming to it.lanesFrom(millis).last() }) {
+            for ((_, lane) in near.groupBy { it.isOncoming to if (it.change?.let { change -> millis < change.at } == true) it.lane else it.lanesFrom(millis).last() }) {
                 lane.sortedBy { it.placeAt(millis) }.zipWithNext { one, next ->
                     val room = next.placeAt(millis) - one.placeAt(millis) - (one.kind.length + next.kind.length) / 2
                     assertTrue(room > 0, "seed $seed at $millis: $one $next")
@@ -368,21 +369,56 @@ class LiveRacerTest {
         assertEquals(15, horns())
     }
 
-    @Test
-    fun `a vehicle looks at a light horn once in four seconds, whoever flashes`() {
-        var moved = 0
-        for (seed in 1..40) {
-            val flow = RacerFlow(TrafficDensity.LIGHT.gap, Random(seed)).also { it.fill() }
-            val slow = flow.vehicles.filter { !it.isOncoming && it.lane == 1 }.minBy { it.place }
-            val driver = CarState(laneX(1), slow.place - 40, 50.0, 0.0)
-            fun hornAt(millis: Long) = slow.id in flow.horn(driver.copy(place = slow.placeAt(millis) - 40), millis, emptyList()).map { it.id }
-            if (!hornAt(0)) continue
-            moved++
-            val next = driver.copy(x = laneX(flow.find(slow.id)!!.change!!.to))
-            fun hornBehindIt(millis: Long) = slow.id in flow.horn(next.copy(place = flow.find(slow.id)!!.placeAt(millis) - 40), millis, emptyList()).map { it.id }
-            assertTrue((2_000L..3_900L step 100).none(::hornBehindIt), "seed $seed")
+    private class Flash(val seen: Set<Int>, val gone: Set<Int>, val pulledIn: List<Vehicle>, val grumpy: Set<Int>)
+
+    /** Straight on in [lane] with [speed], the light horn every [every] ms for 4 s, until everything it reached is passed. */
+    private fun flashOnce(seed: Int, lane: Int, speed: Double, gap: Double, every: Long = 5_000): Flash {
+        val flow = RacerFlow(gap, Random(seed)).also { it.fill() }
+        val start = 300.0
+        fun driverAt(millis: Long) = CarState(laneX(lane), start + speed * millis / 1000, speed, 0.0)
+        fun isInLane(vehicle: Vehicle, millis: Long) = abs(vehicle.xAt(millis) - laneX(lane)) < (CAR_WIDTH + vehicle.kind.width) / 2
+        fun own(millis: Long) = flow.vehicles.filter { !it.isOncoming && it.placeAt(millis) > driverAt(millis).place }
+        val before = own(0).filter { it.placeAt(0) - start < speed * 4.5 }
+        val inLane = before.filter { it.lanesFrom(0) == setOf(lane) && it.placeAt(0) - start > speed * 2 }.map { it.id }.toSet()
+        val beside = before.filter { lane !in it.lanesFrom(0) }.map { it.id }.toSet()
+        val gone = HashSet<Int>()
+        val pulledIn = LinkedHashMap<Int, Vehicle>()
+        for (millis in 0L..14_000L step 50) {
+            val driver = driverAt(millis)
+            if (millis < 4_000 && millis % every == 0L) flow.horn("anna", driver, millis, listOf(driver))
+            flow.advance(millis, driver.place, driver.place, listOf(driver))
+            for (vehicle in own(millis)) {
+                if (vehicle.id in inLane) if (isInLane(vehicle, millis)) gone -= vehicle.id else gone += vehicle.id
+                val change = vehicle.change ?: continue
+                if (vehicle.id in beside && change.to == lane && millis in change.at..4_000L) pulledIn[vehicle.id] = vehicle
+            }
         }
-        assertTrue(moved > 10, "$moved")
+        val passed = inLane.filter { id -> flow.find(id)?.let { it.placeAt(14_000) < driverAt(14_000).place } ?: true }.toSet()
+        return Flash(passed, gone intersect passed, pulledIn.values.toList(), flow.vehicles.filter { it.grumpy }.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `whoever stays in the lane and flashes gets it cleared, and only grumpy ones pull in`() {
+        for (density in TrafficDensity.entries) for (kmh in listOf(200, 240)) {
+            val flashes = (1..300).map { flashOnce(it, lane = it % 3, kmh / 3.6, density.gap) }
+            val withVehicles = flashes.filter { it.seen.isNotEmpty() }
+            val seen = withVehicles.sumOf { it.seen.size }
+            val gone = withVehicles.sumOf { it.gone.size }
+            val seenToMove = withVehicles.count { it.gone.isNotEmpty() }
+            val pulledIn = flashes.flatMap { it.pulledIn }
+            println("RACER light horn $density $kmh km/h: $gone of $seen gone in time, ${withVehicles.size} flashes with somebody ahead, $seenToMove with a reaction, ${pulledIn.size} pulled in")
+            assertTrue(pulledIn.all { it.grumpy }, "$pulledIn")
+            assertTrue(gone.toDouble() / seen in 0.7..0.9, "$density $kmh: $gone of $seen")
+            assertTrue(seenToMove > withVehicles.size * 0.7, "$density $kmh: $seenToMove of ${withVehicles.size}")
+        }
+    }
+
+    @Test
+    fun `hammering the light horn clears no more than one flash`() {
+        fun gone(every: Long) = (1..300).sumOf { flashOnce(it, lane = it % 3, 200 / 3.6, TrafficDensity.NORMAL.gap, every).gone.size }
+        val (once, hammered) = gone(5_000) to gone(200)
+        println("RACER light horn: $once gone after one flash, $hammered after hammering")
+        assertTrue(hammered < once * 1.2, "$once, $hammered")
     }
 
     @Test
