@@ -54,8 +54,8 @@ class RacerMatch(
         startsAt = now() + LEAD_MS
         flow.fill()
         drivers.filter { context.isBot(it.id) }.forEach {
-            it.model = random.nextInt(BOT_LOOKS)
-            it.paint = random.nextInt(BOT_LOOKS)
+            it.model = random.nextInt(CARS.size)
+            it.paint = random.nextInt(BOT_PAINTS)
         }
         looks.forEach { (userId, look) ->
             driverOf(userId)?.let {
@@ -127,7 +127,7 @@ class RacerMatch(
 
     private fun isPossible(driver: RacerDriver, next: CarState, at: Long): Boolean {
         val seconds = (at - driver.stateAt) / 1000.0
-        val top = if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) BOOST_SPEED else TOP_SPEED + PUSH_ROOM
+        val top = PUSH_ROOM + if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
         val way = next.place - driver.state.place
         fun lowest(millis: Long) = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
         return next.speed in lowest(at) - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
@@ -224,7 +224,7 @@ class RacerMatch(
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
-        val push = ram(from.stateAt(millis), to.stateAt(millis)) ?: return false
+        val push = ram(from.stateAt(millis), to.stateAt(millis), from.values, to.values) ?: return false
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
         if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
@@ -401,11 +401,11 @@ class RacerMatch(
 
         /** A push from behind makes faster than the gas can. */
         private const val PUSH_ROOM = 12.0
-        private const val MOST_SIDEWAYS = 25.0
+        private const val MOST_SIDEWAYS = 32.0
         private const val NEAR_ALONG = 14.0
         private const val NEAR_BESIDE = 1.5
 
-        private const val BOT_LOOKS = 12
+        private const val BOT_PAINTS = 12
         private const val BOT_HORNS_PER_TICK = 0.004
         private const val BOT_HORN_PAUSE_MS = 4_000L
 

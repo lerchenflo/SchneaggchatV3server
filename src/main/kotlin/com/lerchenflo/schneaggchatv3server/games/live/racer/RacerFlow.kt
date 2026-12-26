@@ -94,7 +94,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
 
     /** Null: there is no room for it now. */
     private fun spawn(row: Row, place: Double, millis: Long, openSeconds: Int = 0): Vehicle? {
-        val kind = if (row.lane == 0) VehicleKind.SMALL_CAR else VehicleKind.entries.random(random)
+        val kind = if (row.lane == 0) VehicleKind.SMALL_CAR else ROLLING.random(random)
         val range = (if (row.isOncoming) ONCOMING_SPEEDS else OWN_SPEEDS)[row.lane]
         val most = if (kind == VehicleKind.TRUCK || kind == VehicleKind.COACH) minOf(range.endInclusive, HEAVY_SPEED) else range.endInclusive
         val wanted = (range.start + random.nextDouble() * (most - range.start).coerceAtLeast(0.0)) * KMH
@@ -189,6 +189,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
 
     companion object {
         const val SENT_AHEAD = 900.0
+        private val ROLLING = listOf(VehicleKind.SMALL_CAR, VehicleKind.VAN, VehicleKind.TRUCK, VehicleKind.COACH)
         private const val KEPT_BEHIND = 150.0
         private const val GONE_AHEAD = 1_400.0
         private const val FIRST_OWN = 60.0

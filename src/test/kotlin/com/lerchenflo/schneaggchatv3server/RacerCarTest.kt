@@ -1,8 +1,12 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.ASIDE_MS
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Aside
 import com.lerchenflo.schneaggchatv3server.games.live.racer.BOOST_MS
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarValues
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
@@ -12,9 +16,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RAIL_X
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
-import com.lerchenflo.schneaggchatv3server.games.live.racer.TOP_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
+import com.lerchenflo.schneaggchatv3server.games.live.racer.isDeadly
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ram
 import org.junit.jupiter.api.Test
@@ -32,7 +37,7 @@ class RacerCarTest {
     @Test
     fun `put to the server's place a car keeps its boost, spin and protection, but not its push`() {
         val car = car(speed = 200 * KMH)
-        car.advance(3_000, listOf(vehicle(60.0, lane = 1)))
+        car.advance(2_000, listOf(vehicle(60.0, lane = 1)))
         assertTrue(car.isProtected(car.time))
         val (fill, spin, protection) = Triple(car.boostFill, car.spinUntil, car.protectedUntil)
         car.controls = Controls(steer = 1.0)
@@ -49,15 +54,17 @@ class RacerCarTest {
 
     @Test
     fun `without a line the lowest speed rises, the same for everybody`() {
-        assertEquals(listOf(80, 120, 160, 200, 200), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
+        assertEquals(listOf(80, 120, 160, 160, 160), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
         assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
-        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), startAt = 0, isPaceRising = true)
+        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), estate, startAt = 0, isPaceRising = true)
         car.controls = Controls(hasBrake = true)
         car.advance(120_000, emptyList())
         assertEquals(120.0, car.state.speed / KMH, 0.1)
     }
 
-    private fun car(x: Double = laneX(1), speed: Double = MIN_SPEED) = RacerCar(CarState(x, 0.0, speed, 0.0))
+    private val estate = carOf(2)
+
+    private fun car(x: Double = laneX(1), speed: Double = MIN_SPEED, values: CarValues = estate) = RacerCar(CarState(x, 0.0, speed, 0.0), values)
 
     private fun vehicle(place: Double, lane: Int = 1, isOncoming: Boolean = false, speed: Double = 60 * KMH, kind: VehicleKind = VehicleKind.SMALL_CAR, change: LaneChange? = null) =
         Vehicle(7, kind, isOncoming, lane, at = 0, place, speed, change, look = 0)
@@ -77,15 +84,15 @@ class RacerCarTest {
         val car = car()
         car.controls = Controls(hasGas = true)
         val toHalf = car.secondsUntil { it.speed >= 160 * KMH }
-        val toTop = car.secondsUntil { it.speed >= 238 * KMH }
-        println("RACER 80 to 160 in $toHalf s, on to 238 in $toTop s")
+        val toTop = car.secondsUntil { it.speed >= 228 * KMH }
+        println("RACER 80 to 160 in $toHalf s, on to 228 in $toTop s")
         assertTrue(toHalf in 2.5..5.0 && toTop in 6.0..16.0 && toTop > toHalf)
         car.advance(car.time + 10_000, emptyList())
-        assertEquals(TOP_SPEED, car.state.speed, 0.01)
+        assertEquals(estate.topSpeed, car.state.speed, 0.01)
 
         car.controls = Controls(hasGas = true, hasBrake = true)
         val braked = car.secondsUntil { it.speed <= MIN_SPEED }
-        println("RACER 240 to 80 in $braked s")
+        println("RACER 230 to 80 in $braked s")
         assertTrue(braked in 2.5..5.0, "the brake wins over the gas")
         car.advance(car.time + 3_000, emptyList())
         assertEquals(MIN_SPEED, car.state.speed)
@@ -93,9 +100,9 @@ class RacerCarTest {
 
     @Test
     fun `without gas it rolls out slowly`() {
-        val car = car(speed = TOP_SPEED)
+        val car = car(speed = estate.topSpeed)
         val seconds = car.secondsUntil { it.speed <= MIN_SPEED }
-        println("RACER rolls from 240 to 80 in $seconds s")
+        println("RACER rolls from 230 to 80 in $seconds s")
         assertTrue(seconds in 10.0..25.0)
     }
 
@@ -166,7 +173,7 @@ class RacerCarTest {
     @Test
     fun `close passes fill the boost, and only a full one can be used`() {
         val near = laneX(1) - (CAR_WIDTH + VehicleKind.SMALL_CAR.width) / 2 - 0.4
-        val car = car(x = near, speed = TOP_SPEED)
+        val car = car(x = near, speed = estate.topSpeed)
         assertFalse(car.boost())
         val vehicles = (1..8).map { vehicle(it * 60.0).copy(id = it) }
         car.controls = Controls(hasGas = true)
@@ -177,24 +184,24 @@ class RacerCarTest {
         assertTrue(car.boost())
         car.advance(car.time + BOOST_MS, emptyList())
         println("RACER boost ends at ${car.state.speed / KMH} km/h")
-        assertTrue(car.state.speed > TOP_SPEED + 5)
+        assertTrue(car.state.speed > estate.topSpeed + 5)
         car.advance(car.time + 5_000, emptyList())
-        assertEquals(TOP_SPEED, car.state.speed, 0.01)
+        assertEquals(estate.topSpeed, car.state.speed, 0.01)
     }
 
     @Test
     fun `the one who steers harder pushes the other away, from behind the front car gets faster`() {
         val left = CarState(x = 2.0, place = 100.0, speed = 50.0, sideways = 5.0)
         val right = CarState(x = 3.7, place = 101.0, speed = 50.0, sideways = 0.0)
-        val push = assertNotNull(ram(left, right))
+        val push = assertNotNull(ram(left, right, estate, estate))
         assertTrue(push.pushedSideways > 3 && push.ownSideways < 0)
-        assertNull(ram(right, left))
-        assertNull(ram(left, right.copy(x = 6.0)))
-        val both = listOf(ram(left, right.copy(sideways = -5.0)), ram(right.copy(sideways = -5.0), left))
+        assertNull(ram(right, left, estate, estate))
+        assertNull(ram(left, right.copy(x = 6.0), estate, estate))
+        val both = listOf(ram(left, right.copy(sideways = -5.0), estate, estate), ram(right.copy(sideways = -5.0), left, estate, estate))
         assertTrue(both.any { it != null }, "head to head somebody is pushed")
 
         val behind = CarState(x = 5.0, place = 100.0, speed = 60.0, sideways = 0.0)
-        val bump = assertNotNull(ram(behind, CarState(5.1, 104.3, 50.0, 0.0)))
+        val bump = assertNotNull(ram(behind, CarState(5.1, 104.3, 50.0, 0.0), estate, estate))
         assertTrue(bump.pushedForward > 0 && bump.ownForward < 0)
     }
 
@@ -207,5 +214,51 @@ class RacerCarTest {
         assertEquals(laneX(0), changing.xAt(3_000 + LANE_CHANGE_MS))
         assertEquals(setOf(0, 1), changing.lanesFrom(2_000))
         assertEquals(setOf(0), changing.lanesFrom(5_000))
+    }
+
+    @Test
+    fun `a light hit from behind costs little, a hard one much, on a smooth line`() {
+        val after = (90..230 step 20).map { kmh ->
+            val car = car(speed = kmh * KMH)
+            val hits = car.advance(300, listOf(vehicle(4.3, speed = 85 * KMH))).hits
+            Triple(hits.single().strength, car.state.speed / KMH, car.spinUntil - car.time)
+        }
+        println("RACER hit into 85 km/h: ${after.map { (strength, kmh, spin) -> "%.2f -> %.0f km/h, spin %d".format(strength, kmh, spin) }}")
+        assertEquals(after.map { it.first }.sorted(), after.map { it.first })
+        assertTrue(after.first().third <= 0 && after.last().third > 500)
+    }
+
+    @Test
+    fun `an oncoming car is only the end when enough of the own car is in its way`() {
+        fun hitWith(covered: Double): Pair<Boolean, Double> {
+            val oncoming = vehicle(100.0, lane = 0, isOncoming = true)
+            val car = car(x = oncoming.xAt(0) + (CAR_WIDTH + oncoming.kind.width) / 2 - covered, speed = 200 * KMH)
+            val hits = car.advance(4_000, listOf(oncoming)).hits.filter { it.kind == HitKind.HEAD_ON }
+            assertEquals(1, hits.size, "$covered: grazing it once is one hit")
+            return isDeadly(HitKind.HEAD_ON, hits.single().strength) to car.state.speed
+        }
+        assertTrue(hitWith(1.2).first)
+        val (isDeadly, speed) = hitWith(0.6)
+        assertFalse(isDeadly)
+        assertTrue(speed < 150 * KMH)
+    }
+
+    @Test
+    fun `every car has its own top speed, and a heavy one is pushed less`() {
+        val tops = CARS.map { values -> car(values = values).also { it.controls = Controls(hasGas = true); it.advance(90_000, emptyList()) }.state.speed / KMH }
+        assertEquals(listOf(260, 220, 230, 222, 225, 218, 192), tops.map { it.roundToInt() })
+        val left = CarState(x = 2.0, place = 100.0, speed = 50.0, sideways = 5.0)
+        val right = CarState(x = 3.7, place = 101.0, speed = 50.0, sideways = 0.0)
+        val (van, tractor) = carOf(5) to carOf(6)
+        assertTrue(ram(left, right, van, tractor)!!.pushedSideways > ram(left, right, tractor, van)!!.pushedSideways * 1.5)
+        assertEquals(carOf(2), carOf(57))
+    }
+
+    @Test
+    fun `a vehicle moves aside softly, away from the middle on both sides`() {
+        val own = vehicle(100.0, lane = 1).copy(aside = Aside(at = 1_000, from = 0.0, to = 0.8))
+        assertEquals(laneX(1), own.xAt(1_000))
+        assertEquals(laneX(1) + 0.8, own.xAt(1_000 + ASIDE_MS), 0.001)
+        assertEquals(-laneX(1) - 0.8, own.copy(isOncoming = true).xAt(1_000 + ASIDE_MS), 0.001)
     }
 }

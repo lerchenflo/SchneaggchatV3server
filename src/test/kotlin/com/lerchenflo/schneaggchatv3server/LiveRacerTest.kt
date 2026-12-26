@@ -10,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
+import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.util.Json
@@ -24,13 +25,17 @@ import kotlin.test.assertTrue
 /** The street race (docs/live-racer-frames.md): traffic, and whole races with phones that only know the frames. */
 class LiveRacerTest {
 
+    private companion object {
+        const val ESTATE = 2
+    }
+
     private class Drive(val seconds: Double, val metres: Double, val hits: List<HitKind>)
 
     /** A middling driver alone, for five kilometers or until an oncoming car. */
     private fun driveAlone(seed: Int, gap: Double, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
         val random = Random(seed)
         val flow = RacerFlow(gap, random).also { it.fill() }
-        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0))
+        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), carOf(ESTATE))
         val driver = RacerBot(RacerSkill.MIDDLING, random)
         val hits = mutableListOf<HitKind>()
         var millis = 0L
@@ -97,6 +102,7 @@ class LiveRacerTest {
         private var number = 0
         private var epoch = 0
         private var startsAt = 0L
+        private var model = 0
         private var isOver = false
         val refusals = mutableListOf<String>()
         var corrections = 0
@@ -155,6 +161,7 @@ class LiveRacerTest {
                     frame.get("epoch")?.let { epoch = it.intValue() }
                     val me = frame.get("drivers").toList().find { it.get("userId").stringValue() == player.hex } ?: return
                     number = me.get("lastNumber").intValue()
+                    model = me.get("model").intValue()
                     place(me, maxOf(0, world.time - startsAt))
                 }
                 "traffic", "changed" -> frame.get("vehicles").forEach(::keep)
@@ -174,7 +181,7 @@ class LiveRacerTest {
 
         private fun place(at: JsonNode, millis: Long) {
             val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0)
-            car?.putTo(state, millis) ?: run { car = RacerCar(state, millis, isPaceRising) }
+            car?.putTo(state, millis) ?: run { car = RacerCar(state, carOf(model), millis, isPaceRising) }
         }
 
         private fun keep(node: JsonNode) {

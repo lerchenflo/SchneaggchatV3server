@@ -34,6 +34,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
 
     var model = 0
     var paint = 0
+    val values: CarValues get() = carOf(model)
 
     var boostFill = 0.0
     var boostUntil = 0L
@@ -100,7 +101,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         return true
     }
 
-    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), millis, isPaceRising).also {
+    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), values, millis, isPaceRising).also {
         car = it
         moveTo(it.state, millis)
         epoch++
@@ -146,7 +147,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     private fun passed(vehicle: Vehicle, gap: Double, speed: Double) {
         if (gap !in -PASS_TOLERANCE..CLOSE_PASS_GAP + PASS_TOLERANCE || speed < CLOSE_PASS_SPEED) return
         closePasses++
-        fill(if (vehicle.isOncoming) CLOSE_ONCOMING_FILL else CLOSE_PASS_FILL)
+        fill(closePassFill(vehicle))
     }
 
     private fun fill(share: Double) {
