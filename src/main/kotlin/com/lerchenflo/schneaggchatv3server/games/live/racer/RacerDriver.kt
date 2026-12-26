@@ -26,6 +26,12 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     /** Higher after everything the phone did not do itself: what it sent before counts no more. */
     var epoch = 0
 
+    /** The phone knows where it is since this one. Told again it would jump back to where it was when its old frames came in. */
+    var toldEpoch = 0
+
+    private var snapshotPlace = 0.0
+    private var snapshotAt: Long? = null
+
     var model = 0
     var paint = 0
 
@@ -52,22 +58,32 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     }
 
     /** Meters that don't fit the speed, for clocks that don't agree. They come back slowly: many small steps are no shortcut. */
-    class Spare(private val most: Double) {
-        private var left = most
+    class Spare {
+        private var left = MOST_SPARE
 
         /** False: more than is left. */
         fun use(metres: Double, seconds: Double): Boolean {
-            val spare = minOf(most, left + SPARE_PER_SECOND * seconds)
+            val spare = minOf(MOST_SPARE, left + SPARE_PER_SECOND * seconds)
             if (metres > spare) return false
             left = spare - metres.coerceAtLeast(0.0)
             return true
         }
     }
 
-    val spareAhead = Spare(MOST_AHEAD)
+    val spareAhead = Spare()
 
     /** Nobody can stand still or drive back, or a race would never end. */
-    val spareBehind = Spare(MOST_BEHIND)
+    val spareBehind = Spare()
+
+    fun toldInSnapshot(millis: Long) {
+        toldEpoch = epoch
+        snapshotPlace = stateAt(millis).place
+        snapshotAt = millis
+    }
+
+    /** A snapshot has no time: the phone goes on from its place when it arrives, and the server is farther by then. */
+    fun goesOnFromSnapshot(place: Double, millis: Long): Boolean =
+        snapshotAt?.let { millis - it <= SNAPSHOT_COUNTS_MS } == true && place >= snapshotPlace - 1
 
     fun moveTo(next: CarState, millis: Long) {
         state = next
@@ -138,11 +154,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
 
     private companion object {
         const val LONGEST_GUESS_MS = 600L
+        const val SNAPSHOT_COUNTS_MS = 1_000L
         const val LOOK_MS = 20L
-        const val MOST_AHEAD = 6.0
-
-        /** After a lost connection the phone goes on from a place that is as old as the way of the frame took: at full speed up to 16 m. */
-        const val MOST_BEHIND = 20.0
+        const val MOST_SPARE = 6.0
         const val SPARE_PER_SECOND = 1.0
 
         /** The phone and the server don't see quite the same place. */

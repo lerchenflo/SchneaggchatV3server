@@ -107,7 +107,10 @@ class RacerMatch(
         val at = fields.at()
         val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"))
         val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"))
-        if (epoch != driver.epoch) return correct(driver)
+        if (epoch != driver.epoch) {
+            if (driver.toldEpoch != driver.epoch) correct(driver)
+            return
+        }
         if (number <= driver.lastNumber || at <= driver.stateAt) return
         if (millisNow() - at > MAX_AGE_MS || !isPossible(driver, next, at)) {
             context.sendError(driver.id, BAD_DRIVE, "This is not possible")
@@ -129,11 +132,12 @@ class RacerMatch(
         fun lowest(millis: Long) = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
         return next.speed in lowest(at) - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
             abs(next.x - driver.state.x) <= MOST_SIDEWAYS * seconds + 1 &&
-            driver.spareBehind.use(lowest(driver.stateAt) * seconds * 0.85 - way, seconds) &&
+            (driver.goesOnFromSnapshot(next.place, at) || driver.spareBehind.use(lowest(driver.stateAt) * seconds * 0.85 - way, seconds)) &&
             driver.spareAhead.use(way - maxOf(driver.state.speed, next.speed) * seconds * 1.03, seconds)
     }
 
     private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
+        driver.toldEpoch = driver.epoch
         context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed))
     }
 
@@ -267,6 +271,7 @@ class RacerMatch(
     override fun onArrive(userId: ObjectId) {
         val driver = driverOf(userId)
         driver?.presence?.back()
+        driver?.toldInSnapshot(millisNow())
         context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, frames(), flow.vehicles.toList(), driver?.epoch ?: 0))
     }
 

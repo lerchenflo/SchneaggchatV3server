@@ -335,9 +335,10 @@ class LiveRacerTest {
         assertEquals("BAD_DRIVE", anna.drive(1, 900.0))
         val corrected = anna.games("corrected").single()
         assertTrue(corrected.get("place").doubleValue() < 60)
-        assertNull(anna.drive(2, 30.0), "with the old epoch it only gets the correction again")
-        assertEquals(2, anna.games("corrected").size)
+        assertNull(anna.drive(2, 30.0), "with the old epoch it counts no more")
+        assertEquals(1, anna.games("corrected").size, "a second correction would put the car back again")
         assertEquals("BAD_DRIVE", anna.drive(3, corrected.get("place").doubleValue() + 8, x = 40.0, epoch = corrected.get("epoch").intValue()))
+        assertEquals(listOf(1, 2), anna.games("corrected").map { it.get("epoch").intValue() }, "every new mistake gets its own correction")
         assertNull(anna.game("""{"t":"hit","epoch":0,"at":${world.time},"kind":"HEAD_ON","id":1}"""))
         assertTrue(ben.games("hit").isEmpty())
         assertEquals("NOT_READY", anna.game("""{"t":"boost","at":${world.time}}"""))
@@ -352,12 +353,12 @@ class LiveRacerTest {
         race(""""kilometers":"3"""", anna)
         world.pass(4_500)
         var place = anna.games("start").single().get("drivers").get(0).get("place").doubleValue()
-        val answers = (1..40).map { number ->
+        val answers = (1..20).map { number ->
             world.pass(100)
             place -= 1
             anna.drive(number, place)
         }
-        assertTrue("BAD_DRIVE" in answers.take(12), "$answers")
+        assertTrue("BAD_DRIVE" in answers.take(5), "$answers")
     }
 
     @Test

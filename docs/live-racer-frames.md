@@ -58,7 +58,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to }, 
 - `start` comes 4 s before `startsAt`: everybody stands side by side on the own side and goes off at 80 km/h.
 - `driven` goes to the others, for a car the server drives to everybody. `hit`, `ram`, `horn` and `boost` go to everybody.
 - `ram`: `toId` adds `sideways` and `forward` to its own car, `fromId` the two `own...` values (`RacerCar.pushed`).
-- `corrected`: the server did not accept where the phone says it is. It goes on from these values, with the new `epoch`.
+- `corrected`: the server did not accept where the phone says it is. It goes on from these values, with the new `epoch`. Comes once per `epoch`, and not at all when `snapshot` already told it; frames with an older `epoch` don't count.
 - `snapshot` comes to everybody who joins or reconnects; `epoch` is the receiver's own. `matchEnd` is also the lobby's `results`.
 - `place` in `finished` and in `standings` is the rank.
 
