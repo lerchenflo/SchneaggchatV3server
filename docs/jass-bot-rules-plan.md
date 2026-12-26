@@ -29,6 +29,7 @@ Medium and hard computer players play together like people who know Jass. Source
 | 16 | "Huambringa" | The last player brings the Sau home when the 10 isn't enough. Never holding it back for a lower card, that costs points | user | 2026-12-26 |
 | 17 | Thinking about the last cards | Allowed for hard: last 3 cards in Jass, last 5 in Tarock, 40 possible deals, at most 0.1 s. Changes decision 7 for these moves only | user | 2026-12-26 |
 | 18 | Training the rules into the net | No: fixed rules work at once, can be tested and changed one by one | user | 2026-12-26 |
+| 19 | Second round of rules after playing against it | Always: no trump when only a trump could beat the partner, the Nell before the Buur, no Buur when a lower trump wins for sure. Up to 8 points: no Buur when a lower trump is enough for now or the partner's trump is winning. Slalom: no wasted Sau (up to 10 points, 8 to the partner), the middle goes first (up to 3). Never wasting the Sau there would cost 1 to 5 points a round | user, arena | 2026-12-26 |
 
 ## Rules
 1. **Lead back**: the partner led a low card of a suit and the best card of that suit fell in the trick. The partner probably holds the best one now: lead that suit.

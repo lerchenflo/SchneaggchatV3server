@@ -347,11 +347,38 @@ class JassRulesTest {
     }
 
     @Test
+    fun `the Buur stays in the hand while another trump is enough`() {
+        assertEquals(card("H-9"), custom("H-U", 50f, "H-U H-9 H-7 E-7 E-8 E-9 L-7 L-8 S-7", table = "H-K E-6"), "the Nell has to be played when a trump is led, the Buur never")
+        assertEquals(card("H-9"), custom("H-U", 50f, "H-U H-9 H-7 E-A E-8 E-9 L-7 L-8 S-7"), "also when leading")
+        assertEquals(card("H-A"), custom("H-U", 50f, "H-U H-A E-7 E-8 E-9 L-7 L-8 S-7 S-8", table = "H-6 H-10 H-K"), "nobody plays after it")
+        assertEquals(card("H-7"), custom("H-U", 7f, "H-U H-7 E-7 E-8 E-9 L-7 L-8 S-7 S-8", table = "H-A H-6"), "the partner is winning")
+        assertEquals(card("H-U"), custom("H-U", 7f, "H-U H-7 E-7 E-8 E-9 L-7 L-8 S-7 S-8", table = "E-6 H-6 H-A"), "only the Buur wins")
+    }
+
+    @Test
+    fun `no trump on the partner's Sau, unless there is nothing else`() {
+        assertTrue(custom("H-U", 50f, "L-O H-9 H-U H-A S-7 S-8 S-9 E-7 E-8", table = "L-A L-10").let { it.suit == Suit.LAUB }, "the partner's Sau wins")
+        assertTrue(custom("H-7", 50f, "H-7 E-7 E-8 E-9 E-U S-7 S-8 S-9 S-U", table = "L-A L-10").suit != Suit.HERZ)
+        assertEquals(Suit.HERZ, custom("H-7", 50f, "H-7 H-8 H-10", tricksWithoutTrumps(), table = "L-A L-10").suit, "only trumps left")
+    }
+
+    /** Six tricks of the other suits. */
+    private fun tricksWithoutTrumps() = cards("E-6 E-7 E-8 E-9 E-10 E-U E-O E-K E-A S-6 S-7 S-8 S-9 S-10 S-U S-O S-K S-A L-6 L-7 L-8 L-9 L-U L-O").chunked(4).map { JassTrick(leader = 0, it, winner = 2) }
+
+    @Test
+    fun `in Slalom the Sau is not wasted, the middle goes first`() {
+        assertEquals(card("E-9"), custom("E-A", 9f, "E-A E-9 L-7 L-8 L-9 S-7 S-8 S-9 H-9", table = "E-6", call = JassCall.SLALOM_GEISS), "the 6 wins, the Sau would be gone")
+        assertTrue(custom("S-A", 7f, "S-A L-7 L-8 L-9 L-U H-7 H-8 H-9 S-9", table = "E-7 E-6 E-8", call = JassCall.SLALOM_GEISS).rank != Rank.SAU, "not to the partner either")
+        assertEquals(card("E-9"), custom("E-6", 2f, "E-6 E-9 L-7 L-8 L-9 S-7 S-8 S-9 H-9", table = "E-A", call = JassCall.SLALOM_BOCK), "the 6 wins the next trick")
+        assertEquals(card("E-A"), custom("E-A", 2f, "E-A E-9 L-7 L-8 L-9 S-7 S-8 S-9 H-9", table = "E-K", call = JassCall.SLALOM_BOCK), "here it wins")
+    }
+
+    @Test
     fun `trumps are kept while they are worth something`() {
         assertTrue(custom("H-7", 2f, "H-7 E-7 E-8 E-9 L-7 L-8 L-9 S-7 S-8").suit != Suit.HERZ, "a single trump is not led")
         assertTrue(custom("H-7", 2f, "H-7 E-7 E-8 E-9 L-7 L-8 L-9 E-U L-U", table = "S-7 S-8 S-9").suit != Suit.HERZ, "not for a trick without points")
         assertTrue(custom("H-U", 2f, "H-U H-9 H-7 E-7 E-8 E-9 L-7 L-8 L-9").suit != Suit.HERZ, "no strong cards to play afterwards")
-        assertEquals(card("H-U"), custom("H-U", 2f, "H-U H-9 H-7 E-A E-8 E-9 L-7 L-8 L-9"))
+        assertEquals(card("H-9"), custom("H-9", 2f, "H-U H-9 H-7 E-A E-8 E-9 L-7 L-8 L-9"))
         assertEquals(card("E-7"), custom("E-7", 2f, "E-A E-7 E-8 L-7 L-8 L-9 S-7 S-8 S-9", call = JassCall.BOCK), "without a trump only the trained player counts")
     }
 
