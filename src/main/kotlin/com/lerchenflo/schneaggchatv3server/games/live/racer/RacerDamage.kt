@@ -15,13 +15,15 @@ fun damageOf(kind: HitKind, strength: Double): Int = when (kind) {
     HitKind.SCRAPE -> between(1, 5, strength)
 }
 
-/** To the car that is pushed. One that can hardly be felt costs nothing. */
-fun damageOf(ram: Ram): Int {
+/** To the car that is pushed, more in the emergency lane of a jam. One that can hardly be felt costs nothing. */
+fun damageOf(ram: Ram, isInJam: Boolean): Int {
     val push = abs(ram.pushedSideways) + ram.pushedForward
-    return if (push < RAM_LEAST) 0 else between(3, 12, ((push - RAM_LEAST) / (RAM_MOST - RAM_LEAST)).coerceAtMost(1.0))
+    return if (push < RAM_LEAST) 0 else (between(3, 12, ((push - RAM_LEAST) / (RAM_MOST - RAM_LEAST)).coerceAtMost(1.0)) * if (isInJam) IN_JAM else 1.0).roundToInt()
 }
 
 /** To the one who rams. */
-fun ownDamageOf(ram: Ram): Int = (damageOf(ram) / 3.0).roundToInt()
+fun ownDamageOf(ram: Ram): Int = (damageOf(ram, isInJam = false) / 3.0).roundToInt()
+
+private const val IN_JAM = 1.5
 
 private fun between(least: Int, most: Int, share: Double): Int = (least + (most - least) * share).roundToInt()

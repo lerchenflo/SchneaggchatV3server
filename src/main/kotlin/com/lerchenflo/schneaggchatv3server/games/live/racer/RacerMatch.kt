@@ -253,7 +253,7 @@ class RacerMatch(
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
         if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
-        push(from, to, push, millis, damageOf(push), ownDamageOf(push))
+        push(from, to, push, millis, damageOf(push, flow.isInJam(to.stateAt(millis), millis)), ownDamageOf(push))
         return true
     }
 

@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.racer
 
+import kotlin.math.round
 import kotlin.random.Random
 
 /** Where a traffic jam stood when it came into sight. [from] is the end a driver reaches first. */
@@ -53,7 +54,7 @@ class RacerJams(private val every: Double?, private val random: Random) {
                 1 -> right + kind.width / 2
                 else -> right + WIDEST + GAP_BESIDE + kind.width / 2
             }
-            return x - laneX(lane)
+            return round((x - laneX(lane)) * 100) / 100
         }
     }
 }
