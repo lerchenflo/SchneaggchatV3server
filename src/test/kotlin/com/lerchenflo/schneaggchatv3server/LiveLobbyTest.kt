@@ -724,6 +724,7 @@ class LiveLobbyTest {
 
     @Test
     fun `everybody sees the look somebody chose, also who comes later or comes back`() {
+        assertTrue("look" in anna.last("welcome").get("features").toList().map { it.stringValue() })
         val lobbyId = world.lobby("TEST", anna, ben)
         assertNull(anna.look(ben))
         ben.ready()

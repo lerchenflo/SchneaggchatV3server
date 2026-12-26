@@ -29,5 +29,8 @@ object LiveFeatures {
     /** Also in the `hello` of an app: the game `PARTY_LIVE`, and `party` in the lobby. */
     const val PARTY = "party"
 
-    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE, OUT_CHAT, BOT_TAKEOVER, FIRST_ROUND_TRUMP, VOTE_KICK, JOIN_MATCH, PARTY)
+    /** The client frame `setLook` and `look` of a member of the lobby. */
+    const val LOOK = "look"
+
+    val ALL = listOf(TIME, STEER_POSITION, BOOM_GRID_SIZE, OUT_CHAT, BOT_TAKEOVER, FIRST_ROUND_TRUMP, VOTE_KICK, JOIN_MATCH, PARTY, LOOK)
 }

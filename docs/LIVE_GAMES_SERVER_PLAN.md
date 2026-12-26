@@ -153,7 +153,7 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `assignTeam` | `userId`, `team: Int?` | host | |
 | `shuffleTeams` | - | host | |
 | `setReady` | `ready: Boolean` | player | |
-| `setLook` | `model: Int?`, `paint: Int?` | self, also spectators, phase LOBBY or ENDED | what the own car or the like looks like, each 0 to 99; both missing or null takes it back. Ready stays. Dropped by `setGame` and on leaving, stays for a rematch |
+| `setLook` | `model: Int?`, `paint: Int?` | self, also spectators, phase LOBBY or ENDED | what the own car or the like looks like, each 0 to 99; both missing or null takes it back. Ready stays. Dropped by `setGame` and on leaving, stays for a rematch. Only servers with `look` in `welcome.features` know it |
 | `setRole` | `role: PLAYER \| SPECTATOR` | self, phase LOBBY | PLAYER only with a free seat |
 | `invite` | `userId` | member | own friend, on the game screen, not a member |
 | `answerInvite` | `lobbyId`, `accept: Boolean` | invitee | accept = join (bypasses visibility) |
