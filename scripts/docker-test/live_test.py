@@ -2139,7 +2139,7 @@ def racer(driver, watcher):
     make_lobby(driver)
     driver.socket.send(type='setGame', gameId='RACER_LIVE')
     lobby = driver.wait_lobby(lambda l: l['gameId'] == 'RACER_LIVE')
-    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT'})
+    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT', 'botCount': '0'})
     driver.wait_lobby(lambda l: l['settings']['kilometers'] == '3')
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     driver.wait_lobby(lambda l: len(l['members']) == 2)
@@ -2149,7 +2149,7 @@ def racer(driver, watcher):
     driver.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
     driver.socket.send(type='start')
     first = driver.wait_game('start', 15)
-    check(first and first['finish'] == 3000 and len(first['drivers']) == 1 and first['drivers'][0]['lives'] is None and first['drivers'][0]['model'] == 7 and first['vehicles'], 'racer: the start has the traffic', first)
+    check(first and first['finish'] == 3000 and len(first['drivers']) == 1 and first['drivers'][0]['health'] == 90 and first['drivers'][0]['model'] == 7 and first['vehicles'], 'racer: the start has the traffic', first)
     if not first:
         return
     driver.game(t='car', model=2, paint=5)

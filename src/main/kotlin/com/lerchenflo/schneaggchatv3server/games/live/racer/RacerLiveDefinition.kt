@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.racer
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BOT_COUNT_SETTING
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
@@ -27,10 +28,10 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("mode", RacerMode.entries.map { it.name }, RacerMode.FINISH.name, resetsReady = true),
         SettingSpec.choice("kilometers", listOf("3", "5", "8"), "5", resetsReady = true),
         SettingSpec.choice("traffic", TrafficDensity.entries.map { it.name }, TrafficDensity.NORMAL.name, resetsReady = true),
-        botCountSetting(maxPlayers),
+        botCountSetting(maxPlayers, default = 3),
     )
 
-    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+    override fun partySettings(players: Int): Map<String, Any> = mapOf(BOT_COUNT_SETTING to "0")
 
     override fun settings(): List<SettingSpec> = specs
 
@@ -43,7 +44,7 @@ class RacerLiveDefinition : LiveGameDefinition {
             looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
             mode = mode,
             finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null,
-            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String).gap, random, isEndless = mode == RacerMode.LAST_DRIVER),
+            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random, isEndless = mode == RacerMode.LAST_DRIVER),
             random = random,
             now = now,
         )

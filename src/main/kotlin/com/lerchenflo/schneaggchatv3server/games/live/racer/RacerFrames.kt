@@ -21,8 +21,9 @@ sealed class RacerFrame(val t: String) {
         val brake: Boolean,
     ) : RacerFrame("driven")
 
-    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val lives: Int?, val isOut: Boolean) : RacerFrame("hit")
+    data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
 
+    /** [isOut]: the pushed one. [wreckId]: the vehicle its car became, as in a [Hit]. */
     data class Ram(
         val fromId: String,
         val toId: String,
@@ -31,9 +32,18 @@ sealed class RacerFrame(val t: String) {
         val forward: Double,
         val ownSideways: Double,
         val ownForward: Double,
+        val fromHealth: Int,
+        val toHealth: Int,
+        val isOut: Boolean,
+        val wreckId: Int?,
     ) : RacerFrame("ram")
 
+    /** Comes when the first driver is about 900 m before [from]. */
+    data class JamAhead(val at: Long, val from: Double, val to: Double, val isOncoming: Boolean) : RacerFrame("jam")
+
     data class Horn(val userId: String, val at: Long) : RacerFrame("horn")
+
+    data class Blink(val userId: String, val side: Blinker) : RacerFrame("blinker")
 
     data class Boost(val userId: String, val at: Long, val until: Long) : RacerFrame("boost")
 
@@ -65,10 +75,11 @@ sealed class RacerFrame(val t: String) {
         val paint: Int,
         val boostUntil: Long?,
         val protectedUntil: Long?,
-        val lives: Int?,
+        val health: Int,
         val outAt: Long?,
         val finishedAt: Long?,
         val lastNumber: Int,
+        val blinker: Blinker,
     )
 
     data class Standing(
@@ -81,6 +92,9 @@ sealed class RacerFrame(val t: String) {
         val isOut: Boolean,
     )
 }
+
+/** The names are the values in the frames. */
+enum class Blinker { OFF, LEFT, RIGHT, HAZARD }
 
 /** FINISH: first over the line. LAST_DRIVER: the last one driving. The names are values of a lobby setting. */
 enum class RacerMode { FINISH, LAST_DRIVER }

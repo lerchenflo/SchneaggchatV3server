@@ -147,6 +147,7 @@ class LiveRunnerPhonesTest {
     private fun startMatch(phones: Int, settings: String): List<Phone> {
         val players = List(phones) { world.player("phone$it") }
         val lobbyId = world.lobby("RUNNER_LIVE", *players.toTypedArray())
+        assertNull(players.first().send("""{"type":"setSettings","settings":{"botCount":"0"}}"""))
         assertNull(players.first().send("""{"type":"setSettings","settings":$settings}"""))
         watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
         world.start(*players.toTypedArray())

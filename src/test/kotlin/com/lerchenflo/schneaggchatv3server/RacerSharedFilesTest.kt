@@ -6,16 +6,17 @@ import java.security.MessageDigest
 import kotlin.test.assertEquals
 
 /**
- * A phone and the server only see the same run with the same four files. The app has the same test with the same
+ * A phone and the server only see the same run with the same five files. The app has the same test with the same
  * checksums: whoever changes one of the files copies it and its checksum to the other side.
  */
 class RacerSharedFilesTest {
 
     private val checksums = mapOf(
-        "RacerPhysics" to "0a91d914a37f15e460d3bbea43e25a411a6e4039467b1262c502cda537eb617e",
-        "RacerTraffic" to "dc4412513bed94df700a5e1f5d922dd42972995d236164f6df09dafbb99517a7",
-        "RacerHits" to "842bbc077fa3e19234cf39af3ba5e318e7942e628379c9fc3869b271312b1fef",
-        "RacerCar" to "80b98f942a14d2273230f975f92e4d8d2eea84c85f4a2255667e350214ed0bdb",
+        "RacerPhysics" to "8ecf40e4f50df792d229fbbaa5a106d6bac26489b9d897049012f9089d69932f",
+        "RacerCars" to "6dfb0a5132881f33af76cc572a9bb4a45d590c7c1bea59b4f29eb0c89fb5ae3d",
+        "RacerTraffic" to "171959780e9b491b751b9aaa094a00efeab81a64f13671731e218876a53f61f8",
+        "RacerHits" to "f260ae0157956b1f3a22ad46142b2e41eac6493d468896ab6080ac6142385d7c",
+        "RacerCar" to "7cf70fccbda0cffbb751515e3a64808a89d5c162d8b7ff6bafa599417fb74d0e",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

@@ -13,6 +13,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /** One street race (docs/live-racer-frames.md). Every phone drives its own car, the server everything else. */
@@ -29,13 +30,12 @@ class RacerMatch(
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
-        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0), isPaceRising = mode == RacerMode.LAST_DRIVER, lives = LIVES.takeIf { mode == RacerMode.LAST_DRIVER })
+        RacerDriver(id, CarState(laneX(index % LANES_PER_SIDE), -ROW_LENGTH * (index / LANES_PER_SIDE), MIN_SPEED, sideways = 0.0), isPaceRising = mode == RacerMode.LAST_DRIVER)
     }
     private val bots = HashMap<ObjectId, RacerBot>()
     private val hunts = RacerHunts(random, context::isBot)
 
-    /** Dealt out in turn, so that every race has all of them. */
-    private val characters = RacerCharacter.entries.shuffled(random)
+    private val characters by lazy(LazyThreadSafetyMode.NONE, ::dealCharacters)
 
     /** Server time from which two drivers can ram each other again. */
     private val ramReadyAt = HashMap<Set<ObjectId>, Long>()
@@ -53,9 +53,10 @@ class RacerMatch(
     override fun start() {
         startsAt = now() + LEAD_MS
         flow.fill()
-        drivers.filter { context.isBot(it.id) }.forEach {
-            it.model = random.nextInt(BOT_LOOKS)
-            it.paint = random.nextInt(BOT_LOOKS)
+        val models = CARS.indices.shuffled(random)
+        drivers.filter { context.isBot(it.id) }.forEachIndexed { index, it ->
+            it.model = models[index % models.size]
+            it.paint = random.nextInt(BOT_PAINTS)
         }
         looks.forEach { (userId, look) ->
             driverOf(userId)?.let {
@@ -78,6 +79,7 @@ class RacerMatch(
         val type = fields.string("t")
         if (type == "car") return dress(driver, fields.int("model"), fields.int("paint"))
         if (!driver.isDriving) return context.sendError(userId, OUT, "Your race is over")
+        if (type == "blinker") return blink(driver, fields.enum<Blinker>("side"))
         if (now() < startsAt) return context.sendError(userId, ErrorCode.NOT_RUNNING.name, "The race has not started")
         when (type) {
             "drive" -> drive(driver, fields)
@@ -127,7 +129,7 @@ class RacerMatch(
 
     private fun isPossible(driver: RacerDriver, next: CarState, at: Long): Boolean {
         val seconds = (at - driver.stateAt) / 1000.0
-        val top = if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) BOOST_SPEED else TOP_SPEED + PUSH_ROOM
+        val top = PUSH_ROOM + if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
         val way = next.place - driver.state.place
         fun lowest(millis: Long) = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
         return next.speed in lowest(at) - 0.5..top + 0.5 && abs(next.x) <= RAIL_X && abs(next.sideways) <= MOST_SIDEWAYS &&
@@ -147,7 +149,7 @@ class RacerMatch(
         val beforeAt = driver.stateAt
         val met = driver.follow(next, at, flow.vehicles)
         driver.moveTo(next, at)
-        if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.id, at)
+        if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.id, at, strength = 1.0)
         if (finish == null || next.place < finish) return
         val share = ((finish - before.place) / (next.place - before.place)).coerceIn(0.0, 1.0)
         val time = beforeAt + ((at - beforeAt) * share).toLong()
@@ -169,35 +171,57 @@ class RacerMatch(
     /** Unknown and far ones are ignored. */
     private fun reportHit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long) {
         if (millisNow() - at > MAX_AGE_MS) return
-        if (kind == HitKind.RAIL) return hit(driver, kind, id = null, at)
+        if (kind == HitKind.RAIL) {
+            if (at < driver.railHitAgainAt) return
+            driver.railHitAgainAt = at + RacerCar.RAIL_PAUSE_MS
+            return hit(driver, kind, id = null, at, hitStrength(kind, driver.stateBefore(at), vehicle = null, at))
+        }
         val vehicle = id?.let(flow::find) ?: return
         val state = driver.stateAt(at)
-        val isNear = overlap(state.place - vehicle.placeAt(at), driver.length, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
+        val isNear = overlap(state.place - vehicle.placeAt(at), driver.values.length, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
         if (!isNear || kind == HitKind.HEAD_ON && !vehicle.isOncoming || kind == HitKind.REAR && at < driver.protectedUntil) return
-        hit(driver, kind, vehicle.id, at)
+        hit(driver, kind, vehicle.id, at, hitStrength(kind, driver.stateBefore(at), vehicle, at))
     }
 
-    private fun hit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long) {
-        when (kind) {
-            HitKind.HEAD_ON -> driver.outAt = at
-            HitKind.REAR -> {
-                driver.protectedUntil = at + PROTECTED_MS
-                driver.loseLife(at, keepsLast = driver.car != null && !context.isBot(driver.id) && at - driver.phoneDroveAt < LAST_LIFE_KEPT_MS)
-            }
-            HitKind.SCRAPE, HitKind.RAIL -> Unit
-        }
+    private fun hit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long, strength: Double) {
+        val isProtected = at < driver.protectedUntil
+        if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
+        if (!isProtected || kind == HitKind.HEAD_ON) driver.hurt(damageOf(kind, strength), at, if (isDeadly(kind, strength)) 0 else leastHealth(driver, at))
+        if (kind == HitKind.REAR) driver.protectedUntil = at + protectedMillis(strength)
+        if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
         val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
-        context.broadcast(RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, driver.lives, isOut = driver.outAt != null))
+        val wreckId = leaveWreck(driver)
+        context.broadcast(
+            RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, (strength * 100).roundToInt() / 100.0, driver.health, isOut = driver.outAt != null, wreckId),
+        )
     }
 
-    // ── Light horn and boost ──
+    /** The phones get it before the frame that says who it was. Null: still driving, or no room for one. */
+    private fun leaveWreck(driver: RacerDriver): Int? {
+        if (driver.outAt == null) return null
+        val wreck = flow.leaveWreck(driver.hex, driver.stateAt(millisNow()), millisNow()) ?: return null
+        context.broadcast(RacerFrame.Traffic(listOf(wreck)))
+        return wreck.id
+    }
+
+    /** Nobody comes back from a tunnel to a lost race. */
+    private fun leastHealth(driver: RacerDriver, millis: Long): Int =
+        if (driver.car != null && !context.isBot(driver.id) && millis - driver.phoneDroveAt < LAST_HEALTH_KEPT_MS) 1 else 0
+
+    // ── Light horn, blinkers and boost ──
 
     private fun horn(driver: RacerDriver) {
         val millis = millisNow()
-        if (!driver.mayHorn(millis)) return
+        if (!driver.horns.mayGo(millis)) return
         context.broadcast(RacerFrame.Horn(driver.hex, now()))
-        val moved = flow.horn(driver.stateAt(millis), millis, cars(millis))
+        val moved = flow.horn(driver.hex, driver.stateAt(millis), millis, cars(millis))
         if (moved.isNotEmpty()) context.broadcast(RacerFrame.Changed(moved))
+    }
+
+    private fun blink(driver: RacerDriver, side: Blinker) {
+        if (side == driver.blinker || !driver.blinks.mayGo(millisNow())) return
+        driver.blinker = side
+        context.broadcast(RacerFrame.Blink(driver.hex, side))
     }
 
     private fun boost(driver: RacerDriver) {
@@ -215,8 +239,9 @@ class RacerMatch(
     private fun ramEachOther(millis: Long) {
         val driving = drivers.filter { it.isDriving }
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
+            if (!one.isDriving || !other.isDriving) continue
             val pair = setOf(one.id, other.id)
-            val isApart = isApart(one.carAt(millis), other.carAt(millis))
+            val isApart = isApart(one, other, millis)
             if (isApart) joined -= pair
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
@@ -224,22 +249,24 @@ class RacerMatch(
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
-        val push = ram(from.stateAt(millis), from.length, to.stateAt(millis), to.length) ?: return false
+        val push = ram(from.stateAt(millis), to.stateAt(millis), from.values, to.values) ?: return false
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
         if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
-        push(from, to, push, millis)
+        push(from, to, push, millis, damageOf(push, flow.isInJam(to.stateAt(millis), millis)), ownDamageOf(push))
         return true
     }
 
-    private fun isApart(one: CarOnRoad, other: CarOnRoad): Boolean =
-        -overlap(one.state.x - other.state.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(one.state.place - other.state.place, one.length, other.length) >= APART_GAP
+    private fun isApart(one: RacerDriver, other: RacerDriver, millis: Long): Boolean {
+        val (a, b) = one.stateAt(millis) to other.stateAt(millis)
+        return -overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(a.place - b.place, one.values.length, other.values.length) >= APART_GAP
+    }
 
     /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. */
     private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
         val (a, b) = one.stateAt(millis) to other.stateAt(millis)
         val sideways = overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH)
-        val along = overlap(a.place - b.place, one.length, other.length)
+        val along = overlap(a.place - b.place, one.values.length, other.values.length)
         if (sideways <= 0 || along <= 0) return
         if (sideways <= along) {
             val away = sideOf(b.x, a.x) * APART
@@ -249,12 +276,20 @@ class RacerMatch(
         push(behind, front, Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART), millis)
     }
 
-    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long) {
+    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, damage: Int = 0, ownDamage: Int = 0) {
         ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
         joined += setOf(from.id, to.id)
         from.car?.pushed(push.ownSideways, push.ownForward)
         to.car?.pushed(push.pushedSideways, push.pushedForward)
-        context.broadcast(RacerFrame.Ram(from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward))
+        to.hurt(damage, millis, leastHealth(to, millis))
+        from.hurt(ownDamage, millis, least = 1)
+        val wreckId = leaveWreck(to)
+        context.broadcast(
+            RacerFrame.Ram(
+                from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward,
+                fromHealth = from.health, toHealth = to.health, isOut = to.outAt != null, wreckId,
+            ),
+        )
     }
 
     // ── Connections ──
@@ -289,8 +324,8 @@ class RacerMatch(
                 if (isTimeToTell) tellDriven(driver)
             }
             if (driver.isDriving && driver.presence.isGoneForGood(nowMillis)) {
-                driver.outAt = millis
-                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, driver.lives, isOut = true))
+                driver.putOut(millis)
+                context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, strength = 1.0, driver.health, isOut = true, wreckId = null))
             }
         }
         ramEachOther(millis)
@@ -298,6 +333,7 @@ class RacerMatch(
         val places = cars.map { it.state.place }
         if (places.isNotEmpty()) {
             val news = flow.advance(millis, places.max(), places.min(), cars)
+            news.jams.forEach { context.broadcast(RacerFrame.JamAhead(nowMillis, it.from, it.to, it.isOncoming)) }
             if (news.added.isNotEmpty()) context.broadcast(RacerFrame.Traffic(news.added))
             if (news.changed.isNotEmpty()) context.broadcast(RacerFrame.Changed(news.changed))
         }
@@ -315,15 +351,18 @@ class RacerMatch(
         driver.controls = car.controls
         val events = car.advance(millis, flow.vehicles)
         go(driver, car.state, millis)
-        events.hits.forEach { if (driver.isDriving) hit(driver, it.kind, it.vehicle?.id, it.at) }
+        events.hits.forEach { if (driver.isDriving) hit(driver, it.kind, it.vehicle?.id, it.at, it.strength) }
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(driver.length, RacerSkill.random(characterFor(driver), random), random) }
-        val others = drivers.filter { it !== driver && it.isDriving }.map { it.carAt(millis) }
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random), random, driver.values) }
+        val others = drivers.filter { it !== driver && it.isDriving }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
-        car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey)
-        if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) {
+        car.controls = bot.decide(
+            millis, car.state, flow.vehicles, others.map { it.carAt(millis) }, prey,
+            mayRam = others.filter { hunts.mayBeRammed(it, millis) }.map { it.carAt(millis) },
+        )
+        if (bot.isHeldUp && context.isBot(driver.id) && millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) {
             driver.hornReadyAt = millis + BOT_HORN_PAUSE_MS
             horn(driver)
         }
@@ -335,7 +374,16 @@ class RacerMatch(
 
     /** Whoever drives for a person takes no risks. */
     private fun characterFor(driver: RacerDriver): RacerCharacter =
-        if (context.isBot(driver.id)) characters[bots.size % characters.size] else RacerCharacter.CAREFUL
+        if (context.isBot(driver.id)) characters.getValue(driver.id) else RacerCharacter.CAREFUL
+
+    /** Every race has all of them, and the heavy cars go to those who ram. */
+    private fun dealCharacters(): Map<ObjectId, RacerCharacter> {
+        val bots = drivers.filter { context.isBot(it.id) }.sortedBy { it.values.weight }
+        val shuffled = RacerCharacter.entries.filter { it != RacerCharacter.RAMMER }.shuffled(random)
+        return bots.withIndex().associate { (index, bot) ->
+            bot.id to if (bots.size - index <= (bots.size + 1) / RacerCharacter.entries.size) RacerCharacter.RAMMER else shuffled[index % shuffled.size]
+        }
+    }
 
     // ── End ──
 
@@ -374,10 +422,9 @@ class RacerMatch(
 
     companion object {
         const val LEAD_MS = 4_000L
-        const val LIVES = 3
 
         /** Not longer: a phone that stays silent on purpose would never be out. */
-        const val LAST_LIFE_KEPT_MS = 30_000L
+        const val LAST_HEALTH_KEPT_MS = 30_000L
         const val ROW_LENGTH = 9.0
         const val DRIVEN_EVERY_MS = 100L
         const val MAX_AGE_MS = 500L
@@ -402,12 +449,12 @@ class RacerMatch(
 
         /** A push from behind makes faster than the gas can. */
         private const val PUSH_ROOM = 12.0
-        private const val MOST_SIDEWAYS = 25.0
+        private const val MOST_SIDEWAYS = 32.0
         private const val NEAR_ALONG = 14.0
         private const val NEAR_BESIDE = 1.5
 
-        private const val BOT_LOOKS = 12
-        private const val BOT_HORNS_PER_TICK = 0.004
+        private const val BOT_PAINTS = 12
+        private const val BOT_HORNS_PER_TICK = 0.03
         private const val BOT_HORN_PAUSE_MS = 4_000L
 
         const val BAD_DRIVE = "BAD_DRIVE"
