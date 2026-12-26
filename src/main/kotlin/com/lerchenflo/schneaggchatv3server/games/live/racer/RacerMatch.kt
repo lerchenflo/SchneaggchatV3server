@@ -8,6 +8,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.ranked
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.PlayerLook
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
@@ -18,6 +19,8 @@ import kotlin.random.Random
 class RacerMatch(
     private val context: LiveGameContext,
     driverIds: List<ObjectId>,
+    /** Chosen in the lobby. */
+    private val looks: Map<ObjectId, PlayerLook>,
     private val mode: RacerMode,
     private val finish: Double?,
     private val flow: RacerFlow,
@@ -54,6 +57,12 @@ class RacerMatch(
             it.model = random.nextInt(BOT_LOOKS)
             it.paint = random.nextInt(BOT_LOOKS)
         }
+        looks.forEach { (userId, look) ->
+            driverOf(userId)?.let {
+                it.model = look.model
+                it.paint = look.paint
+            }
+        }
         context.broadcast(RacerFrame.Start(startsAt, mode, finish, frames(), flow.vehicles.toList()))
     }
 
@@ -84,7 +93,7 @@ class RacerMatch(
 
     private fun dress(driver: RacerDriver, model: Int, paint: Int) {
         if (now() >= startsAt) return context.sendError(driver.id, ErrorCode.WRONG_PHASE.name, "The race has started")
-        if (model !in LOOKS || paint !in LOOKS) refuse(ErrorCode.BAD_MESSAGE, "Unknown look")
+        if (!PlayerLook.isPossible(model, paint)) refuse(ErrorCode.BAD_MESSAGE, "Unknown look")
         driver.model = model
         driver.paint = paint
         context.broadcast(RacerFrame.Car(driver.hex, model, paint))
@@ -390,7 +399,6 @@ class RacerMatch(
         private const val NEAR_ALONG = 14.0
         private const val NEAR_BESIDE = 1.5
 
-        private val LOOKS = 0..99
         private const val BOT_LOOKS = 12
         private const val BOT_HORNS_PER_TICK = 0.004
 

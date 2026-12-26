@@ -43,6 +43,7 @@ object ClientFrameParser {
             "assignTeam" -> ClientFrame.AssignTeam(fields.id("userId"), if (fields.has("team")) fields.int("team") else null)
             "shuffleTeams" -> ClientFrame.ShuffleTeams
             "setReady" -> ClientFrame.SetReady(fields.boolean("ready"))
+            "setLook" -> ClientFrame.SetLook(if (fields.has("model") || fields.has("paint")) look(fields) else null)
             "setRole" -> ClientFrame.SetRole(fields.enum("role"))
             "invite" -> ClientFrame.Invite(fields.id("userId"), fields.optionalLine("message", LiveLimits.MAX_INVITE_MESSAGE))
             "answerInvite" -> ClientFrame.AnswerInvite(fields.id("lobbyId"), fields.boolean("accept"))
@@ -58,6 +59,12 @@ object ClientFrameParser {
             "game" -> ClientFrame.Game(fields.obj("payload"))
             else -> fields.bad("Unknown type ${type.take(20)}")
         }
+    }
+
+    private fun look(fields: FrameFields): PlayerLook {
+        val (model, paint) = fields.int("model") to fields.int("paint")
+        if (!PlayerLook.isPossible(model, paint)) fields.bad("Unknown look")
+        return PlayerLook(model, paint)
     }
 
     private fun settings(fields: FrameFields): Map<String, Any> {

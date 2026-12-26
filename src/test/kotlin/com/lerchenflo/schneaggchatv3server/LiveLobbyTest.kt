@@ -717,6 +717,58 @@ class LiveLobbyTest {
         assertEquals(2, anna.all("invite").size)
     }
 
+    // ── Look ──
+
+    private fun LivePlayer.chooseLook(model: Int, paint: Int) = send("""{"type":"setLook","model":$model,"paint":$paint}""")
+    private fun LivePlayer.look(of: LivePlayer): Pair<Int, Int>? = member(of)?.get("look")?.takeUnless { it.isNull }?.let { it.get("model").intValue() to it.get("paint").intValue() }
+
+    @Test
+    fun `everybody sees the look somebody chose, also who comes later or comes back`() {
+        val lobbyId = world.lobby("TEST", anna, ben)
+        assertNull(anna.look(ben))
+        ben.ready()
+        assertNull(ben.chooseLook(3, 99))
+        assertEquals(3 to 99, anna.look(ben))
+        assertNull(anna.look(anna))
+        assertEquals(true, anna.isReady(ben))
+        assertEquals("BAD_MESSAGE", ben.chooseLook(100, 0))
+        assertEquals("BAD_MESSAGE", ben.chooseLook(0, -1))
+        assertEquals("NOT_MEMBER", cleo.chooseLook(1, 1))
+        cleo.join(lobbyId, asSpectator = true)
+        assertEquals(3 to 99, cleo.look(ben))
+        assertNull(cleo.chooseLook(5, 6))
+        assertEquals(5 to 6, ben.look(cleo))
+        ben.disconnect()
+        ben.connect()
+        assertEquals(3 to 99, ben.look(ben))
+        assertNull(ben.send("""{"type":"setLook"}"""))
+        assertNull(anna.look(ben))
+    }
+
+    @Test
+    fun `a look stays for the rematch and goes with the game or the member`() {
+        val lobbyId = world.lobby("TEST", anna, ben)
+        anna.chooseLook(1, 2)
+        ben.chooseLook(3, 4)
+        world.start(anna, ben)
+        assertEquals("WRONG_PHASE", ben.chooseLook(5, 5))
+        anna.game("""{"t":"finish"}""")
+        assertNull(ben.chooseLook(6, 7))
+        anna.rematch()
+        ben.rematch()
+        world.pass(3_200)
+        assertEquals("RUNNING", anna.phase)
+        assertEquals(listOf(1 to 2, 6 to 7), listOf(anna, ben).map { anna.look(it) })
+        anna.game("""{"t":"finish"}""")
+        anna.send("""{"type":"toLobby"}""")
+        ben.send("""{"type":"leaveLobby"}""")
+        ben.join(lobbyId)
+        assertNull(anna.look(ben))
+        assertEquals(1 to 2, anna.look(anna))
+        anna.send("""{"type":"setGame","gameId":"BIG"}""")
+        assertNull(anna.look(anna))
+    }
+
     // ── Rematch ──
 
     private fun LivePlayer.rematch() = send("""{"type":"rematch"}""")
@@ -869,6 +921,7 @@ class LiveLobbyTest {
             """{"type":"joinLobby","lobbyId":"$id"}""", """{"type":"setVisibility","visibility":"FRIENDS"}""",
             """{"type":"setGame","gameId":"TEST"}""", """{"type":"setSettings","settings":{"a":"b"}}""",
             """{"type":"assignTeam","userId":"$id"}""", """{"type":"setReady","ready":true}""", """{"type":"setRole","role":"PLAYER"}""",
+            """{"type":"setLook","model":3,"paint":7}""",
             """{"type":"invite","userId":"$id"}""", """{"type":"answerInvite","lobbyId":"$id","accept":true}""",
             """{"type":"kick","userId":"$id"}""", """{"type":"voteKick","userId":"$id","vote":true}""", """{"type":"joinMatch","join":true}""", """{"type":"game","payload":{"t":"x"}}""",
         )

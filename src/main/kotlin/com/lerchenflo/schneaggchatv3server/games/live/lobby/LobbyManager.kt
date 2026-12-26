@@ -203,6 +203,7 @@ class LobbyManager(
                 is ClientFrame.AssignTeam -> change(userId) { assignTeam(userId, frame.userId, frame.team) }
                 is ClientFrame.ShuffleTeams -> change(userId) { shuffleTeams(userId) }
                 is ClientFrame.SetReady -> change(userId) { setReady(userId, frame.ready) }
+                is ClientFrame.SetLook -> change(userId) { setLook(userId, frame.look) }
                 is ClientFrame.SetRole -> change(userId) { setRole(userId, frame.role) }
                 is ClientFrame.SuggestGame -> change(userId) { suggest(userId, frame.gameId?.let { game(it, connection).gameId }) }
                 is ClientFrame.Chat -> chat(lobbyOf(userId), userId, frame.text)

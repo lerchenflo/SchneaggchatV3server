@@ -1,9 +1,10 @@
 package com.lerchenflo.schneaggchatv3server.games.live.engine
 
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.PlayerLook
 import org.bson.types.ObjectId
 
-data class LobbyPlayer(val userId: ObjectId, val team: Int?)
+data class LobbyPlayer(val userId: ObjectId, val team: Int?, val look: PlayerLook? = null)
 
 /** One game of the catalog. Every Spring bean of this type is offered in the lobbies. */
 interface LiveGameDefinition {
