@@ -23,6 +23,7 @@ class BlackjackLiveDefinition : LiveGameDefinition {
 
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
+    internal var newShoe: (Random) -> BlackjackShoe = { BlackjackShoe(it) }
 
     private val specs = listOf(
         SettingSpec.choice("rounds", listOf("5", "10", "20"), "10", resetsReady = true),
@@ -43,6 +44,7 @@ class BlackjackLiveDefinition : LiveGameDefinition {
             playerIds = players.map { it.userId }.shuffled(random),
             rounds = number("rounds"),
             moveMillis = number("moveSeconds") * 1000L,
+            shoe = newShoe(random),
             random = random,
             now = now,
         )

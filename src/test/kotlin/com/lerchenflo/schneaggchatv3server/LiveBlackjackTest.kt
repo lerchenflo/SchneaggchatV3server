@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.blackjack.BlackjackLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.blackjack.BlackjackMove
+import com.lerchenflo.schneaggchatv3server.games.live.blackjack.BlackjackShoe
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
@@ -138,6 +139,27 @@ class LiveBlackjackTest {
         println("BLACKJACK bets of the computer: ${bets.groupingBy { it }.eachCount().toSortedMap()}, chips ${end.get("places").toList().map { it.int("chips") }}")
         assertTrue(bets.all { it in 10..400 } && bets.toSet().size > 3)
         checkSecrets(listOf(anna))
+    }
+
+    /** The same cards and moves as in scripts/docker-test/stacked-cards/README.md. */
+    @Test
+    fun `four hands from splits, insurance with and without a blackjack of the bank, own blackjack and a double`() {
+        definition.newShoe = { BlackjackShoe(it, stacked = "8 6 8 10 8 3 8 10 2 9 10 9 7 10 A 9 8 10 A 10 K A 5 K 10 6 5 5 10 10 10".split(' ')) }
+        startMatch(1)
+        fun result(moves: List<String>, insures: Boolean = false): Int {
+            anna.bet(100)
+            world.pass(100)
+            if (insures) assertNull(anna.insure(true))
+            world.pass(100)
+            moves.forEach { assertNull(anna.move(it), it) }
+            repeat(100) { if (state.text("phase") != "ROUND_DONE") world.pass(100) }
+            return state.seatOf(anna).int("gained").also { world.pass(5_100) }
+        }
+        assertEquals(400, result(listOf("SPLIT", "SPLIT", "SPLIT", "HIT", "STAND", "STAND", "STAND", "HIT", "STAND")))
+        assertEquals(-50, result(listOf("STAND"), insures = true))
+        assertEquals(0, result(emptyList(), insures = true))
+        assertEquals(150, result(emptyList()))
+        assertEquals(200, result(listOf("DOUBLE")))
     }
 
     @Test

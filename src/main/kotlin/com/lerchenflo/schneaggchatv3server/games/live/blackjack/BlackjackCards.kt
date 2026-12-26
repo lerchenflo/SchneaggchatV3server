@@ -28,8 +28,8 @@ fun List<BlackjackCard>.handValue(): HandValue {
 
 fun List<BlackjackCard>.isTwoCardBlackjack(): Boolean = size == 2 && handValue().value == BEST_VALUE
 
-/** Six decks. Its order never leaves the server. */
-class BlackjackShoe(private val random: Random) {
+/** Six decks. Its order never leaves the server. [stacked]: ranks that come first, only for tests. */
+class BlackjackShoe(private val random: Random, stacked: List<String> = emptyList()) {
     private val cards = ArrayDeque<Pair<BlackjackSuit, String>>()
     private var lastId = 0
 
@@ -38,6 +38,7 @@ class BlackjackShoe(private val random: Random) {
 
     init {
         shuffle()
+        cards.addAll(0, stacked.map { BlackjackSuit.SPADES to it })
     }
 
     /** True: there was too little left for another round. */

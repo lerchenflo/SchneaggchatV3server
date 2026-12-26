@@ -24,12 +24,12 @@ class BlackjackMatch(
     playerIds: List<ObjectId>,
     private val rounds: Int,
     private val moveMillis: Long,
+    private val shoe: BlackjackShoe,
     private val random: Random,
     private val now: () -> Long,
 ) : LiveGame {
 
     private val seats = playerIds.mapIndexed(::BlackjackSeat)
-    private val shoe = BlackjackShoe(random)
     private var isShuffled = true
     private val bank = mutableListOf<BlackjackCard>()
     private var isBankOpen = false
