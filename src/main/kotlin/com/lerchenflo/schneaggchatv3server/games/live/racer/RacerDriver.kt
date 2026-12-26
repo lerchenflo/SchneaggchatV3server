@@ -52,22 +52,22 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     }
 
     /** Meters that don't fit the speed, for clocks that don't agree. They come back slowly: many small steps are no shortcut. */
-    class Spare {
-        private var left = MOST_SPARE
+    class Spare(private val most: Double) {
+        private var left = most
 
         /** False: more than is left. */
         fun use(metres: Double, seconds: Double): Boolean {
-            val spare = minOf(MOST_SPARE, left + SPARE_PER_SECOND * seconds)
+            val spare = minOf(most, left + SPARE_PER_SECOND * seconds)
             if (metres > spare) return false
             left = spare - metres.coerceAtLeast(0.0)
             return true
         }
     }
 
-    val spareAhead = Spare()
+    val spareAhead = Spare(MOST_AHEAD)
 
     /** Nobody can stand still or drive back, or a race would never end. */
-    val spareBehind = Spare()
+    val spareBehind = Spare(MOST_BEHIND)
 
     fun moveTo(next: CarState, millis: Long) {
         state = next
@@ -139,7 +139,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     private companion object {
         const val LONGEST_GUESS_MS = 600L
         const val LOOK_MS = 20L
-        const val MOST_SPARE = 6.0
+        const val MOST_AHEAD = 6.0
+
+        /** After a lost connection the phone goes on from a place that is as old as the way of the frame took: at full speed up to 16 m. */
+        const val MOST_BEHIND = 20.0
         const val SPARE_PER_SECOND = 1.0
 
         /** The phone and the server don't see quite the same place. */

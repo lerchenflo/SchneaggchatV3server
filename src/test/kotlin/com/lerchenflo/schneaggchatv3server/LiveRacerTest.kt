@@ -352,12 +352,12 @@ class LiveRacerTest {
         race(""""kilometers":"3"""", anna)
         world.pass(4_500)
         var place = anna.games("start").single().get("drivers").get(0).get("place").doubleValue()
-        val answers = (1..20).map { number ->
+        val answers = (1..40).map { number ->
             world.pass(100)
             place -= 1
             anna.drive(number, place)
         }
-        assertTrue("BAD_DRIVE" in answers.take(5), "$answers")
+        assertTrue("BAD_DRIVE" in answers.take(12), "$answers")
     }
 
     @Test
