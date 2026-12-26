@@ -11,7 +11,7 @@ enum class JassBotLevel { EASY, MEDIUM, HARD }
  * plays the round to its end and takes what was best on average. That is slow, so it must not run under a lock.
  */
 class JassBrain(private val level: JassBotLevel, private val random: Random, private val tactics: JassTactics = JassTactics()) {
-    private val agent by lazy(LazyThreadSafetyMode.NONE) { JassAgent() }
+    private val agent by lazy(LazyThreadSafetyMode.NONE) { JassAgent(random) }
 
     /** Null: push to the partner. */
     fun chooseCall(round: JassRound): JassCall? {

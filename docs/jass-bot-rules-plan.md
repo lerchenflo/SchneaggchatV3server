@@ -24,6 +24,11 @@ Medium and hard computer players play together like people who know Jass. Source
 | 11 | Night training 24 to 25 December | Today's net grown to 2.4 MB, more varied partners, 6 cores with rests; the better net of the two stays | user | 2026-12-24 |
 | 12 | Training code after Jass and Tarock are finished | The code in the test folder goes into git, the two Gradle commands leave `build.gradle.kts`; a note says how to start a training | user | 2026-12-24 |
 | 13 | Result of the night training | The grown net stays: 19.8 million rounds, +3.5 ±0.7 points a round against the one before (Trump +2.7, Bock +4.6, Geiss +2.9, Slalom +3.0, Steigern for three +11.0, for five +4.7), with a medium partner +1.3 ±1.2, with an easy one +1.6 ±1.1, against the old simulating hard bot +24.28 ±2.94 | arena | 2026-12-25 |
+| 14 | Basic rules for hard (user, after playing against it) | On top of the net (`JassCustom`): four Sau and trump rules always count, the others only while they cost up to 3 points by the bot's own guess. Always following all of them would cost about 5 points a round | arena | 2026-12-26 |
+| 15 | Rules of the professional (Föns, Blick) go before our own where they differ | Draws trumps only with strong cards to play afterwards; doesn't lead the suit the partner threw away first | user | 2026-12-26 |
+| 16 | "Huambringa" | The last player brings the Sau home when the 10 isn't enough. Never holding it back for a lower card, that costs points | user | 2026-12-26 |
+| 17 | Thinking about the last cards | Allowed for hard: last 3 cards in Jass, last 5 in Tarock, 40 possible deals, at most 0.1 s. Changes decision 7 for these moves only | user | 2026-12-26 |
+| 18 | Training the rules into the net | No: fixed rules work at once, can be tested and changed one by one | user | 2026-12-26 |
 
 ## Rules
 1. **Lead back**: the partner led a low card of a suit and the best card of that suit fell in the trick. The partner probably holds the best one now: lead that suit.
