@@ -137,7 +137,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     }
 
     private fun moodOf(vehicle: Vehicle): Mood {
-        val isHeavy = vehicle.kind == VehicleKind.TRUCK || vehicle.kind == VehicleKind.COACH
+        val isHeavy = vehicle.kind == VehicleKind.TRUCK || vehicle.kind == VehicleKind.COACH || vehicle.kind == VehicleKind.CAR_WITH_TRAILER
         return when {
             random.chance(GRUMPY) -> Mood.GRUMPY
             random.chance(if (isHeavy) HEAVY_MAKES_ROOM else MAKES_ROOM) -> Mood.MAKES_ROOM
@@ -260,7 +260,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
             row.nextGap = minOf(row.nextGap, FIRST_IN_JAM_GAP)
             return null
         }
-        val kind = if (row.lane == 0) VehicleKind.SMALL_CAR else ROLLING.random(random)
+        val kind = kindFor(row.lane)
         row.nextGap = kind.length / 2 + ROLLING.maxOf { it.length } / 2 + random.nextDouble(JAM_LEAST_GAP, JAM_MOST_GAP)
         val aside = RacerJams.asideIn(row.lane, kind).let { Aside(millis - ASIDE_MS, from = it, to = it) }
         val hasHazards = horizon - jam.from < HAZARDS_AT_END || random.chance(HAZARDS_INSIDE)
@@ -296,11 +296,22 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         return if (isEndless) ENDLESS_START * (1 - ENDLESS_DENSER * share) else 1 - DENSER * share
     }
 
+    /** Only small cars next to the middle of the road. */
+    private fun kindFor(lane: Int): VehicleKind = when {
+        lane == 0 -> VehicleKind.SMALL_CAR
+        random.chance(WITH_TRAILER) -> VehicleKind.CAR_WITH_TRAILER
+        else -> ROLLING.random(random)
+    }
+
     /** Null: there is no room for it now. */
     private fun spawn(row: Row, place: Double, millis: Long, openSeconds: Int = 0): Vehicle? {
-        val kind = if (row.lane == 0) VehicleKind.SMALL_CAR else ROLLING.random(random)
+        val kind = kindFor(row.lane)
         val range = (if (row.isOncoming) ONCOMING_SPEEDS else OWN_SPEEDS)[row.lane]
-        val most = if (kind == VehicleKind.TRUCK || kind == VehicleKind.COACH) minOf(range.endInclusive, HEAVY_SPEED) else range.endInclusive
+        val most = when (kind) {
+            VehicleKind.TRUCK, VehicleKind.COACH -> minOf(range.endInclusive, HEAVY_SPEED)
+            VehicleKind.CAR_WITH_TRAILER -> minOf(range.endInclusive, TRAILER_SPEED)
+            else -> range.endInclusive
+        }
         val wanted = (range.start + random.nextDouble() * (most - range.start).coerceAtLeast(0.0)) * KMH
         val nearest = inLane(row.isOncoming, row.lane, millis).minByOrNull { place - it.placeAt(millis) }
         // Whoever drives behind the other one must not catch up while somebody sees it
@@ -452,6 +463,10 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         private val OWN_SPEEDS = listOf(85.0..110.0, 70.0..95.0, 50.0..75.0)
         private val ONCOMING_SPEEDS = listOf(90.0..110.0, 80.0..100.0, 70.0..85.0)
         private const val HEAVY_SPEED = 85.0
+        private const val TRAILER_SPEED = 80.0
+
+        /** Of those outside of the lane next to the middle, about 1 in 12 of all. */
+        private const val WITH_TRAILER = 0.125
         private const val MEET_SECONDS = 25.0
 
         const val WALL_GAP = 18.0

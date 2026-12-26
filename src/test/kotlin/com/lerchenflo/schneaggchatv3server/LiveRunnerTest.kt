@@ -44,6 +44,7 @@ class LiveRunnerTest {
 
     private fun startMatch(vararg players: LivePlayer = arrayOf(anna, ben, cleo), settings: String = "{}") {
         lobbyId = world.lobby("RUNNER_LIVE", *players)
+        anna.send("""{"type":"setSettings","settings":{"botCount":"0"}}""")
         anna.send("""{"type":"setSettings","settings":$settings}""")
         watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
         world.start(*players)

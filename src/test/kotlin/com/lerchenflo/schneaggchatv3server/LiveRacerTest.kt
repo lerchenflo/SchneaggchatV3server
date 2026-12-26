@@ -234,6 +234,7 @@ class LiveRacerTest {
 
     private fun race(settings: String, vararg players: LivePlayer): List<Phone> {
         world.lobby("RACER_LIVE", *players)
+        assertNull(players.first().send("""{"type":"setSettings","settings":{"botCount":"0"}}"""))
         assertNull(players.first().send("""{"type":"setSettings","settings":{$settings}}"""))
         world.start(*players)
         return players.mapIndexed { index, player -> Phone(player, world, "LAST_DRIVER" in settings, index + 1) }
@@ -488,7 +489,7 @@ class LiveRacerTest {
             val world = LiveWorld(game).also { game.now = { it.time } }
             val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
             world.lobby("RACER_LIVE", anna, ben)
-            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode"}}"""))
+            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode","botCount":"0"}}"""))
             world.start(anna, ben)
             val startsAt = anna.games("start").last().get("startsAt").longValue()
             val vehicles = HashMap<Int, Vehicle>()

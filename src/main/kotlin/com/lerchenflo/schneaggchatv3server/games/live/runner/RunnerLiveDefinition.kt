@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.runner
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BOT_COUNT_SETTING
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
@@ -29,11 +30,11 @@ class RunnerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("seconds", listOf("90", "120", "180"), "120", resetsReady = true),
         SettingSpec.choice("speed", RunnerSpeed.entries.map { it.name }, RunnerSpeed.NORMAL.name, resetsReady = true),
         SettingSpec.bool("items", true, resetsReady = true),
-        botCountSetting(maxPlayers),
+        botCountSetting(maxPlayers, default = 3),
         joinRunningSetting(),
     )
 
-    override fun partySettings(players: Int): Map<String, Any> = emptyMap()
+    override fun partySettings(players: Int): Map<String, Any> = mapOf(BOT_COUNT_SETTING to "0")
 
     override fun settings(): List<SettingSpec> = specs
 
