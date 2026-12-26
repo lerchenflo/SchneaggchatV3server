@@ -105,6 +105,9 @@ class LiveRunnerPhonesTest {
             val near = objects.values.filter { it.at < distance + 90 }
             val coins = mutableListOf<Int>()
             body.advance(now, near).forEach { contact ->
+                // The one before may have cost the last life
+                readFrames()
+                if (isOut) return
                 val at = startsAt + contact.at
                 when (contact.kind) {
                     ContactKind.CRASH -> if (at >= protectedUntil) crash(contact.what, at)
