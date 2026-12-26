@@ -54,6 +54,8 @@ internal class ElementsTrial(private val level: ElementsLevel) {
 
     val millis: Double get() = steps * ELEMENTS_STEP_MILLIS
 
+    fun placeOf(element: ElementsElement): Pair<Double, Double> = figures.single { it.element == element }.body.let { it.x to it.y }
+
     fun step(proof: ElementsProof) {
         val inputs = figures.associateWith { proof.inputAt(it.element, steps) }
         steps++
@@ -108,6 +110,21 @@ internal class ElementsPhone(private val player: LivePlayer, private val isSlow:
     /** Codes of refused frames. */
     val refusals = mutableListOf<String>()
 
+    private val places = mutableListOf<Pair<Double, Double>>()
+
+    /** The first step in which the figure is somewhere else than without a net, or null. */
+    fun firstDifference(proof: ElementsProof): Pair<Int, String>? {
+        val trial = ElementsTrial(level)
+        for ((step, place) in places.withIndex()) {
+            trial.step(proof)
+            val planned = trial.placeOf(figure.element)
+            if (abs(place.first - planned.first) + abs(place.second - planned.second) > 0.6) {
+                return step to "step $step ${figure.element} at %.2f/%.2f instead of %.2f/%.2f".format(place.first, place.second, planned.first, planned.second)
+            }
+        }
+        return null
+    }
+
     val whereItEnded: String get() {
         val boxes = world.boxes.joinToString("") { " ${it.start.id} %.2f/%.2f".format(it.body.x, it.body.y) }
         return "${figure.element}${if (isDead) " died" else ""} step $steps at %.2f/%.2f, its boxes:".format(figure.body.x, figure.body.y) + boxes
@@ -157,6 +174,7 @@ internal class ElementsPhone(private val player: LivePlayer, private val isSlow:
         val start = level.starts.single { it.element == element }
         figure = ElementsFigure(element).apply { placeAt(start.x, start.y) }
         steps = 0
+        places.clear()
         isRunning = true
         isInDoor = false
         isDead = false
@@ -177,6 +195,7 @@ internal class ElementsPhone(private val player: LivePlayer, private val isSlow:
         world.boxes.forEach { moveBox(it, at) }
         val xBefore = figure.body.x
         figure.step(world, input)
+        places += figure.body.x to figure.body.y
         figure.body.stoppedBy?.let(world::boxOf)?.takeIf { input.direction != 0 }?.let { box ->
             pushed = box
             pushedAt = at

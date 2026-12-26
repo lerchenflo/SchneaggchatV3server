@@ -506,7 +506,7 @@ class LiveElementsTest {
             do { val moved = phones.map { it.stepUntil(world.time) } } while (moved.any { it })
             world.pass(100)
         }
-        return Playthrough(viewer.games("levelEnd").map { it.number("stars") }, viewer.games("died"), phones.flatMap { it.refusals }, phones.joinToString { it.whereItEnded })
+        return Playthrough(viewer.games("levelEnd").map { it.number("stars") }, viewer.games("died"), phones.flatMap { it.refusals }, phones.joinToString { it.whereItEnded } + " | differences: " + phones.mapNotNull { it.firstDifference(proofs.last()) }.sortedBy { it.first }.joinToString { it.second })
             .also { (team + viewer).forEach { player -> player.send("""{"type":"leaveLobby"}""") } }
     }
 
