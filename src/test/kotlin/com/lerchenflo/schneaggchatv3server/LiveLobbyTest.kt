@@ -16,9 +16,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ClientFrameParser
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LiveRefusal
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.SchneaggIoLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.model.Game
-import com.lerchenflo.schneaggchatv3server.util.AppLogLevel
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
@@ -482,23 +483,28 @@ class LiveLobbyTest {
         verify(exactly = 0) { world.results.write(any()) }
     }
 
-    private fun slowTickLogs() = AppLogger.drain(Int.MAX_VALUE).filter { it.tag == "live_tick_slow" }.map { it.level }
+    /** Counts the calls and does not read the queue: Spring contexts that other tests left running empty it every second. */
+    private fun assertSlowTickLogs(count: Int) = verify(exactly = count) { AppLogger.warn(any(), any(), "live_tick_slow", any()) }
 
     @Test
     fun `a slow tick is in the log, once a minute`() {
         world.lobby("TEST", anna, ben)
         world.start(anna, ben)
-        slowTickLogs()
-        world.pass(500)
-        assertEquals(emptyList(), slowTickLogs())
-        game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
-        world.pass(500)
-        assertEquals(listOf(AppLogLevel.WARN), slowTickLogs())
-        game.tickTakes = 0
-        world.pass(RunningMatch.SLOW_TICK_LOG_PAUSE_MS)
-        game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
-        world.pass(200)
-        assertEquals(1, slowTickLogs().size)
+        mockkObject(AppLogger)
+        try {
+            world.pass(500)
+            assertSlowTickLogs(0)
+            game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
+            world.pass(500)
+            assertSlowTickLogs(1)
+            game.tickTakes = 0
+            world.pass(RunningMatch.SLOW_TICK_LOG_PAUSE_MS)
+            game.tickTakes = RunningMatch.SLOW_TICK_MS + 5
+            world.pass(200)
+            assertSlowTickLogs(2)
+        } finally {
+            unmockkObject(AppLogger)
+        }
     }
 
     @Test
