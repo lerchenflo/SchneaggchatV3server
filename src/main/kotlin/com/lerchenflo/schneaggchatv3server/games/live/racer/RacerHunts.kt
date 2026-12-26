@@ -18,12 +18,12 @@ class RacerHunts(private val random: Random, private val isBot: (ObjectId) -> Bo
         fun distance(other: RacerDriver) = abs(other.stateAt(millis).place - hunter.stateAt(millis).place)
         val near = drivers.filter { it !== hunter && it.isDriving && distance(it) < REACH }.sortedWith(compareBy<RacerDriver> { isBot(it.id) }.thenBy { distance(it) })
         val prey = near.find { huntOf[it.id]?.hunter == hunter.id } ?: near.find { it.id !in huntOf && millis >= (calmUntil[it.id] ?: FIRST_CALM_MS) }
-        if (prey == null) return near.firstOrNull { !isBot(it.id) }?.let { Prey(it.stateAt(millis), isCalm = true) }
+        if (prey == null) return near.firstOrNull { !isBot(it.id) }?.let { Prey(it.carAt(millis), isCalm = true) }
         if (huntOf[prey.id] == null) {
-            if (distance(prey) > HUNT_FROM) return Prey(prey.stateAt(millis), isCalm = true)
+            if (distance(prey) > HUNT_FROM) return Prey(prey.carAt(millis), isCalm = true)
             huntOf[prey.id] = Hunt(hunter.id, millis + LONGEST_MS)
         }
-        return Prey(prey.stateAt(millis), isCalm = false)
+        return Prey(prey.carAt(millis), isCalm = false)
     }
 
     fun rammed(prey: RacerDriver, millis: Long) {

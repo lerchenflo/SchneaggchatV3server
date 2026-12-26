@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
@@ -12,6 +13,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
+import com.lerchenflo.schneaggchatv3server.games.live.racer.carLength
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.util.Json
@@ -29,18 +31,18 @@ class LiveRacerTest {
     private class Drive(val seconds: Double, val metres: Double, val hits: List<HitKind>)
 
     /** A middling driver alone, for five kilometers or until an oncoming car. */
-    private fun driveAlone(seed: Int, gap: Double, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
+    private fun driveAlone(seed: Int, gap: Double, length: Double = carLength(0), look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
         val random = Random(seed)
         val flow = RacerFlow(gap, random).also { it.fill() }
-        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0))
-        val driver = RacerBot(RacerSkill.MIDDLING, random)
+        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), length)
+        val driver = RacerBot(length, RacerSkill.MIDDLING, random)
         val hits = mutableListOf<HitKind>()
         var millis = 0L
         while (car.state.place < 5_000 && HitKind.HEAD_ON !in hits && millis < 300_000) {
             millis += 50
             car.controls = driver.decide(millis, car.state, flow.vehicles)
             hits += car.advance(millis, flow.vehicles).hits.map { it.kind }
-            flow.advance(millis, car.state.place, car.state.place, listOf(car.state))
+            flow.advance(millis, car.state.place, car.state.place, listOf(CarOnRoad(car.state, length)))
             look(millis, flow, car.state)
         }
         return Drive(millis / 1000.0, car.state.place, hits)
@@ -118,7 +120,8 @@ class LiveRacerTest {
         private val onTheWay = ArrayDeque<Sent>()
         private val receivedUntil = ArrayDeque<Pair<Long, Int>>()
         private val vehicles = HashMap<Int, Vehicle>()
-        private val driver = RacerBot(RacerSkill.MIDDLING, Random(seed))
+        private val driver by lazy { RacerBot(length, RacerSkill.MIDDLING, Random(seed)) }
+        private var length = carLength(0)
         private var car: RacerCar? = null
         private var read = 0
         private var number = 0
@@ -182,6 +185,7 @@ class LiveRacerTest {
                     frame.get("epoch")?.let { epoch = it.intValue() }
                     val me = frame.get("drivers").toList().find { it.get("userId").stringValue() == player.hex } ?: return
                     number = me.get("lastNumber").intValue()
+                    length = carLength(me.get("model").intValue())
                     place(me, maxOf(0, world.time - startsAt))
                 }
                 "traffic", "changed" -> frame.get("vehicles").forEach(::keep)
@@ -201,7 +205,7 @@ class LiveRacerTest {
 
         private fun place(at: JsonNode, millis: Long) {
             val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0)
-            car?.putTo(state, millis) ?: run { car = RacerCar(state, millis, isPaceRising) }
+            car?.putTo(state, millis) ?: run { car = RacerCar(state, length, millis, isPaceRising) }
         }
 
         private fun keep(node: JsonNode) {
@@ -221,6 +225,73 @@ class LiveRacerTest {
         assertEquals(mapOf(anna.hex to (0 to 0), ben.hex to (4 to 12)), cars)
         assertNull(anna.game("""{"t":"car","model":2,"paint":3}"""))
         assertEquals(2, viewer.games("car").single().get("model").intValue())
+    }
+
+    @Test
+    fun `whole races are as good to drive with the van and the tractor`() {
+        for (model in listOf(5, 6)) {
+            val drives = (1..40).map { driveAlone(it, TrafficDensity.NORMAL.gap, carLength(model)) }
+            println("RACER model $model: 5 km in ${drives.map { it.seconds }.sorted()[20]} s, ${drives.sumOf { drive -> drive.hits.count { it == HitKind.REAR } } / 40.0} crashes")
+            assertTrue(drives.count { it.metres >= 5_000 } >= 37, "$model")
+            assertTrue(drives.map { it.seconds }.sorted()[20] in 100.0..117.0, "$model")
+        }
+    }
+
+    @Test
+    fun `a vehicle brakes behind a van earlier than behind a tractor`() {
+        val flow = RacerFlow(TrafficDensity.LIGHT.gap, Random(1)).also { it.fill() }
+        val vehicle = flow.vehicles.filter { !it.isOncoming && it.lane == 2 }.minBy { it.place }
+        // 15 m to a car of middle length, where a vehicle that is 5 m/s faster begins to brake
+        val ahead = CarState(laneX(2), vehicle.place + 15 + (4.75 + vehicle.kind.length) / 2, vehicle.speed - 5, 0.0)
+        fun brakes(model: Int) = RacerFlow(TrafficDensity.LIGHT.gap, Random(1)).also { it.fill() }
+            .advance(0, 0.0, 0.0, listOf(CarOnRoad(ahead, carLength(model)))).changed.any { it.id == vehicle.id && it.speed < vehicle.speed }
+        assertEquals(true to false, brakes(5) to brakes(6))
+    }
+
+    /** Eight of the same car, all with silent phones: they roll on side by side and behind each other. */
+    @Test
+    fun `eight vans fit the start and none touches another`() {
+        val people = (1..8).map { world.player("p$it") }
+        world.lobby("RACER_LIVE", *people.toTypedArray())
+        people.forEach { assertNull(it.send("""{"type":"setLook","model":5,"paint":8}""")) }
+        world.start(*people.toTypedArray())
+        val drivers = people.first().games("start").single().get("drivers").toList()
+        assertEquals(setOf(5 to 8), drivers.map { it.get("model").intValue() to it.get("paint").intValue() }.toSet())
+        for ((_, row) in drivers.groupBy { it.get("x").doubleValue() }) {
+            row.map { it.get("place").doubleValue() }.sorted().zipWithNext { one, next -> assertTrue(next - one - carLength(5) >= 2.5, "$one $next") }
+        }
+        world.pass(7_000)
+        assertEquals(emptyList(), people.first().games("ram"))
+        val places = people.first().games("start").single().get("vehicles").toList().filter { !it.get("isOncoming").booleanValue() }.map { it.get("place").doubleValue() }
+        assertTrue(places.min() > 60, "$places")
+    }
+
+    @Test
+    fun `the server rams two drivers by the length of their cars`() {
+        fun ramsWith(model: Int): Int {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val people = (1..4).map { world.player("p$it") }
+            world.lobby("RACER_LIVE", *people.toTypedArray())
+            people.forEach { assertNull(it.send("""{"type":"setLook","model":$model,"paint":0}""")) }
+            world.start(*people.toTypedArray())
+            val start = people.first().games("start").single()
+            world.pass(start.get("startsAt").longValue() + 100 - world.time)
+            // The first and the fourth on the grid start in the same lane
+            val grid = start.get("drivers").toList().map { driver -> people.single { it.hex == driver.get("userId").stringValue() } }
+            val (front, behind) = grid.first() to grid.last()
+            for (number in 1..14) {
+                val place = number * MIN_SPEED * 0.1
+                assertNull(front.drive(number, place, at = world.time))
+                // Comes closer, up to 5 m from middle to middle
+                val distance = maxOf(5.0, 9.0 - number * 0.4)
+                assertNull(behind.drive(number, place - distance, speed = MIN_SPEED + 4, at = world.time))
+                world.pass(100)
+            }
+            return front.games("ram").count { ram -> setOf(front.hex, behind.hex) == listOf("fromId", "toId").map { ram.get(it).stringValue() }.toSet() }
+        }
+        assertTrue(ramsWith(5) > 0, "vans touch at 6 m")
+        assertEquals(0, ramsWith(6), "tractors only at 3.5 m")
     }
 
     private fun race(settings: String, vararg players: LivePlayer): List<Phone> {

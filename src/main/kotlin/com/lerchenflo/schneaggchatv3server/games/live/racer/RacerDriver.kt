@@ -3,6 +3,9 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
+/** A driver's car as everybody else on the road sees it. */
+class CarOnRoad(val state: CarState, val length: Double)
+
 /** Somebody in the race, as the server knows them. Times in milliseconds since the start of the race. */
 class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean, lives: Int?) {
     val hex: String = id.toHexString()
@@ -32,8 +35,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     private var snapshotPlace = 0.0
     private var snapshotAt: Long? = null
 
+    /** Stays the same from the start on. */
     var model = 0
     var paint = 0
+    val length: Double get() = carLength(model)
 
     var boostFill = 0.0
     var boostUntil = 0L
@@ -58,6 +63,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     fun stateAt(millis: Long): CarState = ((millis - stateAt).coerceIn(0, LONGEST_GUESS_MS) / 1000.0).let {
         state.copy(x = (state.x + state.sideways * it).coerceIn(-RAIL_X, RAIL_X), place = state.place + state.speed * it)
     }
+
+    fun carAt(millis: Long) = CarOnRoad(stateAt(millis), length)
 
     /** Meters that don't fit the speed, for clocks that don't agree. They come back slowly: many small steps are no shortcut. */
     class Spare {
@@ -100,7 +107,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         return true
     }
 
-    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), millis, isPaceRising).also {
+    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), length, millis, isPaceRising).also {
         car = it
         moveTo(it.state, millis)
         epoch++
@@ -130,7 +137,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
             val x = from.x + (next.x - from.x) * share
             val place = from.place + (next.place - from.place) * share
             for (vehicle in vehicles) {
-                if (!isLevel(place, vehicle, at)) {
+                if (!isLevel(place, length, vehicle, at)) {
                     passing.remove(vehicle.id)?.let { passed(vehicle, it, next.speed) }
                     continue
                 }

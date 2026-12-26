@@ -31,7 +31,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 | `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `RAIL` without |
 | `horn` | `at` | light horn, as often as one likes. The app leaves 200 ms between two, the server drops more than 5 in a second without an answer |
 | `boost` | `at` | uses the full boost |
-| `car` | `model`, `paint` | what the own car looks like, numbers from 0 to 99, only before `startsAt`; the server only passes them on. Whoever chose a look in the lobby (`setLook`) already starts with it |
+| `car` | `model`, `paint` | what the own car looks like, numbers from 0 to 99, only before `startsAt`; `model` also decides the length of the car, `paint` is only passed on. Whoever chose a look in the lobby (`setLook`) already starts with it |
 
 ## Server -> client
 
@@ -67,6 +67,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 ## Rules
 
 - **Speed:** 80 to 240 km/h, with a boost up to 290. The numbers are in `RacerPhysics.kt`.
+- **Length of a car:** every driver's car is as long as its `model` looks: 0 sports car 4.45 m, 1 convertible 4.01, 2 estate 4.48, 3 off-roader 4.55, 4 pickup 4.95, 5 big van 6.0, 6 tractor 3.5, higher numbers start again from 0 (`carLength` in `RacerPhysics.kt`, user 2026-12-26). It counts for hits, close passes, rams and for how far everybody stays away. All are 1.85 m wide.
 - **Lowest speed in LAST_DRIVER:** rises by 20 km/h a minute, the same for everybody, from 80 km/h at `startsAt` to 200 km/h (`lowestSpeed` in `RacerPhysics.kt`; the app creates its `RacerCar` with `isPaceRising = true`). Wherever these rules say "down to 80", it is down to the lowest speed of that moment.
 - **Traffic:** the server sends it about 900 m ahead of the first driver, and a vehicle is forgotten 150 m behind the last one. Own side 50 to 110 km/h, the slower the farther to the right; oncoming 70 to 110 km/h. Vehicles never drive into each other, and one that comes up behind a driver brakes. Denser with the distance of the first driver, in LAST_DRIVER lighter at the start and much denser later. With a middling driver such a race takes about 2 to 3 minutes.
 - **Mostly a way through:** three vehicles of the own side next to each other are avoided: when their speeds or braking would lead there within 8 s, the last one falls back. It still happens now and then in dense traffic, then one has to brake or use the other side (wanted, user 2026-12-26).

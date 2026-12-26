@@ -44,7 +44,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
     }
 
     /** [first] and [last]: places of the drivers. */
-    fun advance(millis: Long, first: Double, last: Double, cars: List<CarState>): News {
+    fun advance(millis: Long, first: Double, last: Double, cars: List<CarOnRoad>): News {
         all.values.removeAll { it.placeAt(millis) !in last - KEPT_BEHIND..first + GONE_AHEAD }
         sawHornAt.keys.retainAll(all.keys)
         val added = rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
@@ -67,7 +67,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
      * Vehicles in front of a driver at the light horn move over where there is room. Whoever saw one looks at the next only after a
      * pause, no matter from whom: hammering the light horn does not clear a lane.
      */
-    fun horn(driver: CarState, millis: Long, cars: List<CarState>): List<Vehicle> = all.values.filter {
+    fun horn(driver: CarState, millis: Long, cars: List<CarOnRoad>): List<Vehicle> = all.values.filter {
         val ahead = it.placeAt(millis) - driver.place
         !it.isOncoming && ahead in 0.0..HORN_REACH && overlap(it.xAt(millis) - driver.x, CAR_WIDTH, it.kind.width) > 0 &&
             millis >= (sawHornAt[it.id] ?: -HORN_PAUSE_MS) + HORN_PAUSE_MS
@@ -140,7 +140,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
     // ── On the way ──
 
     /** Brakes behind a slower vehicle or a driver. */
-    private fun follow(vehicle: Vehicle, millis: Long, cars: List<CarState>): Vehicle? {
+    private fun follow(vehicle: Vehicle, millis: Long, cars: List<CarOnRoad>): Vehicle? {
         val place = vehicle.placeAt(millis)
         val lanes = vehicle.lanesFrom(millis)
         val direction = if (vehicle.isOncoming) -1 else 1
@@ -150,15 +150,15 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
                 ahead - (other.kind.length + vehicle.kind.length) / 2 < KEPT_GAP + (vehicle.speed - other.speed) * BRAKE_SECONDS
         }.minOfOrNull { it.speed }
         val slowestCar = if (vehicle.isOncoming) null else cars.filter { car ->
-            val ahead = car.place - place
-            ahead > 0 && overlap(car.x - vehicle.xAt(millis), CAR_WIDTH, vehicle.kind.width) > -0.3 &&
-                ahead - (CAR_LENGTH + vehicle.kind.length) / 2 < KEPT_GAP + (vehicle.speed - car.speed) * BRAKE_SECONDS
-        }.minOfOrNull { it.speed - 1 }
+            val ahead = car.state.place - place
+            ahead > 0 && overlap(car.state.x - vehicle.xAt(millis), CAR_WIDTH, vehicle.kind.width) > -0.3 &&
+                ahead - (car.length + vehicle.kind.length) / 2 < KEPT_GAP + (vehicle.speed - car.state.speed) * BRAKE_SECONDS
+        }.minOfOrNull { it.state.speed - 1 }
         val most = listOfNotNull(slowestVehicle, slowestCar).minOrNull() ?: return null
         return if (vehicle.speed <= most + 0.1) null else anchored(vehicle, millis, speed = most)
     }
 
-    private fun moveOver(vehicle: Vehicle, millis: Long, at: Long, lasts: Long, cars: List<CarState>, isAllowed: (LaneChange) -> Boolean = { true }): Vehicle? {
+    private fun moveOver(vehicle: Vehicle, millis: Long, at: Long, lasts: Long, cars: List<CarOnRoad>, isAllowed: (LaneChange) -> Boolean = { true }): Vehicle? {
         val lanes = vehicle.lanesFrom(millis)
         if (vehicle.isOncoming || lanes.size > 1) return null
         val lane = lanes.single()
@@ -166,7 +166,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
         return change?.let { anchored(vehicle, millis, change = it) }
     }
 
-    private fun hasRoom(vehicle: Vehicle, change: LaneChange, millis: Long, cars: List<CarState>): Boolean {
+    private fun hasRoom(vehicle: Vehicle, change: LaneChange, millis: Long, cars: List<CarOnRoad>): Boolean {
         val lane = change.to
         val end = change.endsAt
         val isFree = inLane(vehicle.isOncoming, lane, millis).all { other ->
@@ -176,7 +176,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
             before * after > 0 && abs(before) > room && abs(after) > room
         }
         val isDriverBeside = cars.any { car ->
-            abs(car.x - laneX(lane)) < LANE_WIDTH && abs(car.place - vehicle.placeAt(millis)) < CAR_BESIDE + vehicle.kind.length / 2
+            abs(car.state.x - laneX(lane)) < LANE_WIDTH && abs(car.state.place - vehicle.placeAt(millis)) < CAR_BESIDE + (car.length + vehicle.kind.length) / 2
         }
         return isFree && !isDriverBeside && wallAt(vehicle, lane, millis, WALL_SOON_SECONDS) == null
     }
@@ -227,7 +227,7 @@ class RacerFlow(private val averageGap: Double, private val random: Random, priv
 
         private const val KEPT_GAP = 10.0
         private const val BRAKE_SECONDS = 1.0
-        private const val CAR_BESIDE = 14.0
+        private const val CAR_BESIDE = 12.0
         private const val CHANGES_PER_SECOND = 0.03
         private const val HORN_REACTION_MS = 400L
         private const val HORN_PAUSE_MS = 4_000L

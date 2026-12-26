@@ -16,6 +16,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TOP_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.carLength
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ram
 import org.junit.jupiter.api.Test
@@ -29,6 +30,10 @@ import kotlin.test.assertTrue
 
 /** The car of the street race (docs/live-racer-frames.md): pedals, steering, hits, close passes and rams. */
 class RacerCarTest {
+
+    private val sportsCar = carLength(0)
+    private val van = carLength(5)
+    private val tractor = carLength(6)
 
     @Test
     fun `put to the server's place a car keeps its boost, spin and protection, but not its push`() {
@@ -52,13 +57,13 @@ class RacerCarTest {
     fun `without a line the lowest speed rises, the same for everybody`() {
         assertEquals(listOf(80, 120, 160, 200, 200), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
         assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
-        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), startAt = 0, isPaceRising = true)
+        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), sportsCar, startAt = 0, isPaceRising = true)
         car.controls = Controls(hasBrake = true)
         car.advance(120_000, emptyList())
         assertEquals(120.0, car.state.speed / KMH, 0.1)
     }
 
-    private fun car(x: Double = laneX(1), speed: Double = MIN_SPEED) = RacerCar(CarState(x, 0.0, speed, 0.0))
+    private fun car(x: Double = laneX(1), speed: Double = MIN_SPEED, length: Double = sportsCar) = RacerCar(CarState(x, 0.0, speed, 0.0), length)
 
     private fun vehicle(place: Double, lane: Int = 1, isOncoming: Boolean = false, speed: Double = 60 * KMH, kind: VehicleKind = VehicleKind.SMALL_CAR, change: LaneChange? = null) =
         Vehicle(7, kind, isOncoming, lane, at = 0, place, speed, change, look = 0)
@@ -187,6 +192,7 @@ class RacerCarTest {
     fun `the one who steers harder pushes the other away, from behind the front car gets faster`() {
         val left = CarState(x = 2.0, place = 100.0, speed = 50.0, sideways = 5.0)
         val right = CarState(x = 3.7, place = 101.0, speed = 50.0, sideways = 0.0)
+        fun ram(own: CarState, other: CarState) = ram(own, sportsCar, other, sportsCar)
         val push = assertNotNull(ram(left, right))
         assertTrue(push.pushedSideways > 3 && push.ownSideways < 0)
         assertNull(ram(right, left))
@@ -197,6 +203,33 @@ class RacerCarTest {
         val behind = CarState(x = 5.0, place = 100.0, speed = 60.0, sideways = 0.0)
         val bump = assertNotNull(ram(behind, CarState(5.1, 104.3, 50.0, 0.0)))
         assertTrue(bump.pushedForward > 0 && bump.ownForward < 0)
+    }
+
+    @Test
+    fun `every car is as long as it looks, and higher numbers start again with the first`() {
+        assertEquals(listOf(4.45, 4.01, 4.48, 4.55, 4.95, 6.0, 3.5), (0..6).map(::carLength))
+        assertEquals((0..4).map(::carLength), (7..11).map(::carLength))
+    }
+
+    @Test
+    fun `a van hits what is in front of it earlier than a tractor`() {
+        fun hitAt(length: Double) = car(speed = MIN_SPEED, length = length).let { car ->
+            val wall = vehicle(60.0, speed = 0.0)
+            val hit = car.advance(10_000, listOf(wall)).hits.first()
+            hit.at / 1000.0 * MIN_SPEED to 60.0 - (length + wall.kind.length) / 2
+        }
+        for ((way, expected) in listOf(van, tractor).map(::hitAt)) assertTrue(way in expected - 1.0..expected + 1.0, "$way instead of $expected")
+        assertTrue(hitAt(van).first < hitAt(tractor).first - 1)
+    }
+
+    @Test
+    fun `cars ram each other with the length of both`() {
+        val behind = CarState(x = 5.0, place = 100.0, speed = 60.0, sideways = 0.0)
+        fun ramsAt(distance: Double, own: Double, other: Double) = ram(behind, own, CarState(5.0, 100.0 + distance, 50.0, 0.0), other) != null
+        assertEquals(listOf(true, false), listOf(5.9, 6.1).map { ramsAt(it, van, van) })
+        assertEquals(listOf(true, false), listOf(4.7, 4.8).map { ramsAt(it, van, tractor) })
+        assertEquals(listOf(true, false), listOf(4.7, 4.8).map { ramsAt(it, tractor, van) })
+        assertEquals(listOf(true, false), listOf(3.4, 3.6).map { ramsAt(it, tractor, tractor) })
     }
 
     @Test

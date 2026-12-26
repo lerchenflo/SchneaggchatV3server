@@ -172,7 +172,7 @@ class RacerMatch(
         if (kind == HitKind.RAIL) return hit(driver, kind, id = null, at)
         val vehicle = id?.let(flow::find) ?: return
         val state = driver.stateAt(at)
-        val isNear = overlap(state.place - vehicle.placeAt(at), CAR_LENGTH, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
+        val isNear = overlap(state.place - vehicle.placeAt(at), driver.length, vehicle.kind.length) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
         if (!isNear || kind == HitKind.HEAD_ON && !vehicle.isOncoming || kind == HitKind.REAR && at < driver.protectedUntil) return
         hit(driver, kind, vehicle.id, at)
     }
@@ -210,13 +210,13 @@ class RacerMatch(
 
     // ── Ramming ──
 
-    private fun cars(millis: Long): List<CarState> = drivers.filter { it.isDriving }.map { it.stateAt(millis) }
+    private fun cars(millis: Long): List<CarOnRoad> = drivers.filter { it.isDriving }.map { it.carAt(millis) }
 
     private fun ramEachOther(millis: Long) {
         val driving = drivers.filter { it.isDriving }
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
             val pair = setOf(one.id, other.id)
-            val isApart = isApart(one.stateAt(millis), other.stateAt(millis))
+            val isApart = isApart(one.carAt(millis), other.carAt(millis))
             if (isApart) joined -= pair
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
@@ -224,7 +224,7 @@ class RacerMatch(
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
-        val push = ram(from.stateAt(millis), to.stateAt(millis)) ?: return false
+        val push = ram(from.stateAt(millis), from.length, to.stateAt(millis), to.length) ?: return false
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
         if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
@@ -232,14 +232,14 @@ class RacerMatch(
         return true
     }
 
-    private fun isApart(one: CarState, other: CarState): Boolean =
-        -overlap(one.x - other.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(one.place - other.place, CAR_LENGTH, CAR_LENGTH) >= APART_GAP
+    private fun isApart(one: CarOnRoad, other: CarOnRoad): Boolean =
+        -overlap(one.state.x - other.state.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(one.state.place - other.state.place, one.length, other.length) >= APART_GAP
 
     /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. */
     private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
         val (a, b) = one.stateAt(millis) to other.stateAt(millis)
         val sideways = overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH)
-        val along = overlap(a.place - b.place, CAR_LENGTH, CAR_LENGTH)
+        val along = overlap(a.place - b.place, one.length, other.length)
         if (sideways <= 0 || along <= 0) return
         if (sideways <= along) {
             val away = sideOf(b.x, a.x) * APART
@@ -294,9 +294,10 @@ class RacerMatch(
             }
         }
         ramEachOther(millis)
-        val places = cars(millis).map { it.place }
+        val cars = cars(millis)
+        val places = cars.map { it.state.place }
         if (places.isNotEmpty()) {
-            val news = flow.advance(millis, places.max(), places.min(), cars(millis))
+            val news = flow.advance(millis, places.max(), places.min(), cars)
             if (news.added.isNotEmpty()) context.broadcast(RacerFrame.Traffic(news.added))
             if (news.changed.isNotEmpty()) context.broadcast(RacerFrame.Changed(news.changed))
         }
@@ -318,8 +319,8 @@ class RacerMatch(
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random), random) }
-        val others = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) }
+        val bot = bots.getOrPut(driver.id) { RacerBot(driver.length, RacerSkill.random(characterFor(driver), random), random) }
+        val others = drivers.filter { it !== driver && it.isDriving }.map { it.carAt(millis) }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
         car.controls = bot.decide(millis, car.state, flow.vehicles, others, prey)
         if (millis >= driver.hornReadyAt && random.chance(BOT_HORNS_PER_TICK)) {
