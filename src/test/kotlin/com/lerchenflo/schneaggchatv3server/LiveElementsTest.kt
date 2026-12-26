@@ -226,6 +226,7 @@ class LiveElementsTest {
         val fire = playerOf("FIRE")
         world.pass(700)
         fire.moveTo(11.0)
+        world.pass(100)
         val diedAt = world.time
         fire.tell("died", """"at":$diedAt,"cause":"WATER"""")
         world.pass(500)
@@ -349,7 +350,7 @@ class LiveElementsTest {
         fire.tell("gem", """"id":0""")
         fire.moveTo(6.5)
         water.moveTo(8.0, box = """{"id":"k1","x":8.8,"y":4.0}""")
-        water.tell("again", """"isWanted":true""")
+        water.tell("giveUp", """"isWanted":true""")
         fire.disconnect()
         world.pass(300)
         fire.connect()
@@ -359,14 +360,14 @@ class LiveElementsTest {
         assertEquals(0 to fire.hex, snapshot.get("taken").toList().single().let { it.number("id") to it.text("userId") })
         assertEquals(8.8, snapshot.get("boxes").toList().single().get("x").doubleValue())
         assertEquals(mapOf(fire.hex to 6.5, water.hex to 8.0), snapshot.get("figures").toList().associate { it.text("userId") to it.get("x").doubleValue() })
-        assertEquals(listOf(water.hex), snapshot.texts("again"))
+        assertEquals(listOf(water.hex), snapshot.texts("giveUp"))
         assertEquals(1, snapshot.get("level").number("epoch"))
     }
 
     @Test
     fun `a viewer plays on for somebody who is gone`() {
         begin(anna, ben)
-        assertEquals("NO_FREE_SEAT", watcher.send("""{"type":"joinMatch","join":true}"""))
+        assertEquals("NOT_ALLOWED", watcher.send("""{"type":"joinMatch","join":true}"""))
         val element = anna.games("level").single().get("figures").toList().single { it.text("userId") == ben.hex }.text("element")
         ben.tell("giveUp", """"isWanted":true""")
         ben.send("""{"type":"leaveLobby"}""")
@@ -428,6 +429,7 @@ class LiveElementsTest {
         world.pass(500)
         assertEquals(0, first.first().games("levelEnd").size)
         finishLevel(*second.toTypedArray())
+        world.pass(100)
         assertEquals(0, first.first().games("levelEnd").single().number("stars"))
     }
 
