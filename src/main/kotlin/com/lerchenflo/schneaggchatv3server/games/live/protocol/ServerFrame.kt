@@ -116,6 +116,8 @@ data class Member(
     val team: Int?,
     val connected: Boolean,
     val joinedAt: Long,
+    /** Null: nothing chosen. */
+    val look: PlayerLook?,
 )
 
 /** Only for friends of [userId], for [invitedBy] and for whoever was invited to the lobby as well. */

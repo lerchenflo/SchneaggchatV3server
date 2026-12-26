@@ -31,7 +31,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 | `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `RAIL` without |
 | `horn` | `at` | light horn |
 | `boost` | `at` | uses the full boost |
-| `car` | `model`, `paint` | what the own car looks like, numbers from 0 to 99, only before `startsAt`; the server only passes them on |
+| `car` | `model`, `paint` | what the own car looks like, numbers from 0 to 99, only before `startsAt`; the server only passes them on. Whoever chose a look in the lobby (`setLook`) already starts with it |
 
 ## Server -> client
 

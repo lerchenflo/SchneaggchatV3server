@@ -40,6 +40,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
+            looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
             mode = mode,
             finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null,
             flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String).gap, random, isEndless = mode == RacerMode.LAST_DRIVER),

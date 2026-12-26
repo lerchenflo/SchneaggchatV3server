@@ -39,6 +39,7 @@ fun Lobby.toState(visibleInvites: List<LobbyInvite>) = ServerFrame.LobbyState(
             team = it.team,
             connected = it.connected,
             joinedAt = it.joinedAt,
+            look = it.look,
         )
     },
     minPlayers = definition.peopleNeeded(settings),

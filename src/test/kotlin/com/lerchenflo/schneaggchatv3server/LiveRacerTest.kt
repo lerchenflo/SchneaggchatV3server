@@ -153,6 +153,19 @@ class LiveRacerTest {
         }
     }
 
+    @Test
+    fun `everybody starts with the car they chose in the lobby`() {
+        val (anna, ben, viewer) = listOf("anna", "ben", "viewer").map { world.player(it) }
+        val lobbyId = world.lobby("RACER_LIVE", anna, ben)
+        viewer.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
+        listOf(ben, viewer).forEach { assertNull(it.send("""{"type":"setLook","model":4,"paint":12}""")) }
+        world.start(anna, ben)
+        val cars = viewer.games("start").single().get("drivers").toList().associate { it.get("userId").stringValue() to (it.get("model").intValue() to it.get("paint").intValue()) }
+        assertEquals(mapOf(anna.hex to (0 to 0), ben.hex to (4 to 12)), cars)
+        assertNull(anna.game("""{"t":"car","model":2,"paint":3}"""))
+        assertEquals(2, viewer.games("car").single().get("model").intValue())
+    }
+
     private fun race(settings: String, vararg players: LivePlayer): List<Phone> {
         world.lobby("RACER_LIVE", *players)
         assertNull(players.first().send("""{"type":"setSettings","settings":{$settings}}"""))

@@ -16,6 +16,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.KickVoteResult
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.LobbyPhase
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.MemberRole
+import com.lerchenflo.schneaggchatv3server.games.live.protocol.PlayerLook
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.Visibility
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import org.bson.types.ObjectId
@@ -23,6 +24,9 @@ import org.bson.types.ObjectId
 class LobbyMember(val userId: ObjectId, var role: MemberRole, var choseToWatch: Boolean, val joinedAt: Long) {
     var ready = false
     var team: Int? = null
+
+    /** For the game of the lobby, also in a rematch. */
+    var look: PlayerLook? = null
 
     /** Of the app that is or was connected last. */
     var features: Set<String> = emptySet()
@@ -140,7 +144,7 @@ class Lobby(
     fun validInvite(userId: ObjectId, now: Long): LobbyInvite? =
         invites[userId]?.takeIf { !it.declined && it.expiresAt > now }
 
-    fun lobbyPlayers(): List<LobbyPlayer> = players.map { LobbyPlayer(it.userId, it.team) }
+    fun lobbyPlayers(): List<LobbyPlayer> = players.map { LobbyPlayer(it.userId, it.team, it.look) }
 
     /** Everybody who sits in the next match, bots last. */
     fun matchPlayers(): List<LobbyPlayer> {
@@ -330,6 +334,12 @@ class Lobby(
         if (!ready) cancelCountdown()
     }
 
+    fun setLook(userId: ObjectId, look: PlayerLook?) {
+        val member = member(userId)
+        if (isBusy) refuse(ErrorCode.WRONG_PHASE, "Not possible in phase $phase")
+        member.look = look
+    }
+
     private fun resetReady() = members.values.forEach { it.ready = false }
 
     // ── Game and settings ──
@@ -342,7 +352,10 @@ class Lobby(
         settings = game.defaults()
         suggestions.clear()
         resetReady()
-        members.values.forEach { it.team = null }
+        members.values.forEach {
+            it.team = null
+            it.look = null
+        }
         fillSeats()
     }
 
