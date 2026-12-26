@@ -74,4 +74,4 @@ Stars: finished, all gems, within `targetSeconds`.
 ## End
 
 - TOGETHER: everybody who is still there wins when no level was skipped. Nobody wins when all give up or a level takes more than 10 minutes from its first start.
-- RACE: the first team through all levels wins, or the one that is left when the other gives up, needs more than 10 minutes for a level or is gone completely.
+- RACE: the first team through all levels wins (at the same moment the one with more stars), or the one that is left when the other gives up, needs more than 10 minutes for a level or is gone completely.

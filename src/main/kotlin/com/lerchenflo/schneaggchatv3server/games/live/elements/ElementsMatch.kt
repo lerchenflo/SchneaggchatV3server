@@ -39,7 +39,8 @@ class ElementsMatch(
     }
 
     private fun judge(): Verdict? {
-        val through = teams.find { it.isThrough }
+        // Two at once are through in the same tick, then the stars decide
+        val through = teams.filter { it.isThrough }.maxByOrNull { it.stars }
         val stillIn = teams.filterNot { it.isOut || mode == ElementsMode.RACE && isAbandoned(it) }
         return when {
             through != null -> Verdict(through, shownAt = now() + LAST_STARS_MS)

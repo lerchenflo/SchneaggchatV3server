@@ -444,6 +444,24 @@ class LiveElementsTest {
     }
 
     @Test
+    fun `when both teams are through at the same moment, the stars decide`() {
+        val (first, second) = beginRace()
+        world.pass(500)
+        assertNull(playerOf("FIRE", team = 1).tell("gem", """"id":0"""))
+        assertNull(playerOf("WATER", team = 1).tell("gem", """"id":1"""))
+        assertNull(playerOf("WATER", team = 1).tell("gem", """"id":2"""))
+        finishLevel(*(first + second).toTypedArray())
+        repeat(2) {
+            world.pass(8_200)
+            finishLevel(*(first + second).toTypedArray())
+        }
+        world.pass(3_100)
+        val matchEnd = anna.games("matchEnd").single()
+        assertEquals(listOf(3, 3), matchEnd.get("teams").toList().map { it.number("levels") })
+        assertEquals(second.map { it.hex }.toSet(), matchEnd.texts("winnerIds").toSet())
+    }
+
+    @Test
     fun `a start of one team is nothing to the other, but everybody sees where all are`() {
         val (first, second) = beginRace()
         first.first().tell("died", """"at":${world.time},"cause":"SLIME"""")

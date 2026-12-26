@@ -84,7 +84,12 @@ class LiveRacerTest {
     private val world = LiveWorld(game).also { game.now = { it.time } }
 
     /** Knows only what arrives in frames, and drives with the shared files as the app does. */
-    private class Phone(val player: LivePlayer, private val world: LiveWorld, private val isPaceRising: Boolean, seed: Int) {
+    private class Phone(val player: LivePlayer, private val world: LiveWorld, private val isPaceRising: Boolean, seed: Int, private val hasDelay: Boolean = false) {
+        private class Sent(val arrivesAt: Long, val payload: String)
+
+        private val delays = Random(seed)
+        private val onTheWay = ArrayDeque<Sent>()
+        private val receivedUntil = ArrayDeque<Pair<Long, Int>>()
         private val vehicles = HashMap<Int, Vehicle>()
         private val driver = RacerBot(RacerSkill.MIDDLING, Random(seed))
         private var car: RacerCar? = null
@@ -97,9 +102,10 @@ class LiveRacerTest {
         var corrections = 0
 
         fun step() {
-            val frames = player.received.toList()
+            deliver()
+            val frames = player.received.take(arrivedFrames())
             frames.drop(read).filter { it.get("type").stringValue() == "game" }.forEach { take(it.get("payload")) }
-            read = frames.size
+            read = maxOf(read, frames.size)
             val own = car ?: return
             val millis = world.time - startsAt
             if (millis <= 0 || isOver) return
@@ -111,8 +117,32 @@ class LiveRacerTest {
             if (own.boost()) tell("""{"t":"boost","at":${world.time}}""")
         }
 
+        /** 100 to 200 ms late when the phone has a delay. */
+        private fun arrivedFrames(): Int {
+            if (!hasDelay) return player.received.size
+            receivedUntil += world.time to player.received.size
+            while (receivedUntil.size > 1 && receivedUntil[1].first <= world.time - 100 * delays.nextInt(1, 3)) receivedUntil.removeFirst()
+            return receivedUntil.first().let { (at, count) -> if (at <= world.time - 100) count else read }
+        }
+
         private fun tell(payload: String) {
-            if (!isOver) player.game(payload)?.let { refusals += "$it for $payload" }
+            if (isOver) return
+            if (!hasDelay) return arrive(payload)
+            val arrivesAt = maxOf(onTheWay.lastOrNull()?.arrivesAt ?: 0, world.time + 100 * delays.nextInt(1, 3))
+            onTheWay += Sent(arrivesAt, payload)
+        }
+
+        private fun deliver() {
+            while (onTheWay.isNotEmpty() && onTheWay.first().arrivesAt <= world.time) arrive(onTheWay.removeFirst().payload)
+        }
+
+        private fun arrive(payload: String) {
+            player.game(payload)?.let { refusals += "$it for $payload" }
+        }
+
+        fun loseConnection() {
+            onTheWay.clear()
+            player.disconnect()
         }
 
         private fun take(frame: JsonNode) {
@@ -225,6 +255,38 @@ class LiveRacerTest {
     }
 
     private fun JsonNode.places(): Map<String, Int> = get("standings").toList().associate { it.get("userId").stringValue() to it.get("place").intValue() }
+
+    /** Rams, crashes and a lost connection, with everything 100 to 200 ms late in both directions. */
+    @Test
+    fun `an honest phone with delay is never told that its way is impossible`() {
+        var crashes = 0
+        var rams = 0
+        val refused = mutableListOf<String>()
+        for (mode in listOf("FINISH", "LAST_DRIVER")) for (seed in 1..15) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val anna = world.player("anna")
+            world.lobby("RACER_LIVE", anna)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode","kilometers":"5","traffic":"DENSE","botCount":"7"}}"""))
+            world.start(anna)
+            val phone = Phone(anna, world, isPaceRising = mode == "LAST_DRIVER", seed, hasDelay = true)
+            val lostAt = 200 + 10 * seed
+            var steps = 0
+            while (anna.phase == "RUNNING" && steps < 4_200) {
+                steps++
+                if (steps == lostAt) phone.loseConnection()
+                if (steps == lostAt + seed) anna.connect()
+                if (steps !in lostAt..<lostAt + seed) phone.step()
+                world.pass(100)
+            }
+            crashes += anna.games("hit").count { it.get("userId").stringValue() == anna.hex && it.get("kind").stringValue() == "REAR" }
+            rams += anna.games("ram").count { anna.hex in listOf(it.get("toId").stringValue(), it.get("fromId").stringValue()) }
+            refused += phone.refusals.filter { it.startsWith("BAD_DRIVE") }.map { "$mode seed $seed (lost in step $lostAt): $it" }
+        }
+        println("RACER with delay: $crashes crashes, $rams rams, ${refused.size} impossible ways $refused")
+        assertTrue(crashes > 10 && rams > 10, "$crashes crashes, $rams rams")
+        assertEquals(emptyList(), refused)
+    }
 
     @Test
     fun `one person alone drives through a race`() {
