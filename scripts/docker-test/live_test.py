@@ -2207,6 +2207,11 @@ def main():
             part(*own)
         except Exception:
             check(False, f'{part.__name__} stopped', traceback.format_exc())
+        finally:
+            # A match that a part leaves open would take one of the 30 places until the end
+            for player in own:
+                if player.socket and not player.socket.closed.is_set():
+                    player.socket.send(type='leaveLobby')
     threads = []
     for part, count in parts:
         own, users = users[:count], users[count:]

@@ -367,12 +367,21 @@ class LobbyManager(
     private fun Step.start(lobby: Lobby, userId: ObjectId) {
         lobby.requireHost(userId)
         lobby.requirePhase(LobbyPhase.LOBBY)
-        if (!hasRoomForMatch()) refuse(ErrorCode.SERVER_FULL, "Too many matches right now")
+        if (!hasRoomForMatch()) {
+            val running = busyLobbies().groupingBy { it.definition.gameId }.eachCount()
+            AppLogger.warn("No room for another match, these are running: $running", tag = "live_matches_full")
+            refuse(ErrorCode.SERVER_FULL, "Too many matches right now")
+        }
         lobby.startCountdown(userId, now())
         changed(lobby)
     }
 
-    private fun hasRoomForMatch(): Boolean = lobbies.values.count { it.isBusy } < LiveLimits.MAX_RUNNING_GAMES
+    private fun hasRoomForMatch(): Boolean = busyLobbies().size < LiveLimits.MAX_RUNNING_GAMES
+
+    private fun busyLobbies(): List<Lobby> = lobbies.values.filter { it.isBusy }
+
+    /** So many of [LiveLimits.MAX_RUNNING_GAMES] places are taken. */
+    internal val takenMatchPlaces: Int get() = lock.withLock { busyLobbies().size }
 
     private fun Step.joinMatch(lobby: Lobby, connection: LiveConnection, join: Boolean, ref: String?) {
         val userId = connection.userId

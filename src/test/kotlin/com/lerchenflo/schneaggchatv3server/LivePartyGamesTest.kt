@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.boomgrid.BoomGridLiveDefin
 import com.lerchenflo.schneaggchatv3server.games.live.chess.ChessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.drawguess.DrawGuessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
+import com.lerchenflo.schneaggchatv3server.games.live.elements.ElementsLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SeatIds
@@ -67,31 +68,33 @@ class LivePartyGamesTest {
     private val service = mockk<SchneaggguessService> { every { listedRegions() } answers { listOf(schneaggguessTestRegions.find("AT-8")!!) } }
     /** Without Salt!, which goes on for ever when nobody does anything. */
     private val world: LiveWorld by lazy { LiveWorld(*definitions.filter { it !is SaltLiveDefinition }.toTypedArray()) }
-    private val definitions: List<LiveGameDefinition> = listOf(
-        TicTacToeLiveDefinition().also { it.now = { world.time } },
-        FourInARowLiveDefinition().also { it.now = { world.time } },
-        ChessLiveDefinition().also { it.now = { world.time } },
-        YatziLiveDefinition().also { it.now = { world.time } },
-        TowerLiveDefinition().also { it.now = { world.time } },
-        BlockfallLiveDefinition().also { it.now = { world.time } },
-        BoomGridLiveDefinition().also { it.now = { world.time } },
-        WordleLiveDefinition().also { it.now = { world.time } },
-        OddOneOutLiveDefinition().also { it.now = { world.time } },
-        SwipeLiveDefinition().also { it.now = { world.time } },
-        SchneaggguessLiveDefinition(service, schneaggguessTestRegions, Photos, testRoundSeconds = 0).also { it.now = { world.time } },
-        JassLiveDefinition().also { it.now = { world.time } },
-        TarockLiveDefinition().also { it.now = { world.time } },
-        MazeLiveDefinition().also { it.now = { world.time } },
-        SchneaggIoLiveDefinition().also { it.now = { world.time } },
-        SaltLiveDefinition().also { it.now = { world.time } },
-        SchneaggoLiveDefinition().also { it.now = { world.time } },
-        RunnerLiveDefinition().also { it.now = { world.time } },
-        DrawGuessLiveDefinition().also { it.now = { world.time } },
-        RodeoLiveDefinition().also { it.now = { world.time } },
-        RacerLiveDefinition().also { it.now = { world.time } },
-        BlackjackLiveDefinition().also { it.now = { world.time } },
-        UndercoverLiveDefinition().also { it.now = { world.time } },
-        WhoWroteItLiveDefinition().also { it.now = { world.time } },
+    private val definitions: List<LiveGameDefinition> = realGames { world.time }
+
+    private fun realGames(time: () -> Long): List<LiveGameDefinition> = listOf(
+        TicTacToeLiveDefinition().also { it.now = time },
+        FourInARowLiveDefinition().also { it.now = time },
+        ChessLiveDefinition().also { it.now = time },
+        YatziLiveDefinition().also { it.now = time },
+        TowerLiveDefinition().also { it.now = time },
+        BlockfallLiveDefinition().also { it.now = time },
+        BoomGridLiveDefinition().also { it.now = time },
+        WordleLiveDefinition().also { it.now = time },
+        OddOneOutLiveDefinition().also { it.now = time },
+        SwipeLiveDefinition().also { it.now = time },
+        SchneaggguessLiveDefinition(service, schneaggguessTestRegions, Photos, testRoundSeconds = 0).also { it.now = time },
+        JassLiveDefinition().also { it.now = time },
+        TarockLiveDefinition().also { it.now = time },
+        MazeLiveDefinition().also { it.now = time },
+        SchneaggIoLiveDefinition().also { it.now = time },
+        SaltLiveDefinition().also { it.now = time },
+        SchneaggoLiveDefinition().also { it.now = time },
+        RunnerLiveDefinition().also { it.now = time },
+        DrawGuessLiveDefinition().also { it.now = time },
+        RodeoLiveDefinition().also { it.now = time },
+        RacerLiveDefinition().also { it.now = time },
+        BlackjackLiveDefinition().also { it.now = time },
+        UndercoverLiveDefinition().also { it.now = time },
+        WhoWroteItLiveDefinition().also { it.now = time },
         PartyLiveDefinition(),
     )
 
@@ -159,6 +162,58 @@ class LivePartyGamesTest {
             assertTrue(!party.get("winnerIds").isNull)
             people.forEach { it.send("""{"type":"leaveLobby"}""") }
             people.forEach { it.disconnect() }
+        }
+    }
+
+    private fun LiveWorld.startWithFewest(definition: LiveGameDefinition): List<LivePlayer> {
+        for (count in definition.minPlayers..8) {
+            val people = List(count) { player("${definition.gameId}$it", features = allFeatures) }
+            lobby(definition.gameId, *people.toTypedArray())
+            start(*people.toTypedArray())
+            // A party counts longer
+            pass(3_500)
+            if (people.first().phase == "RUNNING") return people
+            people.forEach { it.send("""{"type":"leaveLobby"}""") }
+        }
+        error("${definition.gameId} doesn't start")
+    }
+
+    private fun LiveWorld.secondsUntilFree(): Long {
+        val since = time
+        while (manager.takenMatchPlaces > 0 && time - since < LONGEST_GAME_MS) pass(500)
+        return (time - since) / 1000
+    }
+
+    @Test
+    fun `every game gives its place back when all leave, lose the connection, or only a watcher stays`() {
+        lateinit var places: LiveWorld
+        val games = realGames { places.time } + ElementsLiveDefinition().also { it.now = { places.time } }
+        places = LiveWorld(*games.toTypedArray())
+        games.forEach { it.refreshSettings() }
+        for (game in games) {
+            val leaving = places.startWithFewest(game)
+            assertEquals(1, places.manager.takenMatchPlaces, game.gameId)
+            leaving.forEach { it.send("""{"type":"leaveLobby"}""") }
+            assertEquals(0, places.manager.takenMatchPlaces, "${game.gameId}: everybody left")
+            assertEquals(0, places.runningTimers, "${game.gameId}: everybody left")
+
+            places.startWithFewest(game).forEach { it.disconnect() }
+            val afterLoss = places.secondsUntilFree()
+            assertTrue(afterLoss <= 61, "${game.gameId}: $afterLoss s after everybody lost the connection")
+            assertEquals(0, places.runningTimers, "${game.gameId}: everybody lost the connection")
+
+            val watched = places.startWithFewest(game)
+            val watcher = places.player("watcher", features = allFeatures)
+            watcher.send("""{"type":"joinLobby","lobbyId":"${watched.first().lobby.get("lobbyId").stringValue()}","asSpectator":true}""")
+            watched.forEach { it.send("""{"type":"leaveLobby"}""") }
+            val afterLeaving = places.secondsUntilFree()
+            assertTrue(afterLeaving <= 61, "${game.gameId}: $afterLeaving s with a watcher")
+            watcher.send("""{"type":"leaveLobby"}""")
+
+            val idle = places.startWithFewest(game)
+            val untouched = places.secondsUntilFree()
+            idle.forEach { it.send("""{"type":"leaveLobby"}""") }
+            println("PLACES ${game.gameId}: lost connection $afterLoss s, only a watcher $afterLeaving s, connected but nobody plays $untouched s")
         }
     }
 
