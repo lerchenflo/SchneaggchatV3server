@@ -46,7 +46,7 @@ class LiveConnections {
     fun waiting(): Collection<LiveConnection> = waitingForHello.values
 
     /** From now on nobody gets in. */
-    @Volatile var isStopping = false
+    @Volatile final var isStopping = false
         private set
 
     /** Tells everybody that the server restarts, and waits up to [millis] until they all have been told. */
