@@ -7,7 +7,7 @@ import org.bson.types.ObjectId
 class CarOnRoad(val state: CarState, val length: Double)
 
 /** Somebody in the race, as the server knows them. Times in milliseconds since the start of the race. */
-class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: Boolean) {
+class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRules) {
     val hex: String = id.toHexString()
     val presence = Presence()
 
@@ -44,6 +44,11 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     var protectedUntil = 0L
     /** Only for a car the server drives. */
     var hornReadyAt = 0L
+    var nextCorrectionLogAt = 0L
+    val hornPlan = ArrayDeque<Pair<Long, Boolean>>()
+
+    /** Told to the others, and not that it is over. */
+    var isHornOn = false
     val horns = PerSecond()
     val blinks = PerSecond()
 
@@ -69,7 +74,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     private val passing = HashMap<Int, Double>()
 
     fun stateAt(millis: Long): CarState = ((millis - stateAt).coerceIn(0, LONGEST_GUESS_MS) / 1000.0).let {
-        state.copy(x = (state.x + state.sideways * it).coerceIn(-RAIL_X, RAIL_X), place = state.place + state.speed * it)
+        state.copy(x = (state.x + state.sideways * it).coerceIn(-railX(rules.lanes), railX(rules.lanes)), place = state.place + state.speed * it)
     }
 
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
@@ -102,6 +107,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
     fun goesOnFromSnapshot(place: Double, millis: Long): Boolean =
         snapshotAt?.let { millis - it <= SNAPSHOT_COUNTS_MS } == true && place >= snapshotPlace - 1
 
+    private val surelyInside = CAR_WIDTH * (rules.impact.deadlyFrom ?: 0.5)
     private val earlier = ArrayDeque<Pair<CarState, Long>>()
 
     fun moveTo(next: CarState, millis: Long) {
@@ -124,7 +130,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
         }
     }
 
-    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), values, millis, isPaceRising).also {
+    fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), values, millis, rules).also {
         car = it
         moveTo(it.state, millis)
         epoch++
@@ -168,7 +174,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
                 }
                 val gap = gapTo(x, vehicle, at)
                 passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
-                if (vehicle.isOncoming && -gap > SURELY_INSIDE && vehicle.kind != VehicleKind.WRECK && vehicle.id !in grazed) return vehicle
+                if (vehicle.isHeadOn && -gap > surelyInside && vehicle.id !in grazed) return vehicle
             }
         }
         if (next.x < 0 && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
@@ -208,6 +214,5 @@ class RacerDriver(val id: ObjectId, start: CarState, private val isPaceRising: B
 
         /** The phone and the server don't see quite the same place. */
         const val PASS_TOLERANCE = 0.15
-        const val SURELY_INSIDE = CAR_WIDTH * DEADLY_FROM
     }
 }

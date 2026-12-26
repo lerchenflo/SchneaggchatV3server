@@ -1,5 +1,8 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
+import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ASIDE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Aside
 import com.lerchenflo.schneaggchatv3server.games.live.racer.BOOST_MS
@@ -15,7 +18,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.LaneChange
 import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
-import com.lerchenflo.schneaggchatv3server.games.live.racer.RAIL_X
+import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
@@ -40,9 +43,9 @@ class RacerCarTest {
         val car = car(speed = 200 * KMH)
         car.advance(2_000, listOf(vehicle(60.0, lane = 1)))
         assertTrue(car.isProtected(car.time))
-        val (fill, spin, protection) = Triple(car.boostFill, car.spinUntil, car.protectedUntil)
         car.controls = Controls(steer = 1.0)
         car.pushed(sideways = 6.0, forward = 0.0)
+        val (fill, spin, protection) = Triple(car.boostFill, car.spinUntil, car.protectedUntil)
         car.advance(car.time + 50, emptyList())
         car.controls = Controls()
         car.putTo(CarState(laneX(0), 500.0, 100 * KMH, sideways = 4.0), at = 2_500)
@@ -57,7 +60,7 @@ class RacerCarTest {
     fun `without a line the lowest speed rises, the same for everybody`() {
         assertEquals(listOf(80, 120, 160, 160, 160), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
         assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
-        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), estate, startAt = 0, isPaceRising = true)
+        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), estate, startAt = 0, RaceRules(isPaceRising = true))
         car.controls = Controls(hasBrake = true)
         car.advance(120_000, emptyList())
         assertEquals(120.0, car.state.speed / KMH, 0.1)
@@ -116,7 +119,7 @@ class RacerCarTest {
         assertTrue(seconds in 0.3..0.9)
         val events = car.advance(car.time + 5_000, emptyList())
         assertEquals(listOf(HitKind.RAIL), events.hits.map { it.kind }, "leaning on the rail is one hit")
-        assertEquals(RAIL_X - CAR_WIDTH / 2, car.state.x, 0.01)
+        assertEquals(railX(NORMAL_LANES) - CAR_WIDTH / 2, car.state.x, 0.01)
     }
 
     @Test
@@ -239,7 +242,7 @@ class RacerCarTest {
             val car = car(x = oncoming.xAt(0) + (CAR_WIDTH + oncoming.kind.width) / 2 - covered, speed = 200 * KMH)
             val hits = car.advance(4_000, listOf(oncoming)).hits.filter { it.kind == HitKind.HEAD_ON }
             assertEquals(1, hits.size, "$covered: grazing it once is one hit")
-            return isDeadly(HitKind.HEAD_ON, hits.single().strength) to car.state.speed
+            return isDeadly(HitKind.HEAD_ON, hits.single().strength, CrashImpact.HARD) to car.state.speed
         }
         assertTrue(hitWith(1.2).first)
         val (isDeadly, speed) = hitWith(0.6)

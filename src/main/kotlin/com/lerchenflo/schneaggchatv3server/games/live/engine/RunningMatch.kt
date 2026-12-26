@@ -43,6 +43,9 @@ class RunningMatch(
     private var currentRef: String? = null
     private var nextSlowTickLogAt = 0L
 
+    /** Only under the lock. */
+    private var watch: MatchWatch? = null
+
     /** Players who can only watch until the end. Read without the lock. */
     @Volatile
     var outPlayers: Set<ObjectId> = emptySet()
@@ -77,6 +80,7 @@ class RunningMatch(
         created.start()
         // Whoever left between the end of the countdown and now
         players.filter { it.userId !in receivers && !BotIds.isBot(it.userId) }.forEach { created.onDisconnect(it.userId) }
+        watch = MatchWatch("${definition.gameId}", players.size, created.tickMillis)
         if (!ended) ticks = scheduler.every(created.tickMillis) { tick() }
     }
 
@@ -85,6 +89,7 @@ class RunningMatch(
         guarded {
             game?.tick(now())
             if (!ended) bots?.tick(now(), isOver = { ended })
+            watch?.ticked(beganAt, System.nanoTime())
         }
         tellIfSlow((System.nanoTime() - beganAt) / 1_000_000)
     }
@@ -155,6 +160,7 @@ class RunningMatch(
 
     private fun close() {
         ended = true
+        watch?.tell()
         ticks?.cancel(false)
         receivers.clear()
     }
@@ -182,6 +188,7 @@ class RunningMatch(
                     hasBotSeats = isJoinable && running.botSeats.isNotEmpty()
                 }
             } catch (e: LiveRefusal) {
+                if (sender != null) watch?.refused(e.code.name)
                 sender?.send(ServerFrame.Error(e.code.name, e.message.orEmpty(), ref))
             } catch (e: Exception) {
                 AppLogger.error("A match of ${definition.gameId} failed and was ended", tag = "live_match_failed", error = e)

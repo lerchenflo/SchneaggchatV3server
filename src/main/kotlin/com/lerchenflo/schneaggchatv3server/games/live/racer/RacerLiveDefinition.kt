@@ -28,6 +28,8 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("mode", RacerMode.entries.map { it.name }, RacerMode.FINISH.name, resetsReady = true),
         SettingSpec.choice("kilometers", listOf("3", "5", "8"), "5", resetsReady = true),
         SettingSpec.choice("traffic", TrafficDensity.entries.map { it.name }, TrafficDensity.NORMAL.name, resetsReady = true),
+        SettingSpec.choice("lanes", (1..MOST_LANES).map { it.toString() }, NORMAL_LANES.toString(), resetsReady = true),
+        SettingSpec.choice("impact", CrashImpact.entries.map { it.name }, CrashImpact.NORMAL.name, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
     )
 
@@ -38,13 +40,15 @@ class RacerLiveDefinition : LiveGameDefinition {
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame {
         val random = Random(seed)
         val mode = RacerMode.valueOf(settings.getValue("mode") as String)
+        val lanes = (settings.getValue("lanes") as String).toInt()
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
             looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
             mode = mode,
             finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null,
-            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random, isEndless = mode == RacerMode.LAST_DRIVER),
+            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random, isEndless = mode == RacerMode.LAST_DRIVER, lanes),
+            rules = RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, lanes, CrashImpact.valueOf(settings.getValue("impact") as String)),
             random = random,
             now = now,
         )

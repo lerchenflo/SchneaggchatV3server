@@ -12,11 +12,11 @@ import kotlin.test.assertEquals
 class RacerSharedFilesTest {
 
     private val checksums = mapOf(
-        "RacerPhysics" to "8ecf40e4f50df792d229fbbaa5a106d6bac26489b9d897049012f9089d69932f",
+        "RacerPhysics" to "4f5eca7b43f20e81b476db55dd9c562913a1622f2f06db25f0b641166fe95215",
         "RacerCars" to "6dfb0a5132881f33af76cc572a9bb4a45d590c7c1bea59b4f29eb0c89fb5ae3d",
-        "RacerTraffic" to "171959780e9b491b751b9aaa094a00efeab81a64f13671731e218876a53f61f8",
-        "RacerHits" to "f260ae0157956b1f3a22ad46142b2e41eac6493d468896ab6080ac6142385d7c",
-        "RacerCar" to "7cf70fccbda0cffbb751515e3a64808a89d5c162d8b7ff6bafa599417fb74d0e",
+        "RacerTraffic" to "329a3d050daef66f50e644ac613f07e6f46fedee43341a9653aafe0cf6d8659b",
+        "RacerHits" to "d391bb103493904aa4f035e36752b16f5ebc2bbdae70ec70db9d76f41d30aa0b",
+        "RacerCar" to "95308a7966cdc9cb48eb94734dd01b7dc0e2e5bb771bc71bea6ab3e2a0c40947",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

@@ -40,19 +40,24 @@ class RacerJams(private val every: Double?, private val random: Random) {
         private const val FASTEST_KMH = 18.0
         private const val ONCOMING_RARER = 1.4
 
-        /** The emergency lane is between the lane next to the middle of the road and the one beside it. */
-        const val EMERGENCY_LANE_X = LANE_WIDTH
+        /**
+         * The emergency lane is between the lane next to the middle of the road and the one beside it. With a single lane everybody
+         * pulls over to the shoulder, and it is between them and the middle of the road.
+         */
+        fun emergencyLaneX(lanes: Int): Double = if (lanes == 1) SINGLE_EMERGENCY_LANE_X else LANE_WIDTH
+        private const val SINGLE_EMERGENCY_LANE_X = 1.15
+        private const val TO_RAIL = 0.1
         private const val EMERGENCY_LANE_WIDTH = 3.35
         private const val WIDEST = 2.5
         private const val GAP_BESIDE = 0.3
 
         /** Meters beside the middle of [lane], so that the emergency lane is open. */
-        fun asideIn(lane: Int, kind: VehicleKind): Double {
-            val right = EMERGENCY_LANE_X + EMERGENCY_LANE_WIDTH / 2
-            val x = when (lane) {
-                0 -> EMERGENCY_LANE_X - EMERGENCY_LANE_WIDTH / 2 - kind.width / 2
-                1 -> right + kind.width / 2
-                else -> right + WIDEST + GAP_BESIDE + kind.width / 2
+        fun asideIn(lane: Int, kind: VehicleKind, lanes: Int): Double {
+            val right = LANE_WIDTH + EMERGENCY_LANE_WIDTH / 2
+            val x = when {
+                lanes == 1 -> railX(lanes) - TO_RAIL - kind.width / 2
+                lane == 0 -> LANE_WIDTH - EMERGENCY_LANE_WIDTH / 2 - kind.width / 2
+                else -> right + (lane - 1) * (WIDEST + GAP_BESIDE) + kind.width / 2
             }
             return round((x - laneX(lane)) * 100) / 100
         }

@@ -121,7 +121,7 @@ class LivePartyGamesTest {
     fun `a party races to the finish, five kilometers in normal traffic`() {
         val guests = List(3) { PartyGuest(ObjectId.get(), allFeatures) }
         val race = Party(PartyLiveDefinition(), listOf(RacerLiveDefinition())).drawNext(guests)
-        assertEquals(mapOf("mode" to "FINISH", "kilometers" to "5", "traffic" to "NORMAL", "botCount" to "0"), race?.settings)
+        assertEquals(mapOf("mode" to "FINISH", "kilometers" to "5", "traffic" to "NORMAL", "lanes" to "3", "impact" to "NORMAL", "botCount" to "0"), race?.settings)
     }
 
     /** Nobody touches anything, so every game has to come to its end by its own clock. */

@@ -3,7 +3,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val drivers: List<Driver>, val vehicles: List<Vehicle>) : RacerFrame("start")
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
@@ -41,7 +41,7 @@ sealed class RacerFrame(val t: String) {
     /** Comes when the first driver is about 900 m before [from]. */
     data class JamAhead(val at: Long, val from: Double, val to: Double, val isOncoming: Boolean) : RacerFrame("jam")
 
-    data class Horn(val userId: String, val at: Long) : RacerFrame("horn")
+    data class Horn(val userId: String, val at: Long, val isOn: Boolean) : RacerFrame("horn")
 
     data class Blink(val userId: String, val side: Blinker) : RacerFrame("blinker")
 
@@ -57,7 +57,7 @@ sealed class RacerFrame(val t: String) {
     data class Snapshot(
         val startsAt: Long,
         val mode: RacerMode,
-        val finish: Double?,
+        val finish: Double?, val lanes: Int, val impact: CrashImpact,
         val drivers: List<Driver>,
         val vehicles: List<Vehicle>,
         val epoch: Int,

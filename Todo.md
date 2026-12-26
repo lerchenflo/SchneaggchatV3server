@@ -69,6 +69,19 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
   - Collections renamed to short names with a feature prefix (e.g. `games_scores`, `games_schneaggguess_photos`, `chat_messages`), so mongo-express groups them. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
   - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
 
+**Street race and online games: open points** (2026-12-26, for whoever goes on)
+
+- [ ] Street race with one lane: only tested by the computer. Play it once with people. 16 to 18 of 20 computer drivers get through 5 km.
+- [ ] Street race, balance of the cars: in 96 races of computer drivers the big van won 31 %, the pickup 18 %, the tractor 3 %. The values are in the shared file `RacerCars.kt`, so change them only together with the app.
+- [ ] Street race: a phone that thinks its boost is full while the server has less gets `NOT_READY`. When it boosts all the same, it is too fast for the server and is put back (`BAD_DRIVE`, `corrected`). 3 of 1200 simulated races with a lost connection. Decide with the app: no boost before the server's `boost` frame, or the fill in the `snapshot`.
+- [ ] Street race: once a simulated phone got `BAD_DRIVE` half a second after it had come back, cause not found (did not happen again in 1200 races). Because of these two `LiveRacerTest` "an honest phone with delay ..." fails now and then.
+- [ ] `LiveUndercoverTest` "Mr White guesses right and wins alone" fails by chance, 1 of 13 runs (expected MR_WHITE, was CIVILIANS).
+- [ ] `JassRulesTest` "no level looks at hidden cards ..." can fail on a busy computer: hard players try out their last cards only until a time limit (`LastCards.kt`), so the same hand can end in another card. Not a look at hidden cards. Give the test a fixed number of tries.
+- [ ] Snail Rush: who joins late gets the metres since the start of the match. Asked the app side whether that is wanted.
+- [ ] Remove the log `live_match_started` in the next release (user).
+- [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
+- [ ] Next update, not this release (user, 2026-12-26): curved roads (`game-94`, app and server) and smooth pushing between players (`game-95`, probably app only; question then: do `ram` and `separate` in `RacerMatch` push a second time).
+
 **Decided:** no function to report a player (user, 2026-12-24). The vote to kick is enough, so Undercover and Salt! keep their free text in public lobbies too. The vote has tests (`LiveLobbyTest`, `live_test.py`).
 
 **At the release** (user)

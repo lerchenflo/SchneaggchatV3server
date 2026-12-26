@@ -2139,7 +2139,7 @@ def racer(driver, watcher):
     make_lobby(driver)
     driver.socket.send(type='setGame', gameId='RACER_LIVE')
     lobby = driver.wait_lobby(lambda l: l['gameId'] == 'RACER_LIVE')
-    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT', 'botCount': '0'})
+    driver.socket.send(type='setSettings', settings={'kilometers': '3', 'traffic': 'LIGHT', 'botCount': '0', 'lanes': '2', 'impact': 'SOFT'})
     driver.wait_lobby(lambda l: l['settings']['kilometers'] == '3')
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     driver.wait_lobby(lambda l: len(l['members']) == 2)
@@ -2149,7 +2149,7 @@ def racer(driver, watcher):
     driver.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
     driver.socket.send(type='start')
     first = driver.wait_game('start', 15)
-    check(first and first['finish'] == 3000 and len(first['drivers']) == 1 and first['drivers'][0]['health'] == 90 and first['drivers'][0]['model'] == 7 and first['vehicles'], 'racer: the start has the traffic', first)
+    check(first and first['finish'] == 3000 and first['lanes'] == 2 and first['impact'] == 'SOFT' and len(first['drivers']) == 1 and first['drivers'][0]['health'] == 90 and first['drivers'][0]['model'] == 7 and first['vehicles'], 'racer: the start has the traffic', first)
     if not first:
         return
     driver.game(t='car', model=2, paint=5)
@@ -2175,8 +2175,10 @@ def racer(driver, watcher):
     if not corrected:
         return
     epoch, place, at = corrected['epoch'], corrected['place'], corrected['at'] / 1000
-    driver.game(t='horn', at=int(time.time() * 1000))
-    check(watcher.wait_game('horn', 5, userId=driver.id), 'racer: everybody sees the light horn')
+    driver.game(t='horn', at=int(time.time() * 1000), isOn=True)
+    check(watcher.wait_game('horn', 5, userId=driver.id, isOn=True), 'racer: everybody sees the light horn')
+    driver.game(t='horn', at=int(time.time() * 1000), isOn=False)
+    check(watcher.wait_game('horn', 5, userId=driver.id, isOn=False), 'racer: everybody sees the end of the light horn')
     until = time.time() + 170
     while time.time() < until and not driver.games('finished') and not driver.games('matchEnd'):
         drive()

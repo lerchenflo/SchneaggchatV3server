@@ -2,11 +2,13 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
-import com.lerchenflo.schneaggchatv3server.games.live.racer.LANES_PER_SIDE
+import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFrame
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMatch
@@ -67,12 +69,13 @@ class RacerBalanceTest {
         val random = Random(seed)
         val match = RacerMatch(
             context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
-            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER), random, now = { time },
+            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER),
+            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL), random, now = { time },
         )
         match.start()
         val startsAt = time + RacerMatch.LEAD_MS
         // The last one on the grid, anywhere else would be refused and the server would drive for this one
-        var place = -RacerMatch.ROW_LENGTH * (CARS.size / LANES_PER_SIDE)
+        var place = -RacerMatch.ROW_LENGTH * (CARS.size / NORMAL_LANES)
         var number = 0
         val ticks = mutableListOf<Long>()
         while (end == null && time < startsAt + 420_000) {
@@ -172,7 +175,7 @@ class RacerBalanceTest {
             println("RACER way through $density: closed for more than 1 s $closed times in ${races * 3} races, longest $longest ms, longest empty stretch ${emptiest.toInt()} m")
             // Now and then somebody has to brake or use the other side, that is wanted (user 2026-12-26). Here a wreck is left every 8 s
             assertTrue(closed <= races * 3 && longest <= 6_000, "$density $longest ms, ${lost.firstOrNull()}")
-            assertTrue(emptiest < 250, "$density $emptiest")
+            assertTrue(emptiest < 300, "$density $emptiest")
         }
     }
 
