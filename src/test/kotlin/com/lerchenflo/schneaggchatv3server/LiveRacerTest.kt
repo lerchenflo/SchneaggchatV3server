@@ -387,7 +387,7 @@ class LiveRacerTest {
         for (lanes in listOf(1, 3)) {
             var slid = 0
             var pileUps = 0
-            for (seed in 1..60) {
+            for (seed in 1..200) {
                 val flow = RacerFlow(TrafficDensity.DENSE, Random(seed), lanes = lanes).also { it.fill() }
                 val hit = flow.vehicles.filter { !it.isOncoming && it.place > 200 }.minBy { it.place }
                 val striker = strikerOf(CarState(hit.xAt(0) + 0.8, hit.place - 4, 65.0, 0.0), carOf(5))
@@ -405,8 +405,8 @@ class LiveRacerTest {
                     assertTrue(isFree, "$lanes lanes, seed $seed: closed by $beside")
                 }
             }
-            println("RACER $lanes lanes: $slid of 60 slide after a hit, $pileUps pile-ups")
-            assertTrue(slid > 30 && pileUps > 3, "$slid $pileUps")
+            println("RACER $lanes lanes: $slid of 200 slide after a hit, $pileUps pile-ups")
+            assertTrue(slid > 100 && pileUps > 10, "$slid $pileUps")
         }
     }
 
