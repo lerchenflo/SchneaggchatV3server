@@ -293,8 +293,8 @@ class LiveRacerTest {
     fun `a vehicle brakes behind a van earlier than behind a tractor`() {
         val flow = RacerFlow(TrafficDensity.LIGHT, Random(1)).also { it.fill() }
         val vehicle = flow.vehicles.filter { !it.isOncoming && it.lane == 2 }.minBy { it.place }
-        // 15 m to a car of middle length, where a vehicle that is 5 m/s faster begins to brake
-        val ahead = CarState(laneX(2), vehicle.place + 15 + (4.75 + vehicle.kind.length) / 2, vehicle.speed - 5, 0.0)
+        // 12.3 m to a car of middle length, where a vehicle that is 5 m/s faster begins to brake
+        val ahead = CarState(laneX(2), vehicle.place + 12.3 + (4.75 + vehicle.kind.length) / 2, vehicle.speed - 5, 0.0)
         fun brakes(model: Int): Boolean {
             val road = RacerFlow(TrafficDensity.LIGHT, Random(1)).also { it.fill() }
             road.advance(0, 0.0, 0.0, listOf(CarOnRoad(ahead, carOf(model).length)))

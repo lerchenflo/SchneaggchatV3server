@@ -101,6 +101,8 @@ class RacerBalanceTest {
         val names = listOf("sports", "hatch", "estate", "offroad", "pickup", "van", "tractor")
         val wins = IntArray(CARS.size)
         var count = 0
+        val outOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
+        val earlyOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
         for (mode in RacerMode.entries) for (density in TrafficDensity.entries) {
             val ended = racesOf(density, mode)
             val here = IntArray(CARS.size)
@@ -116,10 +118,13 @@ class RacerBalanceTest {
             val out = ended.sumOf { race -> race.standings.count { it.isOut } } / (7.0 * ended.size)
             val early = ended.sumOf { race -> race.standings.count { it.isOut && it.metres < 1_000 } } / (7.0 * ended.size)
             println("RACER balance $mode $density: out ${(out * 100).toInt()} %, in the first km ${(early * 100).toInt()} %, by ${ended.flatMap { it.outBy }.groupingBy { it }.eachCount()}, rams ${ended.sumOf { race -> race.standings.sumOf { it.rams } } / ended.size} a race, ${ended.map { it.seconds }.average().toInt()} s: $cars")
-            if (mode == RacerMode.FINISH && density == TrafficDensity.NORMAL) assertTrue(out in 0.1..0.6, "$out are out")
-            if (mode == RacerMode.FINISH) assertTrue(early < 0.2, "$density $early")
+            outOf[mode to density] = out
+            earlyOf[mode to density] = early
         }
         println("RACER wins of $count: ${names.indices.joinToString { "${names[it]} ${wins[it] * 1000 / count / 10.0} %" }}")
+        val normal = outOf.getValue(RacerMode.FINISH to TrafficDensity.NORMAL)
+        assertTrue(normal in 0.1..0.6, "$normal are out")
+        for (density in TrafficDensity.entries) assertTrue(earlyOf.getValue(RacerMode.FINISH to density) < 0.2, "$density")
         if (races >= 100) assertTrue(wins.all { it.toDouble() / count in 0.1..0.19 })
     }
 
