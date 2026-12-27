@@ -31,6 +31,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("lanes", (1..MOST_LANES).map { it.toString() }, NORMAL_LANES.toString(), resetsReady = true),
         SettingSpec.choice("impact", CrashImpact.entries.map { it.name }, CrashImpact.NORMAL.name, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
+        SettingSpec.choice("botLevel", RacerBotLevel.entries.map { it.name }, RacerBotLevel.MEDIUM.name, resetsReady = true),
     )
 
     override fun partySettings(players: Int): Map<String, Any> = mapOf(BOT_COUNT_SETTING to "0")
@@ -51,6 +52,7 @@ class RacerLiveDefinition : LiveGameDefinition {
             rules = RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, lanes, CrashImpact.valueOf(settings.getValue("impact") as String)),
             random = random,
             now = now,
+            botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),
         )
     }
 }

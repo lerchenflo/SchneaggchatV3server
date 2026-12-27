@@ -17,26 +17,37 @@ enum class RacerCharacter {
     RAMMER,
 }
 
+/** How good the computer drivers are. [pace]: of what the character drives. [reaction], [mistakes]: times that of [MEDIUM]. [brakesLate]: seconds later. */
+enum class RacerBotLevel(val pace: Double, val reaction: Double, val mistakes: Double, val brakesLate: Double) {
+    EASY(pace = 0.9, reaction = 1.4, mistakes = 1.6, brakesLate = 0.1),
+    MEDIUM(pace = 1.0, reaction = 1.0, mistakes = 1.0, brakesLate = 0.0),
+    HARD(pace = 1.0, reaction = 0.7, mistakes = 0.35, brakesLate = -0.2),
+}
+
 /**
  * [pace]: the share of its car's top speed that this one dares. [reactionMillis]: between two looks at the road. [mistakes]: chance at every look to change
- * lanes for no reason. [carelessness]: chance at every look not to see the oncoming traffic for a while.
+ * lanes for no reason. [carelessness]: chance at every look not to see the oncoming traffic for a while. [distraction]: chance at every look not to look at
+ * the road at all for a while. [brakeSeconds]: before the last moment to brake.
  */
 class RacerSkill(
     val character: RacerCharacter, val pace: Double, val reactionMillis: Long, val sight: Double, val mistakes: Double, val carelessness: Double = 0.0,
+    val distraction: Double = 0.0, val brakeSeconds: Double = 0.6,
 ) {
     companion object {
         /** Somebody who plays now and then. */
         val MIDDLING = RacerSkill(RacerCharacter.CAREFUL, pace = 0.88, reactionMillis = 350, sight = 170.0, mistakes = 0.03)
 
-        fun random(character: RacerCharacter, random: Random): RacerSkill {
+        fun random(character: RacerCharacter, random: Random, level: RacerBotLevel = RacerBotLevel.MEDIUM): RacerSkill {
             val isCareful = character == RacerCharacter.CAREFUL
             return RacerSkill(
                 character = character,
-                pace = if (isCareful) random.nextDouble(0.85, 0.92) else random.nextDouble(0.95, 1.0),
-                reactionMillis = random.nextLong(200, 451),
+                pace = level.pace * if (isCareful) random.nextDouble(0.85, 0.92) else random.nextDouble(0.95, 1.0),
+                reactionMillis = (level.reaction * random.nextLong(200, 451)).toLong(),
                 sight = random.nextDouble(130.0, 230.0),
-                mistakes = random.nextDouble(0.0, 0.05),
-                carelessness = if (isCareful) 0.0 else random.nextDouble(0.005, 0.03),
+                mistakes = level.mistakes * random.nextDouble(0.0, 0.05),
+                carelessness = if (isCareful) 0.0 else level.mistakes * random.nextDouble(0.005, 0.03),
+                distraction = level.mistakes * random.nextDouble(0.008, 0.025),
+                brakeSeconds = random.nextDouble(-0.1, 0.3) - level.brakesLate,
             )
         }
     }
@@ -63,6 +74,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     /** Right behind somebody who is not faster. */
     private var isClose = false
     private var blindUntil = 0L
+    private var distractedUntil = 0L
 
     private var ramsUntil = 0L
     private var ramSide = 0.0
@@ -81,6 +93,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
             looksAt = millis + (skill.reactionMillis * random.nextDouble(0.7, 1.5)).toLong()
             look(millis, car, vehicles.map { InTheWay(it, it.lengthAt(millis)) } + others.map { InTheWay(asVehicle(it.state, millis), it.length) }, hunted?.state)
         }
+        if (millis < distractedUntil) return Controls(hasGas = car.speed < topSpeed)
         val beside = hunted ?: mayRam.takeIf { skill.character == RacerCharacter.RACER }?.minByOrNull { abs(it.state.place - car.place) }
         if (beside != null && millis >= ramsUntil) wantRam(millis, car, beside, vehicles)
         throughJam(millis, car, vehicles, others)?.let { return it }
@@ -128,6 +141,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     // ── Lanes ──
 
     private fun look(millis: Long, car: CarState, inTheWay: List<InTheWay>, prey: CarState?) {
+        if (random.chance(skill.distraction)) distractedUntil = millis + random.nextLong(DISTRACTED_LEAST_MS, DISTRACTED_MOST_MS)
+        if (millis < distractedUntil) return
         if (random.chance(skill.carelessness)) blindUntil = millis + random.nextLong(BLIND_LEAST_MS, BLIND_MOST_MS)
         // Whoever is as slow as the one in front would never want to get past
         val underway = car.copy(speed = maxOf(car.speed, START_SPEED))
@@ -152,7 +167,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         val fallsBack = prey == null && car.speed < START_SPEED && best !in reachable && worth(best) > worth(own) + WORTH_FALLING_BACK
         isHeldUp = own != WRONG_SIDE && free(own) < FLASH_SECONDS
         // With a single lane it is as slow as the others after braking, and would never get past them
-        brakes = fallsBack || !(lanes == 1 && own == WRONG_SIDE) && minOf(freeNow(own), freeNow(lane).coerceAtLeast(if (lane == own) 0.0 else CHANGE_SECONDS)) < BRAKE_SECONDS
+        brakes = fallsBack || !(lanes == 1 && own == WRONG_SIDE) && minOf(freeNow(own), freeNow(lane).coerceAtLeast(if (lane == own) 0.0 else CHANGE_SECONDS)) < skill.brakeSeconds
         isClose = roomAhead(own, millis, car, inTheWay) < KEPT_GAP
     }
 
@@ -224,6 +239,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val ONCOMING_RESERVE = 1.6
         const val BLIND_LEAST_MS = 800L
         const val BLIND_MOST_MS = 2_200L
+        const val DISTRACTED_LEAST_MS = 800L
+        const val DISTRACTED_MOST_MS = 2_000L
 
         const val FLASH_SECONDS = 4.0
         const val HUNT_SECONDS = 0.8
@@ -256,7 +273,6 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val PASSING_RESERVE = 1.25
         const val LANE_COST = 0.4
         const val CALM_SECONDS = 1.9
-        const val BRAKE_SECONDS = 0.6
         const val CHANGE_SECONDS = 0.7
         const val KEPT_GAP = 6.0
         const val WORTH_FALLING_BACK = 2.0

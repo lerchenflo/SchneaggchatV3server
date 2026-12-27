@@ -22,6 +22,7 @@ All reset ready. Nobody can join a running race.
 | `lanes` | CHOICE | `"1"`, `"2"`, `"3"`, `"4"`: for each direction | `"3"` |
 | `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
+| `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer drivers drive, also the one for somebody who is away | `"MEDIUM"` |
 
 ## Client -> server (`game.payload`)
 
@@ -99,7 +100,16 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - **Checks:** a `drive` must be newer than the last one, in the road, and as far as 20 km/h and the top speed of the car (50 more, as much as a push from behind can give, and with a boost another 50) allow since the last one, with 3 % and 6 m to spare; what was used of the 6 m comes back with 1 m a second. A `hit` must be near that vehicle at that time; an unknown or far one is ignored. Whoever drives through an oncoming vehicle without telling it is out all the same, when both the places before and after it say so.
 - **FINISH:** over the line first, the moment is worked out between two `drive` frames. The race ends 30 s after the first one who finishes, or when everybody is in or out. When nobody gets there, whoever came farthest wins. Who is not in is ranked behind by the distance, who is out behind those.
 - **LAST_DRIVER:** until one is left, at most 6 minutes; then the distance decides. Out within 300 ms: more distance is the better rank.
-- **Computer drivers:** take different cars. Three characters: careful ones stay on the own side and drive at 85 to 92 % of the top speed of their car, the others at 95 to 100 %. Racers overtake on the wrong side when nobody comes for long enough, and ram whoever is beside them anyway. Rammers get the heavy cars, go next to another driver and push when a vehicle or the oncoming traffic is on the other side, and now and then without any reason. Now and then the last two don't look at the oncoming traffic, so some go out. They flash when somebody slower is in their lane. Never two of them after the same driver, no ram in the first 5 s, and after a ram that driver has 5 to 9 s of calm. They go for whoever is nearest, a person counts as 30 m nearer. As slow as the traffic around them they fall back to get into a free lane. The traffic behind brakes calmly for a slow driver.
+- **Computer drivers:** take different cars. Three characters: careful ones stay on the own side and drive at 85 to 92 % of the top speed of their car, the others at 95 to 100 %. Racers overtake on the wrong side when nobody comes for long enough, and ram whoever is beside them anyway. Rammers get the heavy cars, go next to another driver and push when a vehicle or the oncoming traffic is on the other side, and now and then without any reason. Now and then the last two don't look at the oncoming traffic, and all of them don't look at the road at all for 0.8 to 2 s and go straight on, so some go out. Some also brake too late. `botLevel` changes how fast they react, how often they do such things and how late they brake, `"EASY"` drives 10 % slower too. They flash when somebody slower is in their lane. Never two of them after the same driver, no ram in the first 5 s, and after a ram that driver has 5 to 9 s of calm. They go for whoever is nearest, a person counts as 30 m nearer. As slow as the traffic around them they fall back to get into a free lane. The traffic behind brakes calmly for a slow driver.
+- **How many computer drivers go out** (measured 2026-12-27, 16 races of 7 each, impact NORMAL, three lanes, 5 km):
+
+  | `botLevel` | FINISH NORMAL | DENSE | RUSH_HOUR | LAST_DRIVER NORMAL | DENSE | RUSH_HOUR |
+  |---|---|---|---|---|---|---|
+  | `EASY` | 44 % | 41 % | 15 % | 258 s | 264 s | 345 s |
+  | `MEDIUM` | 25 % | 38 % | 11 % | 243 s | 223 s | 341 s |
+  | `HARD` | 15 % | 16 % | 3 % | 291 s | 258 s | 349 s |
+
+  Wanted for `MEDIUM`: NORMAL 15 to 20 %, DENSE and RUSH_HOUR 25 to 45 %, LAST_DRIVER 4 to 5 minutes. RUSH_HOUR stays below it: looking away longer in slow traffic brought 21 %, but NORMAL 35 %. The values are in `RacerSkill.random` and `RacerBotLevel` (`RacerBot.kt`, only on the server), `RacerBalanceTest` checks them.
 - **Alone** (1 driver without computer drivers): until the finish, or until out.
 - **Connection lost:** after 1 s without a `drive` the car rolls out in its lane, driven by the server; after 10 s a computer driver takes it over, after 30 s it is out.
 

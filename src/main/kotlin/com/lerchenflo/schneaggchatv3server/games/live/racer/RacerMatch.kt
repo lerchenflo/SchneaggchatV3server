@@ -29,6 +29,7 @@ class RacerMatch(
     private val rules: RaceRules,
     private val random: Random,
     private val now: () -> Long,
+    private val botLevel: RacerBotLevel = RacerBotLevel.MEDIUM,
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
@@ -367,7 +368,7 @@ class RacerMatch(
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random), random, driver.values, rules.lanes) }
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random, botLevel), random, driver.values, rules.lanes) }
         val others = drivers.filter { it !== driver && it.isDriving }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
         car.controls = bot.decide(
