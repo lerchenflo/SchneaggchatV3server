@@ -1016,10 +1016,12 @@ def wordle(host, second, third, watcher):
     equal(guess(host, 'KATZE', row=1), 'WRONG_ROW', 'a row is left out')
     host.game(t='guess', round=1, row=0, word='qqqqq')
     mine = host.wait_game('myRows', 5, round=1)
-    equal(mine and mine['rows'], [{'word': 'QQQQQ', 'states': ['ABSENT'] * 5}], 'any five letters are a guess')
+    equal(mine and [row['word'] for row in mine['rows']], ['QQQQQ'], 'any five letters are a guess')
+    # Checked once the word is known: it may have a Q
+    colors_of_q = mine and mine['rows'][0]['states']
     host.connect()
     snap, mine = host.wait_game('snapshot', 5), host.wait_game('myRows', 5)
-    check(snap and mine and len(mine['rows']) == 1 and next(p for p in snap['players'] if p['userId'] == host.id)['rows'] == [['ABSENT'] * 5],
+    check(snap and mine and len(mine['rows']) == 1 and next(p for p in snap['players'] if p['userId'] == host.id)['rows'] == [colors_of_q],
           'a reconnect brings back the own rows', (snap, mine))
 
     with open(os.path.join(os.path.dirname(__file__), '../../src/main/resources/games/wordle/de.txt')) as file:
@@ -1034,6 +1036,7 @@ def wordle(host, second, third, watcher):
     equal([r['round'] for r in rounds], [1, 2, 3], 'three rounds')
     check(len({r['solution'] for r in rounds}) == 3 and all(r['solution'] in words for r in rounds), 'three different words of the list', rounds)
     solutions = {r['round']: r['solution'] for r in rounds}
+    equal(colors_of_q, wordle_colors('QQQQQ', solutions[1]), 'the colors of a guess that is no word')
     for player in (second, third):
         check(all(row['states'] == wordle_colors(row['word'], solutions[r['round']]) for r in player.games('myRows') for row in r['rows']),
               'every color is right')
