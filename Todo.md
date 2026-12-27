@@ -80,7 +80,10 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] Snail Rush: who joins late gets the metres since the start of the match. Asked the app side whether that is wanted.
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
-- [ ] Next update, not this release (user, 2026-12-26): curved roads (`game-94`, app and server) and smooth pushing between players (`game-95`, probably app only; question then: do `ram` and `separate` in `RacerMatch` push a second time).
+- [ ] **Before the beta release, it waits for these two** (user 2026-12-27, from the client session; another session builds both sides, server parts into `beta`; details in the app's `todo/games.md` and `todo/README-vollgas.md`):
+  - [ ] `game-95` smooth pushing between players in the street race (probably app only; question then: do `ram` and `separate` in `RacerMatch` push a second time).
+  - [ ] `game-97` new online game Stadt-Land-Fluss.
+- [ ] After the release, not into `beta` before it: curved roads with shortcuts (`game-94`, app and server).
 
 **Decided:** no function to report a player (user, 2026-12-24). The vote to kick is enough, so Undercover and Salt! keep their free text in public lobbies too. The vote has tests (`LiveLobbyTest`, `live_test.py`).
 
