@@ -38,6 +38,7 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
         SettingSpec.bool("extras", default = true, resetsReady = false),
         SettingSpec.choice("mapSize", MapSize.entries.map { it.name }, MapSize.AUTO.name, resetsReady = true),
         botCountSetting(IoTuning.MAX_SLOTS, default = 3),
+        SettingSpec.choice("botLevel", IoBotLevel.entries.map { it.name }, IoBotLevel.MEDIUM.name, resetsReady = true),
         joinRunningSetting(),
     )
 
@@ -110,6 +111,7 @@ class SchneaggIoLiveDefinition : LiveGameDefinition {
             extras = settings.getValue("extras") as Boolean,
             mapSize = MapSize.valueOf(text("mapSize")),
             bots = wantedBots(settings),
+            botLevel = IoBotLevel.valueOf(text("botLevel")),
         )
     }
 

@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.EndReason
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.FeedType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoMode
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSeat
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSettings
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test
 import java.lang.management.ManagementFactory
 import kotlin.math.floor
 import kotlin.math.sqrt
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Plays whole rounds with bots only and checks that they are fair, end properly and stay fast. */
@@ -73,6 +75,20 @@ class SchneaggIoSimulationTest {
         assertTrue(rounds.count { round -> round.result.teamResults.none { it.isAlive } } <= rounds.size / 50, "all snails rarely die together")
         assertTrue(medianSeconds(rounds.filter { it.setup == setups.first() }) > 110, "small rounds use most of their time")
         setups.forEach { setup -> assertFairSlices(rounds.filter { it.setup == setup }) }
+    }
+
+    @Test
+    fun `the bot level decides how good all bots are`() {
+        val skillsOf = IoBotLevel.entries.associateWith { level -> SchneaggIoRound(setups[1].seats, IoSettings(botLevel = level), seed = 1, startsAt = 0).botSkills }
+        assertEquals(setOf(BotSkill.EASY), skillsOf.getValue(IoBotLevel.EASY).toSet())
+        assertEquals(BotSkill.entries.toSet(), skillsOf.getValue(IoBotLevel.MEDIUM).toSet())
+        assertEquals(setOf(BotSkill.HARD), skillsOf.getValue(IoBotLevel.HARD).toSet())
+        for (level in listOf(IoBotLevel.EASY, IoBotLevel.HARD)) {
+            val setup = Setup("solo with 4, $level", 4, 1, IoSettings(mode = IoMode.SOLO, botLevel = level))
+            val rounds = (1..ROUNDS_PER_SETUP).toList().parallelStream().map { play(setup, seed = it.toLong()) }.toList()
+            printReport(setup.name, rounds)
+            assertTrue(rounds.sumOf { it.stuckSnails } <= rounds.size / 20)
+        }
     }
 
     @Test

@@ -331,6 +331,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 | `roundLength` | CHOICE | `120`, `180`, `240`, `300` (seconds) | `180` | no | 1 |
 | `respawn` | CHOICE | `OFF`, `FREE`, `BOT` | `OFF` | no | 1 |
 | `mapSize` | CHOICE | `AUTO`, `SMALL`, `LARGE` | `AUTO` | yes | 1 |
+| `botLevel` | CHOICE | `EASY`, `MEDIUM` (bots of all skills, mixed), `HARD`: also for the one that drives for somebody who is away | `MEDIUM` | yes | 1 |
 | `botCount` | CHOICE | `0` to one less than the seats | `3` | yes | 1 |
 | `bestOf` | CHOICE | `1`, `3` | `1` | no | built |
 | `extras` | BOOL | | `true` | no | built |
