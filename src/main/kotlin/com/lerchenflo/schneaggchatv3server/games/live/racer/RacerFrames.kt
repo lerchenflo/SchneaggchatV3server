@@ -3,7 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>) : RacerFrame("start")
+    /** [road] and [curves] make the same [RacerRoad] on every phone. */
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
@@ -66,6 +67,7 @@ sealed class RacerFrame(val t: String) {
         val drivers: List<Driver>,
         val vehicles: List<Vehicle>,
         val epoch: Int,
+        val road: Long, val curves: RoadCurves,
     ) : RacerFrame("snapshot")
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")

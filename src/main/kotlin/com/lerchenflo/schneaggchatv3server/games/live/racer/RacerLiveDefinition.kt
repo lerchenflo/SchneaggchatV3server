@@ -12,6 +12,9 @@ import org.springframework.stereotype.Component
 import kotlin.random.Random
 import kotlin.time.Clock
 
+/** So big a number stays exact in every JSON parser. */
+private const val MOST_ROADS = 1L shl 53
+
 /** No highscores: a phone drives its own car, so a changed app could always win. */
 @Component
 @Order(23)
@@ -29,6 +32,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("kilometers", listOf("3", "5", "8"), "5", resetsReady = true),
         SettingSpec.choice("traffic", TrafficDensity.entries.map { it.name }, TrafficDensity.NORMAL.name, resetsReady = true),
         SettingSpec.choice("lanes", (1..MOST_LANES).map { it.toString() }, NORMAL_LANES.toString(), resetsReady = true),
+        SettingSpec.choice("curves", RoadCurves.entries.map { it.name }, RoadCurves.NORMAL.name, resetsReady = true),
         SettingSpec.choice("impact", CrashImpact.entries.map { it.name }, CrashImpact.NORMAL.name, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
         SettingSpec.choice("botLevel", RacerBotLevel.entries.map { it.name }, RacerBotLevel.MEDIUM.name, resetsReady = true),
@@ -42,14 +46,17 @@ class RacerLiveDefinition : LiveGameDefinition {
         val random = Random(seed)
         val mode = RacerMode.valueOf(settings.getValue("mode") as String)
         val lanes = (settings.getValue("lanes") as String).toInt()
+        val finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null
+        // Not the seed of the match, that one decides about the traffic too
+        val road = RacerRoad(random.nextLong(MOST_ROADS), RoadCurves.valueOf(settings.getValue("curves") as String), finish)
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
             looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
             mode = mode,
-            finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null,
+            finish = finish,
             flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random, isEndless = mode == RacerMode.LAST_DRIVER, lanes),
-            rules = RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, lanes, CrashImpact.valueOf(settings.getValue("impact") as String)),
+            rules = RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road),
             random = random,
             now = now,
             botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),

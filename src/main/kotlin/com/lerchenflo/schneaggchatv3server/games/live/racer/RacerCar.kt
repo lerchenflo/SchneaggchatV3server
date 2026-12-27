@@ -23,7 +23,7 @@ class DriveEvents {
 }
 
 /** The same for everybody in a race. [isPaceRising] in a race without a line, [lanes] for each direction. */
-data class RaceRules(val isPaceRising: Boolean = false, val lanes: Int = NORMAL_LANES, val impact: CrashImpact = CrashImpact.HARD)
+data class RaceRules(val isPaceRising: Boolean = false, val lanes: Int = NORMAL_LANES, val impact: CrashImpact = CrashImpact.HARD, val road: RacerRoad = STRAIGHT_ROAD)
 
 /** One car: the own one on a phone, or one of a computer driver on the server. */
 class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0, private val rules: RaceRules = RaceRules()) {
@@ -51,7 +51,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
     var protectedUntil = 0L
         private set
 
-    /** Sideways by the wheel alone. */
+    /** Sideways by the wheel and the bend, see [steeredAfter]. */
     private var steered = start.sideways
 
     /** From rams and scrapes, on top of the steering. */
@@ -120,9 +120,8 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         if (state.isSliding) return slide(seconds)
         val isSpinning = isSpinning(time)
         val hasGas = controls.hasGas && !isSpinning
-        val speed = speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting(time), values, lowest, power)
-        val wanted = sidewaysFor(controls.steer, speed, values) * if (isSpinning) SPIN_CONTROL else 1.0
-        steered = wanted + (steered - wanted) * exp(-seconds / STEER_DELAY)
+        val speed = speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting(time), values, lowest, power, rules.road.slopeAt(state.place))
+        steered = steeredAfter(steered, controls.steer, speed, rules.road.bendAt(state.place), values, seconds, control = if (isSpinning) SPIN_CONTROL else 1.0)
         push *= exp(-seconds / PUSH_FADE)
         if (state.x < 0 && speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * seconds)
         go(speed, seconds)
@@ -130,9 +129,9 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
 
     /** The gas only helps as far as the car points along the road. */
     private fun slide(seconds: Double) {
-        val turning = turnAfter(state.turn, state.turnSpeed, controls.steer, state.speed, bend = 0.0, seconds)
+        val turning = turnAfter(state.turn, state.turnSpeed, controls.steer, state.speed, rules.road.bendAt(state.place), seconds)
         val hasGas = controls.hasGas && abs(turning.turn) < SLIDE_HAS_GAS
-        val speed = speedInSlide(speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting = false, values, lowest, power), turning.turn, seconds, lowest)
+        val speed = speedInSlide(speedAfter(state.speed, seconds, hasGas, controls.hasBrake, isBoosting = false, values, lowest, power, rules.road.slopeAt(state.place)), turning.turn, seconds, lowest)
         val wanted = sidewaysInSlide(controls.steer, speed, turning.turn, values)
         steered = wanted + (steered - wanted) * exp(-seconds / STEER_DELAY)
         push *= exp(-seconds / PUSH_FADE)

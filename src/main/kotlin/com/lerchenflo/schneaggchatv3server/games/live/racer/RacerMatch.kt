@@ -67,7 +67,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList()))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -286,7 +286,7 @@ class RacerMatch(
     }
 
     private fun leaning(driver: RacerDriver, millis: Long): LeaningCar =
-        leaningCar(driver.stateAt(millis), driver.controls, driver.values, flow.vehicles, rules.lanes, millis)
+        leaningCar(driver.stateAt(millis), driver.controls, driver.values, flow.vehicles, rules, millis)
 
     private fun move(from: RacerDriver, to: RacerDriver, push: Ram, turning: Double = 0.0) {
         from.car?.pushed(push.ownSideways, push.ownForward)
@@ -349,7 +349,7 @@ class RacerMatch(
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
@@ -398,7 +398,7 @@ class RacerMatch(
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
-        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random, botLevel), random, driver.values, rules.lanes) }
+        val bot = bots.getOrPut(driver.id) { RacerBot(RacerSkill.random(characterFor(driver), random, botLevel), random, driver.values, rules.lanes, rules.road) }
         val others = drivers.filter { it !== driver && it.isDriving }
         val prey = if (bot.isRammer) hunts.preyOf(driver, drivers, millis) else null
         car.controls = bot.decide(

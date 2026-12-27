@@ -60,7 +60,7 @@ class Prey(val car: CarOnRoad, val isCalm: Boolean)
  * A computer driver: looks for the lane with the most room and goes around the other drivers. Lanes as in a [Vehicle], and
  * [WRONG_SIDE] is the one next to the middle on the other side.
  */
-class RacerBot(private val skill: RacerSkill, private val random: Random, private val values: CarValues, private val lanes: Int = NORMAL_LANES) {
+class RacerBot(private val skill: RacerSkill, private val random: Random, private val values: CarValues, private val lanes: Int = NORMAL_LANES, private val road: RacerRoad = STRAIGHT_ROAD) {
     private val emergencyLane = RacerJams.emergencyLaneX(lanes)
     private val topSpeed = values.topSpeed * skill.pace
     /** A vehicle, or another driver as one. */
@@ -96,9 +96,13 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         }
         if (car.isSliding) return catch(millis, car)
         slidesSince = null
-        if (millis < distractedUntil) return Controls(hasGas = car.speed < topSpeed)
+        if (millis < distractedUntil) return withBend(car, Controls(hasGas = car.speed < topSpeed))
         val beside = hunted ?: mayRam.takeIf { skill.character == RacerCharacter.RACER }?.minByOrNull { abs(it.state.place - car.place) }
         if (beside != null && millis >= ramsUntil) wantRam(millis, car, beside, vehicles)
+        return withBend(car, slowerForBends(car, wantedControls(millis, car, vehicles, others, prey)))
+    }
+
+    private fun wantedControls(millis: Long, car: CarState, vehicles: Collection<Vehicle>, others: List<CarOnRoad>, prey: Prey?): Controls {
         throughJam(millis, car, vehicles, others)?.let { return it }
         val wanted = prey?.let { speedBeside(car, it) } ?: topSpeed
         val isTooFast = prey != null && car.speed > wanted + CATCH_UP_ROOM
@@ -111,6 +115,21 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         }
         val steer = ((middle - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
         return Controls(steer, hasGas = !brakes && !isClose && car.speed < wanted, hasBrake = brakes || isTooFast)
+    }
+
+    /** Slow enough for every bend that it can't wait to brake for. */
+    private fun slowerForBends(car: CarState, controls: Controls): Controls {
+        val isTooFast = (0..BEND_SIGHT step BEND_STEP).any { metres ->
+            val speed = sqrt((car.speed * car.speed - 2 * BEND_BRAKE * metres).coerceAtLeast(0.0))
+            abs(outwardsIn(road.bendAt(car.place + metres), speed)) > sidewaysFor(BEND_STEER, speed, values)
+        }
+        return if (isTooFast) controls.copy(hasGas = false, hasBrake = true) else controls
+    }
+
+    /** Turns the wheel as far as the bend needs it, on top of everything else. */
+    private fun withBend(car: CarState, controls: Controls): Controls {
+        val needed = -outwardsIn(road.bendAt(car.place), car.speed) / sidewaysFor(1.0, car.speed, values)
+        return controls.copy(steer = (controls.steer + needed).coerceIn(-1.0, 1.0))
     }
 
     /** Steers against the slide as soon as the driver has understood it. */
@@ -250,6 +269,14 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val BLIND_MOST_MS = 2_200L
         const val DISTRACTED_LEAST_MS = 800L
         const val DISTRACTED_MOST_MS = 2_000L
+
+        /** In meters, and how hard it means to brake for a bend. */
+        const val BEND_SIGHT = 180
+        const val BEND_STEP = 15
+        const val BEND_BRAKE = 9.0
+
+        /** Of the wheel at most for a bend, the rest is for the lanes. */
+        const val BEND_STEER = 0.7
 
         const val FLASH_SECONDS = 4.0
         const val HUNT_SECONDS = 0.8

@@ -5,7 +5,7 @@ import kotlin.math.floor
 
 /**
  * How the road goes, chosen in the lobby. In percent: [straight] pieces and those with a [tight] bend, the others have a gentle one. NONE is flat too.
- * [tightest]: the smallest radius in meters. It must stay above 145, or nobody gets through at [HIGHEST_PACE].
+ * [tightest]: the smallest radius in meters. It must stay above 135, or a full wheel is not enough for every car at [HIGHEST_PACE].
  */
 enum class RoadCurves(val straight: Int, val tight: Int, val tightest: Int) {
     NONE(straight = 100, tight = 0, tightest = 0),
@@ -26,7 +26,7 @@ private const val BEFORE_BEND = 40
 /** So long it takes from straight to the full bend and back, for a soft start. */
 private const val BEND_STARTS = 70
 
-/** Any car holds a gentle one at full speed without a boost, so whatever needs the brake is a [TightBend]. */
+/** Turning the wheel is enough for a gentle one, also at full speed. Whatever needs the brake is a [TightBend]. */
 private const val GENTLE_FROM = 380
 private const val GENTLE_TO = 900
 private const val TIGHT_RANGE = 80
@@ -48,11 +48,14 @@ private const val STEEP_CHANCE = 80
 private const val STEEP_FROM = 60
 private const val STEEP_TO = 570
 
+/** Also flat. */
+val STRAIGHT_ROAD = RacerRoad(seed = 0, RoadCurves.NONE, finish = null)
+
 /**
  * The bends and hills of a race. A phone and the server get the same from the same [seed], so everything is chosen with whole numbers. All of it stays in the
  * numbers of a straight road, `place` along it and `x` across it. [finish] is null in a race without a line.
  */
-class RacerRoad(private val seed: Long, private val curves: RoadCurves, private val finish: Double?) {
+class RacerRoad(val seed: Long, val curves: RoadCurves, private val finish: Double?) {
 
     private class Bend(val from: Int, val to: Int, val radius: Int, val side: Int, val isTight: Boolean)
 
