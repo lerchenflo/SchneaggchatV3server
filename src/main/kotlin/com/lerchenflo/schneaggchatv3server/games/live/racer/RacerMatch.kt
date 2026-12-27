@@ -257,6 +257,7 @@ class RacerMatch(
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
         }
+        leanOnEachOther(drivers.filter { it.isDriving }, millis)
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
@@ -265,8 +266,30 @@ class RacerMatch(
         hunts.rammed(to, millis)
         val counts = abs(push.pushedSideways) + push.pushedForward >= REAL_RAM
         if (counts) from.rams++
+        move(from, to, push)
         push(from, to, push, millis, counts, damageOf(push, flow.isInJam(to.stateAt(millis), millis), rules.impact), ownDamageOf(push, rules.impact))
         return true
+    }
+
+    /** On every tick, so that a computer driver gives way evenly. Phones do it for their own car. */
+    private fun leanOnEachOther(driving: List<RacerDriver>, millis: Long) {
+        if (joined.isEmpty() || driving.none { it.car != null }) return
+        val cars = driving.associate { it.id to leaning(it, millis) }
+        val touching = joined.map { pair -> pair.mapNotNull(cars::get) }.filter { it.size == 2 }.map { (one, other) -> one to other }
+        val pushes = leanOnEachOther(cars.values.toList(), touching, tickMillis / 1000.0)
+        for (driver in driving) driver.car?.pushed(pushes.getValue(cars.getValue(driver.id)), forward = 0.0)
+    }
+
+    private fun leaning(driver: RacerDriver, millis: Long): LeaningCar {
+        val state = driver.stateAt(millis)
+        val rail = railX(rules.lanes) - CAR_WIDTH / 2 - AT_RAIL
+        val beside = flow.vehicles.filter { isLevel(state.place, driver.values.length, it, millis) && gapTo(state.x, it, millis) < AT_VEHICLE }.map { it.xAt(millis) }
+        return LeaningCar(state, driver.controls, driver.values, isBlockedLeft = state.x <= -rail || beside.any { it < state.x }, isBlockedRight = state.x >= rail || beside.any { it > state.x })
+    }
+
+    private fun move(from: RacerDriver, to: RacerDriver, push: Ram) {
+        from.car?.pushed(push.ownSideways, push.ownForward)
+        to.car?.pushed(push.pushedSideways, push.pushedForward)
     }
 
     private fun isApart(one: RacerDriver, other: RacerDriver, millis: Long): Boolean {
@@ -274,7 +297,7 @@ class RacerMatch(
         return -overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(a.place - b.place, one.values.length, other.values.length) >= APART_GAP
     }
 
-    /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. */
+    /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. Sideways [leanOnEachOther] moves those the server drives. */
     private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
         val (a, b) = one.stateAt(millis) to other.stateAt(millis)
         val sideways = overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH)
@@ -285,14 +308,15 @@ class RacerMatch(
             return push(one, other, Ram(pushedSideways = away, pushedForward = 0.0, ownSideways = -away, ownForward = 0.0), millis)
         }
         val (behind, front) = if (a.place < b.place) one to other else other to one
-        push(behind, front, Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART), millis)
+        val apart = Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART)
+        move(behind, front, apart)
+        push(behind, front, apart, millis)
     }
 
+    /** Tells everybody, and what it costs. */
     private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, counts: Boolean = false, damage: Int = 0, ownDamage: Int = 0) {
         ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
         joined += setOf(from.id, to.id)
-        from.car?.pushed(push.ownSideways, push.ownForward)
-        to.car?.pushed(push.pushedSideways, push.pushedForward)
         to.hurt(damage, millis, leastHealth(to, millis))
         from.hurt(ownDamage, millis, least = 1)
         val wreckId = leaveWreck(to)
@@ -458,6 +482,8 @@ class RacerMatch(
         private const val REAL_RAM = 2.5
         private const val APART = 3.0
         private const val APART_GAP = CAR_WIDTH / 2
+        private const val AT_RAIL = 0.05
+        private const val AT_VEHICLE = 0.02
 
         /** Less than full: the phone counts more exactly than the server. */
         private const val ENOUGH_BOOST = 0.8
