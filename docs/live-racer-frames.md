@@ -44,7 +44,7 @@ traffic     { t, vehicles: [vehicle] }                         new ones ahead
 changed     { t, vehicles: [vehicle] }                         known ones, anchored again (lane change, speed), at most every 200 ms; answers to the light horn at once
 driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake }
 hit         { t, userId, at, kind, id, protectedUntil, strength, health, isOut, wreckId }
-ram         { t, fromId, toId, at, sideways, forward, ownSideways, ownForward, fromHealth, toHealth, isOut, wreckId }
+ram         { t, fromId, toId, at, sideways, forward, ownSideways, ownForward, counts, fromHealth, toHealth, isOut, wreckId }
 horn        { t, userId, at, isOn }                            computer drivers let go after 250 ms, 3 of 10 flash twice
 jam         { t, at, from, to, isOncoming }                    a traffic jam about 900 m ahead of the first driver
 blinker     { t, userId, side }
@@ -71,7 +71,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - `slide`: null, or the vehicle is out of control from `slide.at` on and stands there afterwards (`Vehicle.xAt`, `widthAt`). It comes as `changed`, at once after the `hit` that caused it, within 200 ms when another vehicle did.
 - `change.lasts` in milliseconds: 3000 for a change by chance (indicator 1.5 s before), 1800 for the light horn and around a wreck. A change by chance only starts when nobody is beside the vehicle in the third lane while it lasts.
 - `blinker` of somebody who is out or in the finish is `OFF`; no message tells that.
-- `ram`: `toId` adds `sideways` and `forward` to its own car, `fromId` the two `own...` values (`RacerCar.pushed`).
+- `ram`: `toId` adds `sideways` and `forward` to its own car, `fromId` the two `own...` values (`RacerCar.pushed`). `counts` (2026-12-27, always there): this one is added to `rams` in the standings. False for soft ones and when the server only moves two cars apart.
 - `corrected`: the server did not accept where the phone says it is. It goes on from these values, with the new `epoch`. Comes once per `epoch`, and not at all when `snapshot` already told it; frames with an older `epoch` don't count.
 - `snapshot` comes to everybody who joins or reconnects; `epoch` is the receiver's own. `matchEnd` is also the lobby's `results`.
 - `place` in `finished` and in `standings` is the rank.
