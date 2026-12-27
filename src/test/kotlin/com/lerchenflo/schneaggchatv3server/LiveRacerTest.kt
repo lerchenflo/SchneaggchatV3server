@@ -26,7 +26,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerSkill
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RoadCurves
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
@@ -59,7 +61,7 @@ class LiveRacerTest {
         val random = Random(seed)
         val flow = RacerFlow(density, random, lanes = lanes).also { it.fill() }
         val car = RacerCar(CarState(laneX(if (lanes == 1) 0 else 1), 0.0, START_SPEED, 0.0), carOf(ESTATE), rules = RaceRules(lanes = lanes))
-        val driver = RacerBot(RacerSkill.MIDDLING, random, carOf(ESTATE), lanes)
+        val driver = RacerBot(RacerSkill.MIDDLING, random, carOf(ESTATE), RaceRules(lanes = lanes))
         val hits = mutableListOf<HitKind>()
         var millis = 0L
         while (car.state.place < 5_000 && HitKind.HEAD_ON !in hits && millis < 300_000) {
@@ -200,7 +202,7 @@ class LiveRacerTest {
             own.controls = driver.decide(millis, own.state, vehicles.values)
             val events = own.advance(millis, vehicles.values)
             val state = own.state
-            tell("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${world.time},"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${own.controls.steer},"gas":${own.controls.hasGas},"brake":${own.controls.hasBrake}}""")
+            tell("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${world.time},"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${own.controls.steer},"gas":${own.controls.hasGas},"brake":${own.controls.hasBrake},"turn":${state.turn},"turnSpeed":${state.turnSpeed}}""")
             events.hits.forEach { tell("""{"t":"hit","epoch":$epoch,"at":${startsAt + it.at},"kind":"${it.kind}","id":${it.vehicle?.id}}""") }
             if (own.boost()) tell("""{"t":"boost","at":${world.time}}""")
         }
@@ -245,8 +247,8 @@ class LiveRacerTest {
                     val me = frame.get("drivers").toList().find { it.get("userId").stringValue() == player.hex } ?: return
                     number = me.get("lastNumber").intValue()
                     model = me.get("model").intValue()
-                    rules = rules.copy(lanes = frame.get("lanes").intValue(), impact = CrashImpact.valueOf(frame.get("impact").stringValue()))
-                    if (!::driver.isInitialized) driver = RacerBot(RacerSkill.MIDDLING, Random(seed), carOf(model), rules.lanes)
+                    rules = rules.copy(lanes = frame.get("lanes").intValue(), impact = CrashImpact.valueOf(frame.get("impact").stringValue()), road = roadOf(frame))
+                    if (!::driver.isInitialized) driver = RacerBot(RacerSkill.MIDDLING, Random(seed), carOf(model), rules)
                     place(me, maxOf(0, world.time - startsAt))
                 }
                 "traffic", "changed" -> frame.get("vehicles").forEach(::keep)
@@ -257,7 +259,7 @@ class LiveRacerTest {
                 }
                 "ram" -> {
                     if (isOwn("toId") && frame.get("isOut").booleanValue()) isOver = true
-                    if (isOwn("toId")) car?.pushed(frame.get("sideways").doubleValue(), frame.get("forward").doubleValue())
+                    if (isOwn("toId")) car?.pushed(frame.get("sideways").doubleValue(), frame.get("forward").doubleValue(), frame.get("turning").doubleValue())
                     if (isOwn("fromId")) car?.pushed(frame.get("ownSideways").doubleValue(), frame.get("ownForward").doubleValue())
                 }
                 "hit" -> if (isOwn("userId") && frame.get("isOut").booleanValue()) isOver = true
@@ -265,8 +267,11 @@ class LiveRacerTest {
             }
         }
 
+        private fun roadOf(start: JsonNode) =
+            RacerRoad(start.get("road").longValue(), RoadCurves.valueOf(start.get("curves").stringValue()), start.get("finish")?.takeIf { it.isNumber }?.doubleValue())
+
         private fun place(at: JsonNode, millis: Long) {
-            val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0)
+            val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0, at.get("turn").doubleValue(), at.get("turnSpeed").doubleValue())
             car?.putTo(state, millis) ?: run { car = RacerCar(state, carOf(model), millis, rules) }
         }
 
@@ -942,7 +947,7 @@ class LiveRacerTest {
         race(""""kilometers":"3"""", anna, ben)
         world.pass(4_100)
         val good = mapOf(
-            "drive" to mapOf("number" to "1", "epoch" to "0", "at" to "${world.time}", "x" to "2", "place" to "3", "speed" to "23", "sideways" to "0", "steer" to "0", "gas" to "true", "brake" to "false"),
+            "drive" to mapOf("number" to "1", "epoch" to "0", "at" to "${world.time}", "x" to "2", "place" to "3", "speed" to "23", "sideways" to "0", "steer" to "0", "gas" to "true", "brake" to "false", "turn" to "0", "turnSpeed" to "0"),
             "hit" to mapOf("epoch" to "0", "at" to "${world.time}", "kind" to "\"REAR\"", "id" to "1"),
             "car" to mapOf("model" to "1", "paint" to "1"),
         )

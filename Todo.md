@@ -83,7 +83,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
 - [ ] Street race, tiny: with 120 instead of 36 races `RacerBalanceTest` finds one empty stretch of 310 m in LIGHT traffic, its limit is 300 (2026-12-27, `RACER_RACES=40`).
-- [ ] After the release, not into `beta` before it: curved roads with shortcuts (`game-94`, app and server). The computer drivers steer for a straight road (`RacerBot.kt`), and when they look away they go straight on: measure again afterwards how many go out (`RacerBalanceTest`, numbers in `docs/live-racer-frames.md`).
+- [ ] In this release, the release waits for it (user, 2026-12-27): cars that slide after a hit at the rear corner, curved roads with shortcuts through the forest (`game-94`, app and server). Plan: `docs/street-race-slide-plan.md`. Jumps come later. The computer drivers look away and brake late now and then: measure again afterwards how many go out (`RacerBalanceTest`, numbers in `docs/live-racer-frames.md`).
 
 **Decided:** no function to report a player (user, 2026-12-24). The vote to kick is enough, so Undercover and Salt! keep their free text in public lobbies too. The vote has tests (`LiveLobbyTest`, `live_test.py`).
 
