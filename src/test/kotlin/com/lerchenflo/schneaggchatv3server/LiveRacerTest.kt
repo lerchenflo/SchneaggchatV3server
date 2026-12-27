@@ -492,6 +492,59 @@ class LiveRacerTest {
         }
     }
 
+    /** Two cars in the same lane, the one behind is [faster] in m/s and comes up to 3 m from middle to middle. */
+    private fun ramsFromBehind(faster: Double): List<Boolean> {
+        val game = RacerLiveDefinition()
+        val world = LiveWorld(game).also { game.now = { it.time } }
+        val people = (1..4).map { world.player("p$it") }
+        world.lobby("RACER_LIVE", *people.toTypedArray())
+        people.first().send("""{"type":"setSettings","settings":{"botCount":"0"}}""")
+        world.start(*people.toTypedArray())
+        val start = people.first().games("start").single()
+        world.pass(start.get("startsAt").longValue() + 100 - world.time)
+        val grid = start.get("drivers").toList().map { driver -> people.single { it.hex == driver.get("userId").stringValue() } }
+        val (front, behind) = grid.first() to grid.last()
+        for (number in 1..16) {
+            val place = number * MIN_SPEED * 0.1
+            assertNull(front.drive(number, place, at = world.time))
+            assertNull(behind.drive(number, place - maxOf(3.0, 9.0 - number * 0.4), speed = MIN_SPEED + faster, at = world.time))
+            world.pass(100)
+        }
+        return front.games("ram").filter { setOf(front.hex, behind.hex) == setOf(it.get("fromId").stringValue(), it.get("toId").stringValue()) }.map { it.get("counts").booleanValue() }
+    }
+
+    @Test
+    fun `a ram says whether it counts - hard, soft, and only moved apart`() {
+        val hard = ramsFromBehind(faster = 6.0)
+        assertTrue(hard.first(), "$hard")
+        assertTrue(hard.size > 1 && hard.drop(1).none { it }, "still together: only moved apart, $hard")
+        val soft = ramsFromBehind(faster = 2.0)
+        assertTrue(soft.isNotEmpty() && soft.none { it }, "$soft")
+        val apart = ramsFromBehind(faster = 0.0)
+        assertTrue(apart.isNotEmpty() && apart.none { it }, "$apart")
+    }
+
+    @Test
+    fun `the standings have exactly the rams that count`() {
+        var counted = 0
+        var others = 0
+        for (seed in 1..4) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val anna = world.player("anna")
+            world.lobby("RACER_LIVE", anna)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"FINISH","kilometers":"5","traffic":"DENSE","botCount":"7"}}"""))
+            world.start(anna)
+            listOf(Phone(anna, world, isPaceRising = false, seed)).driveToTheEnd(world)
+            val (real, soft) = anna.games("ram").partition { it.get("counts").booleanValue() }
+            val byDriver = real.groupingBy { it.get("fromId").stringValue() }.eachCount()
+            anna.games("matchEnd").single().get("standings").forEach { assertEquals(byDriver[it.get("userId").stringValue()] ?: 0, it.get("rams").intValue()) }
+            counted += real.size
+            others += soft.size
+        }
+        assertTrue(counted > 0 && others > 0, "$counted count, $others don't")
+    }
+
     private fun JsonNode.places(): Map<String, Int> = get("standings").toList().associate { it.get("userId").stringValue() to it.get("place").intValue() }
 
     /** Rams, crashes and a lost connection, with everything 100 to 200 ms late in both directions. */

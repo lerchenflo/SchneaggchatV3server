@@ -263,8 +263,9 @@ class RacerMatch(
         val push = ram(from.stateAt(millis), to.stateAt(millis), from.values, to.values) ?: return false
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
-        if (abs(push.pushedSideways) + push.pushedForward >= REAL_RAM) from.rams++
-        push(from, to, push, millis, damageOf(push, flow.isInJam(to.stateAt(millis), millis), rules.impact), ownDamageOf(push, rules.impact))
+        val counts = abs(push.pushedSideways) + push.pushedForward >= REAL_RAM
+        if (counts) from.rams++
+        push(from, to, push, millis, counts, damageOf(push, flow.isInJam(to.stateAt(millis), millis), rules.impact), ownDamageOf(push, rules.impact))
         return true
     }
 
@@ -287,7 +288,7 @@ class RacerMatch(
         push(behind, front, Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART), millis)
     }
 
-    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, damage: Int = 0, ownDamage: Int = 0) {
+    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, counts: Boolean = false, damage: Int = 0, ownDamage: Int = 0) {
         ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
         joined += setOf(from.id, to.id)
         from.car?.pushed(push.ownSideways, push.ownForward)
@@ -297,7 +298,7 @@ class RacerMatch(
         val wreckId = leaveWreck(to)
         context.broadcast(
             RacerFrame.Ram(
-                from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward,
+                from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward, counts,
                 fromHealth = from.health, toHealth = to.health, isOut = to.outAt != null, wreckId,
             ),
         )

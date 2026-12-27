@@ -23,7 +23,7 @@ sealed class RacerFrame(val t: String) {
 
     data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
 
-    /** [isOut]: the pushed one. [wreckId]: the vehicle its car became, as in a [Hit]. */
+    /** [counts]: it is one of the rams in the standings. [isOut]: the pushed one. [wreckId]: the vehicle its car became, as in a [Hit]. */
     data class Ram(
         val fromId: String,
         val toId: String,
@@ -32,6 +32,7 @@ sealed class RacerFrame(val t: String) {
         val forward: Double,
         val ownSideways: Double,
         val ownForward: Double,
+        val counts: Boolean,
         val fromHealth: Int,
         val toHealth: Int,
         val isOut: Boolean,
