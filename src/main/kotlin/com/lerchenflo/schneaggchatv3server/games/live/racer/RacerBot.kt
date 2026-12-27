@@ -59,6 +59,9 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private var lane = 0
     private var looksAt = 0L
     private var brakes = false
+
+    /** Right behind somebody who is not faster. */
+    private var isClose = false
     private var blindUntil = 0L
 
     private var ramsUntil = 0L
@@ -91,7 +94,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
             else -> emergencyLane
         }
         val steer = ((middle - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
-        return Controls(steer, hasGas = !brakes && car.speed < wanted, hasBrake = brakes || isTooFast)
+        return Controls(steer, hasGas = !brakes && !isClose && car.speed < wanted, hasBrake = brakes || isTooFast)
     }
 
     /** Along the emergency lane, slower than on a free road. Null: there is no jam ahead, or no way into the emergency lane. */
@@ -126,8 +129,11 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
 
     private fun look(millis: Long, car: CarState, inTheWay: List<InTheWay>, prey: CarState?) {
         if (random.chance(skill.carelessness)) blindUntil = millis + random.nextLong(BLIND_LEAST_MS, BLIND_MOST_MS)
-        val seconds = (WRONG_SIDE until lanes).associateWith { secondsFree(it, millis, car, inTheWay) }
+        // Whoever is as slow as the one in front would never want to get past
+        val underway = car.copy(speed = maxOf(car.speed, START_SPEED))
+        val seconds = (WRONG_SIDE until lanes).associateWith { secondsFree(it, millis, underway, inTheWay) }
         fun free(lane: Int) = seconds.getValue(lane)
+        fun freeNow(lane: Int) = secondsFree(lane, millis, car, inTheWay)
         val own = laneOf(car.x)
         val isOwnSideFull = (0 until lanes).all { free(it) < CALM_SECONDS }
         val dares = own == WRONG_SIDE || (skill.character != RacerCharacter.CAREFUL || lanes == 1) && isOwnSideFull
@@ -141,9 +147,13 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         }
         if (free(lane) < CALM_SECONDS || lane !in reachable || lane == WRONG_SIDE || prey != null) lane = reachable.maxByOrNull(::worth) ?: own
         if (random.chance(skill.mistakes)) lane = reachable.filter { it >= 0 }.randomOrNull(random) ?: lane
+        // As slow as the others around it, it falls back behind whoever is between it and a better lane
+        val best = seconds.keys.filter { it >= 0 || dares && lanes > 1 }.maxBy(::worth)
+        val fallsBack = prey == null && car.speed < START_SPEED && best !in reachable && worth(best) > worth(own) + WORTH_FALLING_BACK
         isHeldUp = own != WRONG_SIDE && free(own) < FLASH_SECONDS
         // With a single lane it is as slow as the others after braking, and would never get past them
-        brakes = !(lanes == 1 && own == WRONG_SIDE) && minOf(free(own), free(lane).coerceAtLeast(if (lane == own) 0.0 else CHANGE_SECONDS)) < BRAKE_SECONDS
+        brakes = fallsBack || !(lanes == 1 && own == WRONG_SIDE) && minOf(freeNow(own), freeNow(lane).coerceAtLeast(if (lane == own) 0.0 else CHANGE_SECONDS)) < BRAKE_SECONDS
+        isClose = roomAhead(own, millis, car, inTheWay) < KEPT_GAP
     }
 
     /** Along the next one in the only lane and back in front of it. */
@@ -168,9 +178,15 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         }
     }.minOrNull() ?: FREE_SECONDS
 
+    private fun roomAhead(lane: Int, millis: Long, car: CarState, inTheWay: List<InTheWay>): Double = inTheWay
+        .filter { lane in it.vehicle.roadLanes(millis) && it.vehicle.placeAt(millis) > car.place && it.vehicle.velocityAt(millis) < car.speed + CLOSE_FASTER }
+        .minOfOrNull { it.vehicle.placeAt(millis) - car.place - (values.length + it.length) / 2 } ?: Double.MAX_VALUE
+
+    /** Also of somebody who comes up from behind. */
     private fun isFreeBeside(lane: Int, millis: Long, car: CarState, inTheWay: List<InTheWay>): Boolean = inTheWay.none {
-        val room = abs(it.vehicle.placeAt(millis) - car.place) - (values.length + it.length) / 2
-        lane in it.vehicle.roadLanes(millis) && room < maxOf(BESIDE_ROOM, (car.speed - it.vehicle.velocityAt(millis)) * CHANGE_SECONDS)
+        val ahead = it.vehicle.placeAt(millis) - car.place
+        val closing = (car.speed - it.vehicle.velocityAt(millis)) * if (ahead < 0 && !it.vehicle.isHeadOn) -1 else 1
+        lane in it.vehicle.roadLanes(millis) && abs(ahead) - (values.length + it.length) / 2 < maxOf(BESIDE_ROOM, closing * CHANGE_SECONDS)
     }
 
     private fun Vehicle.roadLanes(millis: Long): List<Int> = when {
@@ -242,6 +258,9 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val CALM_SECONDS = 1.9
         const val BRAKE_SECONDS = 0.6
         const val CHANGE_SECONDS = 0.7
+        const val KEPT_GAP = 6.0
+        const val WORTH_FALLING_BACK = 2.0
+        const val CLOSE_FASTER = 1.0
         const val FREE_SECONDS = 12.0
         const val BESIDE_ROOM = 3.0
     }

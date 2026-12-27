@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 class RacerSharedFilesTest {
 
     private val checksums = mapOf(
-        "RacerPhysics" to "4f5eca7b43f20e81b476db55dd9c562913a1622f2f06db25f0b641166fe95215",
+        "RacerPhysics" to "a565c173dac9feb656f65acadd11f3057964e11242c8d5fa7bd2ddcf4b99ed3e",
         "RacerCars" to "6dfb0a5132881f33af76cc572a9bb4a45d590c7c1bea59b4f29eb0c89fb5ae3d",
         "RacerTraffic" to "329a3d050daef66f50e644ac613f07e6f46fedee43341a9653aafe0cf6d8659b",
         "RacerHits" to "36bb83fafd8d66a224e83b15e82a3e06f4f1b17d871dcea7348108c02f9ad463",

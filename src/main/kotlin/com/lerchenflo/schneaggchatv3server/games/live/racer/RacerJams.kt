@@ -36,8 +36,9 @@ class RacerJams(private val every: Double?, private val random: Random) {
         private const val FIRST_AT = 1_300.0
         private const val SHORTEST = 200.0
         private const val LONGEST = 450.0
-        private const val SLOWEST_KMH = 4.0
-        private const val FASTEST_KMH = 18.0
+        /** Above the lowest speed of the drivers, so that one can stay behind it. */
+        private const val SLOWEST_KMH = 21.0
+        private const val FASTEST_KMH = 30.0
         private const val ONCOMING_RARER = 1.4
 
         /**

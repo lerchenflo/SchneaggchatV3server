@@ -32,7 +32,7 @@ class RacerMatch(
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
-        RacerDriver(id, CarState(laneX(index % rules.lanes), -ROW_LENGTH * (index / rules.lanes), MIN_SPEED, sideways = 0.0), rules)
+        RacerDriver(id, CarState(laneX(index % rules.lanes), -ROW_LENGTH * (index / rules.lanes), START_SPEED, sideways = 0.0), rules)
     }
     private val bots = HashMap<ObjectId, RacerBot>()
     private val hunts = RacerHunts(random, context::isBot)
@@ -463,8 +463,8 @@ class RacerMatch(
         private const val ENOUGH_BOOST = 0.8
         private const val AFTER_BOOST_MS = 5_000L
 
-        /** A push from behind makes faster than the gas can. */
-        private const val PUSH_ROOM = 12.0
+        /** A push from behind makes faster than the gas can, see [RacerCar.pushed]. */
+        private const val PUSH_ROOM = BOOST_EXTRA
         private const val MOST_SIDEWAYS = 32.0
         private const val NEAR_ALONG = 14.0
         private const val NEAR_BESIDE = 1.5

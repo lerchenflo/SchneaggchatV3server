@@ -17,6 +17,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LaneChange
 import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
+import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
@@ -24,6 +25,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.isDeadly
+import com.lerchenflo.schneaggchatv3server.games.live.racer.isLevel
+import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ram
 import org.junit.jupiter.api.Test
@@ -58,17 +61,17 @@ class RacerCarTest {
 
     @Test
     fun `without a line the lowest speed rises, the same for everybody`() {
-        assertEquals(listOf(80, 120, 160, 160, 160), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
+        assertEquals(listOf(20, 90, 160, 160, 160), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
         assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
         val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), estate, startAt = 0, RaceRules(isPaceRising = true))
         car.controls = Controls(hasBrake = true)
         car.advance(120_000, emptyList())
-        assertEquals(120.0, car.state.speed / KMH, 0.1)
+        assertEquals(90.0, car.state.speed / KMH, 0.1)
     }
 
     private val estate = carOf(2)
 
-    private fun car(x: Double = laneX(1), speed: Double = MIN_SPEED, values: CarValues = estate) = RacerCar(CarState(x, 0.0, speed, 0.0), values)
+    private fun car(x: Double = laneX(1), speed: Double = START_SPEED, values: CarValues = estate) = RacerCar(CarState(x, 0.0, speed, 0.0), values)
 
     private fun vehicle(place: Double, lane: Int = 1, isOncoming: Boolean = false, speed: Double = 60 * KMH, kind: VehicleKind = VehicleKind.SMALL_CAR, change: LaneChange? = null) =
         Vehicle(7, kind, isOncoming, lane, at = 0, place, speed, change, look = 0)
@@ -95,7 +98,7 @@ class RacerCarTest {
         assertEquals(estate.topSpeed, car.state.speed, 0.01)
 
         car.controls = Controls(hasGas = true, hasBrake = true)
-        val braked = car.secondsUntil { it.speed <= MIN_SPEED }
+        val braked = car.secondsUntil { it.speed <= START_SPEED }
         println("RACER from the top to 80 in $braked s")
         assertTrue(braked in 2.5..5.0, "the brake wins over the gas")
         car.advance(car.time + 3_000, emptyList())
@@ -105,7 +108,7 @@ class RacerCarTest {
     @Test
     fun `without gas it rolls out slowly`() {
         val car = car(speed = estate.topSpeed)
-        val seconds = car.secondsUntil { it.speed <= MIN_SPEED }
+        val seconds = car.secondsUntil { it.speed <= START_SPEED }
         println("RACER rolls from the top to 80 in $seconds s")
         assertTrue(seconds in 10.0..25.0)
     }
@@ -148,15 +151,19 @@ class RacerCarTest {
         val car = car(x = laneX(0), speed = 60 * KMH + 5)
         car.controls = Controls(steer = 1.0)
         val beside = vehicle(0.0, lane = 1, speed = car.state.speed)
-        val kinds = car.advance(2_000, listOf(beside)).hits.map { it.kind }
+        val kinds = mutableListOf<HitKind>()
+        // It loses speed and falls back: behind the other one it may get into that lane
+        while (car.time < 2_000 && isLevel(car.state.place, estate.length, beside, car.time)) {
+            kinds += car.advance(car.time + 20, listOf(beside)).hits.map { it.kind }
+            if (isLevel(car.state.place, estate.length, beside, car.time)) assertTrue(gapTo(car.state.x, beside, car.time) >= -0.01 || car.time < 200, "nobody gets through its side")
+        }
         assertEquals(listOf(HitKind.SCRAPE), kinds)
-        assertTrue(car.state.x <= beside.xAt(car.time) - (CAR_WIDTH + beside.kind.width) / 2 + 0.01, "nobody gets through its side")
     }
 
     @Test
     fun `whoever is shoved into an oncoming car from the side is out`() {
         fun kindsAfterPush(sideways: Double): List<HitKind> {
-            val coach = vehicle(0.0, lane = 0, isOncoming = true, speed = MIN_SPEED, kind = VehicleKind.COACH)
+            val coach = vehicle(0.0, lane = 0, isOncoming = true, speed = START_SPEED, kind = VehicleKind.COACH)
             val car = car(x = coach.xAt(0) + (CAR_WIDTH + coach.kind.width) / 2 + 0.02)
             car.pushed(-sideways, 0.0)
             return car.advance(1_000, listOf(coach)).hits.map { it.kind }
