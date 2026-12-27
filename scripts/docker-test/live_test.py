@@ -3,17 +3,56 @@
 Test of the live games socket (/gamews) against a running server: connection rules, lobbies, rights,
 broken frames, and whole Schneaggguess matches. Started by `run.sh live`, standard library only.
 
-Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD SERVER_CONTAINER, which it stops at the end
+Usage: live_test.py LOG MONGO_CONTAINER PORT PASSWORD SERVER_CONTAINER [GAME_ID...], which it stops at the end.
+With game ids only the parts of these games run. `live_test.py --check-games GAME_ID...` only says whether they can.
 """
 import json, math, os, random, re, subprocess, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's folder out
 from live_client import Http, LiveSocket, Player, SaltEyes, boom_ring, distance_meters, io_state, jass_points, place_of, play_blockfall_match, play_boom_match, play_chess_match, play_guess_match, play_io_match, play_jass_match, play_maze_match, play_odd_match, play_salt_match, play_schneaggo_match, play_swipe_match, play_tarock_match, play_tower_match, play_turn_match, play_undercover_match, play_wordle_match, play_yatzi_match, wanted_swipes, wordle_colors, yatzi_points
 
+GUESS = 'SCHNEAGGGUESS_LIVE'
+GAMES = [
+    GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE',
+    'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE',
+    'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE',
+    'RUNNER_LIVE', 'RACER_LIVE', 'BLACKJACK_LIVE', 'ELEMENTS_LIVE', 'CATEGORIES_LIVE',
+]
+# The parts that play a game. Those that are not here test the lobby and the connection, and only run in a full run.
+GAMES_OF_PARTS = {
+    'points_match': [GUESS], 'duel_match': [GUESS], 'spectators': [GUESS],
+    'turn_games': ['TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'], 'join_match': ['TIC_TAC_TOE_LIVE'],
+    'odd_one_out': ['ODD_ONE_OUT_LIVE'], 'odd_one_out_crowd': ['ODD_ONE_OUT_LIVE'], 'yatzi': ['YATZI_LIVE'], 'undercover': ['UNDERCOVER_LIVE'],
+    'jass': ['JASS_LIVE'], 'jass_steigern': ['JASS_LIVE'], 'jass_steigern_five': ['JASS_LIVE'], 'jass_with_bots': ['JASS_LIVE'],
+    'schneagg_io': ['SCHNEAGG_IO'], 'schneagg_io_best_of_three': ['SCHNEAGG_IO'], 'wordle': ['WORDLE_LIVE'], 'blockfall': ['BLOCKFALL_LIVE'],
+    'tower': ['TOWER_LIVE'], 'boom_grid': ['BOOM_GRID_LIVE'], 'who_wrote_it': ['WHO_WROTE_IT_LIVE'], 'maze': ['MAZE_LIVE'], 'chess': ['CHESS_LIVE'],
+    'salt': ['SALT_LIVE'], 'tarock': ['TAROCK_LIVE'], 'swipe': ['SWIPE_LIVE'], 'schneaggo': ['SCHNEAGGO_LIVE'], 'draw_guess': ['DRAW_GUESS_LIVE'],
+    'rodeo': ['SCHNEAGG_RODEO_LIVE'], 'runner': ['RUNNER_LIVE'], 'racer': ['RACER_LIVE'], 'blackjack': ['BLACKJACK_LIVE'], 'elements': ['ELEMENTS_LIVE'],
+    'party': ['PARTY_LIVE'],
+    'against_bots': ['TIC_TAC_TOE_LIVE', 'ODD_ONE_OUT_LIVE', GUESS, 'BOOM_GRID_LIVE', 'BLOCKFALL_LIVE', 'SWIPE_LIVE'],
+}
+
+
+def problem_with(wanted):
+    """None when every game in [wanted] has a part."""
+    playable = sorted({game for games in GAMES_OF_PARTS.values() for game in games})
+    unknown = [game for game in wanted if game not in GAMES and game not in playable]
+    untested = [game for game in wanted if game in GAMES and game not in playable]
+    if not unknown and not untested:
+        return None
+    return '\n'.join([f'Unknown game: {game}' for game in unknown] + [f'The live test has no part for {game} yet' for game in untested]
+                     + ['Games it can play: ' + ' '.join(playable)])
+
+
+if sys.argv[1:2] == ['--check-games']:
+    sys.exit(problem_with(sys.argv[2:]))
+
 LOG, MONGO, PORT, PASSWORD, SERVER = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+WANTED = list(dict.fromkeys(sys.argv[6:]))
+if problem_with(WANTED):
+    sys.exit(problem_with(WANTED))
 http = Http(PORT)
 results = []
-GUESS = 'SCHNEAGGGUESS_LIVE'
 JASS_MATCH_SECONDS = 500  # a round takes about 30 s, every trick lies on the table for 2 s
 SEED = int(os.environ.get('SEED') or random.randrange(10 ** 9))
 random.seed(SEED)
@@ -24,6 +63,10 @@ ALLOWED_ERRORS = ('init_apns', 'init_firebase', 'send_fcm', 'send_apns')
 def check(ok, label, info=''):
     results.append((bool(ok), label))
     print(('ok   ' if ok else 'FAIL ') + label + (f' | {str(info)[:300]}' if info != '' and not ok else ''), flush=True)
+
+
+def is_wanted(game_id):
+    return not WANTED or game_id in WANTED
 
 
 def equal(got, want, label):
@@ -131,7 +174,7 @@ def connection_rules(p, q):
     check(lobby and welcome['lobbyId'] == lobby['lobbyId'] and lobby['members'][0]['connected'], 'the lobby moves to the new connection', welcome)
     equal(welcome['userId'], p.id, 'welcome names the user of the token')
     equal(p.ask(type='hello', protocol=1), 'BAD_MESSAGE', 'hello twice')
-    equal([g['gameId'] for g in welcome['games']], [GUESS, 'TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE', 'ODD_ONE_OUT_LIVE', 'YATZI_LIVE', 'UNDERCOVER_LIVE', 'JASS_LIVE', 'SCHNEAGG_IO', 'WORDLE_LIVE', 'BLOCKFALL_LIVE', 'TOWER_LIVE', 'BOOM_GRID_LIVE', 'WHO_WROTE_IT_LIVE', 'MAZE_LIVE', 'CHESS_LIVE', 'SALT_LIVE', 'TAROCK_LIVE', 'SWIPE_LIVE', 'SCHNEAGGO_LIVE', 'DRAW_GUESS_LIVE', 'SCHNEAGG_RODEO_LIVE', 'RUNNER_LIVE', 'RACER_LIVE', 'BLACKJACK_LIVE', 'ELEMENTS_LIVE', 'CATEGORIES_LIVE'], 'welcome lists the games')
+    equal([g['gameId'] for g in welcome['games']], GAMES, 'welcome lists the games')
 
     q.connect()
     http.call('POST', '/auth/logout', q.token, {'allDevices': True})
@@ -1488,18 +1531,19 @@ def against_bots(*everybody):
     def only_watch(player):
         return player.wait_game('matchEnd', 280)
 
-    jobs = [
-        lambda: match_of(turns, 'TIC_TAC_TOE_LIVE', 1, play_turn_match),
-        lambda: match_of(odd, 'ODD_ONE_OUT_LIVE', 5, play_odd_match),
-        lambda: match_of(guess, GUESS, 5, lambda player: play_guess_match(player, .8), region='AT-8'),
-        lambda: match_of(boom, 'BOOM_GRID_LIVE', 15, only_watch),
-        lambda: match_of(blocks, 'BLOCKFALL_LIVE', 7, only_watch),
-        lambda: match_of(swiper, 'SWIPE_LIVE', 9, play_swipe_match),
-    ]
-    threads = [threading.Thread(target=job, daemon=True) for job in jobs]
+    jobs = {
+        'TIC_TAC_TOE_LIVE': lambda: match_of(turns, 'TIC_TAC_TOE_LIVE', 1, play_turn_match),
+        'ODD_ONE_OUT_LIVE': lambda: match_of(odd, 'ODD_ONE_OUT_LIVE', 5, play_odd_match),
+        GUESS: lambda: match_of(guess, GUESS, 5, lambda player: play_guess_match(player, .8), region='AT-8'),
+        'BOOM_GRID_LIVE': lambda: match_of(boom, 'BOOM_GRID_LIVE', 15, only_watch),
+        'BLOCKFALL_LIVE': lambda: match_of(blocks, 'BLOCKFALL_LIVE', 7, only_watch),
+        'SWIPE_LIVE': lambda: match_of(swiper, 'SWIPE_LIVE', 9, play_swipe_match),
+    }
+    threads = [threading.Thread(target=job, daemon=True) for game_id, job in jobs.items() if is_wanted(game_id)]
     [t.start() for t in threads]
     [t.join(290) for t in threads]
-    equal({frame['gridSize'] for frame in boom.games('turnStart')}, {9}, 'boom grid: 16 seats on 9x9')
+    if is_wanted('BOOM_GRID_LIVE'):
+        equal({frame['gridSize'] for frame in boom.games('turnStart')}, {9}, 'boom grid: 16 seats on 9x9')
 
 
 def crash_until_match_end(player):
@@ -2205,12 +2249,15 @@ def main():
         time.sleep(1)
     names = [f'live{i}' for i in range(1, 177)]
     users = create_users(*names)
-    for _ in range(120):  # the photo pools fill after startup
+    needs_photos = is_wanted(GUESS) or is_wanted('PARTY_LIVE')
+    for _ in range(120 if needs_photos else 0):  # the photo pools fill after startup
         code, text = http.call('GET', '/games/schneaggguess/regions', users[0].token)
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
     parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (racer, 2), (blackjack, 3), (elements, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    if WANTED:
+        parts = [(part, count) for part, count in parts if set(GAMES_OF_PARTS.get(part.__name__, [])) & set(WANTED)]
 
     def run(part, own):
         try:
@@ -2228,7 +2275,7 @@ def main():
         own, users = users[:count], users[count:]
         threads.append(threading.Thread(target=run, args=(part, own), name=part.__name__))
     # The server runs 30 matches at once, so some parts wait until some of the others are over
-    later = [t for t in threads if t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner', 'racer', 'blackjack', 'elements', 'swipe', 'schneaggo', 'maze',
+    later = [t for t in threads if len(threads) > 12 and t.name in ('odd_one_out_crowd', 'against_bots', 'draw_guess', 'rodeo', 'runner', 'racer', 'blackjack', 'elements', 'swipe', 'schneaggo', 'maze',
                                            'salt', 'jass_with_bots', 'schneagg_io_best_of_three')]
     others = [t for t in threads if t not in later]
     [t.start() for t in others]
@@ -2248,7 +2295,8 @@ def main():
     if failed:
         print(f'To play the same again: SEED={SEED} for this script, and in the server')
         [print(line.strip()[:200]) for line in open(LOG, errors='ignore') if 'live_match_started' in line]
-    print(f'RESULT {"FAIL" if failed else "PASS"}: {len(results) - len(failed)} of {len(results)}')
+    scope = f'only {" ".join(WANTED)}, NOT the full run' if WANTED else 'full run, all games'
+    print(f'RESULT {"FAIL" if failed else "PASS"}: {len(results) - len(failed)} of {len(results)} ({scope})')
     sys.exit(1 if failed else 0)
 
 
