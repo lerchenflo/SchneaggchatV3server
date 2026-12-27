@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ExtraType
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.ExtraSpots
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapGenerator
@@ -57,6 +58,29 @@ class SchneaggIoMapTest {
 
         assertEquals((0 until map.tileCount).filterNot(map::isBlocking).toSet(), reached)
         (0 until map.geometry.sliceCount).forEach { assertTrue(map.geometry.indexAt(map.spawnPoint(it)) in reached) }
+    }
+
+    @Test
+    fun `obstacles are no specks, homes have room and every region is worth driving to`() {
+        val many = (2..8).flatMap { slots -> listOf(0.8, 1.0, 1.25).flatMap { size -> (1L..40L).toList().parallelStream().map { seed -> MapGenerator.generate(seed, slots, size) }.toList() } }
+        many.forEach { map ->
+            fun isObstacle(index: Int) = map.isBlocking(index) && map.tile(index) != TileType.VOID
+            val squares = (0 until map.tileCount).filter(::isObstacle).filter { index ->
+                listOf(0, -1).any { left -> listOf(0, -map.size).any { up -> listOf(0, 1, map.size, map.size + 1).all { isObstacle(index + left + up + it) } } }
+            }.toSet()
+            val alone = (0 until map.tileCount).filter(::isObstacle).filter { index -> index !in squares && neighbours(map, index).none(::isObstacle) }
+            assertTrue(alone.isEmpty(), "$alone")
+            (0 until map.geometry.sliceCount).forEach { slice ->
+                val spawn = map.spawnPoint(slice)
+                val room = (0 until map.tileCount).filter { map.geometry.tileMiddle(it).distanceTo(spawn) <= IoTuning.HOME_RADIUS + 1 }
+                assertTrue(room.none(::isObstacle), "home of slice $slice")
+            }
+        }
+        val smallest = many.flatMap { it.regions }.groupBy { it.type }.mapValues { (_, regions) -> regions.minOf { it.claimableTiles } }
+        val freeShare = many.minOf { map -> map.regions.minOf { region -> region.claimableTiles.toDouble() / (0 until map.tileCount).count { map.regionOf(it) == region.id } } }
+        val blocked = many.map { map -> (0 until map.tileCount).count { map.isBlocking(it) && map.tile(it) != TileType.VOID }.toDouble() / map.regions.sumOf { it.claimableTiles } }
+        println("IO maps: ${many.size}, obstacles ${(blocked.average() * 1000).toInt() / 10.0} %, most ${(blocked.max() * 1000).toInt() / 10.0} %, fewest free tiles in a region $smallest, smallest free share $freeShare")
+        assertTrue(freeShare >= 0.5, "$freeShare")
     }
 
     @Test

@@ -27,10 +27,12 @@ private class MapDraft(private val geometry: SliceGeometry, private val template
     /** The finished map, null when it is not playable. */
     fun finish(): IoMap? {
         tiles.indices.forEach(::paint)
+        removeSpecks()
         closeNarrowGaps()
         val reachable = reachableFromCenter()
         if (!isPlayable(reachable)) return null
         closePockets(reachable)
+        if (!hasRoomInEveryRegion()) return null
         return IoMap(geometry, sizeModifier, regions(), tiles.toList(), regionIds)
     }
 
@@ -61,15 +63,32 @@ private class MapDraft(private val geometry: SliceGeometry, private val template
 
     private fun isObstacle(index: Int): Boolean = tiles[index].blocks && tiles[index] != TileType.VOID
 
+    /** Obstacles without a square of two by two tiles, mostly cut off at the border of a region. */
+    private fun removeSpecks() {
+        val seen = BooleanArray(tiles.size)
+        tiles.indices.filter(::isObstacle).forEach { start ->
+            if (seen[start]) return@forEach
+            val obstacle = connectedTo(start, ::isObstacle)
+            obstacle.forEach { seen[it] = true }
+            val isSpeck = obstacle.none { listOf(it, it + 1, it + geometry.size, it + geometry.size + 1).all(::isObstacle) }
+            if (isSpeck) obstacle.forEach { tiles[it] = TileType.GRASS }
+        }
+    }
+
     private fun reachableFromCenter(): BooleanArray {
         val reached = BooleanArray(tiles.size)
+        connectedTo(tiles.size / 2) { !tiles[it].blocks }.forEach { reached[it] = true }
+        return reached
+    }
+
+    /** [start] and all tiles that hang together with it and are of the same kind. */
+    private fun connectedTo(start: Int, isSameKind: (Int) -> Boolean): Set<Int> {
+        val reached = linkedSetOf<Int>()
         val open = ArrayDeque<Int>()
         fun visit(index: Int) {
-            if (tiles[index].blocks || reached[index]) return
-            reached[index] = true
-            open.add(index)
+            if (isSameKind(index) && reached.add(index)) open.add(index)
         }
-        visit(tiles.size / 2)
+        visit(start)
         while (open.isNotEmpty()) {
             val index = open.removeFirst()
             visit(index - 1)
@@ -93,6 +112,18 @@ private class MapDraft(private val geometry: SliceGeometry, private val template
         tiles.indices.filter { !tiles[it].blocks && !reachable[it] }.forEach { tiles[it] = TileType.MOUNTAIN }
     }
 
+    private fun hasRoomInEveryRegion(): Boolean {
+        val all = IntArray(centerRegion + 1)
+        val free = IntArray(centerRegion + 1)
+        tiles.forEachIndexed { index, tile ->
+            val region = regionIds[index]
+            if (region == IoMap.NO_REGION) return@forEachIndexed
+            all[region]++
+            if (!tile.blocks) free[region]++
+        }
+        return all.indices.all { free[it] >= all[it] * MIN_FREE_SHARE }
+    }
+
     private fun regions(): List<IoRegion> {
         val claimable = IntArray(centerRegion + 1)
         tiles.forEachIndexed { index, tile -> if (!tile.blocks) claimable[regionIds[index]]++ }
@@ -104,6 +135,9 @@ private class MapDraft(private val geometry: SliceGeometry, private val template
 
     private companion object {
         const val MAX_POCKET_SHARE = 0.01
+
+        /** Of every region, or there would be hardly anything to claim in it. */
+        const val MIN_FREE_SHARE = 0.5
         const val LANDMARK_RADIUS = 1.6
     }
 }

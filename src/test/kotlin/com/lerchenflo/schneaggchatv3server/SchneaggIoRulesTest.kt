@@ -10,6 +10,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.OwnerRun
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RegionOwner
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.RespawnMode
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.ZoneMode
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot.BotSenses
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoMap
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.IoRegion
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.map.MapPoint
@@ -58,6 +59,8 @@ class SchneaggIoRulesTest {
         val lives = Lives(world, homes, respawn)
         val extras = Extras(world, spots)
         private val drive = Drive(world, lives, zoneKeeper, extras)
+
+        fun senses() = BotSenses(world, zonePlan, RespawnMode.OFF)
 
         fun snail(slot: Int) = world.snails[slot]
 
@@ -548,7 +551,7 @@ class SchneaggIoRulesTest {
     }
 
     @Test
-    fun `outside the zone snails die, trails go and land is frozen`() {
+    fun `outside the zone snails die, trails stay and land is frozen`() {
         val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
         board.give(0, 21..21, 3..3)
         board.place(0, Pose(21.5, 3.5, 0.0))
@@ -556,7 +559,7 @@ class SchneaggIoRulesTest {
         board.place(1, Pose(21.5, 20.5, 0.0))
 
         board.zoneKeeper.advance(FIRST_SHRINK_END)
-        assertTrue(board.snail(1).trail.isEmpty())
+        assertEquals(tiles(21..21, 4..20), board.snail(1).trail)
         board.step(FIRST_SHRINK_END)
         board.world.claimTile(tile(21, 3), 1)
 
@@ -564,6 +567,88 @@ class SchneaggIoRulesTest {
         assertTrue(board.snail(1).isAlive)
         assertEquals(0, board.world.ownerAt(tile(21, 3)))
         assertTrue(FeedEvent(FeedType.ZONE_DEATH, slot = 0) in board.feed())
+    }
+
+    /** Slot 0's trail from its land in row 20 through the frozen north and back down to row 19. */
+    private fun Board.loopThroughTheNorth() {
+        trail(0, 18..18, 4..19)
+        trail(0, 19..24, 4..4)
+        trail(0, 24..24, 5..19)
+        zoneKeeper.advance(FIRST_SHRINK_END)
+    }
+
+    @Test
+    fun `a loop that goes through the frozen land counts inside the zone`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(0, 18..24, 20..20)
+        board.loopThroughTheNorth()
+        board.place(0, Pose(24.5, 19.9, PI / 2))
+        board.step(FIRST_SHRINK_END)
+
+        val (frozen, inside) = tiles(18..24, 4..19).partition(board.world::isFrozen)
+        assertTrue(frozen.isNotEmpty() && inside.isNotEmpty())
+        assertTrue(inside.all { board.world.ownerAt(it) == 0 })
+        assertTrue(frozen.all { board.world.ownerAt(it) == World.NOBODY })
+        assertTrue(board.snail(0).trail.isEmpty() && frozen.none { board.world.hasTrail(it, 0) })
+    }
+
+    @Test
+    fun `a loop closes with the frozen land it began on`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(0, 18..24, 3..3)
+        board.give(0, 24..24, 4..20)
+        board.trail(0, 18..18, 4..20)
+        board.trail(0, 19..23, 20..20)
+        board.zoneKeeper.advance(FIRST_SHRINK_END)
+        board.aimRight(0, 23, 20)
+        board.step(FIRST_SHRINK_END)
+
+        assertTrue(board.snail(0).isAlive && board.snail(0).trail.isEmpty())
+        assertTrue(tiles(18..23, 4..20).filterNot(board.world::isFrozen).all { board.world.ownerAt(it) == 0 })
+    }
+
+    @Test
+    fun `with all land frozen the trail becomes land at the new home`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(0, 18..24, 3..3)
+        board.give(1, 10..11, 25..26)
+        board.trail(0, 18..18, 4..20)
+        val isPhaseEnd = board.zoneKeeper.advance(FIRST_SHRINK_END)
+        board.homes.replaceLostHomes(FIRST_SHRINK_END, isPhaseEnd)
+        val home = board.world.usableLandOf(0).toArray().first { board.world.teamAt(it - 1) != 0 }
+        board.aimRight(0, home % geometry.size - 1, home / geometry.size)
+        board.step(FIRST_SHRINK_END)
+
+        assertTrue(board.snail(0).isAlive && board.snail(0).trail.isEmpty())
+        assertTrue(tiles(18..18, 4..20).filterNot(board.world::isFrozen).all { board.world.ownerAt(it) == 0 })
+    }
+
+    @Test
+    fun `a loop that is completely frozen gives nothing and is gone`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(0, 18..24, 4..4)
+        board.trail(0, 18..18, 3..3)
+        board.trail(0, 19..24, 3..3)
+        board.zoneKeeper.advance(FIRST_SHRINK_END)
+        val before = board.world.landOf(0)
+        LandClaim(board.world).claim(board.snail(0))
+
+        assertEquals(before, board.world.landOf(0))
+        assertTrue(board.snail(0).trail.isEmpty())
+    }
+
+    @Test
+    fun `computer players only go after the part of a trail inside the zone`() {
+        val board = Board(0, 1, zone = ZoneMode.SHRINK_AND_STOP)
+        board.give(1, 20..24, 30..30)
+        board.trail(1, 21..21, 3..20)
+        board.place(1, Pose(21.5, 20.5, 0.0))
+        board.place(0, Pose(22.5, 10.5, 0.0))
+        val senses = board.senses()
+        assertEquals(10, geometry.tileMiddle(senses.findPrey(board.snail(0), 50.0, 50_000)!!.tile).y.toInt())
+        board.world.zoneRadius = 5.0
+        val prey = senses.findPrey(board.snail(0), 50.0, 50_000)!!
+        assertFalse(board.world.isFrozen(prey.tile))
     }
 
     @Test
