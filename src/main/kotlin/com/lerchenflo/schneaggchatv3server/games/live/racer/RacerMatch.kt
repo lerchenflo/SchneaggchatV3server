@@ -280,12 +280,8 @@ class RacerMatch(
         for (driver in driving) driver.car?.pushed(pushes.getValue(cars.getValue(driver.id)), forward = 0.0)
     }
 
-    private fun leaning(driver: RacerDriver, millis: Long): LeaningCar {
-        val state = driver.stateAt(millis)
-        val rail = railX(rules.lanes) - CAR_WIDTH / 2 - AT_RAIL
-        val beside = flow.vehicles.filter { isLevel(state.place, driver.values.length, it, millis) && gapTo(state.x, it, millis) < AT_VEHICLE }.map { it.xAt(millis) }
-        return LeaningCar(state, driver.controls, driver.values, isBlockedLeft = state.x <= -rail || beside.any { it < state.x }, isBlockedRight = state.x >= rail || beside.any { it > state.x })
-    }
+    private fun leaning(driver: RacerDriver, millis: Long): LeaningCar =
+        leaningCar(driver.stateAt(millis), driver.controls, driver.values, flow.vehicles, rules.lanes, millis)
 
     private fun move(from: RacerDriver, to: RacerDriver, push: Ram) {
         from.car?.pushed(push.ownSideways, push.ownForward)
@@ -482,8 +478,6 @@ class RacerMatch(
         private const val REAL_RAM = 2.5
         private const val APART = 3.0
         private const val APART_GAP = CAR_WIDTH / 2
-        private const val AT_RAIL = 0.05
-        private const val AT_VEHICLE = 0.02
 
         /** Less than full: the phone counts more exactly than the server. */
         private const val ENOUGH_BOOST = 0.8

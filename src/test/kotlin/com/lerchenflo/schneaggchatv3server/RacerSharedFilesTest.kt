@@ -6,8 +6,8 @@ import java.security.MessageDigest
 import kotlin.test.assertEquals
 
 /**
- * A phone and the server only see the same run with the same five files. The app has the same test with the same
- * checksums: whoever changes one of the files copies it and its checksum to the other side.
+ * A phone and the server only see the same run with the same six files. The app has no such
+ * test: whoever changes one of the files copies it to the other side and compares the checksum.
  */
 class RacerSharedFilesTest {
 
@@ -17,6 +17,7 @@ class RacerSharedFilesTest {
         "RacerTraffic" to "329a3d050daef66f50e644ac613f07e6f46fedee43341a9653aafe0cf6d8659b",
         "RacerHits" to "36bb83fafd8d66a224e83b15e82a3e06f4f1b17d871dcea7348108c02f9ad463",
         "RacerCar" to "09f67cf90178354d66a05733ad84c4d4debe94eac359a8f35fb0aeca758ac1b5",
+        "RacerLean" to "936376d39a58abd4b9028e6b9cfab41006c3c636a0ac494a799798b53e1b19e0",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

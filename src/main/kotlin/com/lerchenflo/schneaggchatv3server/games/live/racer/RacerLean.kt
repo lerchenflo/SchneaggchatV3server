@@ -9,16 +9,27 @@ private const val LEANS_INSIDE = 0.08
 private const val PARTS_FASTER = 2.0
 
 /** After a touch they come back to each other gently, up to this gap. */
-private const val STILL_BESIDE = 0.6
+const val STILL_BESIDE = 0.6
 private const val SAME_SPEED_SECONDS = 0.12
 
 /** More at once would count as a hard ram and take away the control, see [RacerCar.pushed]. */
 private const val MOST_AT_ONCE = SPIN_FROM * RAM_MOST
 
+/** So close to the rail or a vehicle nobody can push the car farther. */
+private const val AT_RAIL = 0.05
+private const val AT_VEHICLE = 0.02
+
 /** A car with what its driver does. [isBlockedLeft] and [isBlockedRight]: a rail or a vehicle of the traffic is right there, nobody can push it farther. */
 class LeaningCar(val state: CarState, val controls: Controls, val values: CarValues, val isBlockedLeft: Boolean = false, val isBlockedRight: Boolean = false) {
     /** The sideways speed that the driver steers to. */
     val steersTo: Double get() = sidewaysFor(controls.steer, state.speed, values)
+}
+
+/** With the rail and the [vehicles] that are right beside the car. */
+fun leaningCar(state: CarState, controls: Controls, values: CarValues, vehicles: Collection<Vehicle>, lanes: Int, millis: Long): LeaningCar {
+    val rail = railX(lanes) - CAR_WIDTH / 2 - AT_RAIL
+    val beside = vehicles.filter { isLevel(state.place, values.length, it, millis) && gapTo(state.x, it, millis) < AT_VEHICLE }.map { it.xAt(millis) }
+    return LeaningCar(state, controls, values, isBlockedLeft = state.x <= -rail || beside.any { it < state.x }, isBlockedRight = state.x >= rail || beside.any { it > state.x })
 }
 
 /** Cars that go sideways as one. */
