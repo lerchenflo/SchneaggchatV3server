@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerJams
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.INDICATOR_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ASIDE_MS
@@ -18,6 +19,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Ram
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
@@ -418,6 +420,27 @@ class LiveRacerTest {
         assertEquals(1 to "NONE", start.get("lanes").intValue() to start.get("impact").stringValue())
         assertTrue(anna.games("hit").all { it.get("health").intValue() == carOf(0).health && !it.get("isOut").booleanValue() })
         assertEquals(listOf(true, true, false, true), CrashImpact.entries.map { damageOf(HitKind.HEAD_ON, 1.0, it) }.let { (none, soft, normal, hard) -> listOf(none == 0, soft in 30..60, normal < 100, hard > 500) })
+    }
+
+    @Test
+    fun `without impact a crash costs speed like a normal one, but no health and no power`() {
+        fun crash(impact: CrashImpact): Pair<Double, Double> {
+            val vehicle = Vehicle(id = 1, kind = VehicleKind.SMALL_CAR, isOncoming = false, lane = 1, at = 0, place = 20.0, speed = 15.0, change = null, look = 0)
+            val car = RacerCar(CarState(laneX(1), 0.0, 55.0, 0.0), carOf(ESTATE), rules = RaceRules(impact = impact))
+            car.controls = Controls(hasGas = true)
+            var slowest = 55.0
+            for (millis in 50L..1_500L step 50) {
+                car.advance(millis, listOf(vehicle))
+                slowest = minOf(slowest, car.state.speed)
+            }
+            return slowest to car.power
+        }
+        val (slowest, power) = crash(CrashImpact.NONE)
+        assertTrue(slowest < 45, "$slowest")
+        assertEquals(crash(CrashImpact.NORMAL).first, slowest, 0.5)
+        assertEquals(1.0, power)
+        for (kind in HitKind.entries) assertEquals(0, damageOf(kind, 1.0, CrashImpact.NONE), "$kind")
+        assertEquals(0, damageOf(Ram(9.0, 0.0, 0.0, 0.0), isInJam = true, CrashImpact.NONE))
     }
 
     @Test
