@@ -80,10 +80,11 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] Snail Rush: who joins late gets the metres since the start of the match. Asked the app side whether that is wanted.
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
-- [ ] Street race: after a pile-up about 1 of 1000 roads with three lanes and 1 of 500 with one lane stays closed (found 2026-12-27). `clearRoad` in `RacerFlow.kt` should have moved the cars away.
 - [ ] After the release, not into `beta` before it: curved roads with shortcuts (`game-94`, app and server).
 
 **Decided:** no function to report a player (user, 2026-12-24). The vote to kick is enough, so Undercover and Salt! keep their free text in public lobbies too. The vote has tests (`LiveLobbyTest`, `live_test.py`).
+
+**Decided:** in the street race a road may stay blocked after a pile-up, on purpose (user, 2026-12-27). It is rare: of 4000 hard crashes in dense traffic 9 with one lane, 33 with two, 6 with three, 1 with four. `clearRoad` in `RacerFlow.kt` only looks at the middle 1.2 m of a lane, so a gap too narrow for a car counts as open.
 
 **At the release** (user)
 
