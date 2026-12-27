@@ -493,6 +493,13 @@ def tower(host, slow_line, clumsy, watcher):
     bars = {f['bar']['turn']: f['bar'] for f in host.games('bar')}
     placed, falls = host.games('placed'), host.games('fallen')
     check(all(f['block']['userId'] == bars[f['turn']]['userId'] for f in placed), 'every block names its builder')
+    equal({bar['axis'] for bar in bars.values()}, {'X', 'Z'}, 'tower: bars come from two directions')
+    tops = {f['tower']: f['blocks'][-1] for f in host.games('towerStart')}
+    for f in placed:
+        kept = ('z', 'depth') if bars[f['turn']]['axis'] == 'X' else ('x', 'width')
+        if any(f['block'][key] != tops[f['tower']][key] for key in kept):
+            check(False, 'tower: only the axis of the bar is cut', f)
+        tops[f['tower']] = f['block']
     check(all(f['userId'] == bars[f['turn']]['userId'] for f in falls), 'whoever dropped the last bar gets the blame', falls)
     equal([(t['height'], t['blamedId']) for t in end['towers']], [(f['height'], f['userId']) for f in falls], 'three towers with their height and the blame')
     mine = [f['block'] for f in placed if f['block']['userId'] == slow_line.id]
