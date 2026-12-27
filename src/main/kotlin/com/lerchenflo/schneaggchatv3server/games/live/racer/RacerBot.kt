@@ -60,6 +60,21 @@ class Prey(val car: CarOnRoad, val isCalm: Boolean)
  * A computer driver: looks for the lane with the most room and goes around the other drivers. Lanes as in a [Vehicle], and
  * [WRONG_SIDE] is the one next to the middle on the other side.
  */
+private const val BEND_AHEAD_SECONDS = 0.1
+
+/** Of the speed at which a car already drifts to the outside of a bend, this share is steered back too. */
+private const val DRIFT_BACK = 0.5
+
+/** How far the wheel has to be turned so that the car stays where it is across its lane, also on the way into a shortcut and back. Nothing does that by itself. */
+internal fun wheelForBend(car: CarState, rules: RaceRules, values: CarValues): Double {
+    val ahead = car.speed * BEND_AHEAD_SECONDS
+    val direction = rules.shortcuts.directionAt(car.place, car.x)
+    val turnsAway = rules.shortcuts.directionAt(car.place + ahead, car.x + car.sideways * BEND_AHEAD_SECONDS) - direction
+    val outwards = outwardsIn(rules.shortcuts.bendAt(car.place, car.x) + turnsAway / ahead, car.speed)
+    val drift = (car.sideways - car.speed * direction).takeIf { it * outwards > 0 } ?: 0.0
+    return -(outwards + drift * DRIFT_BACK) / sidewaysFor(1.0, car.speed, values)
+}
+
 class RacerBot(private val skill: RacerSkill, private val random: Random, private val values: CarValues, private val rules: RaceRules = RaceRules()) {
     private val lanes = rules.lanes
     private val emergencyLane = RacerJams.emergencyLaneX(lanes)
@@ -121,7 +136,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
 
     /** Slow enough for every bend that it can't wait to brake for. */
     private fun slowerForBends(car: CarState, controls: Controls): Controls {
-        val isTooFast = (0..BEND_SIGHT step BEND_STEP).any { metres ->
+        val farthest = (car.speed * car.speed / (2 * BEND_BRAKE)).toInt()
+        val isTooFast = (0..farthest step BEND_STEP).any { metres ->
             val speed = sqrt((car.speed * car.speed - 2 * BEND_BRAKE * metres).coerceAtLeast(0.0))
             abs(outwardsIn(rules.road.bendAt(car.place + metres), speed)) > sidewaysFor(BEND_STEER, speed, values)
         }
@@ -129,10 +145,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     }
 
     /** Turns the wheel as far as the bend needs it, on top of everything else. */
-    private fun withBend(car: CarState, controls: Controls): Controls {
-        val needed = -outwardsIn(rules.shortcuts.bendAt(car.place, car.x), car.speed) / sidewaysFor(1.0, car.speed, values)
-        return controls.copy(steer = (controls.steer + needed).coerceIn(-1.0, 1.0))
-    }
+    private fun withBend(car: CarState, controls: Controls): Controls =
+        controls.copy(steer = (controls.steer + wheelForBend(car, rules, values)).coerceIn(-1.0, 1.0))
 
     /** Takes none by itself, but may get the wheel of somebody who is on one: in the middle and slowly, whatever is in the way. */
     private fun alongShortcut(car: CarState): Controls {
@@ -282,7 +296,6 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val DISTRACTED_MOST_MS = 2_000L
 
         /** In meters, and how hard it means to brake for a bend. */
-        const val BEND_SIGHT = 180
         const val BEND_STEP = 15
         const val BEND_BRAKE = 9.0
 

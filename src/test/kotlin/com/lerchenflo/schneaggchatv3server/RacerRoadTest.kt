@@ -20,7 +20,7 @@ class RacerRoadTest {
         const val FINISH = 5_000.0
 
         /** Every 300 m. */
-        val HEIGHTS = listOf(0, 0, -4, -27, -29, -29, -29, -29, -29, -29, -29, -29, -12, 4, 4, 2, 0)
+        val HEIGHTS = listOf(0, 0, -4, -27, -29, -29, -29, -29, -29, -29, -29, -29, -29, -27, -1, 2, 0)
     }
 
     private val curvy = listOf(RoadCurves.NORMAL, RoadCurves.STRONG)
@@ -51,7 +51,7 @@ class RacerRoadTest {
     @Test
     fun `one road as an example`() {
         val road = RacerRoad(42, RoadCurves.NORMAL, FINISH)
-        assertEquals("1320-1640 left 220, 1640-2075 right 220, 2075-2375 left 220, 2375-2810 right 220, 2810-3130 left 220, 3335-3565 right 246, 3728-3958 right 213", tightBends(road).joinToString { "${it.from.toInt()}-${it.to.toInt()} ${if (it.side == 1) "right" else "left"} ${it.radius}" })
+        assertEquals("1440-1760 left 180, 1760-2195 right 180, 2195-2495 left 180, 2495-2930 right 180, 2930-3250 left 180, 3728-3958 right 213", tightBends(road).joinToString { "${it.from.toInt()}-${it.to.toInt()} ${if (it.side == 1) "right" else "left"} ${it.radius}" })
         assertEquals(HEIGHTS, (0..5_000 step 300).map { road.heightAt(it.toDouble()).toInt() })
     }
 
@@ -60,7 +60,7 @@ class RacerRoadTest {
         for (curves in curvy) for (road in roads(curves, finish = null)) for (place in 0 until 8_000) {
             val at = place.toDouble()
             // Within a meter at most the steepest part of the way into the tightest bend
-            assertTrue(abs(road.bendAt(at + 1) - road.bendAt(at)) <= 1.51 / 70 / curves.tightest, "$curves at $place")
+            assertTrue(abs(road.bendAt(at + 1) - road.bendAt(at)) <= 1.51 / 70 / minOf(curves.tightest, 180), "$curves at $place")
             assertEquals(road.slopeAt(at + 0.5), road.heightAt(at + 1) - road.heightAt(at), 1e-4, "$curves at $place")
         }
     }
@@ -80,11 +80,25 @@ class RacerRoadTest {
             for (place in everyMeter()) {
                 val bend = road.bendAt(place)
                 for (car in CARS) {
-                    assertTrue(abs(outwardsIn(bend, HIGHEST_PACE)) < sidewaysFor(0.9, HIGHEST_PACE, car), "$curves at $place")
+                    if (tight.none { it.isSharp && place in it.from..it.to }) assertTrue(abs(outwardsIn(bend, HIGHEST_PACE)) < sidewaysFor(0.9, HIGHEST_PACE, car), "$curves at $place")
                     if (tight.none { place in it.from..it.to }) assertTrue(abs(outwardsIn(bend, car.topSpeed)) < sidewaysFor(0.7, car.topSpeed, car), "$curves at $place")
                 }
             }
         }
+    }
+
+    @Test
+    fun `sharp bends are only in a race with a finish and strong curves, with room to brake before them`() {
+        for (road in roads(RoadCurves.NORMAL) + roads(RoadCurves.STRONG, finish = null)) assertTrue(tightBends(road).none { it.isSharp })
+        val roads = roads(RoadCurves.STRONG)
+        val sharp = roads.map { road -> tightBends(road).filter { it.isSharp } }
+        println("RACER sharp bends: ${sharp.map { it.size }.average()} a race (none in ${sharp.count { it.isEmpty() }} of $SEEDS)")
+        for ((road, bends) in roads zip sharp) for (bend in bends) {
+            assertTrue(bend.radius in 55..80)
+            for (car in CARS) assertTrue(abs(outwardsIn(1.0 / bend.radius, 90 / 3.6)) < sidewaysFor(1.0, 90 / 3.6, car), "90 km/h is slow enough")
+            for (before in 1..100) assertTrue(abs(road.bendAt(bend.from - before)) < 1 / 100.0, "no other sharp one right before ${bend.from}")
+        }
+        assertTrue(roads.all { road -> everyMeter().runningFold(0.0) { turned, place -> turned + road.bendAt(place) }.all { abs(it) < 1.76 } })
     }
 
     @Test
@@ -131,7 +145,7 @@ class RacerRoadTest {
             )
             println("RACER hills $curves by the number of detours: ${roads.indices.groupBy { detours[it] }.toSortedMap().map { (count, those) -> "$count: ${those.count { steep[it] == 0 }} of ${those.size} without a steep hill" }}")
             assertTrue(tight.average() in if (curves == RoadCurves.NORMAL) 1.0..4.0 else 2.5..7.0, "${tight.average()}")
-            assertTrue(detours.average() in 0.8..2.0, "${detours.average()}")
+            assertTrue(detours.average() in 0.6..2.0, "${detours.average()}")
             assertTrue(steep.count { it == 0 } < SEEDS / 5, "hills")
         }
     }

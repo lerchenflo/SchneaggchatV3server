@@ -510,7 +510,8 @@ class RacerMatch(
 
         /** A push from behind makes faster than the gas can, see [RacerCar.pushed]. */
         private const val PUSH_ROOM = BOOST_EXTRA
-        private const val MOST_SIDEWAYS = 32.0
+        /** Drifting out of a sharp bend with the wheel turned the same way, or into a shortcut at full speed. */
+        private const val MOST_SIDEWAYS = 45.0
 
         /** Radians per second: the hardest hit and the wheel together stay far below it. */
         private const val MOST_TURN_SPEED = 10.0

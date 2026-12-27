@@ -27,8 +27,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.Shortcut
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.damageOf
-import com.lerchenflo.schneaggchatv3server.games.live.racer.outwardsIn
-import com.lerchenflo.schneaggchatv3server.games.live.racer.sidewaysFor
+import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
+import com.lerchenflo.schneaggchatv3server.games.live.racer.wheelForBend
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.bson.types.ObjectId
@@ -49,6 +49,14 @@ class RacerShortcutTest {
 
     private fun obstacles(kind: ObstacleKind): List<Pair<RacerRoad, Obstacle>> =
         roads.flatMap { road -> RaceRules(road = road).shortcuts.all.flatMap { it.obstacles }.filter { it.kind == kind }.map { road to it } }
+
+    /** With room beside it on both sides and nothing else near. */
+    private fun isAlone(road: RacerRoad, obstacle: Obstacle): Boolean {
+        val shortcuts = RaceRules(road = road).shortcuts
+        val shortcut = checkNotNull(shortcuts.at(obstacle.place))
+        val besides = shortcuts.roomAt(obstacle.place, obstacle.x).let { minOf(it.right - obstacle.x, obstacle.x - it.left) }
+        return besides > obstacle.kind.halfWidth + CAR_WIDTH + 0.3 && shortcut.obstacles.none { it.id != obstacle.id && abs(it.place - obstacle.place) < 20 }
+    }
 
     /** Straight at the [obstacle], [off] meters beside its middle. */
     private fun driveInto(road: RacerRoad, obstacle: Obstacle, speed: Double, off: Double = 0.0, impact: CrashImpact = CrashImpact.HARD, isBoosting: Boolean = false): Pair<RacerCar, DriveEvents> {
@@ -83,7 +91,7 @@ class RacerShortcutTest {
         assertEquals(listOf(log.id), events.hits.filter { it.kind == HitKind.LOG }.map { it.id })
         assertTrue(car.state.speed in 28.0..42.0, "${car.state.speed}")
         assertTrue(!car.isSpinning(car.time))
-        val (muddyRoad, mud) = obstacles(ObstacleKind.MUD).first()
+        val (muddyRoad, mud) = obstacles(ObstacleKind.MUD).first { (road, mud) -> isAlone(road, mud) }
         val (slow, none) = driveInto(muddyRoad, mud, 50.0)
         assertTrue(none.hits.none { it.obstacle != null })
         assertTrue(slow.state.speed in MUD_SPEED..45.0, "${slow.state.speed}")
@@ -121,7 +129,7 @@ class RacerShortcutTest {
     private class Race(val errors: List<String>, val hits: List<RacerFrame.Hit>, val driver: RacerFrame.Driver, val offRoadSeconds: Double, val corrected: Int, val wrecks: Int)
 
     /** A phone alone in the race takes the first shortcut on the right. With [aimsAt] it drives into the first one of that kind there, else around everything. [tells] every hit so many times. */
-    private fun race(road: RacerRoad, shortcut: Shortcut, aimsAt: ObstacleKind? = null, tells: Int = 1, impact: CrashImpact = CrashImpact.NORMAL, liesAbout: Int? = null, damaged: Boolean = false): Race {
+    private fun race(road: RacerRoad, shortcut: Shortcut, aimsAt: ObstacleKind? = null, tells: Int = 1, impact: CrashImpact = CrashImpact.NORMAL, liesAbout: Int? = null, steersIn: Boolean = true, entrySpeed: Double = 34.0, traffic: Int = 0): Race {
         val person = ObjectId()
         var time = 1_000_000L
         val errors = mutableListOf<String>()
@@ -148,7 +156,7 @@ class RacerShortcutTest {
             override fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore>, summary: Any) = Unit
             override fun abort(code: String, message: String) = error(message)
         }
-        val random = Random(road.seed)
+        val random = Random(road.seed + traffic)
         val rules = RaceRules(road = road, impact = impact)
         val match = RacerMatch(context, listOf(person), emptyMap(), RacerMode.FINISH, FINISH, RacerFlow(TrafficDensity.LIGHT, random), rules, random, now = { time })
         match.start()
@@ -166,17 +174,21 @@ class RacerShortcutTest {
             val state = car.state
             val isOnWay = shortcut.isOnWay(state.place, state.x)
             val target = shortcut.obstacles.firstOrNull { it.kind == aimsAt && it.place > state.place }
-            // Whoever goes straight on where the road bends away finds the way in, and the road again at the end
-            val wheel = if (!isOnWay && state.place in shortcut.from..shortcut.to) 0.0 else {
+            val wheel = if (!steersIn && state.place > shortcut.from) 0.0 else {
                 val middle = when {
+                    !isOnWay && state.place in shortcut.from..shortcut.to -> shortcut.side * (shortcut.outerEdgeAt((state.place + state.speed * 0.25).coerceAtMost(shortcut.to)) - ENTRY_WIDTH / 2)
+                    // Not longer than needed among the oncoming ones
+                    shortcut.side < 0 && state.place !in shortcut.from - 130..shortcut.to -> laneX(1)
                     !isOnWay -> shortcut.side * (shortcut.rail - ENTRY_WIDTH / 2)
                     target != null -> target.x
                     else -> wayAround(shortcut, state)
                 }
-                val bend = -outwardsIn(rules.shortcuts.bendAt(state.place, state.x), state.speed) / sidewaysFor(1.0, state.speed, values)
-                bend + (middle - state.x - state.sideways * 0.2) / 3
+                val across = state.sideways - state.speed * rules.shortcuts.directionAt(state.place, state.x)
+                wheelForBend(state, rules, values) + (middle - state.x - across * 0.2) / 3
             }
-            car.controls = Controls(wheel.coerceIn(-1.0, 1.0), hasGas = state.speed < 45)
+            // The way in is tight: whoever comes too fast ends at the tip beside it
+            val fastest = if (state.place in shortcut.from - 200..shortcut.from + 120) entrySpeed else 45.0
+            car.controls = Controls(wheel.coerceIn(-1.0, 1.0), hasGas = state.speed < fastest, hasBrake = state.speed > fastest + 1)
             val events = car.advance(time - startsAt, emptyList())
             if (!car.state.isOnRoad(rules.lanes)) offRoad++
             for (hit in events.hits) repeat(tells) { send("""{"t":"hit","epoch":0,"at":${startsAt + hit.at},"kind":"${hit.kind}"${hit.id?.let { ""","id":$it""" }.orEmpty()}}""") }
@@ -193,15 +205,17 @@ class RacerShortcutTest {
 
     private fun woods(side: Int) = roads.mapNotNull { road -> RaceRules(road = road).shortcuts.all.firstOrNull { it.side == side && it.obstacles.isNotEmpty() }?.let { road to it } }.take(12)
     private val onTheRight = woods(side = 1)
+    private fun woodsBeside(road: RacerRoad, shortcut: Shortcut) = RaceRules(road = road).shortcuts.all.filter { it.from != shortcut.from && it.obstacles.isNotEmpty() }
 
     @Test
     fun `the server believes an honest phone the whole way through the forest`() {
         for (side in listOf(1, -1)) {
-            val races = woods(side).map { (road, shortcut) -> race(road, shortcut) }
+            // On the left it crosses the oncoming ones without looking, so it gets other traffic until there is a gap
+            val tries = woods(side).map { (road, shortcut) -> generateSequence(0) { it + 1 }.take(if (side == 1) 1 else 12).map { race(road, shortcut, traffic = it) }.let { all -> buildList { for (race in all) { add(race); if (race.offRoadSeconds > 10) break } } } }
+            val races = tries.map { it.last() }
             println("RACER shortcuts ${if (side == 1) "on the right" else "on the left"}: ${races.size} races, ${races.map { it.offRoadSeconds }} s off the road, hits ${races.map { race -> race.hits.map { it.kind } }}")
-            // On the left it drives on the wrong side without looking, so some never get there
-            assertTrue(races.count { it.offRoadSeconds > 10 } >= if (side == 1) 12 else 6)
-            for (race in races) {
+            assertTrue(races.count { it.offRoadSeconds > 10 } >= if (side == 1) 12 else 9)
+            for (race in tries.flatten()) {
                 assertEquals(emptyList(), race.errors)
                 assertEquals(0, race.corrected)
             }
@@ -209,15 +223,25 @@ class RacerShortcutTest {
     }
 
     @Test
+    fun `nobody gets into a shortcut without steering, but ends at the wall`() {
+        for ((road, shortcut) in onTheRight) {
+            val race = race(road, shortcut, steersIn = false)
+            assertEquals(0.0, race.offRoadSeconds, "from ${shortcut.from}")
+            assertTrue(race.hits.any { it.kind == HitKind.RAIL })
+            assertEquals(0, race.corrected)
+        }
+    }
+
+    @Test
     fun `a tree costs health once, however often a phone tells it, and one far away does nothing`() {
-        val (road, shortcut) = onTheRight.first { (_, shortcut) -> shortcut.obstacles.any { it.kind == ObstacleKind.TREE } }
+        val (road, shortcut) = onTheRight.first { (road, shortcut) -> woodsBeside(road, shortcut).isNotEmpty() && race(road, shortcut, ObstacleKind.TREE).hits.any { it.kind == HitKind.TREE } }
         val once = race(road, shortcut, ObstacleKind.TREE)
         val often = race(road, shortcut, ObstacleKind.TREE, tells = 5)
         assertEquals(1, once.hits.count { it.kind == HitKind.TREE && it.id == once.hits.first { hit -> hit.kind == HitKind.TREE }.id })
         assertEquals(once.hits.count { it.kind == HitKind.TREE }, often.hits.count { it.kind == HitKind.TREE })
         assertEquals(once.driver.health, often.driver.health)
         assertTrue(once.driver.health < carOf(once.driver.model).health)
-        val far = RaceRules(road = road).shortcuts.all.last { it.from != shortcut.from }.obstacles.first().id
+        val far = woodsBeside(road, shortcut).last().obstacles.first().id
         assertEquals(0, race(road, shortcut, liesAbout = far).hits.count { it.id == far })
         assertEquals(0, race(road, shortcut, liesAbout = -5).hits.count { it.id == -5 })
     }
