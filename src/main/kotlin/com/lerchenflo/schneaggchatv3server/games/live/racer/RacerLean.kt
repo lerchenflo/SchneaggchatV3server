@@ -27,9 +27,10 @@ class LeaningCar(val state: CarState, val controls: Controls, val values: CarVal
 
 /** With the rail and the [vehicles] that are right beside the car. */
 fun leaningCar(state: CarState, controls: Controls, values: CarValues, vehicles: Collection<Vehicle>, rules: RaceRules, millis: Long): LeaningCar {
-    val rail = railX(rules.lanes) - CAR_WIDTH / 2 - AT_RAIL
+    val room = rules.shortcuts.roomAt(state.place, state.x)
+    val edge = CAR_WIDTH / 2 + AT_RAIL
     val beside = vehicles.filter { isLevel(state.place, values.length, it, millis) && gapTo(state.x, it, millis) < AT_VEHICLE }.map { it.xAt(millis) }
-    return LeaningCar(state, controls, values, isBlockedLeft = state.x <= -rail || beside.any { it < state.x }, isBlockedRight = state.x >= rail || beside.any { it > state.x }, rules.road.bendAt(state.place))
+    return LeaningCar(state, controls, values, isBlockedLeft = state.x <= room.left + edge || beside.any { it < state.x }, isBlockedRight = state.x >= room.right - edge || beside.any { it > state.x }, rules.shortcuts.bendAt(state.place, state.x))
 }
 
 /** Cars that go sideways as one. */

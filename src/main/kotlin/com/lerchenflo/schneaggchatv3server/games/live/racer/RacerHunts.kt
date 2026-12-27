@@ -5,7 +5,7 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 /** Which computer driver is after whom, whoever is nearest: never two after the same driver, and with a pause after every ram. */
-class RacerHunts(private val random: Random, private val isBot: (ObjectId) -> Boolean) {
+class RacerHunts(private val random: Random, private val isBot: (ObjectId) -> Boolean, private val lanes: Int) {
     private class Hunt(val hunter: ObjectId, val until: Long)
 
     private val huntOf = HashMap<ObjectId, Hunt>()
@@ -16,7 +16,7 @@ class RacerHunts(private val random: Random, private val isBot: (ObjectId) -> Bo
     fun preyOf(hunter: RacerDriver, drivers: List<RacerDriver>, millis: Long): Prey? {
         huntOf.entries.removeAll { (_, hunt) -> millis >= hunt.until }
         fun distance(other: RacerDriver) = abs(other.stateAt(millis).place - hunter.stateAt(millis).place)
-        val near = drivers.filter { it !== hunter && it.isDriving && distance(it) < REACH }.sortedBy { distance(it) + if (isBot(it.id)) PEOPLE_FIRST else 0.0 }
+        val near = drivers.filter { it !== hunter && it.isDriving && distance(it) < REACH && it.stateAt(millis).isOnRoad(lanes) }.sortedBy { distance(it) + if (isBot(it.id)) PEOPLE_FIRST else 0.0 }
         val prey = near.find { huntOf[it.id]?.hunter == hunter.id } ?: near.find { mayBeRammed(it, millis) }
         if (prey == null) return near.firstOrNull { !isBot(it.id) }?.let { Prey(it.carAt(millis), isCalm = true) }
         if (huntOf[prey.id] == null) {

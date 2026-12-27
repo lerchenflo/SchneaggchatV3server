@@ -83,7 +83,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     fun find(id: Int): Vehicle? = all[id]
 
     fun isInJam(car: CarState, millis: Long): Boolean =
-        car.x > 0 && all.values.any { it.isQueued && !it.isOncoming && abs(it.placeAt(millis) - car.place) < BESIDE_QUEUE }
+        car.x > 0 && car.isOnRoad(lanes) && all.values.any { it.isQueued && !it.isOncoming && abs(it.placeAt(millis) - car.place) < BESIDE_QUEUE }
 
     /** The road before the start. */
     fun fill() {
@@ -150,7 +150,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /** Most vehicles in the lane of [driver] make room, and nobody pulls into it, except for a few grumpy ones. */
     fun horn(flasher: String, driver: CarState, millis: Long, cars: List<CarOnRoad>): List<Vehicle> {
-        if (driver.x < 0) return emptyList()
+        if (driver.x < 0 || !driver.isOnRoad(lanes)) return emptyList()
         val lane = floor(driver.x / LANE_WIDTH).toInt().coerceAtMost(lanes - 1)
         val cleared = ClearedLane(lane, driver, millis)
         clearedLanes[flasher] = cleared
@@ -256,11 +256,11 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /**
      * The destroyed car of a driver rolls out for a moment and stays as an obstacle: mostly in its lane, on the shoulder when there would
-     * be no way through any more. Null: in a jam there is no room for one.
+     * be no way through any more. Null: in a jam there is no room for one, and on a shortcut it would block the way.
      */
     fun leaveWreck(driverId: String, car: CarState, millis: Long): Vehicle? {
         val isNearJam = all.values.any { it.isQueued && abs(it.placeAt(millis) - car.place) < NO_WRECK_NEAR_JAM }
-        if (isNearJam) return null
+        if (isNearJam || !car.isOnRoad(lanes)) return null
         val slidesBack = car.x < 0 && random.chance(SLIDES_BACK)
         val isOncoming = car.x < 0 && !slidesBack
         val lane = if (slidesBack) 0 else floor(abs(car.x) / LANE_WIDTH).toInt().coerceAtMost(lanes - 1)

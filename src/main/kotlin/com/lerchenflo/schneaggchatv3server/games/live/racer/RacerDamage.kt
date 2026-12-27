@@ -16,6 +16,8 @@ private fun hardDamageOf(kind: HitKind, strength: Double): Int = when (kind) {
     HitKind.REAR -> between(4, 34, strength)
     HitKind.RAIL -> between(1, 8, strength)
     HitKind.SCRAPE -> between(1, 5, strength)
+    HitKind.TREE -> between(8, 40, strength)
+    HitKind.LOG -> between(3, 12, strength)
 }
 
 /** To the car that is pushed, more in the emergency lane of a jam. One that can hardly be felt costs nothing. */

@@ -137,10 +137,12 @@ fun outwardsIn(bend: Double, speed: Double): Double = -BEND_SECONDS * speed * sp
 /**
  * The sideways speed by the wheel [seconds] later, [steered] is that of now. On a straight road it follows the wheel. In a bend a car whose wheel is
  * straight goes straight on, so faster and faster to the outside, and one whose wheel is turned enough stays in its lane. [control]: of the steering.
+ * [isFree]: there is no lane to follow, see [RacerShortcuts.isFree]. The car only goes where it points and where the wheel turns it.
  */
-fun steeredAfter(steered: Double, steer: Double, speed: Double, bend: Double, car: CarValues, seconds: Double, control: Double = 1.0): Double {
+fun steeredAfter(steered: Double, steer: Double, speed: Double, bend: Double, car: CarValues, seconds: Double, control: Double = 1.0, isFree: Boolean = false): Double {
     val wheel = sidewaysFor(steer, speed, car) * control
     val outwards = outwardsIn(bend, speed)
+    if (isFree) return (steered + (wheel + outwards) / BEND_SECONDS * seconds).coerceIn(-MOST_OUTWARDS, MOST_OUTWARDS)
     val held = if (outwards == 0.0) 1.0 else (-wheel / outwards).coerceIn(0.0, 1.0)
     // Steering to the outside works at once, like on a straight road
     val isStillTurning = wheel * outwards > 0 && (wheel - steered) * outwards > 0
