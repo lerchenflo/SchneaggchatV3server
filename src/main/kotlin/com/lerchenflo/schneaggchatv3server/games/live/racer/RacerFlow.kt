@@ -625,7 +625,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         private const val TRAILER_SPEED = 80.0
 
         /** Of those outside of the lane next to the middle, about 1 in 12 of all. */
-        private const val WITH_TRAILER = 0.125
+        private const val WITH_TRAILER = 0.22
         private const val MEET_SECONDS = 25.0
 
         const val WALL_GAP = 18.0
