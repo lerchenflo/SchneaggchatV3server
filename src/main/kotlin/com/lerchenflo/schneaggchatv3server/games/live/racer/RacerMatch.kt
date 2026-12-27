@@ -110,7 +110,7 @@ class RacerMatch(
         val number = fields.int("number")
         val epoch = fields.int("epoch")
         val at = fields.at()
-        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"))
+        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0)
         val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"))
         if (epoch != driver.epoch) {
             if (driver.toldEpoch != driver.epoch) correct(driver)
@@ -136,6 +136,7 @@ class RacerMatch(
         val way = next.place - driver.state.place
         fun lowest(millis: Long) = lowestSpeed(millis, rules.isPaceRising)
         return next.speed in lowest(at) - 0.5..top + 0.5 && abs(next.x) <= railX(rules.lanes) && abs(next.sideways) <= MOST_SIDEWAYS &&
+            abs(next.turn) <= MOST_TURN && abs(next.turnSpeed) <= MOST_TURN_SPEED &&
             abs(next.x - driver.state.x) <= MOST_SIDEWAYS * seconds + 1 &&
             (driver.goesOnFromSnapshot(next.place, at) || driver.spareBehind.use(lowest(driver.stateAt) * seconds * 0.85 - way, seconds)) &&
             driver.spareAhead.use(way - maxOf(driver.state.speed, next.speed) * seconds * 1.03, seconds)
@@ -147,7 +148,7 @@ class RacerMatch(
             driver.nextCorrectionLogAt = millisNow() + CORRECTION_LOG_PAUSE_MS
             AppLogger.warn("Street race: a phone was not where it may be and was put to ${it.place.toInt()} m. Its last accepted message is ${millisNow() - driver.phoneDroveAt} ms old", user = driver.id, tag = "racer_corrected")
         }
-        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed))
+        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed))
     }
 
     /** The car is at [next] now, and what that means: the line, or an oncoming vehicle on the way there. */
@@ -169,6 +170,7 @@ class RacerMatch(
         val isOwnPhoneDriving = driver.car == null
         val driven = RacerFrame.Driven(
             driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
+            state.turn, state.turnSpeed,
         )
         context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
     }
@@ -267,8 +269,10 @@ class RacerMatch(
         hunts.rammed(to, millis)
         val counts = abs(push.pushedSideways) + push.pushedForward >= REAL_RAM
         if (counts) from.rams++
-        move(from, to, push)
-        push(from, to, push, millis, counts, damageOf(push, flow.isInJam(to.stateAt(millis), millis), rules.impact), ownDamageOf(push, rules.impact))
+        val turning = if (millis < to.turnedAgainAt) 0.0 else turningBy(from.stateAt(millis), to.stateAt(millis), from.values, to.values, rules.impact)
+        if (turning != 0.0) to.turnedAgainAt = millis + TURNED_PAUSE_MS
+        move(from, to, push, turning)
+        push(from, to, push, millis, turning, counts, damageOf(push, flow.isInJam(to.stateAt(millis), millis), rules.impact), ownDamageOf(push, rules.impact))
         return true
     }
 
@@ -284,25 +288,31 @@ class RacerMatch(
     private fun leaning(driver: RacerDriver, millis: Long): LeaningCar =
         leaningCar(driver.stateAt(millis), driver.controls, driver.values, flow.vehicles, rules.lanes, millis)
 
-    private fun move(from: RacerDriver, to: RacerDriver, push: Ram) {
+    private fun move(from: RacerDriver, to: RacerDriver, push: Ram, turning: Double = 0.0) {
         from.car?.pushed(push.ownSideways, push.ownForward)
-        to.car?.pushed(push.pushedSideways, push.pushedForward)
+        to.car?.pushed(push.pushedSideways, push.pushedForward, turning)
     }
 
     private fun isApart(one: RacerDriver, other: RacerDriver, millis: Long): Boolean {
         val (a, b) = one.stateAt(millis) to other.stateAt(millis)
-        return -overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH) >= APART_GAP || -overlap(a.place - b.place, one.values.length, other.values.length) >= APART_GAP
+        return -sidewaysOverlap(one, a, other, b) >= APART_GAP || -alongOverlap(one, a, other, b) >= APART_GAP
     }
 
-    /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. Sideways [leanOnEachOther] moves those the server drives. */
+    private fun sidewaysOverlap(one: RacerDriver, a: CarState, other: RacerDriver, b: CarState): Double = overlap(a.x - b.x, a.widthOf(one.values), b.widthOf(other.values))
+
+    private fun alongOverlap(one: RacerDriver, a: CarState, other: RacerDriver, b: CarState): Double = overlap(a.place - b.place, a.lengthOf(one.values), b.lengthOf(other.values))
+
+    /** Two cars in the same place without a ram that counts: they get away from each other, the shorter way. Sideways [leanOnEachOther] moves those the server drives, but not next to a car that slides. */
     private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
         val (a, b) = one.stateAt(millis) to other.stateAt(millis)
-        val sideways = overlap(a.x - b.x, CAR_WIDTH, CAR_WIDTH)
-        val along = overlap(a.place - b.place, one.values.length, other.values.length)
+        val sideways = sidewaysOverlap(one, a, other, b)
+        val along = alongOverlap(one, a, other, b)
         if (sideways <= 0 || along <= 0) return
         if (sideways <= along) {
             val away = sideOf(b.x, a.x) * APART
-            return push(one, other, Ram(pushedSideways = away, pushedForward = 0.0, ownSideways = -away, ownForward = 0.0), millis)
+            val apart = Ram(pushedSideways = away, pushedForward = 0.0, ownSideways = -away, ownForward = 0.0)
+            if (a.isSliding || b.isSliding) move(one, other, apart)
+            return push(one, other, apart, millis)
         }
         val (behind, front) = if (a.place < b.place) one to other else other to one
         val apart = Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART)
@@ -311,7 +321,7 @@ class RacerMatch(
     }
 
     /** Tells everybody, and what it costs. */
-    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, counts: Boolean = false, damage: Int = 0, ownDamage: Int = 0) {
+    private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, turning: Double = 0.0, counts: Boolean = false, damage: Int = 0, ownDamage: Int = 0) {
         ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
         joined += setOf(from.id, to.id)
         to.hurt(damage, millis, leastHealth(to, millis))
@@ -320,7 +330,7 @@ class RacerMatch(
         context.broadcast(
             RacerFrame.Ram(
                 from.hex, to.hex, now(), push.pushedSideways, push.pushedForward, push.ownSideways, push.ownForward, counts,
-                fromHealth = from.health, toHealth = to.health, isOut = to.outAt != null, wreckId,
+                fromHealth = from.health, toHealth = to.health, isOut = to.outAt != null, wreckId, turning,
             ),
         )
     }
@@ -487,6 +497,9 @@ class RacerMatch(
         /** A push from behind makes faster than the gas can, see [RacerCar.pushed]. */
         private const val PUSH_ROOM = BOOST_EXTRA
         private const val MOST_SIDEWAYS = 32.0
+
+        /** Radians per second: the hardest hit and the wheel together stay far below it. */
+        private const val MOST_TURN_SPEED = 10.0
         private const val NEAR_ALONG = 14.0
         private const val NEAR_BESIDE = 1.5
 

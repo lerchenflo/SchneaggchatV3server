@@ -75,6 +75,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private var isClose = false
     private var blindUntil = 0L
     private var distractedUntil = 0L
+    private var slidesSince: Long? = null
 
     private var ramsUntil = 0L
     private var ramSide = 0.0
@@ -93,6 +94,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
             looksAt = millis + (skill.reactionMillis * random.nextDouble(0.7, 1.5)).toLong()
             look(millis, car, vehicles.map { InTheWay(it, it.lengthAt(millis)) } + others.map { InTheWay(asVehicle(it.state, millis), it.length) }, hunted?.state)
         }
+        if (car.isSliding) return catch(millis, car)
+        slidesSince = null
         if (millis < distractedUntil) return Controls(hasGas = car.speed < topSpeed)
         val beside = hunted ?: mayRam.takeIf { skill.character == RacerCharacter.RACER }?.minByOrNull { abs(it.state.place - car.place) }
         if (beside != null && millis >= ramsUntil) wantRam(millis, car, beside, vehicles)
@@ -108,6 +111,12 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         }
         val steer = ((middle - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
         return Controls(steer, hasGas = !brakes && !isClose && car.speed < wanted, hasBrake = brakes || isTooFast)
+    }
+
+    /** Steers against the slide as soon as the driver has understood it. */
+    private fun catch(millis: Long, car: CarState): Controls {
+        val since = slidesSince ?: millis.also { slidesSince = it }
+        return Controls(steer = if (millis - since < skill.reactionMillis) 0.0 else -sideOf(car.turn, 0.0))
     }
 
     /** Along the emergency lane, slower than on a free road. Null: there is no jam ahead, or no way into the emergency lane. */

@@ -63,6 +63,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     val health: Int get() = (values.health - damage).coerceAtLeast(0)
     var railHitAgainAt = 0L
 
+    /** Before that nobody can make the car slide again. */
+    var turnedAgainAt = 0L
+
     var outAt: Long? = null
     var finishedAt: Long? = null
     val isDriving: Boolean get() = outAt == null && finishedAt == null
@@ -74,7 +77,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private val passing = HashMap<Int, Double>()
 
     fun stateAt(millis: Long): CarState = ((millis - stateAt).coerceIn(0, LONGEST_GUESS_MS) / 1000.0).let {
-        state.copy(x = (state.x + state.sideways * it).coerceIn(-railX(rules.lanes), railX(rules.lanes)), place = state.place + state.speed * it)
+        val turn = (state.turn + state.turnSpeed * it).coerceIn(-MOST_TURN, MOST_TURN)
+        state.copy(x = (state.x + state.sideways * it).coerceIn(-railX(rules.lanes), railX(rules.lanes)), place = state.place + state.speed * it, turn = turn)
     }
 
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
@@ -197,7 +201,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
-            blinker = if (isDriving) blinker else Blinker.OFF,
+            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed,
         )
     }
 
