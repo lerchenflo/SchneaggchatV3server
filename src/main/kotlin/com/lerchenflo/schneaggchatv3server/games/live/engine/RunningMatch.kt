@@ -7,6 +7,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.ServerFrame
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.Json
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.locks.ReentrantLock
 import org.bson.types.ObjectId
@@ -33,6 +34,8 @@ class RunningMatch(
     private val isHost: (ObjectId) -> Boolean,
     /** Makes a viewer a player of the lobby. False when they may not or are gone. */
     private val claimSeat: (match: RunningMatch, userId: ObjectId) -> Boolean,
+    /** By game id, belongs to the lobby. See [LiveGameContext.keptForNextMatch]. */
+    private val keptByGame: ConcurrentHashMap<String, Any>,
     private val onEnd: (match: RunningMatch, results: GameResults?, error: ServerFrame.Error?) -> Unit,
 ) {
     private val lock = ReentrantLock()
@@ -227,6 +230,12 @@ class RunningMatch(
 
         override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> =
             bestFirst.filter(::isBot).map { seatId -> BotSeat { userId -> seatIds.handOver(seatId, userId) } }
+
+        override var keptForNextMatch: Any?
+            get() = keptByGame[definition.gameId]
+            set(value) {
+                if (value == null) keptByGame.remove(definition.gameId) else keptByGame[definition.gameId] = value
+            }
 
         override fun <T> runInBackground(work: () -> T, then: (T) -> Unit) {
             scheduler.background.execute {

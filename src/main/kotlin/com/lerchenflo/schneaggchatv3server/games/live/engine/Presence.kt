@@ -5,7 +5,10 @@ class Presence {
     /** Null while connected. */
     var goneSince: Long? = null
         private set
-    private var hasLeft = false
+
+    /** On purpose, and not back yet. */
+    var hasLeft = false
+        private set
 
     fun lost(now: Long) {
         if (goneSince == null) goneSince = now

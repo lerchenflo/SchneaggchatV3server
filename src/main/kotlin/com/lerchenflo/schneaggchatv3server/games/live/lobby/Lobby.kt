@@ -20,6 +20,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.protocol.PlayerLook
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.Visibility
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.refuse
 import org.bson.types.ObjectId
+import java.util.concurrent.ConcurrentHashMap
 
 class LobbyMember(val userId: ObjectId, var role: MemberRole, var choseToWatch: Boolean, val joinedAt: Long) {
     var ready = false
@@ -108,6 +109,9 @@ class Lobby(
 
     /** Players who want to play again after a match. */
     val rematch = LinkedHashSet<ObjectId>()
+
+    /** What games remember for their next match here, by game id. Matches write it under their own lock. */
+    val keptByGame = ConcurrentHashMap<String, Any>()
 
     val kickVotes = KickVotes { players.filter { it.connected }.map { it.userId } }
 

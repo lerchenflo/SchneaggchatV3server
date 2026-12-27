@@ -67,6 +67,13 @@ class FrameFields(private val node: JsonNode) {
         return value.properties().associate { (key, text) -> key to if (text.isString) text.stringValue() else bad("$name must only have texts") }
     }
 
+    /** An object that only has true and false, like {"a": true}. */
+    fun booleans(name: String, maxSize: Int): Map<String, Boolean> {
+        val value = obj(name)
+        if (value.size() > maxSize) bad("$name must have at most $maxSize entries")
+        return value.properties().associate { (key, flag) -> key to if (flag.isBoolean) flag.booleanValue() else bad("$name must only have true or false") }
+    }
+
     fun double(name: String): Double {
         val value = required(name)
         if (!value.isNumber) bad("$name must be a number")
