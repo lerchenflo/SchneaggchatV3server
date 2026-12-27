@@ -63,6 +63,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     val health: Int get() = (values.health - damage).coerceAtLeast(0)
     var railHitAgainAt = 0L
 
+    /** Before that nobody can make the car slide again. */
+    var turnedAgainAt = 0L
+
     var outAt: Long? = null
     var finishedAt: Long? = null
     val isDriving: Boolean get() = outAt == null && finishedAt == null
@@ -70,11 +73,17 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** Oncoming ones the car has hit already without being out. */
     val grazed = HashSet<Int>()
 
+    /** Trees and logs on shortcuts, each counts once. */
+    val struck = HashSet<Int>()
+
     /** The smallest gap to every vehicle that is level with the car. */
     private val passing = HashMap<Int, Double>()
 
     fun stateAt(millis: Long): CarState = ((millis - stateAt).coerceIn(0, LONGEST_GUESS_MS) / 1000.0).let {
-        state.copy(x = (state.x + state.sideways * it).coerceIn(-railX(rules.lanes), railX(rules.lanes)), place = state.place + state.speed * it)
+        val turn = (state.turn + state.turnSpeed * it).coerceIn(-MOST_TURN, MOST_TURN)
+        val place = state.place + state.speed * it * rules.shortcuts.gainAt(state.place, state.x)
+        val room = rules.shortcuts.roomAt(place, state.x)
+        state.copy(x = (state.x + state.sideways * it).coerceIn(room.left, room.right), place = place, turn = turn)
     }
 
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
@@ -148,7 +157,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     fun stateBefore(millis: Long): CarState {
         val (state, at) = earlier.lastOrNull { it.second < millis } ?: earlier.firstOrNull() ?: (state to stateAt)
         val seconds = (millis - at).coerceIn(0, LONGEST_GUESS_MS) / 1000.0
-        return state.copy(x = state.x + state.sideways * seconds, place = state.place + state.speed * seconds)
+        return state.copy(x = state.x + state.sideways * seconds, place = state.place + state.speed * seconds * rules.shortcuts.gainAt(state.place, state.x))
     }
 
     fun giveWheelBack() {
@@ -177,7 +186,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                 if (vehicle.isHeadOn && -gap > surelyInside && vehicle.id !in grazed) return vehicle
             }
         }
-        if (next.x < 0 && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
+        if (next.isOnWrongSide(rules.lanes) && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
         return null
     }
 
@@ -197,7 +206,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
-            blinker = if (isDriving) blinker else Blinker.OFF,
+            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed,
         )
     }
 

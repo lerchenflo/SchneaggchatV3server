@@ -3,12 +3,14 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>) : RacerFrame("start")
+    /** [road] and [curves] make the same [RacerRoad] on every phone. */
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
     data class Changed(val vehicles: List<Vehicle>) : RacerFrame("changed")
 
+    /** [turn] and [turnSpeed] as in [Turning], 0 for a car that doesn't slide. */
     data class Driven(
         val userId: String,
         val at: Long,
@@ -19,11 +21,13 @@ sealed class RacerFrame(val t: String) {
         val steer: Double,
         val gas: Boolean,
         val brake: Boolean,
+        val turn: Double,
+        val turnSpeed: Double,
     ) : RacerFrame("driven")
 
     data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
 
-    /** [isOut]: the pushed one. [wreckId]: the vehicle its car became, as in a [Hit]. */
+    /** [counts]: it is one of the rams in the standings. [isOut]: the pushed one. [wreckId]: the vehicle its car became, as in a [Hit]. [turning]: the pushed one starts to slide with it, 0 for only a push. */
     data class Ram(
         val fromId: String,
         val toId: String,
@@ -32,10 +36,12 @@ sealed class RacerFrame(val t: String) {
         val forward: Double,
         val ownSideways: Double,
         val ownForward: Double,
+        val counts: Boolean,
         val fromHealth: Int,
         val toHealth: Int,
         val isOut: Boolean,
         val wreckId: Int?,
+        val turning: Double,
     ) : RacerFrame("ram")
 
     /** Comes when the first driver is about 900 m before [from]. */
@@ -47,7 +53,7 @@ sealed class RacerFrame(val t: String) {
 
     data class Boost(val userId: String, val at: Long, val until: Long) : RacerFrame("boost")
 
-    data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double) : RacerFrame("corrected")
+    data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double, val turn: Double, val turnSpeed: Double) : RacerFrame("corrected")
 
     data class Finished(val userId: String, val at: Long, val place: Int) : RacerFrame("finished")
 
@@ -61,6 +67,7 @@ sealed class RacerFrame(val t: String) {
         val drivers: List<Driver>,
         val vehicles: List<Vehicle>,
         val epoch: Int,
+        val road: Long, val curves: RoadCurves,
     ) : RacerFrame("snapshot")
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")
@@ -80,6 +87,8 @@ sealed class RacerFrame(val t: String) {
         val finishedAt: Long?,
         val lastNumber: Int,
         val blinker: Blinker,
+        val turn: Double,
+        val turnSpeed: Double,
     )
 
     data class Standing(

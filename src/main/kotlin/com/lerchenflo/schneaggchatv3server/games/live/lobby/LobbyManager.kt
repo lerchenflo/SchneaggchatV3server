@@ -440,6 +440,7 @@ class LobbyManager(
             present = { presentMembers(lobby) },
             isHost = { userId -> lock.withLock { lobby.hostId == userId } },
             claimSeat = { match, userId -> claimSeat(lobby, match, userId) },
+            keptByGame = lobby.keptByGame,
             onEnd = { match, results, error -> matchEnded(lobby, match, results, error) },
         )
         lobby.run(match, now())

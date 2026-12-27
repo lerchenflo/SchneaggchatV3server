@@ -151,17 +151,17 @@ class TowerMatch(
     }
 
     private fun land(current: Turn, slideMillis: Long, isTooSlow: Boolean) {
-        val x = current.bar.xAt(slideMillis)
-        val built = tower.place(current.player.hex, x) ?: return fall(current, x, isTooSlow)
+        val position = current.bar.positionAt(slideMillis)
+        val built = tower.place(current.player.hex, position) ?: return fall(current, position, isTooSlow)
         val block = built.blocks.last()
         tower = built
         current.player.blocks++
         if (block.isPerfect) current.player.perfects++
-        context.broadcast(TowerFrame.Placed(towerNumber, current.number, block, x))
+        context.broadcast(TowerFrame.Placed(towerNumber, current.number, block, position))
         startTurn(TURN_LEAD_MS)
     }
 
-    private fun fall(current: Turn, x: Double, isTooSlow: Boolean) {
+    private fun fall(current: Turn, position: Double, isTooSlow: Boolean) {
         current.player.falls++
         results += TowerFrame.TowerResult(tower.height, current.player.hex)
         turn = null
@@ -170,7 +170,7 @@ class TowerMatch(
             tower = results.size,
             turn = current.number,
             userId = current.player.hex,
-            droppedX = x,
+            droppedPosition = position,
             height = tower.height,
             isTooSlow = isTooSlow,
             standings = standings(),
@@ -196,9 +196,9 @@ class TowerMatch(
         /** Waits until the bar is over the tower for the second or third time, and lets go a bit too early or too late. */
         override fun plan(botId: ObjectId, random: Random): BotMove? {
             val current = turn ?: return null
-            val top = tower.blocks.last()
+            val target = tower.blocks.last().startOn(current.bar.axis)
             val chances = (0..turnMillis - BOT_STEP_MS step BOT_STEP_MS).filter { slide ->
-                (current.bar.xAt(slide) - top.x) * (current.bar.xAt(slide + BOT_STEP_MS) - top.x) <= 0
+                (current.bar.positionAt(slide) - target) * (current.bar.positionAt(slide + BOT_STEP_MS) - target) <= 0
             }
             val aim = chances.filter { it >= BOT_FIRST_LOOK_MS }.take(BOT_CHANCES).ifEmpty { chances }.ifEmpty { listOf(turnMillis / 2) }.random(random)
             val slide = (aim + (random.gaussian() * BOT_MISS_MS).toLong()).coerceIn(0, turnMillis)
@@ -213,9 +213,11 @@ class TowerMatch(
     private fun barFrame(of: Turn) = TowerFrame.Bar(
         turn = of.number,
         userId = of.player.hex,
+        axis = of.bar.axis,
         width = of.bar.width,
+        depth = of.bar.depth,
         speed = of.bar.speed,
-        fromRight = of.bar.fromRight,
+        fromEnd = of.bar.fromEnd,
         startsAt = of.startsAt,
         endsAt = of.endsAt,
     )

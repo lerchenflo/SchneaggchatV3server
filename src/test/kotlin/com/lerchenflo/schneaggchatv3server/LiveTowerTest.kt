@@ -1,13 +1,15 @@
 package com.lerchenflo.schneaggchatv3server
 
-import com.lerchenflo.schneaggchatv3server.games.live.tower.BASE_WIDTH
-import com.lerchenflo.schneaggchatv3server.games.live.tower.FIELD_WIDTH
+import com.lerchenflo.schneaggchatv3server.games.live.tower.Axis
+import com.lerchenflo.schneaggchatv3server.games.live.tower.BASE_SIZE
+import com.lerchenflo.schneaggchatv3server.games.live.tower.FIELD_SIZE
 import com.lerchenflo.schneaggchatv3server.games.live.tower.SlidingBar
 import com.lerchenflo.schneaggchatv3server.games.live.tower.Tower
 import com.lerchenflo.schneaggchatv3server.games.live.tower.TowerLiveDefinition
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import kotlin.math.abs
+import kotlin.math.round
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -38,10 +40,11 @@ class LiveTowerTest {
         world.start(*players.toTypedArray())
     }
 
-    /** When the bar is [off] units beside the block below. */
+    /** When the bar is [off] units beside the block below, on the axis it slides on. */
     private fun slideTo(off: Double = 0.0): Long {
-        val x = blocks.last().number("x") + off
-        val way = if (bar.get("fromRight").booleanValue()) FIELD_WIDTH - bar.number("width") - x else x
+        val (start, size) = if (bar.get("axis").stringValue() == "X") "x" to "width" else "z" to "depth"
+        val position = blocks.last().number(start) + off
+        val way = if (bar.get("fromEnd").booleanValue()) FIELD_SIZE - bar.number(size) - position else position
         return (way / bar.number("speed") * 1000).toLong()
     }
 
@@ -54,41 +57,62 @@ class LiveTowerTest {
 
     // ── Rules ──
 
+    private fun Tower.placed(vararg positions: Double): Tower = positions.fold(this) { tower, position -> assertNotNull(tower.place("a", position)) }
+
+    private fun Tower.top(): List<Double> = blocks.last().let { listOf(it.x, it.z, it.width, it.depth) }
+
     @Test
-    fun `the bar slides from side to side`() {
-        val bar = SlidingBar(width = 80.0, speed = 110.0, fromRight = false)
-        assertEquals(listOf(0.0, 110.0, 220.0, 110.0, 0.0, 110.0), (0..5).map { bar.xAt(it * 1000L) })
-        assertEquals(listOf(220.0, 0.0, 220.0), listOf(0L, 2000L, 4000L).map { bar.copy(fromRight = true).xAt(it) })
+    fun `the bar slides from side to side on its own axis`() {
+        val bar = SlidingBar(Axis.X, width = 80.0, depth = 20.0, speed = 110.0, fromEnd = false)
+        assertEquals(listOf(0.0, 110.0, 220.0, 110.0, 0.0, 110.0), (0..5).map { bar.positionAt(it * 1000L) })
+        assertEquals(listOf(220.0, 0.0, 220.0), listOf(0L, 2000L, 4000L).map { bar.copy(fromEnd = true).positionAt(it) })
+        val along = SlidingBar(Axis.Z, width = 20.0, depth = 80.0, speed = 110.0, fromEnd = false)
+        assertEquals((0..5).map { bar.positionAt(it * 1000L) }, (0..5).map { along.positionAt(it * 1000L) })
     }
 
     @Test
-    fun `what hangs over is cut off, beside the tower everything falls`() {
-        val tower = Tower(startSpeed = 120.0)
-        val cut = assertNotNull(tower.place("a", 130.0))
-        assertEquals(listOf(130.0, 60.0), cut.blocks.last().let { listOf(it.x, it.width) })
-        assertEquals(listOf(130.0, 40.0), assertNotNull(cut.place("b", 110.0)).blocks.last().let { listOf(it.x, it.width) })
-        assertNull(cut.place("b", 190.0))
-        assertNull(cut.place("b", 70.0))
-        assertNull(cut.place("b", 189.5), "a rest this thin falls too")
+    fun `bars come along x and z in turn, every two bars from the other side, as big as the top block`() {
+        val towers = generateSequence(Tower(startSpeed = 120.0)) { it.placed(it.blocks.last().startOn(it.nextBar.axis) + 5) }.take(9).toList()
+        assertEquals((0..8).map { if (it % 2 == 0) Axis.X else Axis.Z }, towers.map { it.nextBar.axis })
+        assertEquals(listOf(false, false, true, true, false, false, true, true, false), towers.map { it.nextBar.fromEnd })
+        assertTrue(towers.all { it.nextBar.width == it.blocks.last().width && it.nextBar.depth == it.blocks.last().depth })
     }
 
     @Test
-    fun `a near hit loses nothing, three in a row make the tower wider`() {
-        val cut = assertNotNull(Tower(startSpeed = 120.0).place("a", 130.0))
-        val two = assertNotNull(cut.place("a", 132.9)?.place("b", 127.1))
-        assertEquals(listOf(130.0, 60.0, true), two.blocks.last().let { listOf(it.x, it.width, it.isPerfect) })
-        assertEquals(listOf(128.5, 63.0), assertNotNull(two.place("c", 130.0)).blocks.last().let { listOf(it.x, it.width) })
-        val broken = assertNotNull(two.place("c", 134.0)?.place("a", 134.0))
-        assertEquals(56.0, broken.blocks.last().width, "the row starts again")
+    fun `what hangs over is cut off only on the axis of the bar, beside the tower everything falls`() {
+        val ground = Tower(startSpeed = 120.0)
+        assertEquals(listOf(110.0, 110.0, 80.0, 80.0), ground.top())
+        val cutOnX = ground.placed(130.0)
+        assertEquals(listOf(130.0, 110.0, 60.0, 80.0), cutOnX.top())
+        val cutOnZ = cutOnX.placed(80.0)
+        assertEquals(listOf(130.0, 110.0, 60.0, 50.0), cutOnZ.top())
+        assertEquals(listOf(130.0, 110.0, 40.0, 50.0), cutOnZ.placed(110.0).top())
+        for ((tower, missed) in listOf(cutOnX to listOf(190.0, 30.0, 189.5), cutOnZ to listOf(190.0, 70.0, 189.5))) {
+            missed.forEach { assertNull(tower.place("b", it), "$it, a rest this thin falls too") }
+        }
     }
 
     @Test
-    fun `the tower never leaves the field, gets wider than the ground or slides too fast`() {
+    fun `a near hit loses nothing, three in a row make the tower bigger on the axis of the third`() {
+        val cut = Tower(startSpeed = 120.0).placed(130.0, 130.0)
+        assertEquals(listOf(130.0, 130.0, 60.0, 60.0), cut.top())
+        val two = cut.placed(132.9, 127.1)
+        assertEquals(listOf(130.0, 130.0, 60.0, 60.0), two.top())
+        assertTrue(two.blocks.last().isPerfect)
+        assertEquals(listOf(128.5, 130.0, 63.0, 60.0), two.placed(130.0).top())
+        val onZ = Tower(startSpeed = 120.0).placed(130.0, 130.0, 134.0).placed(130.0, 134.0, 130.0)
+        assertEquals(listOf(134.0, 128.5, 56.0, 63.0), onZ.top())
+        assertEquals(56.0, two.placed(134.0, 130.0, 134.0).blocks.last().width, "the row starts again")
+        assertEquals(listOf(110.0, 110.0, 80.0, 80.0), Tower(startSpeed = 120.0).placed(110.0, 110.0, 110.0).top(), "never bigger than the ground")
+    }
+
+    @Test
+    fun `the tower never leaves the field, gets bigger than the ground or slides too fast`() {
         val random = Random(1)
         repeat(500) {
             var tower = Tower(startSpeed = 180.0)
-            while (tower.height < 200) tower = tower.place("a", tower.blocks.last().x + random.nextDouble(-4.0, 4.0)) ?: break
-            assertTrue(tower.blocks.all { it.x >= 0 && it.x + it.width <= FIELD_WIDTH && it.width in 1.0..BASE_WIDTH })
+            while (tower.height < 200) tower = tower.place("a", tower.blocks.last().startOn(tower.nextBar.axis) + random.nextDouble(-4.0, 4.0)) ?: break
+            assertTrue(tower.blocks.all { block -> Axis.entries.all { block.startOn(it) >= 0 && block.startOn(it) + block.sizeOn(it) <= FIELD_SIZE && block.sizeOn(it) in 1.0..BASE_SIZE } })
             assertTrue(tower.nextBar.speed in 180.0..500.0)
         }
     }
@@ -105,8 +129,9 @@ class LiveTowerTest {
         val placed = watcher.games("placed")
         assertEquals(List(7) { order[it % 3] }, placed.map { it.get("block").get("userId").stringValue() })
         assertTrue(players.all { it.games("placed") == placed && it.games("bar") == watcher.games("bar") })
-        assertEquals(listOf(false, true, false), watcher.games("bar").take(3).map { it.get("bar").get("fromRight").booleanValue() })
-        assertTrue(bar.number("speed") > 120.0 && bar.number("width") < 50.0)
+        assertEquals(listOf("X" to false, "Z" to false, "X" to true, "Z" to true, "X" to false), watcher.games("bar").take(5).map { it.get("bar") }.map { it.get("axis").stringValue() to it.get("fromEnd").booleanValue() })
+        assertTrue(bar.number("speed") > 120.0)
+        assertEquals(listOf(80.0 - 4 * 5, 80.0 - 3 * 5), listOf(bar.number("width"), bar.number("depth")).map { round(it) })
     }
 
     @Test
@@ -152,7 +177,7 @@ class LiveTowerTest {
         val late = slideTo()
         world.time = bar.get("startsAt").longValue() + late + 900
         assertNull(current.drop(late))
-        val off = abs(watcher.games("placed").last().number("droppedX") - 110.0)
+        val off = abs(watcher.games("placed").last().number("droppedPosition") - 110.0)
         assertEquals(12.0, off, 0.2)
     }
 
@@ -177,7 +202,7 @@ class LiveTowerTest {
         world.pass(200)
         // 600 units: twice over the field and 160 back
         val fallen = watcher.games("fallen").singleOrNull()
-        val x = (fallen ?: watcher.games("placed").first()).number("droppedX")
+        val x = (fallen ?: watcher.games("placed").first()).number("droppedPosition")
         assertEquals(160.0, x)
         assertEquals(slow.hex, (fallen?.get("userId") ?: watcher.games("placed").first().get("block").get("userId")).stringValue())
     }

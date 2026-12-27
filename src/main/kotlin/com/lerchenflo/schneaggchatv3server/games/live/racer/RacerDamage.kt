@@ -9,19 +9,21 @@ import kotlin.math.roundToInt
 const val DEADLY = 1_000
 
 fun damageOf(kind: HitKind, strength: Double, impact: CrashImpact): Int =
-    if (isDeadly(kind, strength, impact)) DEADLY else (hardDamageOf(kind, strength) * impact.share).roundToInt()
+    if (isDeadly(kind, strength, impact)) DEADLY else (hardDamageOf(kind, strength) * impact.damageShare).roundToInt()
 
 private fun hardDamageOf(kind: HitKind, strength: Double): Int = when (kind) {
     HitKind.HEAD_ON -> between(50, 120, strength)
     HitKind.REAR -> between(4, 34, strength)
     HitKind.RAIL -> between(1, 8, strength)
     HitKind.SCRAPE -> between(1, 5, strength)
+    HitKind.TREE -> between(8, 40, strength)
+    HitKind.LOG -> between(3, 12, strength)
 }
 
 /** To the car that is pushed, more in the emergency lane of a jam. One that can hardly be felt costs nothing. */
 fun damageOf(ram: Ram, isInJam: Boolean, impact: CrashImpact): Int {
     val push = abs(ram.pushedSideways) + ram.pushedForward
-    return if (push < RAM_LEAST) 0 else (between(3, 12, ((push - RAM_LEAST) / (RAM_MOST - RAM_LEAST)).coerceAtMost(1.0)) * impact.share * if (isInJam) IN_JAM else 1.0).roundToInt()
+    return if (push < RAM_LEAST) 0 else (between(3, 12, ((push - RAM_LEAST) / (RAM_MOST - RAM_LEAST)).coerceAtMost(1.0)) * impact.damageShare * if (isInJam) IN_JAM else 1.0).roundToInt()
 }
 
 /** To the one who rams. */

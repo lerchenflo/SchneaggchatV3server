@@ -41,8 +41,9 @@ class BotSenses(val world: World, private val zone: ZonePlan, private val respaw
 
     private fun enemiesOf(snail: Snail): List<Snail> = world.snails.filter { it.isAlive && it.team != snail.team }
 
+    /** Nobody gets to the part outside of the zone alive. */
     private fun distanceToTrail(snail: Snail, owner: Snail): Prey? =
-        owner.trail.map { Prey(it, distanceTo(snail, it)) }.minByOrNull { it.distance }
+        owner.trail.filterNot(world::isFrozen).map { Prey(it, distanceTo(snail, it)) }.minByOrNull { it.distance }
 
     private fun distanceHome(snail: Snail): Double =
         world.usableLandOf(snail.team).mapToDouble { distanceTo(snail, it) }.min().orElse(FAR)

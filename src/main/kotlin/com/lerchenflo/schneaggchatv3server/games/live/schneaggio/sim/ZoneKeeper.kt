@@ -13,7 +13,6 @@ class ZoneKeeper(private val world: World, private val plan: ZonePlan) {
     /** Returns true when a shrink has just ended. */
     fun advance(now: Long): Boolean {
         world.zoneRadius = plan.radiusAt(now)
-        world.snails.filter { snail -> snail.trail.any(world::isFrozen) }.forEach(world::clearTrail)
         announcePhases(now)
         return hasPhaseEnded(now)
     }

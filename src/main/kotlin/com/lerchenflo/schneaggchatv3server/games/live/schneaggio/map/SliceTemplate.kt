@@ -81,11 +81,11 @@ class SliceTemplate(random: Random, private val radius: Double, sliceCount: Int,
         cells.indices.flatMap { blobsOf(it, random) } + centerPonds(random)
 
     private fun blobsOf(cell: Int, random: Random): List<Blob> = when (cells[cell].type) {
-        RegionType.MOUNTAIN -> List(3) { blobIn(cell, TileType.MOUNTAIN, random.nextDouble(1.8, 2.8), random) }
-        RegionType.HILL -> listOf(blobIn(cell, TileType.MOUNTAIN, random.nextDouble(1.2, 1.8), random))
+        RegionType.MOUNTAIN -> List(3) { blobIn(cell, TileType.MOUNTAIN, random.nextDouble(2.4, 3.8), random) }
+        RegionType.HILL -> listOf(blobIn(cell, TileType.MOUNTAIN, random.nextDouble(1.6, 2.4), random))
         RegionType.VILLAGE -> List(7) { blobIn(cell, TileType.HOUSE, random.nextDouble(0.8, 1.0), random) }
         RegionType.FIELD if cells[cell].ring == Ring.MIDDLE ->
-            listOf(blobIn(cell, TileType.WATER, random.nextDouble(1.6, 2.6), random))
+            listOf(blobIn(cell, TileType.WATER, random.nextDouble(2.2, 3.5), random))
         else -> emptyList()
     }
 
@@ -100,7 +100,7 @@ class SliceTemplate(random: Random, private val radius: Double, sliceCount: Int,
     private fun centerPonds(random: Random): List<Blob> {
         if (random.nextInt(3) == 0) return emptyList()
         val center = local(CENTER_POND_RING * radius, random.nextDouble(-0.5, 0.5) * halfAngle)
-        return listOf(Blob(CENTER_CELL, TileType.WATER, center, random.nextDouble(1.0, 1.6) * blobScale))
+        return listOf(Blob(CENTER_CELL, TileType.WATER, center, random.nextDouble(1.35, 2.15) * blobScale))
     }
 
     private fun local(distance: Double, angle: Double) = MapPoint(0.0, 0.0).moved(angle, distance)

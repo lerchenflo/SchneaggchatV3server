@@ -360,8 +360,9 @@ def play_tower_match(player, off=lambda: random.uniform(-14, 14), line=0.0):
         bar = payload['bar']
         if bar['userId'] != player.id:
             continue
-        x = min(max(top['x'] + off(), 0), 300 - bar['width'])
-        slide = (300 - bar['width'] - x if bar['fromRight'] else x) / bar['speed'] * 1000
+        start, size = ('x', 'width') if bar['axis'] == 'X' else ('z', 'depth')
+        position = min(max(top[start] + off(), 0), 300 - bar[size])
+        slide = (300 - bar[size] - position if bar['fromEnd'] else position) / bar['speed'] * 1000
         time.sleep(max(0, (bar['startsAt'] + slide) / 1000 + line - time.time()))
         player.game(t='drop', turn=bar['turn'], slideMillis=int(slide))
 

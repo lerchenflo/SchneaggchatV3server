@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.schneaggio.bot
 
+import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoSlot
 import kotlin.random.Random
 
@@ -37,13 +38,17 @@ enum class BotSkill(
     );
 
     companion object {
-        private val MIX = listOf(EASY, NORMAL, NORMAL, HARD)
-
         /** One skill per slot. Every team gets the same strengths; without teams the bots are simply mixed. */
-        fun deal(slots: List<IoSlot>, random: Random): List<BotSkill> {
-            val mix = MIX.shuffled(random)
+        fun deal(slots: List<IoSlot>, level: IoBotLevel, random: Random): List<BotSkill> {
+            val mix = mixOf(level).shuffled(random)
             val hasTeams = slots.any { it.shade > 0 }
             return slots.map { mix[(if (hasTeams) it.shade else it.slot) % mix.size] }
+        }
+
+        private fun mixOf(level: IoBotLevel): List<BotSkill> = when (level) {
+            IoBotLevel.EASY -> listOf(EASY)
+            IoBotLevel.MEDIUM -> listOf(EASY, NORMAL, NORMAL, HARD)
+            IoBotLevel.HARD -> listOf(HARD)
         }
     }
 }

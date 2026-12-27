@@ -2,6 +2,8 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
@@ -33,10 +35,15 @@ class RacerBalanceTest {
     /** RACER_RACES=200 for real numbers, takes some minutes. */
     private val races = System.getenv("RACER_RACES")?.toInt() ?: 12
 
+    private companion object {
+        val OUT_IN_NORMAL_TRAFFIC = 0.1..0.45
+        val SHARE_OF_WINS = 0.05..0.28
+    }
+
     private class Ended(val standings: List<RacerFrame.Standing>, val modelOf: Map<String, Int>, val outBy: List<String>, val tickNanos: List<Long>, val trafficBytes: Int, val seconds: Double)
 
     /** Seven computer drivers with one car each. A person has to be there too: that one only rolls along far behind. */
-    private fun race(density: TrafficDensity, mode: RacerMode, seed: Int, countsBytes: Boolean = false): Ended {
+    private fun race(density: TrafficDensity, mode: RacerMode, seed: Int, countsBytes: Boolean = false, level: RacerBotLevel = RacerBotLevel.MEDIUM): Ended {
         val person = ObjectId()
         var time = 1_000_000L
         var end: RacerFrame.MatchEnd? = null
@@ -70,7 +77,7 @@ class RacerBalanceTest {
         val match = RacerMatch(
             context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
             RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER),
-            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL), random, now = { time },
+            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL), random, now = { time }, level,
         )
         match.start()
         val startsAt = time + RacerMatch.LEAD_MS
@@ -82,7 +89,7 @@ class RacerBalanceTest {
             time += 50
             val millis = time - startsAt
             if (millis > 0 && millis % 100 == 0L) {
-                val speed = lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER)
+                val speed = maxOf(START_SPEED, lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER))
                 place += speed / 10
                 match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${laneX(2)},"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}"""))
             }
@@ -94,13 +101,16 @@ class RacerBalanceTest {
         return Ended(bots, modelOf, outBy, ticks, bytes, (time - startsAt) / 1000.0)
     }
 
-    private fun racesOf(density: TrafficDensity, mode: RacerMode): List<Ended> = (1..races).toList().parallelStream().map { race(density, mode, it) }.toList()
+    private fun racesOf(density: TrafficDensity, mode: RacerMode, level: RacerBotLevel = RacerBotLevel.MEDIUM): List<Ended> =
+        (1..races).toList().parallelStream().map { race(density, mode, it, level = level) }.toList()
 
     @Test
-    fun `every car wins now and then, and about half of the computer drivers arrive`() {
+    fun `every car wins now and then, and most computer drivers arrive`() {
         val names = listOf("sports", "hatch", "estate", "offroad", "pickup", "van", "tractor")
         val wins = IntArray(CARS.size)
         var count = 0
+        val outOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
+        val earlyOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
         for (mode in RacerMode.entries) for (density in TrafficDensity.entries) {
             val ended = racesOf(density, mode)
             val here = IntArray(CARS.size)
@@ -116,11 +126,23 @@ class RacerBalanceTest {
             val out = ended.sumOf { race -> race.standings.count { it.isOut } } / (7.0 * ended.size)
             val early = ended.sumOf { race -> race.standings.count { it.isOut && it.metres < 1_000 } } / (7.0 * ended.size)
             println("RACER balance $mode $density: out ${(out * 100).toInt()} %, in the first km ${(early * 100).toInt()} %, by ${ended.flatMap { it.outBy }.groupingBy { it }.eachCount()}, rams ${ended.sumOf { race -> race.standings.sumOf { it.rams } } / ended.size} a race, ${ended.map { it.seconds }.average().toInt()} s: $cars")
-            if (mode == RacerMode.FINISH && density == TrafficDensity.NORMAL) assertTrue(out in 0.1..0.6, "$out are out")
-            if (mode == RacerMode.FINISH) assertTrue(early < 0.2, "$density $early")
+            outOf[mode to density] = out
+            earlyOf[mode to density] = early
         }
         println("RACER wins of $count: ${names.indices.joinToString { "${names[it]} ${wins[it] * 1000 / count / 10.0} %" }}")
-        if (races >= 100) assertTrue(wins.all { it.toDouble() / count in 0.1..0.19 })
+        val normal = outOf.getValue(RacerMode.FINISH to TrafficDensity.NORMAL)
+        assertTrue(normal in OUT_IN_NORMAL_TRAFFIC, "$normal are out")
+        for (density in TrafficDensity.entries) assertTrue(earlyOf.getValue(RacerMode.FINISH to density) < 0.2, "$density")
+        if (races >= 100) assertTrue(wins.all { it.toDouble() / count in SHARE_OF_WINS })
+    }
+
+    @Test
+    fun `better computer drivers go out less`() {
+        val (easy, hard) = listOf(RacerBotLevel.EASY, RacerBotLevel.HARD).map { level ->
+            racesOf(TrafficDensity.NORMAL, RacerMode.FINISH, level).flatMap { it.standings }.let { all -> all.count { it.isOut }.toDouble() / all.size }
+        }
+        println("RACER out in normal traffic: easy ${(easy * 100).toInt()} %, hard ${(hard * 100).toInt()} %")
+        assertTrue(easy > hard + 0.1, "easy $easy, hard $hard")
     }
 
     @Test

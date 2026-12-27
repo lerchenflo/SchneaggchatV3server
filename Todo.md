@@ -77,12 +77,17 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] Street race: once a simulated phone got `BAD_DRIVE` half a second after it had come back, cause not found (did not happen again in 1200 races). Because of these two `LiveRacerTest` "an honest phone with delay ..." fails now and then.
 - [ ] `LiveUndercoverTest` "Mr White guesses right and wins alone" fails by chance, 1 of 13 runs (expected MR_WHITE, was CIVILIANS).
 - [ ] `JassRulesTest` "no level looks at hidden cards ..." can fail on a busy computer: hard players try out their last cards only until a time limit (`LastCards.kt`), so the same hand can end in another card. Not a look at hidden cards. Give the test a fixed number of tries.
+- [ ] Stadt-Land-Fluss (`CATEGORIES_LIVE`) has no part in the live test (`scripts/docker-test/live_test.py`) yet, only unit tests.
+- [ ] `TarockRulesTest` "computer players don't look at hidden cards ..." fails on a busy computer, for the same reason as the Jass one: the last cards are tried out for 100 ms of real time (`LastCards.kt`). It should count steps or use a clock of its own (found 2026-12-27).
 - [ ] Snail Rush: who joins late gets the metres since the start of the match. Asked the app side whether that is wanted.
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
-- [ ] Next update, not this release (user, 2026-12-26): curved roads (`game-94`, app and server) and smooth pushing between players (`game-95`, probably app only; question then: do `ram` and `separate` in `RacerMatch` push a second time).
+- [ ] Street race, tiny: with 120 instead of 36 races `RacerBalanceTest` finds one empty stretch of 310 m in LIGHT traffic, its limit is 300 (2026-12-27, `RACER_RACES=40`).
+- [ ] In this release, the release waits for it (user, 2026-12-27): cars that slide after a hit at the rear corner, curved roads with shortcuts through the forest (`game-94`, app and server). Plan: `docs/street-race-slide-plan.md`. Jumps come later. The computer drivers look away and brake late now and then: measure again afterwards how many go out (`RacerBalanceTest`, numbers in `docs/live-racer-frames.md`).
 
 **Decided:** no function to report a player (user, 2026-12-24). The vote to kick is enough, so Undercover and Salt! keep their free text in public lobbies too. The vote has tests (`LiveLobbyTest`, `live_test.py`).
+
+**Decided:** in the street race a road may stay blocked after a pile-up, on purpose (user, 2026-12-27). It is rare: of 4000 hard crashes in dense traffic 9 with one lane, 33 with two, 6 with three, 1 with four. `clearRoad` in `RacerFlow.kt` only looks at the middle 1.2 m of a lane, so a gap too narrow for a car counts as open.
 
 **At the release** (user)
 
@@ -165,7 +170,7 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 Source: open issues of `lerchenflo/SchneaggchatV3server`, read 2026-11-06. Close an issue on GitHub when its item here is done.
 
 - [ ] #270 Pushes reach every device without a socket: phases 1-4 are live with 3.1.0. The rest is in `docs/UNIFIED_NOTIFICATIONS_PLAN.md`.
-- [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs the `speedupdate.sh` of the server. Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
+- [ ] #268 Server update script: `server_docker/update.sh` is built (2026-12-07), it runs `githubupdater.sh` (2026-12-26 in one script with the old `speedupdate.sh`). Left: copy it to the server and add the cron line (README, "Update from the admin page"), then close the issue.
 
 ---
 

@@ -7,6 +7,8 @@
 #   scripts/docker-test/run.sh unit     only ./gradlew test (contextLoads needs the containers)
 #   scripts/docker-test/run.sh e2e      only the end-to-end test
 #   scripts/docker-test/run.sh live     only the live games test (/gamews: lobbies, rights, whole matches)
+#   scripts/docker-test/run.sh live SCHNEAGG_IO RACER_LIVE
+#                                       only the parts of these games, for checks in between; before a push the full one
 #   scripts/docker-test/run.sh load     as many live matches as the server allows, on 2 CPUs and 2 GB; never part of a full run
 #   scripts/docker-test/run.sh api      only the API test (fills every field, calls every route)
 #
@@ -26,9 +28,12 @@ set -euo pipefail
 
 MODE="${1:-all}"
 case "$MODE" in all|unit|e2e|live|load|api) ;; *) echo "Usage: $0 [all|unit|e2e|live|load|api]" >&2; exit 2 ;; esac
+LIVE_GAMES=()
+[[ "$MODE" == live ]] && LIVE_GAMES=("${@:2}")
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/scripts/docker-test"
+python3 -I "$HERE/live_test.py" --check-games ${LIVE_GAMES[@]+"${LIVE_GAMES[@]}"} || exit 2
 
 # TEST_SLOT=1 (2, 3, ...): own containers and ports, so several runs can go side by side
 TEST_SLOT="${TEST_SLOT:-0}"
@@ -254,7 +259,7 @@ run_live_test() {
     echo "== Live games test"
     COV_NAME=live start_server -e RATE_LIMIT_ENABLED=false
     local status=0
-    python3 -I "$HERE/live_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$SERVER_CONTAINER" || status=$?
+    python3 -I "$HERE/live_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$SERVER_CONTAINER" ${LIVE_GAMES[@]+"${LIVE_GAMES[@]}"} || status=$?
     finish_test "$status"
 }
 

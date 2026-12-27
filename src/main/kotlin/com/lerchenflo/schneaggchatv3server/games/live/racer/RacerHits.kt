@@ -1,28 +1,32 @@
 package com.lerchenflo.schneaggchatv3server.games.live.racer
 
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
 /**
  * HEAD_ON: an oncoming vehicle, see [isDeadly]. REAR: into a slower one of the own side, a wreck, or one out of control. SCRAPE: along the side of a vehicle.
- * RAIL: along the edge of the road.
+ * RAIL: along the edge of the road or of a shortcut. TREE and LOG: something that stands or lies on a shortcut.
  */
-enum class HitKind { HEAD_ON, REAR, SCRAPE, RAIL }
+enum class HitKind { HEAD_ON, REAR, SCRAPE, RAIL, TREE, LOG }
 
 /**
- * How much a crash costs, chosen in the lobby: [share] of the speed, control, health and boost that a HARD one takes away.
- * With NONE everybody just drives on. [deadlyFrom]: the strength from which on a HEAD_ON is the end, null for never.
+ * How much a crash costs, chosen in the lobby: [share] of the speed, control and boost that a HARD one takes away, [damageShare] of the
+ * health and the top speed. NONE slows down like a NORMAL one, but the car stays whole. [deadlyFrom]: the strength from which on a
+ * HEAD_ON is the end, null for never.
  */
-enum class CrashImpact(val share: Double, val deadlyFrom: Double?) {
-    NONE(share = 0.0, deadlyFrom = null),
+enum class CrashImpact(val share: Double, val deadlyFrom: Double?, val damageShare: Double = share) {
+    NONE(share = 0.65, deadlyFrom = null, damageShare = 0.0),
     SOFT(share = 0.35, deadlyFrom = null),
     NORMAL(share = 0.65, deadlyFrom = 0.75),
     HARD(share = 1.0, deadlyFrom = 0.5),
 }
 
-/** [vehicle] is null at the rail, [strength] as in [hitStrength]. */
-class Hit(val at: Long, val kind: HitKind, val vehicle: Vehicle?, val strength: Double)
+/** [vehicle] is only there when it was one, [obstacle] with a TREE or LOG. [strength] as in [hitStrength] or [obstacleStrength]. */
+class Hit(val at: Long, val kind: HitKind, val vehicle: Vehicle?, val strength: Double, val obstacle: Obstacle? = null) {
+    val id: Int? get() = vehicle?.id ?: obstacle?.id
+}
 
 /** Passed [vehicle] with [gap] meters between the sides. */
 class ClosePass(val at: Long, val vehicle: Vehicle, val gap: Double)
@@ -39,8 +43,8 @@ fun isTouching(x: Double, place: Double, length: Double, vehicle: Vehicle, milli
  * What touching [vehicle] at [millis] means. [wasBeside]: they were level a moment before, so the car came from the side. That
  * makes no difference for an oncoming one: whoever gets shoved into it is out.
  */
-fun hitKind(x: Double, vehicle: Vehicle, millis: Long, wasBeside: Boolean): HitKind {
-    val sideways = overlap(x - vehicle.xAt(millis), CAR_WIDTH, vehicle.widthAt(millis))
+fun hitKind(x: Double, vehicle: Vehicle, millis: Long, wasBeside: Boolean, width: Double = CAR_WIDTH): HitKind {
+    val sideways = overlap(x - vehicle.xAt(millis), width, vehicle.widthAt(millis))
     return when {
         sideways < HEAD_ON_OVERLAP -> HitKind.SCRAPE
         vehicle.isHeadOn -> HitKind.HEAD_ON
@@ -52,7 +56,8 @@ fun hitKind(x: Double, vehicle: Vehicle, millis: Long, wasBeside: Boolean): HitK
 fun isLevel(place: Double, length: Double, vehicle: Vehicle, millis: Long): Boolean =
     overlap(place - vehicle.placeAt(millis), length, vehicle.lengthAt(millis)) > 0
 
-fun gapTo(x: Double, vehicle: Vehicle, millis: Long): Double = -overlap(x - vehicle.xAt(millis), CAR_WIDTH, vehicle.widthAt(millis))
+/** [width] is that of the own car, more while it slides. */
+fun gapTo(x: Double, vehicle: Vehicle, millis: Long, width: Double = CAR_WIDTH): Double = -overlap(x - vehicle.xAt(millis), width, vehicle.widthAt(millis))
 
 const val REAR_HARDEST = 150 * KMH
 const val SIDEWAYS_HARDEST = 10.0
@@ -86,6 +91,39 @@ private fun sidewaysOf(vehicle: Vehicle, millis: Long): Double = (vehicle.xAt(mi
 
 /** Even the softest REAR costs this much speed. */
 const val REAR_JOLT = 5 * KMH
+
+// ── Obstacles on a shortcut ──
+
+/** Of the strength, when only the edge of an obstacle is hit. */
+const val OBSTACLE_EDGE_STRENGTH = 0.4
+
+/** Sideways away from a tree. */
+const val TREE_PUSH = 6.0
+
+/** Of the speed, for the hardest hit. */
+const val LOG_COSTS = 0.4
+
+/** In mud a car slows down to this, by this share of what it is faster in a second. */
+const val MUD_SPEED = 80 * KMH
+const val MUD_BRAKES = 1.5
+
+fun isAgainst(state: CarState, car: CarValues, obstacle: Obstacle): Boolean =
+    overlap(state.x - obstacle.x, state.widthOf(car), 2 * obstacle.kind.halfWidth) > 0 && overlap(state.place - obstacle.place, state.lengthOf(car), 2 * obstacle.kind.halfLength) > 0
+
+/** 0 to 1, from the speed and how much of the [obstacle] is in the way. [state]: the car just before. */
+fun obstacleStrength(state: CarState, obstacle: Obstacle): Double {
+    val width = 2 * obstacle.kind.halfWidth
+    val covered = (overlap(state.x - obstacle.x, CAR_WIDTH, width) / minOf(CAR_WIDTH, width)).coerceIn(0.0, 1.0)
+    return (state.speed / REAR_HARDEST * (OBSTACLE_EDGE_STRENGTH + (1 - OBSTACLE_EDGE_STRENGTH) * covered)).coerceIn(0.0, 1.0)
+}
+
+fun speedAfterTree(speed: Double, strength: Double, lowest: Double, impact: CrashImpact): Double =
+    speed + (lowest + (speed - lowest) * (1 - strength) * (1 - strength) - speed) * impact.share
+
+fun speedAfterLog(speed: Double, strength: Double, lowest: Double, impact: CrashImpact): Double =
+    (speed * (1 - LOG_COSTS * strength * impact.share)).coerceAtLeast(lowest)
+
+fun speedInMud(speed: Double, seconds: Double): Double = if (speed <= MUD_SPEED) speed else MUD_SPEED + (speed - MUD_SPEED) * exp(-MUD_BRAKES * seconds)
 
 /** After a HARD one not faster than the vehicle in front, or the car would glide through it. */
 fun speedAfterRear(speed: Double, vehicle: Vehicle, strength: Double, lowest: Double, millis: Long, impact: CrashImpact): Double {
@@ -134,8 +172,8 @@ const val WEIGHT_MOST = 1.4
  */
 fun ram(own: CarState, other: CarState, ownCar: CarValues, otherCar: CarValues): Ram? {
     val heavier = (ownCar.weight / otherCar.weight).coerceIn(1 / WEIGHT_MOST, WEIGHT_MOST)
-    val sideways = overlap(own.x - other.x, CAR_WIDTH, CAR_WIDTH)
-    val along = overlap(own.place - other.place, ownCar.length, otherCar.length)
+    val sideways = overlap(own.x - other.x, own.widthOf(ownCar), other.widthOf(otherCar))
+    val along = overlap(own.place - other.place, own.lengthOf(ownCar), other.lengthOf(otherCar))
     if (sideways <= 0 || along <= 0) return null
     if (sideways > along) {
         val faster = own.speed - other.speed
@@ -149,11 +187,47 @@ fun ram(own: CarState, other: CarState, ownCar: CarValues, otherCar: CarValues):
     return Ram(pushedSideways = direction * push * heavier, pushedForward = 0.0, ownSideways = -direction * push * 0.3 / heavier, ownForward = 0.0)
 }
 
+/** Behind the middle of the other car by this much of the way to the very end: there a push turns it. */
+const val REAR_CORNER_FROM = 0.35
+
+/** In meters per second: a firm push from the side, or clearly faster and not straight from behind. Softer ones only push. */
+const val TURNS_FROM_SIDEWAYS = 3.5
+const val TURNS_FROM_FASTER = 8.0
+const val TURNS_HARDEST = 9.0
+const val TURNS_FASTEST = 25.0
+
+/** From behind, at most so many meters of the width may meet. */
+const val CORNER_WIDTH = 0.9
+
+/** In radians per second that the car starts to turn with. */
+const val LEAST_TURNING = 2.5
+const val MOST_TURNING = 4.5
+
+/** The same car can't be turned again before. */
+const val TURNED_PAUSE_MS = 2_000L
+
+/**
+ * How fast [other] starts to turn when [own] rams it at a rear corner, positive to the right: its rear goes away from the one who hits. 0: it is only
+ * pushed. By [CrashImpact.damageShare], so with NONE nobody is turned.
+ */
+fun turningBy(own: CarState, other: CarState, ownCar: CarValues, otherCar: CarValues, impact: CrashImpact): Double {
+    val behind = (other.place - own.place) / ((ownCar.length + otherCar.length) / 2)
+    if (impact.damageShare == 0.0 || behind < REAR_CORNER_FROM || other.isSliding) return 0.0
+    val direction = sideOf(other.x, own.x)
+    val into = (own.sideways - other.sideways) * direction
+    val faster = own.speed - other.speed
+    val isAtCorner = overlap(own.x - other.x, CAR_WIDTH, CAR_WIDTH) < CORNER_WIDTH
+    if (!isAtCorner || into < TURNS_FROM_SIDEWAYS && faster < TURNS_FROM_FASTER) return 0.0
+    val strength = maxOf((into - TURNS_FROM_SIDEWAYS) / (TURNS_HARDEST - TURNS_FROM_SIDEWAYS), (faster - TURNS_FROM_FASTER) / (TURNS_FASTEST - TURNS_FROM_FASTER)).coerceIn(0.0, 1.0)
+    val heavier = (ownCar.weight / otherCar.weight).coerceIn(1 / WEIGHT_MOST, WEIGHT_MOST)
+    return -direction * minOf(MOST_TURNING, (LEAST_TURNING + (MOST_TURNING - LEAST_TURNING) * strength) * heavier) * impact.damageShare
+}
+
 /** Something that runs into a vehicle. [velocity]: along the road, below 0 for the oncoming ones, [sideways]: to the right. */
 class Striker(val x: Double, val place: Double, val velocity: Double, val sideways: Double, val weight: Double, val width: Double, val length: Double)
 
 /** [state]: the car just before it hit. */
-fun strikerOf(state: CarState, values: CarValues) = Striker(state.x, state.place, state.speed, state.sideways, values.weight, CAR_WIDTH, values.length)
+fun strikerOf(state: CarState, values: CarValues) = Striker(state.x, state.place, state.speed, state.sideways, values.weight, state.widthOf(values), state.lengthOf(values))
 
 fun strikerOf(vehicle: Vehicle, millis: Long) = Striker(
     vehicle.xAt(millis), vehicle.placeAt(millis), vehicle.velocityAt(millis), sidewaysOf(vehicle, millis), vehicle.kind.weight, vehicle.widthAt(millis), vehicle.lengthAt(millis),

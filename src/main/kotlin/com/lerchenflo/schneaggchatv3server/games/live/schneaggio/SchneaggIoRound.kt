@@ -48,7 +48,7 @@ class SchneaggIoRound(seats: List<IoSeat>, private val settings: IoSettings, see
     private val scoring = Scoring(world, startsAt)
 
     /** How well the bot of each slot plays. */
-    val botSkills: List<BotSkill> = BotSkill.deal(slots, random)
+    val botSkills: List<BotSkill> = BotSkill.deal(slots, settings.botLevel, random)
 
     /** Every slot has one: it steers bots and stands in for disconnected humans. */
     private val brains = createBrains()

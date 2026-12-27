@@ -26,6 +26,7 @@ Changes while building:
 - **Out players, bot takeover, votes (2026-12-24).** Contract in [live-lobby-rules-plan.md](live-lobby-rules-plan.md): `chat.outOnly`, `respawn` = `BOT` with the feed event `BOT_TAKEN`, `firstRoundTrumpOnly` in Jass, `voteKick` with `LobbyState.kickVotes` and `kickVoteEnded`.
 - **Party (2026-12-25).** Five random games in a row in one lobby, section 5.9. Feature `party` in `welcome.features` and in the app's `hello.features`, game `PARTY_LIVE`, `lobby.party`.
 - **Street race, Blackjack, Fire & Water (2026-12-26).** `RACER_LIVE` ([frames](live-racer-frames.md)), `BLACKJACK_LIVE` ([frames](live-blackjack-frames.md)), `ELEMENTS_LIVE` ([frames](live-elements-frames.md)).
+- **Stadt-Land-Fluss (2026-12-27).** `CATEGORIES_LIVE` ([frames](live-categories-frames.md)). `LiveGameContext.keptForNextMatch`: what a game remembers for its next match in the same lobby.
 - **Look in the lobby (2026-12-26).** Feature `look` in `welcome.features`, client frame `setLook`, `look` of every member. General, so far only the street race starts with it.
 - **Joining a running match (2026-12-24).** Contract in [join-running-game-plan.md](join-running-game-plan.md): feature `joinMatch`, client frame `joinMatch`, setting `joinRunning`, `lobby.canJoin` and `lobby.waitsToJoin`. A viewer takes over a computer player, or plays the rematch.
 - **Clock and positions (2026-12-23).** `welcome.features: [String]` lists what goes beyond the first version: `time`, `steerPosition`, `boomGridSize`. An app does the same in `hello.features` (optional, at most 50 short texts), so far only `boomGridSize`. Client frame `time { id }` is answered with `time { id, serverTime }`.
@@ -330,6 +331,7 @@ data class GameResults(val summary: Any, val winners: List<ObjectId>, val counts
 | `roundLength` | CHOICE | `120`, `180`, `240`, `300` (seconds) | `180` | no | 1 |
 | `respawn` | CHOICE | `OFF`, `FREE`, `BOT` | `OFF` | no | 1 |
 | `mapSize` | CHOICE | `AUTO`, `SMALL`, `LARGE` | `AUTO` | yes | 1 |
+| `botLevel` | CHOICE | `EASY`, `MEDIUM` (bots of all skills, mixed), `HARD`: also for the one that drives for somebody who is away | `MEDIUM` | yes | 1 |
 | `botCount` | CHOICE | `0` to one less than the seats | `3` | yes | 1 |
 | `bestOf` | CHOICE | `1`, `3` | `1` | no | built |
 | `extras` | BOOL | | `true` | no | built |
@@ -440,7 +442,7 @@ Boundary = team land + the claimer's trail. Flood fill from VOID over all non-bo
 ### 8.5 Zone
 
 - `SHRINK_AND_STOP` with round length L: warning 10 s before each shrink; phase 1 `0.08L-0.25L` to `0.7R`, phase 2 `0.33L-0.5L` to `0.5R`, phase 3 `0.58L-0.75L` to `0.3R`, then it stops. `CLOSE_COMPLETELY`: plus phase 4 `0.83L-1.0L` to 0. The plan goes to the client in `roundStart.zone`.
-- Head outside the zone: **ZONE_DEATH**. Any trail tile outside: the whole trail is removed (no death).
+- Head outside the zone: **ZONE_DEATH**. A trail stays when the zone moves over it (user 2026-12-27, before it was removed): it can still be closed, and only the tiles inside the zone become land.
 - Land outside the zone is **frozen**: keeps its owner, can't change, still counts for points.
 - **New home:** when a shrink phase ends, a team that still has a living or respawning member but no unfrozen land inside the zone gets a 5x5 home at `zoneRadius - 4` on its first slice's center line (nearest passable spot).
 - `OFF` (Classic Territory): no zone, no frozen land.

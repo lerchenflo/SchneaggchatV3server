@@ -10,6 +10,9 @@ enum class RespawnMode { OFF, FREE, BOT }
 
 enum class MapSize(val sizeModifier: Double) { AUTO(1.0), SMALL(0.8), LARGE(1.25) }
 
+/** [MEDIUM]: bots of all skills, mixed. */
+enum class IoBotLevel { EASY, MEDIUM, HARD }
+
 data class IoSettings(
     val mode: IoMode = IoMode.TEAMS,
     /** Only used in [IoMode.TEAMS]. */
@@ -23,4 +26,5 @@ data class IoSettings(
     val mapSize: MapSize = MapSize.AUTO,
     /** Wanted by the host; with teams the real number is the one that keeps them even. */
     val bots: Int = 3,
+    val botLevel: IoBotLevel = IoBotLevel.MEDIUM,
 )

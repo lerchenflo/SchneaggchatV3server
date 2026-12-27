@@ -12,7 +12,7 @@ set -euo pipefail
 umask 077
 
 # --- Settings ---
-UPDATE_SCRIPT="${UPDATE_SCRIPT:-./speedupdate.sh}" # the script to run, relative to this folder or absolute
+UPDATE_SCRIPT="${UPDATE_SCRIPT:-./githubupdater.sh}" # the script to run, relative to this folder or absolute
 START_LIMIT="${START_LIMIT:-900}"                  # seconds the app may take to answer (startup migrations)
 APP=schneaggchatv3server
 REDIS=schneaggchat_redis

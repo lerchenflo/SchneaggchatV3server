@@ -20,10 +20,16 @@ There are two docker - setups included: The one in the main structure for Localh
     * Press ok
 * Ready to build!
 
+## Update script (remote server)
+`server_docker/githubupdater.sh` builds the newest commit and restarts the server, but only when GitHub has a new one. At its top, set `BRANCH`: `main` on the production server, `beta` on the test server, and `PROJECT_DIR`, the folder with `docker-compose.yml` and `Dockerfile`. Run it by hand or with cron.
+* The Dockerfile only builds through this script, because it needs the commit. A first start on a new server goes through it too
+* To build the same commit again (e.g. after a change of the Dockerfile), delete `updater/last-commit.txt` first
+* The Gradle downloads (about 600 MB) stay on the server between two builds. `--no-cache` and `docker builder prune` delete them
+
 ## Update from the admin page (remote server)
 "Update anfordern" on the admin page only sets a key in Redis. `server_docker/update.sh` on the server picks it up and runs the update script of the server:
 * Copy `update.sh` into the folder with `docker-compose.yml`
-* Set `UPDATE_SCRIPT` at the top of `update.sh` to the script that builds and restarts the server (default `./speedupdate.sh`, not in this repository). It must end on its own and ask nothing
+* Set `UPDATE_SCRIPT` at the top of `update.sh` to the script that builds and restarts the server (default `./githubupdater.sh`). It must end on its own and ask nothing
 * Run `bash update.sh` once by hand: no output means it works and there is no request
 * Add the cron line (`crontab -e`, a user who may use docker): `*/5 * * * * bash /path/to/update.sh`
 

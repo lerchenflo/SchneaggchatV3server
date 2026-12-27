@@ -9,15 +9,15 @@ sealed class TowerFrame(val t: String) {
     /** The next turn. */
     data class NextBar(val tower: Int, val bar: Bar) : TowerFrame("bar")
 
-    /** [droppedX] is where the bar was let go, before the rest was cut off. */
-    data class Placed(val tower: Int, val turn: Int, val block: TowerBlock, val droppedX: Double) : TowerFrame("placed")
+    /** [droppedPosition] is where on its axis the bar was let go, before the rest was cut off. */
+    data class Placed(val tower: Int, val turn: Int, val block: TowerBlock, val droppedPosition: Double) : TowerFrame("placed")
 
     /** [userId] knocked the tower over. [isTooSlow]: they didn't let go in time. [nextAt] is null after the last tower. */
     data class Fallen(
         val tower: Int,
         val turn: Int,
         val userId: String,
-        val droppedX: Double,
+        val droppedPosition: Double,
         val height: Int,
         val isTooSlow: Boolean,
         val standings: List<Standing>,
@@ -41,9 +41,11 @@ sealed class TowerFrame(val t: String) {
     data class Bar(
         val turn: Int,
         val userId: String,
+        val axis: Axis,
         val width: Double,
+        val depth: Double,
         val speed: Double,
-        val fromRight: Boolean,
+        val fromEnd: Boolean,
         val startsAt: Long,
         val endsAt: Long,
     )

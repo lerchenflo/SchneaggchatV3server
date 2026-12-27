@@ -83,7 +83,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     fun find(id: Int): Vehicle? = all[id]
 
     fun isInJam(car: CarState, millis: Long): Boolean =
-        car.x > 0 && all.values.any { it.isQueued && !it.isOncoming && abs(it.placeAt(millis) - car.place) < BESIDE_QUEUE }
+        car.x > 0 && car.isOnRoad(lanes) && all.values.any { it.isQueued && !it.isOncoming && abs(it.placeAt(millis) - car.place) < BESIDE_QUEUE }
 
     /** The road before the start. */
     fun fill() {
@@ -150,7 +150,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /** Most vehicles in the lane of [driver] make room, and nobody pulls into it, except for a few grumpy ones. */
     fun horn(flasher: String, driver: CarState, millis: Long, cars: List<CarOnRoad>): List<Vehicle> {
-        if (driver.x < 0) return emptyList()
+        if (driver.x < 0 || !driver.isOnRoad(lanes)) return emptyList()
         val lane = floor(driver.x / LANE_WIDTH).toInt().coerceAtMost(lanes - 1)
         val cleared = ClearedLane(lane, driver, millis)
         clearedLanes[flasher] = cleared
@@ -256,11 +256,11 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /**
      * The destroyed car of a driver rolls out for a moment and stays as an obstacle: mostly in its lane, on the shoulder when there would
-     * be no way through any more. Null: in a jam there is no room for one.
+     * be no way through any more. Null: in a jam there is no room for one, and on a shortcut it would block the way.
      */
     fun leaveWreck(driverId: String, car: CarState, millis: Long): Vehicle? {
         val isNearJam = all.values.any { it.isQueued && abs(it.placeAt(millis) - car.place) < NO_WRECK_NEAR_JAM }
-        if (isNearJam) return null
+        if (isNearJam || !car.isOnRoad(lanes)) return null
         val slidesBack = car.x < 0 && random.chance(SLIDES_BACK)
         val isOncoming = car.x < 0 && !slidesBack
         val lane = if (slidesBack) 0 else floor(abs(car.x) / LANE_WIDTH).toInt().coerceAtMost(lanes - 1)
@@ -390,7 +390,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         coming.filter { vehicle ->
             val ahead = places.map { (it - vehicle.placeAt(millis)) * direction }
             // Between two parts of a jam it would block the emergency lane until it has come up to the next one
-            val isInGap = ahead.any { it in -JOINS_AHEAD..0.0 } && ahead.any { it in 0.0..LONGEST_GAP_IN_JAM }
+            val isInGap = ahead.any { it in -LONGEST_GAP_IN_JAM..0.0 } && ahead.any { it in 0.0..LONGEST_GAP_IN_JAM }
             isInGap || ahead.any { it in 0.0..JOINS_AHEAD }
         }.map { vehicle ->
             wishes -= vehicle.id
@@ -521,26 +521,28 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
     private fun follow(vehicle: Vehicle, inFront: List<Vehicle>, millis: Long, cars: List<CarOnRoad>): Vehicle? {
         val place = vehicle.placeAt(millis)
         val direction = if (vehicle.isOncoming) -1 else 1
-        val ahead = inFront.map { other ->
+        val vehiclesAhead = inFront.map { other ->
             val room = (other.placeAt(millis) - place) * direction - (other.lengthAt(millis) + vehicle.kind.length) / 2 - KEPT_GAP
             val speed = (other.velocityAt(millis) * direction).coerceAtLeast(0.0)
-            val calm = speed + sqrt(2 * CALM_BRAKE * room.coerceAtLeast(0.0))
             // Nobody stops at once for somebody who suddenly slides into the lane
-            InFront(speed, room, most = calm, least = if (other.slide == null) 0.0 else vehicle.speed - HARD_BRAKE * (millis - followedAt) / 1000)
+            InFront(speed, room, least = if (other.slide == null) 0.0 else vehicle.speed - HARD_BRAKE * (millis - followedAt) / 1000)
         }
+        // A little slower than the driver, so that the gap grows again
+        val carsAhead = if (vehicle.isOncoming) emptyList() else cars.filter { car ->
+            car.state.place > place && overlap(car.state.x - vehicle.xAt(millis), CAR_WIDTH, vehicle.kind.width) > -0.3
+        }.map { car -> InFront(speed = car.state.speed - 1, room = car.state.place - place - (car.length + vehicle.kind.length) / 2 - KEPT_GAP, least = 0.0) }
+        val ahead = vehiclesAhead + carsAhead
         // In steps, so that not every moment of braking is a message
         val slowestVehicle = ahead.filter { it.speed < vehicle.speed && vehicle.speed > it.most + if (it.room > 0) BRAKE_STEP else 0.0 }.minOfOrNull { maxOf(it.speed, it.most - BRAKE_STEP, it.least) }
-        val slowestCar = if (vehicle.isOncoming) null else cars.filter { car ->
-            val ahead = car.state.place - place
-            ahead > 0 && overlap(car.state.x - vehicle.xAt(millis), CAR_WIDTH, vehicle.kind.width) > -0.3 &&
-                ahead - (car.length + vehicle.kind.length) / 2 < KEPT_GAP + (vehicle.speed - car.state.speed) * BRAKE_SECONDS
-        }.minOfOrNull { it.state.speed - 1 }
-        val most = listOfNotNull(slowestVehicle, slowestCar).minOrNull() ?: return speedUp(vehicle, millis, ahead)
+        val most = slowestVehicle ?: return speedUp(vehicle, millis, ahead)
         return if (vehicle.speed <= most + 0.1) null else anchored(vehicle, millis, speed = most)
     }
 
     /** [least]: slower than this it cannot be yet. */
-    private class InFront(val speed: Double, val room: Double, val most: Double, val least: Double)
+    private class InFront(val speed: Double, val room: Double, val least: Double) {
+        /** So fast it can be and still brake calmly in time. */
+        val most: Double = speed + sqrt(2 * CALM_BRAKE * room.coerceAtLeast(0.0))
+    }
 
     private fun speedUp(vehicle: Vehicle, millis: Long, ahead: List<InFront>): Vehicle? {
         val wanted = wantedSpeeds[vehicle.id] ?: return null
@@ -625,7 +627,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         private const val TRAILER_SPEED = 80.0
 
         /** Of those outside of the lane next to the middle, about 1 in 12 of all. */
-        private const val WITH_TRAILER = 0.125
+        private const val WITH_TRAILER = 0.22
         private const val MEET_SECONDS = 25.0
 
         const val WALL_GAP = 18.0
@@ -647,14 +649,13 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         private const val FALLS_BACK_TO = 22 * KMH
 
         private const val KEPT_GAP = 10.0
-        private const val BRAKE_SECONDS = 1.0
         private const val CALM_BRAKE = 5.0
         private const val BRAKE_STEP = 1.2
 
         private const val FIRST_IN_JAM_GAP = 30.0
         private const val JAM_LEAST_GAP = 1.0
         private const val JAM_MOST_GAP = 5.0
-        private const val JAM_SPEED = 30 * KMH
+        private const val JAM_SPEED = 40 * KMH
         private const val BESIDE_QUEUE = 15.0
         private const val JOIN_EVERY_MS = 200L
         private const val JOINS_AHEAD = 120.0
