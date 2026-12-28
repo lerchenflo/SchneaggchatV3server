@@ -13,7 +13,13 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
 
-data class TarockSetup(val rounds: Int, val moveMillis: Long, val hasMessyPile: Boolean = false, val botLevel: TarockBotLevel = TarockBotLevel.MEDIUM)
+data class TarockSetup(
+    val rounds: Int,
+    val moveMillis: Long,
+    val hasMessyPile: Boolean = false,
+    val botLevel: TarockBotLevel = TarockBotLevel.MEDIUM,
+    val rules: TarockRules = TarockRules(),
+)
 
 /** Rounds of Tarock. The rules are in [TarockRound]; this adds the clock, the computer players and what everybody gets to see. */
 class TarockMatch(
@@ -28,12 +34,15 @@ class TarockMatch(
     private val totals = IntArray(TAROCK_SEATS)
     private var roundNumber = 0
     private var dealer = random.nextInt(TAROCK_SEATS)
-    private var round = TarockRound.deal(random, forehandOf(dealer))
+    private var round = TarockRound.deal(random, forehandOf(dealer), setup.rules)
     private var result: TarockResult? = null
     private val drops = CardDrops<TarockCard>(setup.hasMessyPile)
 
     /** Null while somebody has to move. */
     private var pause: TarockPhase? = null
+
+    /** Since when everybody sees the talon of this round. */
+    private var talonOpenedAt = 0L
 
     init {
         require(seats.size == TAROCK_SEATS) { "Wrong number of seats" }
@@ -99,7 +108,7 @@ class TarockMatch(
     private fun startRound() {
         if (roundNumber > 0) {
             dealer = forehandOf(dealer)
-            round = TarockRound.deal(random, forehandOf(dealer))
+            round = TarockRound.deal(random, forehandOf(dealer), setup.rules)
         }
         roundNumber++
         result = null
@@ -109,8 +118,13 @@ class TarockMatch(
 
     private fun moved(next: TarockRound) {
         val hasFinishedTrick = next.tricks.size > round.tricks.size
+        val isTalonOpened = next.phase == TarockPhase.CHOOSING_TALON
+        val isTalonClosed = round.phase == TarockPhase.LAYING_AWAY && round.isTalonOpen
         round = next
+        if (isTalonOpened) talonOpenedAt = now()
+        val talonMillisLeft = if (isTalonClosed) talonOpenedAt + TALON_SHOWN_MS - now() else 0
         when {
+            talonMillisLeft > 0 -> enter(TarockPhase.LAYING_AWAY, talonMillisLeft)
             hasFinishedTrick -> enter(TarockPhase.TRICK_DONE, TRICK_DONE_MS)
             next.isOver -> endRound()
             else -> enterMove()
@@ -133,6 +147,7 @@ class TarockMatch(
 
     override fun endPause() = when {
         pause == TarockPhase.TRICK_DONE -> if (round.isOver) endRound() else enterMove()
+        pause == TarockPhase.LAYING_AWAY -> enterMove()
         roundNumber < setup.rounds -> startRound()
         else -> finish()
     }
@@ -180,14 +195,15 @@ class TarockMatch(
         val lastTrick = current.tricks.lastOrNull()
         // The finished trick stays on the table during the pause after it
         val (leader, cards) = if (current.table.isEmpty() && pause == TarockPhase.TRICK_DONE && lastTrick != null) lastTrick.leader to lastTrick.cards else current.leader to current.table
-        val isPicking = pause == null && (current.phase == TarockPhase.CHOOSING_TALON || current.phase == TarockPhase.LAYING_AWAY)
+        val phase = pause ?: current.phase
+        val isPicking = phase == TarockPhase.CHOOSING_TALON || phase == TarockPhase.LAYING_AWAY
         val isRoundDone = result != null
         val hasCalledCardShown = !current.isFourthKing || current.isPartnerKnown || current.isKnownToBeAlone || isRoundDone
         return TarockFrame.State(
             step = step,
             round = roundNumber,
             rounds = setup.rounds,
-            phase = pause ?: current.phase,
+            phase = phase,
             phaseEndsAt = phaseEndsAt,
             seats = seats.map(::seatFrame),
             currentSeat = currentSeat()?.index,
@@ -196,6 +212,7 @@ class TarockMatch(
             highestBid = current.highestBid,
             highestSeat = current.highestSeat,
             passedSeats = current.passed.sorted(),
+            bids = current.bids,
             contract = current.contract,
             declarerSeat = current.declarer,
             partnerSeat = current.partner.takeIf { current.isPartnerKnown || isRoundDone },
@@ -229,5 +246,8 @@ class TarockMatch(
         /** The result has more to read than in Jass. */
         const val ROUND_DONE_MS = 10_000L
         const val LAY_AWAY_FACTOR = 2
+
+        /** At least, also when the declarer is faster. */
+        const val TALON_SHOWN_MS = 8_000L
     }
 }
