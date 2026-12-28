@@ -5,6 +5,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerScene.MEADOW
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerScene.SNOW
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerScene.TUNNEL
 import com.lerchenflo.schneaggchatv3server.games.live.runner.RunnerScene.VILLAGE
+import kotlin.math.abs
+
+/** How many lanes a match can have. The pictures are drawn with [LANES]. */
+val LANE_COUNTS = 2..7
 
 /** REST: only coins. MOMENT: the big piece every half a minute. */
 enum class PatternKind { REST, EASY, MEDIUM, HARD, MOMENT }
@@ -26,38 +30,95 @@ class RunnerPattern(val name: String, val kind: PatternKind, val scenes: Set<Run
     val lines: List<String> = picture.trimIndent().lines()
 
     /** Mirrored, and with [canShift] also moved sideways. What falls off on one side comes in on the other. */
-    val shapes: List<PatternShape> = (if (canShift) 0 until LANES else 0..0)
+    private val pictures: List<List<String>> = (if (canShift) 0 until LANES else 0..0)
         .map { shift -> lines.map { it.drop(shift) + it.take(shift) } }
         .flatMap { shifted -> listOf(shifted, shifted.map { it.reversed() }) }
-        .distinct().map(::PatternShape)
+
+    private val shapesByLanes: Map<Int, List<PatternShape>> = LANE_COUNTS.associateWith { lanes ->
+        pictures.flatMap { fitted(it, lanes) }.distinct().map(::PatternShape).filter { it.isFair }
+    }
+
+    /** None when the pattern does not work with so many [lanes]. */
+    fun shapes(lanes: Int): List<PatternShape> = shapesByLanes.getValue(lanes)
+
+    /**
+     * Fewer lanes: some of the picture that are side by side. More: from its edge on the picture goes back again, so
+     * that a lane has the same neighbors as in the picture.
+     */
+    private fun fitted(picture: List<String>, lanes: Int): List<List<String>> {
+        val starts = if (lanes <= LANES) 0..LANES - lanes else 0 until 2 * (LANES - 1)
+        return starts.map { start -> picture.map { line -> (start until start + lanes).map { line[foldedLane(it)] }.joinToString("") } }.filter(::isStillWhole)
+    }
+
+    private fun foldedLane(lane: Int): Int = (lane % (2 * (LANES - 1))).let { minOf(it, 2 * (LANES - 1) - it) }
+
+    /** What the pattern is about did not fall off with the other lanes. */
+    private fun isStillWhole(fitted: List<String>): Boolean {
+        fun List<String>.has(signs: String) = any { line -> line.any { it in signs } }
+        return listOf("/", "j", "T", "oljd@", OBSTACLES).all { !lines.has(it) || fitted.has(it) }
+    }
+
+    private companion object {
+        const val OBSTACLES = "BLlHT#@+"
+    }
 }
 
 class PatternShape(val lines: List<String>) {
+    private val lanes = lines.first().length
 
     /** By line and lane: whether somebody gets through from there who can change at once, and who changed just now. */
     private val ways: List<Ways> = buildList {
-        var next = Ways(BooleanArray(LANES) { true }, BooleanArray(LANES) { true })
+        var next = Ways(BooleanArray(lanes) { true }, BooleanArray(lanes) { true })
         for (line in lines.indices.reversed()) add(0, waysAt(line, next).also { next = it })
     }
 
-    /** So many free lines have to be before it, or somebody would not get to a way through in time. */
-    val linesBefore: Int by lazy {
+    /** Null: from some lanes there is no way through, or it is too far away to see it in time. */
+    private val neededBefore: Int? =
         generateSequence(0 to ways.first()) { (before, next) -> before + 1 to waysAt(-before - 1, next) }
-            .take(MOST_LINES_BEFORE).first { (_, ways) -> ways.canChange.all { it } }.first
+            .take(MOST_LINES_BEFORE).firstOrNull { (_, ways) -> ways.canChange.all { it } }?.first
+
+    /** So many free lines have to be before it, or somebody would not get to a way through in time. */
+    val linesBefore: Int get() = checkNotNull(neededBefore) { "No way through" }
+
+    /** From every lane there is a way through, no lane that looks free is a dead end, and a push costs one crash at most. */
+    val isFair: Boolean = neededBefore != null && lines.indices.none(::isGapTooFar) && lines.indices.all { line -> (0 until lanes).all { (hasWayFrom(line, it) || !looksFree(line, it)) && !isTrap(line, it) } }
+
+    /** Farther to the side than ever with [LANES]: whoever is pushed the wrong way, or sees it late, would not get there. */
+    private fun isGapTooFar(line: Int): Boolean {
+        val open = (0 until lanes).filter { isPassable(line, it) }
+        return (0 until lanes).any { lane -> open.none { abs(it - lane) < LANES } }
     }
+
+    /** Whoever crashes here after a push still has no way out when the protection after the crash is over. */
+    private fun isTrap(line: Int, lane: Int): Boolean {
+        if (at(line, lane) != 'B') return false
+        // With one change per two lines, as everywhere. Only the platforms still stop somebody then
+        var on = setOf(lane)
+        var justChanged = emptySet<Int>()
+        for (now in line..line + PROTECTED_LINES) {
+            if (on.any { hasWayFrom(now, it) }) return false
+            val over = on.minus(justChanged).flatMap { listOf(it - 1, it + 1) }.filter { it in 0 until lanes && at(now, it) !in STOPS && at(now + 1, it) !in STOPS }
+            val straight = on.filter { at(now + 1, it) !in STOPS }
+            justChanged = over.toSet() - straight.toSet()
+            on = straight.toSet() + over
+        }
+        return on.none { hasWayFrom(line + PROTECTED_LINES + 1, it) }
+    }
+
+    private fun looksFree(line: Int, lane: Int): Boolean = (0 until LOOKS_FREE_LINES).all { at(line + it, lane) in FREE }
 
     fun at(line: Int, lane: Int): Char = lines.getOrNull(line)?.get(lane) ?: '.'
 
-    fun hasWayFrom(line: Int, lane: Int): Boolean = ways[line].canChange[lane]
+    fun hasWayFrom(line: Int, lane: Int): Boolean = ways.getOrNull(line)?.canChange?.get(lane) ?: true
 
     private class Ways(val canChange: BooleanArray, val hasChanged: BooleanArray)
 
     private fun waysAt(line: Int, next: Ways): Ways {
-        val on = BooleanArray(LANES) { isPassable(line + 1, it) && next.canChange[it] }
-        val over = BooleanArray(LANES) { lane ->
-            listOf(lane - 1, lane + 1).any { it in 0 until LANES && at(line, it) !in SOLID && at(line + 1, it) !in SOLID && next.hasChanged[it] }
+        val on = BooleanArray(lanes) { isPassable(line + 1, it) && next.canChange[it] }
+        val over = BooleanArray(lanes) { lane ->
+            listOf(lane - 1, lane + 1).any { it in 0 until lanes && at(line, it) !in SOLID && at(line + 1, it) !in SOLID && next.hasChanged[it] }
         }
-        return Ways(BooleanArray(LANES) { on[it] || over[it] }, on)
+        return Ways(BooleanArray(lanes) { on[it] || over[it] }, on)
     }
 
     /** On the ground, or up a ramp and over the platforms behind it. */
@@ -70,8 +131,16 @@ class PatternShape(val lines: List<String>) {
 
     private companion object {
         const val SOLID = "BT#@+"
+        const val STOPS = "T#@+"
         const val ROOF = "#@+j"
-        const val MOST_LINES_BEFORE = 12
+        const val FREE = ".o*d"
+        const val LOOKS_FREE_LINES = 3
+
+        /** A bit less than the runners get through in the two seconds after a crash. */
+        const val PROTECTED_LINES = 5
+
+        /** What the pictures need with [LANES]. */
+        const val MOST_LINES_BEFORE = 8
     }
 }
 

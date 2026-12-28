@@ -38,7 +38,7 @@ class LiveRunnerPhonesTest {
     /** What the app does: runs by itself, tells the server, and takes over what the server says. */
     private inner class Phone(val player: LivePlayer, seed: Int) {
         private val random = Random(seed)
-        private val bot = RunnerBot(pace, random)
+        private lateinit var bot: RunnerBot
         private var read = 0
         private val objects = LinkedHashMap<Int, RunnerObject>()
         lateinit var body: RunnerBody
@@ -59,7 +59,9 @@ class LiveRunnerPhonesTest {
             when (frame.text("t")) {
                 "start" -> {
                     startsAt = frame.get("startsAt").longValue()
-                    body = RunnerBody(frame.get("runners").toList().single { it.text("userId") == player.hex }.number("lane"), pace)
+                    val lanes = frame.number("lanes")
+                    bot = RunnerBot(pace, random, lanes = lanes)
+                    body = RunnerBody(frame.get("runners").toList().single { it.text("userId") == player.hex }.number("lane"), pace, lanes)
                     addObjects(frame)
                 }
                 "track" -> addObjects(frame)
@@ -175,8 +177,25 @@ class LiveRunnerPhonesTest {
     }
 
     @Test
-    fun `eight phones run to the last one, the server follows each of them`() {
-        val phones = startMatch(8, """{"mode":"LAST_RUNNER"}""")
+    fun `eight phones run to the last one, the server follows each of them`() = runToTheLastOne(lanes = 5)
+
+    @Test
+    fun `with seven lanes too`() = runToTheLastOne(lanes = 7)
+
+    @Test
+    fun `with two lanes too, and no push costs a life there`() {
+        runToTheLastOne(lanes = 2)
+        val pushes = watcher.games("push").filter { !it.get("toId").isNull }
+        assertTrue(pushes.size > 10 && pushes.none { it.get("isHit").booleanValue() })
+        assertTrue(pushes.map { it.number("toLane") }.toSet() == setOf(0, 1))
+        // A crash within the time a push is felt: hardly ever, and only for whoever would not have made it anyway
+        val hits = watcher.games("hit")
+        val after = pushes.count { push -> hits.any { it.text("userId") == push.text("toId") && it.get("at").longValue() - push.get("at").longValue() in 0..1_000 } }
+        println("RUNNER two lanes: ${pushes.size} pushes, a crash within a second after $after of them, ${hits.size} crashes in all")
+    }
+
+    private fun runToTheLastOne(lanes: Int) {
+        val phones = startMatch(8, """{"mode":"LAST_RUNNER","trackLanes":"$lanes"}""")
         runToTheEnd(phones) { second ->
             if (second.toInt() % 10 != 0 || second % 1 != 0.0) return@runToTheEnd
             watcher.disconnect(); watcher.connect()

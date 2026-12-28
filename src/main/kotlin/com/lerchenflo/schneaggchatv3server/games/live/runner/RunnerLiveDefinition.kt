@@ -23,12 +23,13 @@ class RunnerLiveDefinition : LiveGameDefinition {
 
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
-    internal var track: (RunnerSpeed, List<RunnerItem>, Random) -> RunnerTrack = ::RunnerTrack
+    internal var track: (RunnerSpeed, List<RunnerItem>, Random, lanes: Int) -> RunnerTrack = ::RunnerTrack
 
     private val specs = listOf(
         SettingSpec.choice("mode", RunnerMode.entries.map { it.name }, RunnerMode.LAST_RUNNER.name, resetsReady = true),
         SettingSpec.choice("seconds", listOf("90", "120", "180"), "120", resetsReady = true),
         SettingSpec.choice("speed", RunnerSpeed.entries.map { it.name }, RunnerSpeed.NORMAL.name, resetsReady = true),
+        SettingSpec.choice("trackLanes", LANE_COUNTS.map { it.toString() }, LANES.toString(), resetsReady = true),
         SettingSpec.bool("items", true, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
         joinRunningSetting(),
@@ -42,13 +43,15 @@ class RunnerLiveDefinition : LiveGameDefinition {
         val random = Random(seed)
         val speed = RunnerSpeed.valueOf(settings.getValue("speed") as String)
         val mode = RunnerMode.valueOf(settings.getValue("mode") as String)
+        val lanes = (settings.getValue("trackLanes") as String).toInt()
         return RunnerMatch(
             context = context,
             playerIds = players.map { it.userId },
             mode = mode,
             speed = speed,
             matchMillis = if (mode == RunnerMode.POINTS) (settings.getValue("seconds") as String).toLong() * 1000 else RunnerMatch.LONGEST_MS,
-            track = track(speed, if (settings.getValue("items") as Boolean) mode.items else emptyList(), random),
+            track = track(speed, if (settings.getValue("items") as Boolean) mode.items else emptyList(), random, lanes),
+            lanes = lanes,
             random = random,
             now = now,
         )

@@ -39,6 +39,7 @@ class RunnerTrack(
     speed: RunnerSpeed,
     private val items: List<RunnerItem>,
     private val random: Random,
+    private val lanes: Int = LANES,
     private val difficulty: RunnerDifficulty = RunnerDifficulty.of(speed),
 ) {
 
@@ -66,14 +67,14 @@ class RunnerTrack(
     private var lastItem: RunnerItem? = null
 
     /** By lane: up to there something comes towards the runners. */
-    private val trafficUntil = DoubleArray(LANES)
+    private val trafficUntil = DoubleArray(lanes)
 
     val objects: List<RunnerObject> get() = all
     val sections = ArrayDeque<RunnerSection>()
 
     init {
         val beat = beatAt(0.0)
-        placeCells(RUNNER_PATTERNS.first { it.kind == PatternKind.REST }.shapes.random(random), pace.secondsAt(COIN_START), beat)
+        placeCells(RUNNER_PATTERNS.first { it.kind == PatternKind.REST }.shapes(lanes).random(random), pace.secondsAt(COIN_START), beat)
         patternsUntil = pace.secondsAt(START_FREE)
         coinsUntil = pace.secondsAt(COIN_START) + 4 * beat
     }
@@ -114,7 +115,7 @@ class RunnerTrack(
     private fun addPattern() {
         val seconds = patternsUntil
         val pattern = nextPattern(seconds)
-        val shape = pattern.shapes.random(random)
+        val shape = pattern.shapes(lanes).random(random)
         val beat = if (shape.lines.any { 'T' in it }) maxOf(beatAt(seconds), LEAST_TRAIN_BEAT) else beatAt(seconds)
         var start = maxOf(seconds, freeSince + (LINES_BETWEEN + shape.linesBefore) * beat) + random.nextDouble() * MORE_BREATH
         while (isInTraffic(shape, start, beat)) start += beat
@@ -130,11 +131,11 @@ class RunnerTrack(
     private fun fillBetween(shape: PatternShape, start: Double, beat: Double) {
         var from = maxOf(freeSince, coinsUntil) + beat
         if (from + beat <= start && isItemDue(pace.metersAfter(from))) {
-            addItem(random.nextInt(LANES), pace.metersAfter(from + beat / 2))
+            addItem(random.nextInt(lanes), pace.metersAfter(from + beat / 2))
             from += 2 * beat
         }
         val lines = ((start - from) / beat).toInt()
-        val lane = (0 until LANES).firstOrNull { lane -> shape.lines.first { line -> line.any { it != '.' } }[lane] in COINS } ?: return
+        val lane = (0 until lanes).firstOrNull { lane -> shape.lines.first { line -> line.any { it != '.' } }[lane] in COINS } ?: return
         if (lines >= COIN_LINES) for (line in 1..lines) addPickups('o', lane, pace.metersAfter(start - line * beat), pace.metersAfter(start - (line - 1) * beat))
     }
 
@@ -142,7 +143,7 @@ class RunnerTrack(
         val scene = sections.last { it.from <= pace.metersAfter(seconds) }.scene
         val hasTraffic = seconds >= TRAFFIC_AFTER_SECONDS
         fun ofKind(kind: PatternKind) = RUNNER_PATTERNS.filter {
-            it.kind == kind && scene in it.scenes && it !== lastPattern && (hasTraffic || it.lines.none { line -> 'T' in line })
+            it.kind == kind && scene in it.scenes && it !== lastPattern && it.shapes(lanes).isNotEmpty() && (hasTraffic || it.lines.none { line -> 'T' in line })
         }
         val fitting = ofKind(nextKind(seconds)).ifEmpty { ofKind(PatternKind.MEDIUM) }
         val typical = fitting.filter { it.scenes.size < RunnerScene.entries.size }
@@ -173,14 +174,14 @@ class RunnerTrack(
     private fun beatAt(seconds: Double): Double = difficulty.beats.let { (first, last) -> first + (last - first) * hardnessAt(seconds) }
 
     /** What comes towards the runners must not drive through the pattern behind it. */
-    private fun isInTraffic(shape: PatternShape, start: Double, beat: Double): Boolean = (0 until LANES).any { lane ->
+    private fun isInTraffic(shape: PatternShape, start: Double, beat: Double): Boolean = (0 until lanes).any { lane ->
         val first = shape.lines.indexOfFirst { it[lane] in OBSTACLES }
         first >= 0 && pace.metersAfter(start + first * beat) - RAMP_LENGTH < trafficUntil[lane]
     }
 
     private fun placeCells(shape: PatternShape, start: Double, beat: Double) {
         fun lineAt(line: Int) = pace.metersAfter(start + line * beat)
-        for (lane in 0 until LANES) {
+        for (lane in 0 until lanes) {
             var line = 0
             while (line < shape.lines.size) {
                 val cell = shape.at(line, lane)
@@ -240,7 +241,7 @@ class RunnerTrack(
     private fun addBow(lane: Int, middle: Double, ground: Double = 0.0) {
         val jump = pace.speedAt(middle) * JUMP_MS / 1000
         for (share in listOf(0.2, 0.35, 0.5, 0.65, 0.8)) {
-            plan(ObjectKind.COIN, lane, middle + jump * (share - 0.5), height = ground + COIN_HEIGHT + 4 * JUMP_HEIGHT * share * (1 - share))
+            plan(ObjectKind.COIN, lane, middle + jump * (share - 0.5), height = ground + COIN_HEIGHT + JUMP_HEIGHT * jumpShare(share))
         }
     }
 
@@ -273,7 +274,7 @@ class RunnerTrack(
                 plan(ObjectKind.COIN, lane, pace.metersAfter(seconds), height = SKY_COIN_HEIGHT)
                 seconds += SKY_COIN_PAUSE
             }
-            lane = listOf(lane - 1, lane + 1).filter { it in 0 until LANES }.random(random)
+            lane = listOf(lane - 1, lane + 1).filter { it in 0 until lanes }.random(random)
             seconds += SKY_COIN_PAUSE
         }
     }

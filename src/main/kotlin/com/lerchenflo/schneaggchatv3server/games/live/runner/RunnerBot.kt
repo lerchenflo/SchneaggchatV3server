@@ -25,7 +25,12 @@ class RunnerSkill(val mistakeChance: Double, val reactionMs: LongRange, val timi
 }
 
 /** Decides for a computer player, from what everybody can see. */
-class RunnerBot(private val pace: RunnerPace, private val random: Random, private val skill: RunnerSkill = RunnerSkill.MIDDLING) {
+class RunnerBot(
+    private val pace: RunnerPace,
+    private val random: Random,
+    private val skill: RunnerSkill = RunnerSkill.MIDDLING,
+    private val lanes: Int = LANES,
+) {
 
     class Move(val kind: MoveKind, val lane: Int)
 
@@ -46,7 +51,7 @@ class RunnerBot(private val pace: RunnerPace, private val random: Random, privat
     private var confusedUntil = 0L
 
     /** Lanes the bot likes at the moment, so that not all of them run the same way. */
-    private var taste = DoubleArray(LANES)
+    private var taste = DoubleArray(lanes)
     private var tasteUntil = 0L
 
     fun hasOverlooked(thing: RunnerObject): Boolean = knownFrom[thing.id] == NEVER
@@ -97,13 +102,13 @@ class RunnerBot(private val pace: RunnerPace, private val random: Random, privat
     }
 
     private fun wantedChange(now: Long, body: RunnerBody, objects: List<RunnerObject>, protectedUntil: Long): Move? {
-        val lane = RunnerLookout(now, body, objects, pace, protectedUntil, greed, tasteAt(now)).bestLane(waitMillis = changedAt + CHANGE_PAUSE_MS - now)
+        val lane = RunnerLookout(now, body, objects, pace, lanes, protectedUntil, greed, tasteAt(now)).bestLane(waitMillis = changedAt + CHANGE_PAUSE_MS - now)
         return Move(MoveKind.LANE, lane).takeIf { lane != body.lane }
     }
 
     private fun tasteAt(now: Long): DoubleArray {
         if (now >= tasteUntil) {
-            taste = DoubleArray(LANES) { random.nextDouble() * MOST_TASTE }
+            taste = DoubleArray(lanes) { random.nextDouble() * MOST_TASTE }
             tasteUntil = now + random.nextLong(TASTE_MS, 2 * TASTE_MS)
         }
         return taste
@@ -143,3 +148,16 @@ class RunnerBot(private val pace: RunnerPace, private val random: Random, privat
 
 /** High enough to run on over the platforms. */
 fun RunnerBody.isOnRoof(millis: Long): Boolean = heightAt(millis) >= PLATFORM_HEIGHT - EDGE_HELP
+
+/** Nothing stands in [lane] that somebody who lands there now had no time to get around. */
+fun RunnerBody.hasRoom(lane: Int, millis: Long, objects: Collection<RunnerObject>, pace: RunnerPace): Boolean {
+    val isOnRoof = isOnRoof(millis)
+    return objects.none {
+        val isWall = it.kind == ObjectKind.BLOCK || it.kind == ObjectKind.HIGH || it.kind == ObjectKind.PLATFORM && !isOnRoof
+        val isAhead = it.placeAt(millis + ROOM_MS, pace) <= distanceAt(millis + ROOM_MS)
+        it.lane == lane && isWall && isAhead && it.placeAt(millis, pace) + (it.length ?: 0.0) >= distanceAt(millis)
+    }
+}
+
+/** To see where a push went and to get out of there. */
+private const val ROOM_MS = 1_000L
