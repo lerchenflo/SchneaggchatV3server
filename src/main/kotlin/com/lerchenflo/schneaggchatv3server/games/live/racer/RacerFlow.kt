@@ -477,7 +477,7 @@ class RacerFlow(
             else -> range.endInclusive
         }
         val wanted = (range.start + random.nextDouble() * (most - range.start).coerceAtLeast(0.0)) * KMH
-        val nearest = inLane(row.isOncoming, row.lane, millis).minByOrNull { place - it.placeAt(millis) }
+        val nearest = inLane(row.isOncoming, row.lane, millis).filter { it.placeAt(millis) <= place }.maxByOrNull { it.placeAt(millis) }
         // Whoever drives behind the other one must not catch up while somebody sees it
         val speed = if (nearest == null) wanted else ((place - nearest.placeAt(millis)) / MEET_SECONDS).let { room ->
             when {
