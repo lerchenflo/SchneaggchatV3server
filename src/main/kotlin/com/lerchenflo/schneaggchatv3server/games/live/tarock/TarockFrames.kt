@@ -22,6 +22,8 @@ sealed class TarockFrame(val t: String) {
         val highestBid: TarockContract?,
         val highestSeat: Int?,
         val passedSeats: List<Int>,
+        /** Everything said in the bidding of this round, in this order. */
+        val bids: List<TarockBid>,
         val contract: TarockContract?,
         val declarerSeat: Int?,
         /** Null while it is a secret. */

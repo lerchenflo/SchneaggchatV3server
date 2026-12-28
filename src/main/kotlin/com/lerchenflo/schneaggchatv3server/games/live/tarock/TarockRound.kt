@@ -12,6 +12,16 @@ data class TarockTrick(val leader: Int, val cards: List<TarockCard>, val winner:
 
 data class TarockAnnouncement(val bonus: TarockBonus, val seat: Int)
 
+/** [contract] null: passed. */
+data class TarockBid(val seat: Int, val contract: TarockContract?)
+
+/** What the host allows. The Rufer can't be switched off: the forehand has to play something when all others passed. */
+data class TarockRules(val switchedOff: Set<TarockContract> = emptySet(), val hasDoubling: Boolean = true) {
+    init {
+        require(TarockContract.RUFER !in switchedOff) { "The forehand needs a game" }
+    }
+}
+
 /** What can be doubled: the game ([bonus] null) or something announced. In negative games everybody plays an own game against the declarer: [seat]. */
 data class DoubleTarget(val bonus: TarockBonus?, val seat: Int? = null)
 
@@ -24,9 +34,12 @@ data class TarockRound(
     /** Two halves of three cards. */
     val talon: List<List<TarockCard>>,
     val forehand: Int,
+    val rules: TarockRules = TarockRules(),
     val phase: TarockPhase = TarockPhase.BIDDING,
     val currentSeat: Int = (forehand + 1) % TAROCK_SEATS,
     val passed: Set<Int> = emptySet(),
+    /** Everything said so far, in this order. */
+    val bids: List<TarockBid> = emptyList(),
     val highestBid: TarockContract? = null,
     val highestSeat: Int? = null,
     val contract: TarockContract? = null,
@@ -82,20 +95,21 @@ data class TarockRound(
     val possibleBids: List<TarockContract>
         get() = if (phase != TarockPhase.BIDDING) emptyList() else TarockContract.entries.filter { bid ->
             val hand = hands[currentSeat]
-            (if (bid.isForehandOnly) isFreeChoice else bid.rank > (highestBid?.rank ?: 0)) &&
+            bid !in rules.switchedOff &&
+                (if (bid.isForehandOnly) isFreeChoice else bid.rank > (highestBid?.rank ?: 0)) &&
                 bid.bird?.birdCard.let { it == null || it in hand } &&
                 (bid.kind != TarockKind.COLOR || hand.count { !it.isTarock } >= SUIT_CARDS_FOR_COLOR)
         }
 
     fun bid(contract: TarockContract): TarockRound? {
         if (contract !in possibleBids) return null
-        val next = copy(highestBid = contract, highestSeat = currentSeat)
+        val next = copy(highestBid = contract, highestSeat = currentSeat, bids = bids + TarockBid(currentSeat, contract))
         return if (passed.size == TAROCK_SEATS - 1) next.begin() else next.toNextBidder()
     }
 
     fun pass(): TarockRound? {
         if (!canPass) return null
-        val next = copy(passed = passed + currentSeat)
+        val next = copy(passed = passed + currentSeat, bids = bids + TarockBid(currentSeat, null))
         return if (next.passed.size == TAROCK_SEATS - 1 && next.highestBid != null) next.begin() else next.toNextBidder()
     }
 
@@ -180,8 +194,12 @@ data class TarockRound(
     private fun startAnnouncing(): TarockRound {
         val isNegative = checkNotNull(contract).kind == TarockKind.NEGATIVE
         val declarer = checkNotNull(declarer)
-        return if (isNegative) copy(phase = TarockPhase.ANNOUNCING, currentSeat = nextOf(declarer), spoken = setOf(declarer))
-        else copy(phase = TarockPhase.ANNOUNCING, currentSeat = declarer)
+        return when {
+            // There are no bonuses either, so nobody has anything to say
+            isNegative && !rules.hasDoubling -> play()
+            isNegative -> copy(phase = TarockPhase.ANNOUNCING, currentSeat = nextOf(declarer), spoken = setOf(declarer))
+            else -> copy(phase = TarockPhase.ANNOUNCING, currentSeat = declarer)
+        }
     }
 
     val possibleBonuses: List<TarockBonus>
@@ -203,7 +221,7 @@ data class TarockRound(
 
     val possibleDoubles: List<DoubleTarget>
         get() {
-            if (phase != TarockPhase.ANNOUNCING) return emptyList()
+            if (phase != TarockPhase.ANNOUNCING || !rules.hasDoubling) return emptyList()
             val seat = currentSeat
             if (contract?.kind == TarockKind.NEGATIVE) {
                 val games = hands.indices.filter { it != declarer && (seat == declarer || it == seat) }.map { DoubleTarget(null, it) }
@@ -263,12 +281,13 @@ data class TarockRound(
         const val SUIT_CARDS_FOR_COLOR = 6
         const val TALON_CARDS = 6
 
-        fun deal(random: Random, forehand: Int): TarockRound {
+        fun deal(random: Random, forehand: Int, rules: TarockRules = TarockRules()): TarockRound {
             val cards = TAROCK_DECK.shuffled(random)
             return TarockRound(
                 hands = cards.drop(TALON_CARDS).chunked(HAND_CARDS) { it.inHandOrder() },
                 talon = cards.take(TALON_CARDS).chunked(TALON_CARDS / 2) { it.toList() },
                 forehand = forehand,
+                rules = rules,
             )
         }
     }

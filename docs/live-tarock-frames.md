@@ -11,10 +11,14 @@ All reset ready.
 | key | kind | values | default |
 |---|---|---|---|
 | `rounds` | CHOICE | `"4"`, `"8"`, `"12"`, `"16"`, so everybody deals equally often | `"8"` |
-| `moveSeconds` | CHOICE | `"20"`, `"30"`, `"60"`; laying away has twice as long | `"30"` |
+| `moveSeconds` | CHOICE | `"80"`, `"120"`, `"240"`; laying away has twice as long (four times as long as before, user 2026-12-27) | `"120"` |
 | `bots` | BOOL | computer players fill the empty seats | `true` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer players play, also the one for somebody who is away | `"MEDIUM"` |
 | `messyPile` | BOOL | dropped cards stay where they were dropped, see `dropX` | `false` |
+| `doubling` | BOOL | the game and announcements can be doubled (×2, ×4, ×8). Off: `canDouble` is always empty, and negative games skip `ANNOUNCING` | `true` |
+| `contract_<name>` | BOOL | one for every contract but `RUFER`, e.g. `contract_ZWICCOLO`. Off: it is never in `bids`. The Rufer always stays, the forehand has to play something | `true` |
+
+With them a lobby has 24 settings; `setSettings` takes up to 40 in one frame.
 
 ## Names
 
@@ -44,7 +48,7 @@ All with `step`, the one of the newest `state`, so a double tap counts once.
 
 ```
 state    { t, step, round, rounds, phase, phaseEndsAt, seats: [Seat], currentSeat?, dealerSeat, forehandSeat,
-           highestBid?, highestSeat?, passedSeats: [Int], contract?, declarerSeat?, partnerSeat?, isAlone, calledCard?, isFourthKing,
+           highestBid?, highestSeat?, passedSeats: [Int], bids: [{seat, contract?}], contract?, declarerSeat?, partnerSeat?, isAlone, calledCard?, isFourthKing,
            talon: [[card], [card]], chosenHalf?, laidAwayOpen: [card],
            announcements: [{bonus, seat}], doubles: [{target, seat?, factor}],
            table: [{seat, card, dropX?, dropY?}], lastTrick?: {winnerSeat}, talonCard?, openHands: [{seat, cards}], result?: Result, totals: [Int x4] }
@@ -54,11 +58,12 @@ Result   { contract, declarerSeats: [Int], thirds: [Int], isWon, lines: [{target
 matchEnd { t, winnerIds, seats: [Seat], totals, rounds }
 ```
 
-- `phase`: `BIDDING`, `CALLING_KING`, `CHOOSING_TALON`, `LAYING_AWAY`, `ANNOUNCING`, `PLAYING`, `TRICK_DONE` (the finished trick is still in `table`), `ROUND_DONE` (10 s). `currentSeat` is null in the last two. After the last round `matchEnd` follows, it is also the lobby's `results`.
+- `phase`: `BIDDING`, `CALLING_KING`, `CHOOSING_TALON`, `LAYING_AWAY`, `ANNOUNCING`, `PLAYING`, `TRICK_DONE` (the finished trick is still in `table`), `ROUND_DONE` (10 s). `currentSeat` is null in the last two, and at the end of a short `LAYING_AWAY` (see `talon`). After the last round `matchEnd` follows, it is also the lobby's `results`.
 - Seats count in playing order from 0. `userId` null = a computer player.
+- `bids`: everything said in the bidding of this round, in this order; `contract` null = passed.
 - `partnerSeat` is null while it is a secret; the partner alone knows it from `hand.isPartner`. `isAlone`: everybody knows that the declarer has no partner, the called card lay in the open talon.
 - `isFourthKing`: the declarer has three kings and called the fourth one; `calledCard` is null until it was seen.
-- `talon`: both halves while the declarer chooses and lays away, and in `ROUND_DONE`. Empty in games without the open talon (`SECHSERDREIER`, solo games) until then. `talonCard`: Trischaken, the card that goes with the running trick.
+- `talon`: both halves while the declarer chooses and lays away, and in `ROUND_DONE`. It lies open for at least 8 s: when the declarer is faster, `LAYING_AWAY` goes on for the rest with `currentSeat` null and nothing to do. Empty in games without the open talon (`SECHSERDREIER`, solo games) until then. `talonCard`: Trischaken, the card that goes with the running trick.
 - `laidAwayOpen`: Tarock that had to be laid away; it is shown to all.
 - `openHands`: all four in the Ouvert games after the first trick.
 - `target` is `"GAME"` or a bonus. `doubles.seat` is set in negative games, where every opponent doubles alone; `factor` 2, 4 or 8. The declarer's answer (`"GAME"`) goes to everybody who doubled.
