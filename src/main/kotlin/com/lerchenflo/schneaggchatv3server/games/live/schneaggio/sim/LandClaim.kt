@@ -7,13 +7,14 @@ class LandClaim(private val world: World) {
     private val reachedFromOutside = BooleanArray(world.map.tileCount)
     private val open = IntArray(world.map.tileCount)
 
-    /** Land of teammates inside the loop stays theirs; blocking and frozen tiles stay as they are. */
-    fun claim(snail: Snail) {
+    /** Land of teammates inside the loop stays theirs; blocking and frozen tiles stay as they are. Returns what the loop enclosed, without the gaps. */
+    fun claim(snail: Snail): List<Int> {
         floodFromOutside(snail)
         val claimed = reachedFromOutside.indices.filter { !reachedFromOutside[it] && world.teamAt(it) != snail.team }
         claimed.forEach { world.claimTile(it, snail.slot) }
         world.clearTrail(snail)
         gapsBeside(claimed, snail.team).forEach { world.claimTile(it, snail.slot) }
+        return claimed
     }
 
     /** Free tiles in a straight line between new land and the team's land. Enemy land and obstacles are no gap. */

@@ -86,7 +86,7 @@ class Extras(private val world: World, spots: Map<ExtraType, List<List<Int>>>) {
         return true
     }
 
-    /** A cut costs only the trail when the snail holds an extra life. True when it did. */
+    /** A cut or a loop around it costs only the trail when the snail holds an extra life. True when it did. */
     fun saves(snail: Snail): Boolean {
         if (snail.held?.type != ExtraType.EXTRA_LIFE) return false
         snail.held = null

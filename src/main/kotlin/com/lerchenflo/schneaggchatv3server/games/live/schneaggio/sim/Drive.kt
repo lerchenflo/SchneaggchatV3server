@@ -7,7 +7,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 /**
  * Moves all snails by one step and settles what they ran into. All snails move first and deaths are decided on the
  * trails from before the step, so the order of the slots never decides a fight. An enemy on the trail cuts it, also
- * when the trail came to the tile the enemy was already on.
+ * when the trail came to the tile the enemy was already on. Whoever is inside a loop when an enemy closes it dies too.
  */
 class Drive(private val world: World, private val lives: Lives, private val zone: ZoneKeeper, private val extras: Extras) {
     private val landClaim = LandClaim(world)
@@ -15,16 +15,23 @@ class Drive(private val world: World, private val lives: Lives, private val zone
     fun moveAll(now: Long, millis: Long) {
         val alreadyOn = world.snails.filter { it.isAlive }.associateWith(world::tileOf)
         val entered = alreadyOn.keys.associateWith { move(it, millis) }
-        val (saved, deaths) = findDeaths(alreadyOn, entered, now).entries.partition { (snail, cause) -> cause.type == FeedType.TRAIL_CUT && extras.saves(snail) }
-        saved.forEach { (_, cause) -> world.changes.happened(cause.copy(type = FeedType.EXTRA_SAVED)) }
-        entered.keys.forEach { snail -> payForKills(snail, deaths.map { it.value }) }
+        settle(findDeaths(alreadyOn, entered, now), now)
+        val enclosed = entered.filterKeys { it.isAlive }.mapValues { (snail, tiles) -> tiles.flatMap { enter(snail, it) } }
+        settle(findEnclosed(enclosed, now), now)
+        extras.collect(entered.filterKeys { it.isAlive }, now)
+    }
+
+    private fun settle(hits: Map<Snail, FeedEvent>, now: Long) {
+        val (saved, deaths) = hits.entries.partition { (snail, cause) -> cause.type in SAVED_BY_EXTRA_LIFE && extras.saves(snail) }
+        saved.forEach { (snail, cause) ->
+            world.changes.happened(cause.copy(type = FeedType.EXTRA_SAVED))
+            if (cause.type == FeedType.ENCLOSED) world.startTrailUnder(snail)
+        }
+        world.snails.forEach { snail -> payForKills(snail, deaths.map { it.value }) }
         deaths.forEach { (snail, cause) ->
             lives.kill(snail, cause, now)
             extras.drop(snail, now)
         }
-        val alive = entered.filterKeys { it.isAlive }
-        alive.forEach { (snail, tiles) -> tiles.forEach { enter(snail, it) } }
-        extras.collect(alive, now)
     }
 
     private fun move(snail: Snail, millis: Long): List<Int> {
@@ -49,16 +56,31 @@ class Drive(private val world: World, private val lives: Lives, private val zone
         return deaths.filterKeys { !it.isProtected(now) }
     }
 
+    /** [enclosed]: the tiles inside the loops that each snail closed in this step. */
+    private fun findEnclosed(enclosed: Map<Snail, List<Int>>, now: Long): Map<Snail, FeedEvent> {
+        val deaths = linkedMapOf<Snail, FeedEvent>()
+        enclosed.filterValues { it.isNotEmpty() }.forEach { (snail, tiles) ->
+            val inside = tiles.toSet()
+            world.snails.filter { it.isAlive && it.team != snail.team && !it.isProtected(now) && world.tileOf(it) in inside }
+                .forEach { deaths.putIfAbsent(it, FeedEvent(FeedType.ENCLOSED, slot = it.slot, by = snail.slot)) }
+        }
+        return deaths
+    }
+
     private fun payForKills(snail: Snail, deaths: List<FeedEvent>) {
         val kills = deaths.count { it.by == snail.slot }
         snail.kills += kills
         snail.points += kills * IoTuning.KILL_POINTS
     }
 
-    private fun enter(snail: Snail, index: Int) {
-        when {
-            world.teamAt(index) != snail.team -> world.extendTrail(snail, index)
-            snail.trail.isNotEmpty() -> landClaim.claim(snail)
-        }
+    /** The tiles inside the loop when this closed one. */
+    private fun enter(snail: Snail, index: Int): List<Int> {
+        if (world.teamAt(index) == snail.team) return if (snail.trail.isNotEmpty()) landClaim.claim(snail) else emptyList()
+        world.extendTrail(snail, index)
+        return emptyList()
+    }
+
+    private companion object {
+        val SAVED_BY_EXTRA_LIFE = setOf(FeedType.TRAIL_CUT, FeedType.ENCLOSED)
     }
 }

@@ -169,6 +169,6 @@ class SchneaggIoSimulationTest {
     private companion object {
         const val ROUNDS_PER_SETUP = 40
         const val STUCK_TICKS = 45L
-        val DEATHS = setOf(FeedType.TRAIL_CUT, FeedType.SELF_CRASH, FeedType.ZONE_DEATH)
+        val DEATHS = setOf(FeedType.TRAIL_CUT, FeedType.ENCLOSED, FeedType.SELF_CRASH, FeedType.ZONE_DEATH)
     }
 }

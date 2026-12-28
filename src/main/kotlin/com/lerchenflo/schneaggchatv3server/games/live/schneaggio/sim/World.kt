@@ -65,8 +65,11 @@ class World(val map: IoMap, val snails: List<Snail>, val teamCount: Int) {
     /** Whoever stands on land their team just lost is outside from this tile on, else their trail would have a hole there. */
     private fun startTrailsOn(index: Int, lostBy: Int) {
         if (teamAt(index) == lostBy) return
-        snails.filter { it.isAlive && it.team == lostBy && tileOf(it) == index }.forEach { extendTrail(it, index) }
+        snails.filter { it.isAlive && it.team == lostBy && tileOf(it) == index }.forEach(::startTrailUnder)
     }
+
+    /** Whoever survived on land that is not their team's is outside from here on. */
+    fun startTrailUnder(snail: Snail) = tileOf(snail).let { if (teamAt(it) != snail.team) extendTrail(snail, it) }
 
     fun hasTrail(index: Int, slot: Int): Boolean = trailBits[index] and (1 shl slot) != 0
 

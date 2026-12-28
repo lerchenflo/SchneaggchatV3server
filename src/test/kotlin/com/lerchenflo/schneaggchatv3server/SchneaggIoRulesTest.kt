@@ -228,6 +228,59 @@ class SchneaggIoRulesTest {
         assertEquals(tiles(14..15, 17..17), board.snail(1).trail)
     }
 
+    /** Slot 0 is about to close its loop, slot 1 drives inside it. */
+    private fun Board.closesAround(victim: Pose = Pose(15.5, 17.5, 0.0)) {
+        openLoop()
+        place(0, Pose(20.5, 19.95, PI / 2))
+        place(1, victim)
+    }
+
+    @Test
+    fun `whoever is inside a loop dies when an enemy closes it, also on own land`() {
+        for (hasLand in listOf(true, false)) {
+            val board = Board(0, 1)
+            if (hasLand) board.give(1, 13..17, 16..18) else board.trail(1, 12..15, 17..17)
+            board.give(1, 5..6, 25..26)
+            board.closesAround()
+            board.step()
+            assertFalse(board.snail(1).isAlive, "land: $hasLand")
+            assertTrue(board.snail(1).trail.isEmpty() && board.snail(0).isAlive)
+            assertEquals(1 to IoTuning.KILL_POINTS, board.snail(0).kills to board.snail(0).points)
+            assertEquals(4, board.world.landOf(1), "the land outside stays")
+            assertEquals(listOf(FeedEvent(FeedType.ENCLOSED, slot = 1, by = 0), FeedEvent(FeedType.TEAM_OUT, team = 1)), board.feed())
+        }
+    }
+
+    @Test
+    fun `a loop does nothing to teammates, protected snails and whoever is outside`() {
+        val team = Board(0, 0)
+        val protected = Board(0, 1).apply { snail(1).protectedUntil = 60_000; give(1, 13..17, 16..18) }
+        val outside = Board(0, 1)
+        team.closesAround()
+        protected.closesAround()
+        outside.closesAround(victim = Pose(25.5, 17.5, 0.0))
+        for (board in listOf(team, protected, outside)) {
+            board.step()
+            assertTrue(board.world.landOf(0) > 50 && board.snail(1).isAlive)
+            assertEquals(0, board.snail(0).kills)
+        }
+        assertEquals(listOf(tile(15, 17)), protected.snail(1).trail, "outside from here on")
+    }
+
+    @Test
+    fun `an extra life saves once from a loop, the trail begins anew`() {
+        val board = Board(0, 1)
+        board.trail(1, 12..15, 17..17)
+        board.closesAround()
+        board.hold(1, ExtraType.EXTRA_LIFE)
+        board.step()
+        assertTrue(board.snail(1).isAlive)
+        assertEquals(listOf(tile(15, 17)), board.snail(1).trail)
+        assertEquals(0, board.snail(0).kills)
+        assertEquals(listOf(FeedEvent(FeedType.EXTRA_SAVED, slot = 1, by = 0)), board.feed())
+        assertNull(board.snail(1).held)
+    }
+
     // Deaths
 
     @Test
