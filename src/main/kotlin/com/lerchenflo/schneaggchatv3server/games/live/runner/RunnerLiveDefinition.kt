@@ -31,6 +31,7 @@ class RunnerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("speed", RunnerSpeed.entries.map { it.name }, RunnerSpeed.NORMAL.name, resetsReady = true),
         SettingSpec.choice("trackLanes", LANE_COUNTS.map { it.toString() }, LANES.toString(), resetsReady = true),
         SettingSpec.bool("items", true, resetsReady = true),
+        SettingSpec.bool("pushing", true, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
         joinRunningSetting(),
     )
@@ -43,6 +44,7 @@ class RunnerLiveDefinition : LiveGameDefinition {
         val random = Random(seed)
         val speed = RunnerSpeed.valueOf(settings.getValue("speed") as String)
         val mode = RunnerMode.valueOf(settings.getValue("mode") as String)
+        val isPushing = settings.getValue("pushing") as Boolean
         val lanes = (settings.getValue("trackLanes") as String).toInt()
         return RunnerMatch(
             context = context,
@@ -50,8 +52,9 @@ class RunnerLiveDefinition : LiveGameDefinition {
             mode = mode,
             speed = speed,
             matchMillis = if (mode == RunnerMode.POINTS) (settings.getValue("seconds") as String).toLong() * 1000 else RunnerMatch.LONGEST_MS,
-            track = track(speed, if (settings.getValue("items") as Boolean) mode.items else emptyList(), random, lanes),
+            track = track(speed, if (settings.getValue("items") as Boolean) mode.items(isPushing) else emptyList(), random, lanes),
             lanes = lanes,
+            isPushing = isPushing,
             random = random,
             now = now,
         )

@@ -18,6 +18,9 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace, lanes: Int) {
     val isRunning: Boolean get() = outAt == null
 
     var protectedUntil = 0L
+
+    /** Only from pushes, crashes count. */
+    var pushSafeUntil = 0L
     var shieldUntil = 0L
     var magnetUntil = 0L
     var highJumpUntil = 0L
@@ -66,6 +69,7 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace, lanes: Int) {
         userId = hex, lane = body.lane, lives = lives, points = points, coins = coins,
         stumbles = body.stumbles.map { startsAt + it }.filter { now - it < CATCH_UP_MS },
         protectedUntil = protectedUntil.takeIf { it > now },
+        pushSafeUntil = pushSafeUntil.takeIf { it > now },
         shieldUntil = shieldUntil.takeIf { it > now },
         magnetUntil = magnetUntil.takeIf { it > now },
         highJumpUntil = highJumpUntil.takeIf { it > now },

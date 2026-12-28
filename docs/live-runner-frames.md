@@ -18,6 +18,7 @@ All but `joinRunning` reset ready.
 | `seconds` | CHOICE | `"90"`, `"120"`, `"180"`; only counts in POINTS | `"120"` |
 | `speed` | CHOICE | `"EASY"`, `"NORMAL"`, `"HARD"` | `"NORMAL"` |
 | `items` | BOOL | power-ups and attack items on the track | `true` |
+| `pushing` | BOOL | whether anybody can push, computer players too; without it no STRONG_PUSH lies on the track | `true` |
 | `trackLanes` | CHOICE | `"2"` to `"7"`: how many lanes the track has | `"5"` |
 
 ## Client -> server (`game.payload`)
@@ -37,29 +38,30 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 ## Server -> client
 
 ```
-start       { t, startsAt, endsAt, mode, speed, lanes, runners: [runner], sections: [section], objects: [object] }
+start       { t, startsAt, endsAt, mode, speed, lanes, pushing, runners: [runner], sections: [section], objects: [object] }
 track       { t, from, to, sections, objects }
 moved       { t, userId, number, at, kind, lane }
 hit         { t, userId, at, id, lives, points, protectedUntil, epoch, isOut }
 slipped     { t, userId, at, id, lane }
 collected   { t, userId, coins, points }
 took        { t, userId, id, item, until }
-push        { t, fromId, toId, side, at, toLane, epoch, isHit, isBlocked }
+push        { t, fromId, toId, side, at, toLane, epoch, isHit, isBlocked, pushSafeUntil }
 thrown      { t, userId, object }
 moveRefused { t, number, lane, epoch }
-snapshot    { t, startsAt, endsAt, mode, speed, lanes, runners, sections, objects, epoch }
+snapshot    { t, startsAt, endsAt, mode, speed, lanes, pushing, runners, sections, objects, epoch }
 matchEnd    { t, winnerIds, standings: [{ userId, place, points, coins, pushes, metres, lives }] }
 section     { from, scene }                 MEADOW, VILLAGE, TUNNEL, FOREST, SNOW
 object      { id, kind, lane, at, length, height, speed, item, by, look }
-runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUntil, shieldUntil, magnetUntil, highJumpUntil, flyUntil, doubleUntil, held, outAt, lastMove: { number, at, kind, lane } }
+runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUntil, pushSafeUntil, shieldUntil, magnetUntil, highJumpUntil, flyUntil, doubleUntil, held, outAt, lastMove: { number, at, kind, lane } }
 ```
 
 - What does not apply is `null`, never left out: `endsAt` in LAST_RUNNER, `id` of a `hit` over the edge or for staying away, `until` of a held item, most fields of `object`.
+- `pushing`: a boolean, the setting of that name. When it is off, a `push` that comes anyway is ignored without an error.
 - `lanes`: a number, the setting `trackLanes`. Every `lane` goes from 0 to `lanes` - 1.
 - `start` comes 3 s before `startsAt`. `track` comes about 12 s of running ahead, 80 m each. A `PLATFORM` can reach far beyond `to`.
 - `moved` goes to the others; for a runner the server runs, to everybody. All other frames go to everybody, `moveRefused` only to the sender.
 - `hit` with unchanged `lives` and `points`: a shield took the crash.
-- `push`: `toId` null is a swing at nobody. `isBlocked`: a shield took it. `isHit`: it ends in a crash, the `hit` comes right after it. `epoch` is the pushed runner's new one.
+- `push`: `toId` null is a swing at nobody. `isBlocked`: a shield took it. `isHit`: it ends in a crash, the `hit` comes right after it. `epoch` is the pushed runner's new one. `pushSafeUntil`: until then nobody can push `toId` again (user 2026-12-28), 3 s after a push, 2 s when a shield took it; crashes still count, unlike with `protectedUntil`. Null for a swing at nobody.
 - `moveRefused`, `push` and `slipped` tell the lane that counts from then on.
 - `snapshot` comes to everybody who joins or reconnects, and to everybody when somebody took a seat; `epoch` is the receiver's own, objects begin about 40 m behind the pack.
 - `matchEnd` is also the lobby's `results`.
@@ -76,7 +78,7 @@ runner      { userId, lane, lives, points, coins, stumbles: [time], protectedUnt
 - **Slip:** a stumble without losing anything. Against a platform's side the runner is back in the lane they came from, also when they were on the way through (`RunnerBody.bumpBack`).
 - **`epoch`:** goes up with every push that moved the runner and when somebody took over the seat. Moves with another one are refused, `hit` and `slip` ignored.
 - **Computer players** overlook obstacles, react late and time jumps badly, each of them differently: about half of them are out before somebody who plays now and then. They push anybody in reach, not always the nearest.
-- **Push:** the nearest unprotected runner in the own lane or the next one on that side, within 4 m, 1.5 s between two. With a `targetId` it is that one instead, when they are running, unprotected, on that side or in the own lane, and at most 1.5 m farther away than the reach; an own, unknown or impossible id is ignored. The pushed one lands a lane further and stumbles; over the edge or into a BLOCK, a HIGH or a PLATFORM it is a crash. **With 2 lanes a push itself never costs a life:** over the edge, or where something stands in the other lane within the next second, the pushed one stays in the own lane and only stumbles (`toLane` is the own lane, `isHit` false, `epoch` unchanged).
+- **Push:** the nearest runner without `protectedUntil` or `pushSafeUntil` in the own lane or the next one on that side, within 4 m, 1.5 s between two. With a `targetId` it is that one instead, when they are running, unprotected, on that side or in the own lane, and at most 1.5 m farther away than the reach; an own, unknown or impossible id is ignored. The pushed one lands a lane further and stumbles; over the edge or into a BLOCK, a HIGH or a PLATFORM it is a crash. **With 2 lanes a push itself never costs a life:** over the edge, or where something stands in the other lane within the next second, the pushed one stays in the own lane and only stumbles (`toLane` is the own lane, `isHit` false, `epoch` unchanged).
 - **Items:** the first within 12 s, then one every 4 to 8 s or a little later; all kinds come up before one comes again, and none twice in a row. MAGNET 8 s (from the other lanes only what is lower than the flight, or at the own height: on the road it does not reach the coins of a propeller), SHIELD for one crash or push within 20 s, HIGH_JUMP 8 s, PROPELLER 6 s, DOUBLE_POINTS 10 s (only on the track in POINTS). Held, one at a time: SLIME (into the lane of the nearest runner who is level or ahead, 1.4 s of running in front of them; without one into the lane next to the thrower) and STRONG_PUSH (the next push that finds somebody within 6 m and at most 5 m ahead, two lanes). Everybody has their own coins and items.
 - **PROPELLER:** flies `FLY_HEIGHT` above everything until `flyUntil`. Lanes change as always, jump and duck do nothing. Nobody up there can push (`BAD_PUSH`), be pushed or slip on slime, and `protectedUntil` is at least `flyUntil` + 1.5 s for the landing. About 25 COINs lie in the air for it, from 1 s after the item until shortly before the end of the flight, a few in a row and then over to the next lane.
 - **POINTS:** coin 10, push 50, slime that somebody else slipped on 30, all of it twice until `doubleUntil`, by the time of the push or slip and for coins when they reach the server. A crash always costs 100. Every meter is a point too, but only at the end: `points` in all other frames is without them, the app adds them by itself; in `matchEnd` they are in `standings[].points`, and the places go by that. The most points win when the time is up.

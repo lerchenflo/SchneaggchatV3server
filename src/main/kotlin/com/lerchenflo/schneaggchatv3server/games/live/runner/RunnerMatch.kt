@@ -28,6 +28,7 @@ class RunnerMatch(
     private val matchMillis: Long,
     private val track: RunnerTrack,
     private val lanes: Int,
+    private val isPushing: Boolean,
     private val random: Random,
     private val now: () -> Long,
 ) : LiveGame {
@@ -54,7 +55,7 @@ class RunnerMatch(
     override fun start() {
         startsAt = now() + LEAD_MS
         while (track.until < pace.distanceAt(TRACK_AHEAD_MS)) track.build()
-        context.broadcast(RunnerFrame.Start(startsAt, shownEnd, mode, speed, lanes, frames(), track.sections.toList(), track.objects.toList()))
+        context.broadcast(RunnerFrame.Start(startsAt, shownEnd, mode, speed, lanes, isPushing, frames(), track.sections.toList(), track.objects.toList()))
     }
 
     private fun frames() = runners.map { it.toFrame(startsAt, now()) }
@@ -73,7 +74,7 @@ class RunnerMatch(
             "slip" -> if (fields.int("epoch") == runner.epoch) reportSlip(runner, fields.int("id"), fields.at())
             "coins" -> collect(runner, fields.ints("ids", MAX_COINS))
             "take" -> take(runner, fields.int("id"))
-            "push" -> {
+            "push" -> if (isPushing) {
                 val side = fields.enum<PushSide>("side")
                 val markedId = if (fields.has("targetId")) fields.string("targetId") else null
                 push(runner, side, marked(runner, side, markedId) ?: nearest(runner, side))
@@ -241,11 +242,11 @@ class RunnerMatch(
         if (runner.isFlying(time)) return context.sendError(runner.id, BAD_PUSH, "Nobody is in reach up there")
         runner.pushReadyAt = time + PUSH_PAUSE_MS
         val isStrong = runner.held == RunnerItem.STRONG_PUSH
-        if (target == null) return context.broadcast(RunnerFrame.Push(runner.hex, null, side, time, null, null, isHit = false, isBlocked = false))
+        if (target == null) return context.broadcast(RunnerFrame.Push(runner.hex, null, side, time, null, null, isHit = false, isBlocked = false, pushSafeUntil = null))
         if (isStrong) runner.held = null
         if (target.isShielded(time)) {
             target.protectedUntil = time + PROTECTED_MS
-            return context.broadcast(RunnerFrame.Push(runner.hex, target.hex, side, time, target.body.lane, target.epoch, isHit = false, isBlocked = true))
+            return context.broadcast(RunnerFrame.Push(runner.hex, target.hex, side, time, target.body.lane, target.epoch, isHit = false, isBlocked = true, target.protectedUntil))
         }
         runner.pushes++
         runner.earn(PUSH_POINTS, time)
@@ -272,16 +273,17 @@ class RunnerMatch(
         return runners.filter { other ->
             val ahead = other.body.distanceAt(millis) - own
             val isOnSide = other.body.lane == runner.body.lane || other.body.lane == runner.body.lane + side.lanes
-            other !== runner && other.isRunning && now() >= other.protectedUntil && isOnSide && abs(ahead) <= reach + tolerance && ahead <= FARTHEST_AHEAD + tolerance
+            other !== runner && other.isRunning && now() >= maxOf(other.protectedUntil, other.pushSafeUntil) && isOnSide && abs(ahead) <= reach + tolerance && ahead <= FARTHEST_AHEAD + tolerance
         }
     }
 
     private fun shove(from: Runner, target: Runner, side: PushSide, by: Int, time: Long) {
         val millis = time - startsAt
         follow(target, time)
+        target.pushSafeUntil = time + PUSH_PROTECTED_MS
         val before = target.body.lane
         if (lanes == NARROW && (before + side.lanes !in 0 until lanes || !target.body.hasRoom(before + side.lanes, millis, near(target, time), pace))) {
-            context.broadcast(RunnerFrame.Push(from.hex, target.hex, side, time, before, target.epoch, isHit = false, isBlocked = false))
+            context.broadcast(RunnerFrame.Push(from.hex, target.hex, side, time, before, target.epoch, isHit = false, isBlocked = false, target.pushSafeUntil))
             return target.body.stumble(millis)
         }
         val way = (1..if (lanes == NARROW) 1 else by).map { before + side.lanes * it }
@@ -292,7 +294,7 @@ class RunnerMatch(
             target.body.changeLane(millis, toLane)
             target.epoch++
         }
-        context.broadcast(RunnerFrame.Push(from.hex, target.hex, side, time, toLane, target.epoch, isHit, isBlocked = false))
+        context.broadcast(RunnerFrame.Push(from.hex, target.hex, side, time, toLane, target.epoch, isHit, isBlocked = false, target.pushSafeUntil))
         if (!isHit) return target.body.stumble(millis)
         obstacle?.let { target.used += it.id }
         crash(target, time, obstacle)
@@ -328,7 +330,7 @@ class RunnerMatch(
     override fun onArrive(userId: ObjectId) {
         val runner = runnerOf(userId)
         runner?.presence?.back()
-        val snapshot = RunnerFrame.Snapshot(startsAt, shownEnd, mode, speed, lanes, frames(), track.sections.toList(), track.objects.toList(), runner?.epoch ?: 0)
+        val snapshot = RunnerFrame.Snapshot(startsAt, shownEnd, mode, speed, lanes, isPushing, frames(), track.sections.toList(), track.objects.toList(), runner?.epoch ?: 0)
         context.send(userId, snapshot)
     }
 
@@ -406,7 +408,7 @@ class RunnerMatch(
             carryOut(runner, RunnerFrame.LastMove((runner.lastMove?.number ?: 0) + 1, time, it.kind, it.lane))
         }
         if (runner.held == RunnerItem.SLIME && random.chance(BOT_THROWS_PER_TICK)) use(runner)
-        if (time < runner.pushReadyAt || runner.isFlying(time) || !random.chance(BOT_PUSHES_PER_TICK)) return
+        if (!isPushing || time < runner.pushReadyAt || runner.isFlying(time) || !random.chance(BOT_PUSHES_PER_TICK)) return
         // Many are exactly level, and the nearest of them would always be the first in the list
         PushSide.entries.flatMap { side -> inReach(runner, side, PUSH_REACH).map { side to it } }.randomOrNull(random)?.let { (side, target) -> push(runner, side, target) }
     }
@@ -469,6 +471,9 @@ class RunnerMatch(
         const val CRASH_COST = 100
 
         const val PUSH_PAUSE_MS = 1_500L
+
+        /** So long nobody can push the same one again. */
+        const val PUSH_PROTECTED_MS = 3_000L
         const val PUSH_REACH = 4.0
         const val STRONG_REACH = 6.0
 

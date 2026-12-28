@@ -9,6 +9,7 @@ sealed class RunnerFrame(val t: String) {
         val mode: RunnerMode,
         val speed: RunnerSpeed,
         val lanes: Int,
+        val pushing: Boolean,
         val runners: List<Runner>,
         val sections: List<RunnerSection>,
         val objects: List<RunnerObject>,
@@ -37,7 +38,10 @@ sealed class RunnerFrame(val t: String) {
 
     data class Took(val userId: String, val id: Int, val item: RunnerItem, val until: Long?) : RunnerFrame("took")
 
-    /** [isHit]: the push ends in a crash, its `hit` comes next. */
+    /**
+     * [isHit]: the push ends in a crash, its `hit` comes next. [pushSafeUntil]: until then nobody can push [toId] again, a crash still counts. Null when it
+     * was a swing at nobody.
+     */
     data class Push(
         val fromId: String,
         val toId: String?,
@@ -47,6 +51,7 @@ sealed class RunnerFrame(val t: String) {
         val epoch: Int?,
         val isHit: Boolean,
         val isBlocked: Boolean,
+        val pushSafeUntil: Long?,
     ) : RunnerFrame("push")
 
     data class Thrown(val userId: String, val `object`: RunnerObject) : RunnerFrame("thrown")
@@ -60,6 +65,7 @@ sealed class RunnerFrame(val t: String) {
         val mode: RunnerMode,
         val speed: RunnerSpeed,
         val lanes: Int,
+        val pushing: Boolean,
         val runners: List<Runner>,
         val sections: List<RunnerSection>,
         val objects: List<RunnerObject>,
@@ -76,6 +82,7 @@ sealed class RunnerFrame(val t: String) {
         val coins: Int,
         val stumbles: List<Long>,
         val protectedUntil: Long?,
+        val pushSafeUntil: Long?,
         val shieldUntil: Long?,
         val magnetUntil: Long?,
         val highJumpUntil: Long?,
@@ -97,8 +104,11 @@ enum class RunnerMode {
     LAST_RUNNER,
     POINTS;
 
-    /** What lies on the track. */
-    val items: List<RunnerItem> get() = RunnerItem.entries.filter { it != RunnerItem.DOUBLE_POINTS || this == POINTS }
+    /**
+     * What lies on the track. Without [isPushing] nothing that is only good for a push.
+     * Keywords: items, track, mode, pushing, allowed
+     */
+    fun items(isPushing: Boolean): List<RunnerItem> = RunnerItem.entries.filter { (it != RunnerItem.DOUBLE_POINTS || this == POINTS) && (it != RunnerItem.STRONG_PUSH || isPushing) }
 }
 
 enum class MoveKind { LANE, JUMP, DUCK }

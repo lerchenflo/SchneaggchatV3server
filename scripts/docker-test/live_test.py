@@ -976,6 +976,7 @@ def runner(host, second, watcher):
     host.game(t='push', side='LEFT', at=now(), targetId=second.id)
     push = watcher.wait_game('push', 5, fromId=host.id)
     check(push and push['toId'] == second.id and push['toLane'] == 0, 'a push moves the neighbor', push)
+    check(push and push['pushSafeUntil'] - push['at'] == 3000, 'nobody can push them again for three seconds', push)
     second.game(t='move', number=1, epoch=0, at=now(), kind='LANE', lane=1)
     refused = second.wait_game('moveRefused', 5)
     check(refused and (refused['lane'], refused['epoch']) == (0, 1), 'what the phone sent before the push counts no more', refused)

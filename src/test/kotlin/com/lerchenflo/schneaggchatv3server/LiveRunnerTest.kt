@@ -405,7 +405,7 @@ class LiveRunnerTest {
         }
         println("RUNNER coins in the air for a propeller: ${counts.min()} to ${counts.max()}, ${counts.average()} on average, ${counts.size} propellers")
         assertTrue(counts.size > 100 && counts.min() >= 20 && counts.max() <= 30)
-        assertTrue(RunnerItem.DOUBLE_POINTS !in RunnerMode.LAST_RUNNER.items && RunnerItem.DOUBLE_POINTS in RunnerMode.POINTS.items)
+        assertTrue(RunnerItem.DOUBLE_POINTS !in RunnerMode.LAST_RUNNER.items(isPushing = true) && RunnerItem.DOUBLE_POINTS in RunnerMode.POINTS.items(isPushing = true))
     }
 
     @Test
@@ -533,6 +533,40 @@ class LiveRunnerTest {
     }
 
     @Test
+    fun `nobody can push somebody again for three seconds after a push`() {
+        startMatch()
+        assertNull(anna.push("LEFT"))
+        val until = world.time + 3_000
+        assertEquals(until, watcher.games("push").single().get("pushSafeUntil").longValue())
+        runnerInSnapshot(ben).let {
+            assertEquals(until, it.get("pushSafeUntil").longValue())
+            assertTrue(it.get("protectedUntil").isNull, "a crash still counts")
+        }
+        cleo.move(1, lane = 2)
+        cleo.move(2, lane = 1)
+        assertNull(cleo.push("LEFT", ben.hex))
+        assertNull(pushedLast)
+        assertTrue(watcher.games("push").last().get("pushSafeUntil").isNull)
+        world.pass(3_000)
+        assertNull(cleo.push("LEFT", ben.hex))
+        assertEquals(ben.hex, pushedLast)
+    }
+
+    @Test
+    fun `with pushing turned off nobody pushes, computer players neither`() {
+        startMatch(anna, ben, settings = """{"pushing":false,"botCount":"4","mode":"POINTS"}""")
+        assertTrue(!watcher.games("start").single().get("pushing").booleanValue())
+        repeat(30) {
+            assertNull(anna.push("LEFT"), "ignored")
+            world.pass(2_000)
+        }
+        assertTrue(watcher.games("push").isEmpty())
+        ben.disconnect(); ben.connect()
+        assertTrue(!ben.games("snapshot").last().get("pushing").booleanValue())
+        for (mode in RunnerMode.entries) assertEquals(mode.items(isPushing = true) - RunnerItem.STRONG_PUSH, mode.items(isPushing = false))
+    }
+
+    @Test
     fun `everybody starts in a lane of their own as long as there are enough, from the middle on`() {
         val startLanes = mapOf(2 to listOf(0, 1, 0), 3 to listOf(1, 0, 2), 4 to listOf(1, 2, 0), 5 to listOf(2, 1, 3), 6 to listOf(2, 3, 1), 7 to listOf(3, 2, 4))
         for ((lanes, expected) in startLanes) {
@@ -604,25 +638,25 @@ class LiveRunnerTest {
         assertEquals("BAD_MESSAGE", anna.game("""{"t":"push","side":"LEFT","at":${world.time},"targetId":7}"""))
     }
 
-    /** Ben five meters behind in lane 0 and cleo beside him. */
-    private fun startWithBenBehind() {
+    /** Cleo five meters behind in lane 4 and ben beside them. */
+    private fun startWithCleoBehind() {
         startMatch()
-        anna.push("LEFT", ben.hex)
+        anna.push("RIGHT", cleo.hex)
         world.pass(500)
-        cleo.move(1, lane = 2)
-        cleo.move(2, lane = 1)
+        ben.move(1, lane = 2)
+        ben.move(2, lane = 3)
     }
 
     @Test
     fun `the marked one may be a bit farther away than the others`() {
-        startWithBenBehind()
+        startWithCleoBehind()
         assertNull(cleo.push("LEFT", ben.hex))
         assertEquals(ben.hex, pushedLast)
     }
 
     @Test
     fun `without the mark five meters are too far`() {
-        startWithBenBehind()
+        startWithCleoBehind()
         assertNull(cleo.push("LEFT"))
         assertNull(pushedLast)
     }
