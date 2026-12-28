@@ -437,7 +437,7 @@ All numbers live in `IoTuning` and are starting values for playtests.
 
 ### 8.4 Claim
 
-Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemies whose head is inside the area when the loop closes die (**ENCLOSED**, `slot` who, `by` who closed it, +1 kill; user 2026-12-28), on own land too. Not teammates, nor protected snails; an extra life costs the trail instead (`EXTRA_SAVED`). Only the trail of somebody who is outside stays in the area. The small gaps beside it harm nobody. Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap.
+Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay. An enemy whose head is on one of these tiles dies at once (**ENCLOSED**, +1 kill for the claimer; user 2026-12-28), also on own land; not teammates, not protected snails, not somebody on land the claimer's team already had, and an extra life saves (`EXTRA_SAVED`). Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap, and nobody in a gap dies.
 
 ### 8.5 Zone
 

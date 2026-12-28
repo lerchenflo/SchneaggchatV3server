@@ -10,22 +10,23 @@ class RunnerLookout(
     private val body: RunnerBody,
     objects: Collection<RunnerObject>,
     private val pace: RunnerPace,
+    private val lanes: Int = LANES,
     /** Until then the runner gets through everything but a platform. */
     protectedUntil: Long = 0,
     private val greed: Double = 0.0,
-    private val taste: DoubleArray = DoubleArray(LANES),
+    private val taste: DoubleArray = DoubleArray(lanes),
 ) {
-    private val isSolid = Array(LANES) { BooleanArray(STEPS + LANDING_STEPS) }
-    private val isRoof = Array(LANES) { BooleanArray(STEPS + LANDING_STEPS) }
+    private val isSolid = Array(lanes) { BooleanArray(STEPS + LANDING_STEPS) }
+    private val isRoof = Array(lanes) { BooleanArray(STEPS + LANDING_STEPS) }
 
     /** The whole step is over a platform, so that somebody can come over to it from the side. */
-    private val isFirmRoof = Array(LANES) { BooleanArray(STEPS + LANDING_STEPS) }
-    private val isRamp = Array(LANES) { BooleanArray(STEPS + LANDING_STEPS) }
-    private val isBar = Array(LANES) { BooleanArray(STEPS + LANDING_STEPS) }
-    private val gains = Array(LEVELS) { Array(LANES) { DoubleArray(STEPS + LANDING_STEPS) } }
+    private val isFirmRoof = Array(lanes) { BooleanArray(STEPS + LANDING_STEPS) }
+    private val isRamp = Array(lanes) { BooleanArray(STEPS + LANDING_STEPS) }
+    private val isBar = Array(lanes) { BooleanArray(STEPS + LANDING_STEPS) }
+    private val gains = Array(LEVELS) { Array(lanes) { DoubleArray(STEPS + LANDING_STEPS) } }
 
     /** By step, lane, level and steps to wait until the next change. */
-    private val known = DoubleArray((STEPS + 1) * LANES * LEVELS * (WAIT_STEPS + 1)) { Double.NaN }
+    private val known = DoubleArray((STEPS + 1) * lanes * LEVELS * (WAIT_STEPS + 1)) { Double.NaN }
 
     init {
         val distances = DoubleArray(STEPS + LANDING_STEPS + 1) { body.distanceAt(now + it * STEP_MS) }
@@ -67,11 +68,11 @@ class RunnerLookout(
         return if (changeCost(0, body.lane, best, level) < stay) best else body.lane
     }
 
-    private fun neighbors(lane: Int) = listOf(lane - 1, lane + 1).filter { it in 0 until LANES }
+    private fun neighbors(lane: Int) = listOf(lane - 1, lane + 1).filter { it in 0 until lanes }
 
     private fun cost(step: Int, lane: Int, level: Int, wait: Int): Double {
         if (step >= STEPS) return 0.0
-        val index = ((step * LANES + lane) * LEVELS + level) * (WAIT_STEPS + 1) + wait
+        val index = ((step * lanes + lane) * LEVELS + level) * (WAIT_STEPS + 1) + wait
         if (known[index].isNaN()) {
             val stay = stayCost(step, lane, level, wait)
             known[index] = if (wait > 0) stay else minOf(stay, neighbors(lane).minOf { changeCost(step, lane, it, level) })

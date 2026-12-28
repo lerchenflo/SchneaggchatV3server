@@ -27,12 +27,16 @@ class RunnerMatch(
     private val speed: RunnerSpeed,
     private val matchMillis: Long,
     private val track: RunnerTrack,
+    private val lanes: Int,
     private val random: Random,
     private val now: () -> Long,
 ) : LiveGame {
 
     private val pace = RunnerPace(speed)
-    private val runners = playerIds.mapIndexed { index, id -> Runner(id, START_LANES[index % LANES], pace) }.toMutableList()
+
+    /** From the middle to the edges. */
+    private val startLanes = (0 until lanes).sortedBy { abs(2 * it - (lanes - 1)) }
+    private val runners = playerIds.mapIndexed { index, id -> Runner(id, startLanes[index % lanes], pace, lanes) }.toMutableList()
     private val bots = HashMap<ObjectId, RunnerBot>()
     private var startsAt = 0L
     private var coinsSentAt = 0L
@@ -50,7 +54,7 @@ class RunnerMatch(
     override fun start() {
         startsAt = now() + LEAD_MS
         while (track.until < pace.distanceAt(TRACK_AHEAD_MS)) track.build()
-        context.broadcast(RunnerFrame.Start(startsAt, shownEnd, mode, speed, frames(), track.sections.toList(), track.objects.toList()))
+        context.broadcast(RunnerFrame.Start(startsAt, shownEnd, mode, speed, lanes, frames(), track.sections.toList(), track.objects.toList()))
     }
 
     private fun frames() = runners.map { it.toFrame(startsAt, now()) }
@@ -90,7 +94,7 @@ class RunnerMatch(
     // ── Moves ──
 
     private fun move(runner: Runner, number: Int, epoch: Int, at: Long, kind: MoveKind, lane: Int) {
-        val isPossible = isRecent(at) && lane in 0 until LANES && abs(lane - runner.body.lane) <= 1 && number > (runner.lastMove?.number ?: 0)
+        val isPossible = isRecent(at) && lane in 0 until lanes && abs(lane - runner.body.lane) <= 1 && number > (runner.lastMove?.number ?: 0)
         when {
             epoch != runner.epoch -> refuseMove(runner, number)
             !isPossible -> {
@@ -245,7 +249,7 @@ class RunnerMatch(
         }
         runner.pushes++
         runner.earn(PUSH_POINTS, time)
-        shove(runner, target, side, lanes = if (isStrong) 2 else 1, time)
+        shove(runner, target, side, by = if (isStrong) 2 else 1, time)
     }
 
     private val Runner.reach: Double get() = if (held == RunnerItem.STRONG_PUSH) STRONG_REACH else PUSH_REACH
@@ -272,14 +276,18 @@ class RunnerMatch(
         }
     }
 
-    private fun shove(from: Runner, target: Runner, side: PushSide, lanes: Int, time: Long) {
+    private fun shove(from: Runner, target: Runner, side: PushSide, by: Int, time: Long) {
         val millis = time - startsAt
         follow(target, time)
         val before = target.body.lane
-        val way = (1..lanes).map { before + side.lanes * it }
+        if (lanes == NARROW && (before + side.lanes !in 0 until lanes || !target.body.hasRoom(before + side.lanes, millis, near(target, time), pace))) {
+            context.broadcast(RunnerFrame.Push(from.hex, target.hex, side, time, before, target.epoch, isHit = false, isBlocked = false))
+            return target.body.stumble(millis)
+        }
+        val way = (1..if (lanes == NARROW) 1 else by).map { before + side.lanes * it }
         val obstacle = way.firstNotNullOfOrNull { lane -> obstacleAt(target, lane, millis) }
-        val toLane = obstacle?.lane ?: way.last().coerceIn(0, LANES - 1)
-        val isHit = obstacle != null || way.last() !in 0 until LANES
+        val toLane = obstacle?.lane ?: way.last().coerceIn(0, lanes - 1)
+        val isHit = obstacle != null || way.last() !in 0 until lanes
         if (toLane != before) {
             target.body.changeLane(millis, toLane)
             target.epoch++
@@ -320,7 +328,7 @@ class RunnerMatch(
     override fun onArrive(userId: ObjectId) {
         val runner = runnerOf(userId)
         runner?.presence?.back()
-        val snapshot = RunnerFrame.Snapshot(startsAt, shownEnd, mode, speed, frames(), track.sections.toList(), track.objects.toList(), runner?.epoch ?: 0)
+        val snapshot = RunnerFrame.Snapshot(startsAt, shownEnd, mode, speed, lanes, frames(), track.sections.toList(), track.objects.toList(), runner?.epoch ?: 0)
         context.send(userId, snapshot)
     }
 
@@ -337,7 +345,7 @@ class RunnerMatch(
     /** Whoever was away for too long comes back as the runner they were. */
     private fun giveFreeSeat(userId: ObjectId) {
         val known = runnerOf(userId)
-        if (known != null) known.outAt = null else runners += Runner(userId, JOIN_LANE, pace)
+        if (known != null) known.outAt = null else runners += Runner(userId, startLanes.first(), pace, lanes)
     }
 
     override fun onSeatTaken(userId: ObjectId) {
@@ -393,7 +401,7 @@ class RunnerMatch(
     }
 
     private fun play(runner: Runner, time: Long, objects: List<RunnerObject>) {
-        val bot = bots.getOrPut(runner.id) { RunnerBot(pace, random, RunnerSkill.random(random)) }
+        val bot = bots.getOrPut(runner.id) { RunnerBot(pace, random, RunnerSkill.random(random), lanes) }
         bot.decide(time - startsAt, runner.body, objects, runner.protectedUntil - startsAt)?.let {
             carryOut(runner, RunnerFrame.LastMove((runner.lastMove?.number ?: 0) + 1, time, it.kind, it.lane))
         }
@@ -476,9 +484,10 @@ class RunnerMatch(
         const val DOUBLE_POINTS_MS = 10_000L
         const val SLIME_AHEAD_MS = 1_400L
 
+        /** So few lanes that a push never costs a life. */
+        private const val NARROW = 2
+
         private const val MAX_RUNNERS = 8
-        private const val JOIN_LANE = 2
-        private val START_LANES = listOf(2, 1, 3, 0, 4)
         private val CRASH_KINDS = setOf(ObjectKind.BLOCK, ObjectKind.LOW, ObjectKind.HIGH, ObjectKind.PLATFORM)
         private const val MAX_COINS = 60
 

@@ -4,10 +4,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
 
 /** One runner: the body and what the rules know about them. */
-class Runner(val id: ObjectId, lane: Int, pace: RunnerPace) {
+class Runner(val id: ObjectId, lane: Int, pace: RunnerPace, lanes: Int) {
     val hex: String = id.toHexString()
     val presence = Presence()
-    val body = RunnerBody(lane, pace)
+    val body = RunnerBody(lane, pace, lanes)
 
     var lives = LIVES
     var points = 0

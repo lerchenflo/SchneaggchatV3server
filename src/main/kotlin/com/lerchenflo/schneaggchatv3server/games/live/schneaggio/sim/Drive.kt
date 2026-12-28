@@ -7,7 +7,8 @@ import com.lerchenflo.schneaggchatv3server.games.live.schneaggio.IoTuning
 /**
  * Moves all snails by one step and settles what they ran into. All snails move first and deaths are decided on the
  * trails from before the step, so the order of the slots never decides a fight. An enemy on the trail cuts it, also
- * when the trail came to the tile the enemy was already on. Whoever is inside a loop when an enemy closes it dies too.
+ * when the trail came to the tile the enemy was already on. Then the living close their loops, and whoever is inside
+ * one dies too.
  */
 class Drive(private val world: World, private val lives: Lives, private val zone: ZoneKeeper, private val extras: Extras) {
     private val landClaim = LandClaim(world)
@@ -16,17 +17,14 @@ class Drive(private val world: World, private val lives: Lives, private val zone
         val alreadyOn = world.snails.filter { it.isAlive }.associateWith(world::tileOf)
         val entered = alreadyOn.keys.associateWith { move(it, millis) }
         settle(findDeaths(alreadyOn, entered, now), now)
-        val enclosed = entered.filterKeys { it.isAlive }.mapValues { (snail, tiles) -> tiles.flatMap { enter(snail, it) } }
-        settle(findEnclosed(enclosed, now), now)
+        settle(closeLoops(entered.filterKeys { it.isAlive }, now), now)
         extras.collect(entered.filterKeys { it.isAlive }, now)
     }
 
-    private fun settle(hits: Map<Snail, FeedEvent>, now: Long) {
-        val (saved, deaths) = hits.entries.partition { (snail, cause) -> cause.type in SAVED_BY_EXTRA_LIFE && extras.saves(snail) }
-        saved.forEach { (snail, cause) ->
-            world.changes.happened(cause.copy(type = FeedType.EXTRA_SAVED))
-            if (cause.type == FeedType.ENCLOSED) world.startTrailUnder(snail)
-        }
+    /** An extra life saves from an enemy, but not from own mistakes. */
+    private fun settle(causes: Map<Snail, FeedEvent>, now: Long) {
+        val (saved, deaths) = causes.entries.partition { (snail, cause) -> cause.by != null && extras.saves(snail) }
+        saved.forEach { (_, cause) -> world.changes.happened(cause.copy(type = FeedType.EXTRA_SAVED)) }
         world.snails.forEach { snail -> payForKills(snail, deaths.map { it.value }) }
         deaths.forEach { (snail, cause) ->
             lives.kill(snail, cause, now)
@@ -56,15 +54,13 @@ class Drive(private val world: World, private val lives: Lives, private val zone
         return deaths.filterKeys { !it.isProtected(now) }
     }
 
-    /** [enclosed]: the tiles inside the loops that each snail closed in this step. */
-    private fun findEnclosed(enclosed: Map<Snail, List<Int>>, now: Long): Map<Snail, FeedEvent> {
+    /** Everybody goes on to the tiles they came into. Tells who is inside a loop that was closed. */
+    private fun closeLoops(entered: Map<Snail, List<Int>>, now: Long): Map<Snail, FeedEvent> {
         val deaths = linkedMapOf<Snail, FeedEvent>()
-        enclosed.filterValues { it.isNotEmpty() }.forEach { (snail, tiles) ->
-            val inside = tiles.toSet()
-            world.snails.filter { it.isAlive && it.team != snail.team && !it.isProtected(now) && world.tileOf(it) in inside }
-                .forEach { deaths.putIfAbsent(it, FeedEvent(FeedType.ENCLOSED, slot = it.slot, by = snail.slot)) }
+        entered.forEach { (snail, tiles) ->
+            tiles.flatMap { enter(snail, it) }.forEach { deaths.putIfAbsent(it, FeedEvent(FeedType.ENCLOSED, slot = it.slot, by = snail.slot)) }
         }
-        return deaths
+        return deaths.filterKeys { !it.isProtected(now) }
     }
 
     private fun payForKills(snail: Snail, deaths: List<FeedEvent>) {
@@ -73,14 +69,12 @@ class Drive(private val world: World, private val lives: Lives, private val zone
         snail.points += kills * IoTuning.KILL_POINTS
     }
 
-    /** The tiles inside the loop when this closed one. */
-    private fun enter(snail: Snail, index: Int): List<Int> {
-        if (world.teamAt(index) == snail.team) return if (snail.trail.isNotEmpty()) landClaim.claim(snail) else emptyList()
-        world.extendTrail(snail, index)
-        return emptyList()
-    }
-
-    private companion object {
-        val SAVED_BY_EXTRA_LIFE = setOf(FeedType.TRAIL_CUT, FeedType.ENCLOSED)
+    /** Closes the loop when the snail is back on its team's land, and tells which enemies are inside. */
+    private fun enter(snail: Snail, index: Int): List<Snail> {
+        if (world.teamAt(index) != snail.team) {
+            world.extendTrail(snail, index)
+            return emptyList()
+        }
+        return if (snail.trail.isEmpty()) emptyList() else landClaim.claim(snail)
     }
 }
