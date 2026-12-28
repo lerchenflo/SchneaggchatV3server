@@ -41,6 +41,32 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     var boostFill = 0.0
     var boostUntil = 0L
+
+    /** What the phone may have added to [boostFill] while the server did not hear from it. Counts until [missedFillUntil]. */
+    private var missedFill = 0.0
+    private var missedFillUntil = 0L
+
+    /**
+     * The phone is there again at [millis], after so many seconds of [silence]: its boost may be fuller than the server knows.
+     * Keywords: boost, fill, connection, lost, back, silence
+     */
+    fun missedReports(silence: Double, millis: Long) {
+        missedFill = MOST_FILL_PER_SECOND * silence
+        missedFillUntil = millis + MISSED_FILL_COUNTS_MS
+    }
+
+    /**
+     * Uses the boost up when it is full, or may be after a lost connection. False: it is not.
+     * Keywords: boost, full, use, start, ready
+     */
+    fun useBoost(millis: Long): Boolean {
+        val fill = boostFill + if (millis < missedFillUntil) missedFill else 0.0
+        if (fill < ENOUGH_BOOST) return false
+        boostFill = 0.0
+        missedFill = 0.0
+        boostUntil = millis + BOOST_MS
+        return true
+    }
     var protectedUntil = 0L
     /** Only for a car the server drives. */
     var hornReadyAt = 0L
@@ -171,6 +197,25 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         return guess(state, (millis - at).coerceIn(0, LONGEST_GUESS_MS))
     }
 
+    /** So long everybody sees the car fall. Nobody drives it, and nothing touches it. */
+    private var fallsUntil = 0L
+
+    fun isFalling(millis: Long): Boolean = millis < fallsUntil
+
+    /**
+     * Fell at [millis] and goes on at [next] after [FALL_MS], protected for a while, whoever drives. What the phone sent before counts no more.
+     * Keywords: put, place, reset, fall, back, epoch, protect
+     */
+    fun fallBackTo(next: CarState, millis: Long) {
+        fallsUntil = millis + FALL_MS
+        protectedUntil = fallsUntil + protectedMillis(strength = 1.0)
+        car?.putTo(next, fallsUntil, protectedUntil = protectedUntil)
+        passing.clear()
+        moveTo(next, fallsUntil)
+        epoch++
+        toldEpoch = epoch
+    }
+
     fun giveWheelBack() {
         car = null
     }
@@ -231,6 +276,13 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     private companion object {
         const val SURELY_DEADLY = 0.1
+
+        /** The phone and the server don't count quite the same. */
+        const val ENOUGH_BOOST = 0.8
+
+        /** A close pass of an oncoming vehicle every second, on the wrong side all the time. */
+        const val MOST_FILL_PER_SECOND = CLOSE_ONCOMING_FILL + WRONG_SIDE_FILL
+        const val MISSED_FILL_COUNTS_MS = 30_000L
         const val LONGEST_GUESS_MS = 600L
         const val GUESS_STEP_MS = 50L
 

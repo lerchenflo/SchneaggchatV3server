@@ -40,6 +40,13 @@ fun damageOf(ram: Ram, isInJam: Boolean, impact: CrashImpact): Int {
 /** To the one who rams. */
 fun ownDamageOf(ram: Ram, impact: CrashImpact): Int = (damageOf(ram, isInJam = false, impact) / 3.0).roundToInt()
 
+/**
+ * In the points of the car, what a fall off a shortcut costs. With a HARD [impact] it is the end.
+ * Keywords: fall, bridge, slope, shortcut, damage, health, deadly
+ */
+fun fallDamageOf(impact: CrashImpact): Int = if (impact == CrashImpact.HARD) DEADLY else (FALL_DAMAGE * impact.damageShare).roundToInt()
+
+private const val FALL_DAMAGE = 30
 private const val IN_JAM = 1.5
 
 private fun between(least: Int, most: Int, share: Double): Int = (least + (most - least) * share).roundToInt()

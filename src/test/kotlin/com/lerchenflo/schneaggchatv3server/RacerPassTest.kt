@@ -39,14 +39,17 @@ class RacerPassTest {
         for (lanes in 1..MOST_LANES) for (finish in listOf(3_000.0, 5_000.0, 8_000.0, null)) for (seed in 1..40) {
             val road = pass(seed, lanes, finish)
             val end = finish ?: 40_000.0
-            assertTrue(road.hairpins.size >= end / 350, "$lanes lanes to $finish: ${road.hairpins.size}")
+            assertTrue(road.hairpins.size >= end / 390, "$lanes lanes to $finish: ${road.hairpins.size}")
             assertTrue(road.hairpins.all { it.isSharp && it.radius > railX(lanes) && it.to <= end - 120 })
             road.hairpins.zipWithNext { one, next ->
                 assertEquals(-one.side, next.side)
-                assertTrue(next.from - one.to in 150.0..250.0, "${next.from - one.to}")
+                assertTrue(next.from - one.to in 150.0..290.0, "${next.from - one.to}")
             }
             assertEquals(0, road.detours.size)
-            for (place in 200..(end.toInt() - 1) step 50) assertEquals(0.13, road.slopeAt(place.toDouble()), 1e-9)
+            for (place in 200..(end.toInt() - 1) step 50) {
+                val isBesideWay = road.passWays.any { place > it.from - 40 && place < it.to + 40 }
+                assertTrue(road.slopeAt(place.toDouble()) in (if (isBesideWay) 0.045 else 0.13) - 1e-9..0.13 + 1e-9, "$place")
+            }
         }
     }
 

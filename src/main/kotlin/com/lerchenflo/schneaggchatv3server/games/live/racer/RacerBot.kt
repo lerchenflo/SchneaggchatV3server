@@ -208,7 +208,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         val middle = if (shortcut == null || shortcut.isOnWay(car.place, car.x)) rules.shortcuts.roomAt(car.place, car.x).let { (it.left + it.right) / 2 }
         else shortcut.side * (shortcut.outerEdgeAt(car.place) - ENTRY_WIDTH / 2)
         val steer = ((middle - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
-        return withBend(car, Controls(steer, hasGas = car.speed < SHORTCUT_SPEED))
+        val speed = if (shortcut?.kind?.isOnPass == true) PASS_WAY_SPEED else SHORTCUT_SPEED
+        return withBend(car, Controls(steer, hasGas = car.speed < speed, hasBrake = car.speed > speed + 3))
     }
 
     /**
@@ -395,6 +396,9 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         /** Of the wheel at most for a bend, the rest is for the lanes. */
         const val BEND_STEER = 0.7
         const val SHORTCUT_SPEED = 90 * KMH
+
+        /** Its bends are tight, and it is enough for every jump. */
+        const val PASS_WAY_SPEED = 38 * KMH
 
         const val FLASH_SECONDS = 4.0
         const val HUNT_SECONDS = 0.8

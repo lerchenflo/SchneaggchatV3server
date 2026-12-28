@@ -89,6 +89,7 @@ class RacerMatch(
         when (type) {
             "drive" -> drive(driver, fields)
             "hit" -> if (fields.int("epoch") == driver.epoch) reportHit(driver, fields.enum<HitKind>("kind"), if (fields.has("id")) fields.int("id") else null, fields.at())
+            "fell" -> if (fields.int("epoch") == driver.epoch) reportFall(driver, fields.at())
             "horn" -> horn(driver, isOn = !fields.has("isOn") || fields.boolean("isOn"))
             "boost" -> boost(driver)
             else -> refuse(ErrorCode.BAD_MESSAGE, "Unknown game frame")
@@ -124,6 +125,7 @@ class RacerMatch(
             driver.epoch++
             return correct(driver)
         }
+        if (driver.car != null) driver.missedReports(silence = (at - driver.phoneDroveAt) / 1000.0, at)
         driver.giveWheelBack()
         driver.lastNumber = number
         driver.phoneDroveAt = at
@@ -146,7 +148,7 @@ class RacerMatch(
         return abs(next.pace) <= top + 0.5 && next.x in room.left..room.right && next.place >= RacerCar.BEHIND_START - 1 &&
             abs(next.turn) <= PI + 0.01 && abs(next.turnSpeed) <= MOST_TURN_SPEED &&
             abs(next.x - driver.state.x) <= (fastest + MOST_SIDEWAYS) * seconds + 1 &&
-            (driver.goesOnFromSnapshot(next.place, at) || driver.spareAhead.use(abs(way) - fastest * seconds * 1.03 * gain, seconds))
+            (driver.goesOnFromSnapshot(next.place, at) || driver.spareAhead.use((abs(way) - fastest * seconds * 1.03 * gain) / maxOf(1.0, gain), seconds))
     }
 
     private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
@@ -203,7 +205,7 @@ class RacerMatch(
     private fun reportObstacle(driver: RacerDriver, kind: HitKind, id: Int, at: Long) {
         val state = driver.stateAt(at)
         val obstacle = rules.shortcuts.at(state.place)?.obstacles?.find { it.id == id && it.kind.name == kind.name } ?: return
-        val isNear = overlap(state.place - obstacle.place, driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
+        val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
             overlap(state.x - obstacle.x, CAR_WIDTH, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
         if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle))
     }
@@ -226,6 +228,44 @@ class RacerMatch(
             RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, (strength * 100).roundToInt() / 100.0, driver.health, isOut = driver.outAt != null, wreckId),
         )
         if (slid != null) context.broadcast(RacerFrame.Changed(listOf(slid)))
+    }
+
+    /**
+     * A phone says that its car fell. It has sent nothing since, however late this comes. Where nobody can fall it is put back to its last place.
+     * Keywords: fall, report, check, bridge, edge, jump, phone
+     */
+    private fun reportFall(driver: RacerDriver, at: Long) {
+        val state = driver.stateAt(at)
+        val shortcut = rules.shortcuts.at(state.place)?.takeIf { mayFallFrom(it, state) }
+        if (shortcut != null) return fall(driver, shortcut, at)
+        driver.epoch++
+        correct(driver)
+    }
+
+    /**
+     * Whether a car can fall a moment after this [state]: near the edge of a bridge, or in the gap of a jump.
+     * Keywords: fall, bridge, edge, jump, gap, near
+     */
+    private fun mayFallFrom(shortcut: Shortcut, state: CarState): Boolean {
+        if (!shortcut.isOnWay(state.place, state.x)) return false
+        val along = shortcut.alongAt(state.place)
+        fun isWithin(from: Double, to: Double) = along in from - NEAR_FALL..to + NEAR_FALL
+        val room = rules.shortcuts.roomAt(state.place, state.x)
+        val isNearEdge = minOf(state.x - room.left, room.right - state.x) <= NEAR_EDGE
+        return isNearEdge && shortcut.bridge?.let { isWithin(it.start, it.endInclusive) } == true || shortcut.jump?.let { isWithin(it.from, it.to) } == true
+    }
+
+    /**
+     * Off the [shortcut]: back on the road where it began, standing still in the outer lane, with some damage. With HARD crashes the driver is out, and no wreck lies on the road.
+     * Keywords: fall, bridge, slope, shortcut, back, reset, out, damage
+     */
+    private fun fall(driver: RacerDriver, shortcut: Shortcut, at: Long) {
+        driver.hurt(fallDamageOf(rules.impact), at, if (rules.impact == CrashImpact.HARD) 0 else leastHealth(driver, at))
+        val isOut = driver.outAt != null
+        if (!isOut) driver.fallBackTo(CarState(laneX(rules.lanes - 1), shortcut.from, speed = 0.0, sideways = 0.0), at)
+        val state = driver.state
+        val protectedUntil = if (isOut) null else startsAt + driver.protectedUntil
+        context.broadcast(RacerFrame.Fell(driver.hex, startsAt + at, driver.epoch, state.x, state.place, protectedUntil, driver.health, isOut))
     }
 
     /**
@@ -267,10 +307,7 @@ class RacerMatch(
     }
 
     private fun boost(driver: RacerDriver) {
-        if (driver.boostFill < ENOUGH_BOOST) return context.sendError(driver.id, NOT_READY, "The boost is not full")
-        val millis = millisNow()
-        driver.boostFill = 0.0
-        driver.boostUntil = millis + BOOST_MS
+        if (!driver.useBoost(millisNow())) return context.sendError(driver.id, NOT_READY, "The boost is not full")
         context.broadcast(RacerFrame.Boost(driver.hex, now(), startsAt + driver.boostUntil))
     }
 
@@ -279,7 +316,7 @@ class RacerMatch(
     private fun cars(millis: Long): List<CarOnRoad> = drivers.filter { it.isDriving }.map { it.carAt(millis) }
 
     private fun ramEachOther(millis: Long) {
-        val driving = drivers.filter { it.isDriving }
+        val driving = drivers.filter { it.isDriving && !it.isFalling(millis) }
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
             if (!one.isDriving || !other.isDriving) continue
             val pair = setOf(one.id, other.id)
@@ -288,16 +325,16 @@ class RacerMatch(
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
         }
-        leanOnEachOther(drivers.filter { it.isDriving }, millis)
+        leanOnEachOther(drivers.filter { it.isDriving && !it.isFalling(millis) }, millis)
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
-        val push = ram(from.stateAt(millis), to.stateAt(millis), from.values, to.values) ?: return false
+        val push = ram(from.stateAt(millis), to.stateAt(millis), from.values, to.values, wayGainAt(from.stateAt(millis))) ?: return false
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
         val counts = abs(push.pushedSideways) + push.pushedForward >= REAL_RAM
         if (counts) from.rams++
-        val turning = if (millis < to.turnedAgainAt) 0.0 else turningBy(from.stateAt(millis), to.stateAt(millis), from.values, to.values, rules.impact)
+        val turning = if (millis < to.turnedAgainAt) 0.0 else turningBy(from.stateAt(millis), to.stateAt(millis), from.values, to.values, rules.impact, wayGainAt(from.stateAt(millis)))
         if (turning != 0.0) {
             to.turnedAgainAt = millis + TURNED_PAUSE_MS
             to.protectedUntil = maxOf(to.protectedUntil, millis + PROTECTED_MS)
@@ -331,7 +368,17 @@ class RacerMatch(
 
     private fun sidewaysOverlap(one: RacerDriver, a: CarState, other: RacerDriver, b: CarState): Double = overlap(a.x - b.x, a.widthOf(one.values), b.widthOf(other.values))
 
-    private fun alongOverlap(one: RacerDriver, a: CarState, other: RacerDriver, b: CarState): Double = overlap(a.place - b.place, a.lengthOf(one.values), b.lengthOf(other.values))
+    /**
+     * As [RacerShortcuts.wayGainAt], for a car.
+     * Keywords: gain, way, shortcut, distance, scale
+     */
+    private fun wayGainAt(state: CarState): Double = rules.shortcuts.wayGainAt(state.place, state.x)
+
+    /**
+     * How far two cars overlap along the road or the way, in meters, below 0 the gap between them.
+     * Keywords: overlap, along, gap, distance, cars, length
+     */
+    private fun alongOverlap(one: RacerDriver, a: CarState, other: RacerDriver, b: CarState): Double = overlap((a.place - b.place) / wayGainAt(a), a.lengthOf(one.values), b.lengthOf(other.values))
 
     /**
      * Two cars in the same place without a ram that counts: they get away from each other, the shorter way. Sideways [leanOnEachOther] moves those the
@@ -397,7 +444,7 @@ class RacerMatch(
         val isTimeToTell = nowMillis - drivenSentAt >= DRIVEN_EVERY_MS
         if (isTimeToTell) drivenSentAt = nowMillis
         drivers.filter { it.isDriving }.forEach { driver ->
-            if (isDrivenByServer(driver, nowMillis)) {
+            if (!driver.isFalling(millis) && isDrivenByServer(driver, nowMillis)) {
                 steer(driver, millis)
                 if (isTimeToTell) tellDriven(driver)
             }
@@ -443,6 +490,8 @@ class RacerMatch(
         val events = car.advance(millis, flow.vehicles)
         go(driver, car.state, millis)
         events.hits.forEach { if (driver.isDriving) hit(driver, it.kind, it.id, it.at, it.strength) }
+        val shortcut = rules.shortcuts.at(car.state.place)
+        events.fellAt?.let { if (driver.isDriving && shortcut != null) fall(driver, shortcut, it) }
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
@@ -556,12 +605,14 @@ class RacerMatch(
         private const val APART = 3.0
         private const val APART_GAP = CAR_WIDTH / 2
 
-        /** Less than full: the phone counts more exactly than the server. */
-        private const val ENOUGH_BOOST = 0.8
         private const val AFTER_BOOST_MS = 5_000L
 
         /** A push from behind makes faster than the gas can, see [RacerCar.pushed]. */
         private const val PUSH_ROOM = BOOST_EXTRA
+        /** From the last place a phone told to the edge its car fell over, in meters across the way and along it. */
+        const val NEAR_EDGE = 1.5
+        const val NEAR_FALL = 2.0
+
         /** Drifting out of a sharp bend with the wheel turned the same way, or into a shortcut at full speed. */
         private const val MOST_SIDEWAYS = 45.0
 

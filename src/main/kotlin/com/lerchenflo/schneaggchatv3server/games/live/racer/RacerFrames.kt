@@ -61,6 +61,9 @@ sealed class RacerFrame(val t: String) {
     /** By the [RacerChaser], and out. */
     data class Caught(val userId: String, val at: Long) : RacerFrame("caught")
 
+    /** Off a shortcut of the pass. Goes on standing at [x] and [place] with the new [epoch], unless [isOut]. */
+    data class Fell(val userId: String, val at: Long, val epoch: Int, val x: Double, val place: Double, val protectedUntil: Long?, val health: Int, val isOut: Boolean) : RacerFrame("fell")
+
     data class Car(val userId: String, val model: Int, val paint: Int) : RacerFrame("car")
 
     /** [epoch] is the receiver's own. */
