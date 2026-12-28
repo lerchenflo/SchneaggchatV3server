@@ -10,11 +10,14 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFrame
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMatch
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMode
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerRoad
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RoadCurves
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
@@ -43,13 +46,14 @@ class RacerBalanceTest {
     private class Ended(val standings: List<RacerFrame.Standing>, val modelOf: Map<String, Int>, val outBy: List<String>, val tickNanos: List<Long>, val trafficBytes: Int, val seconds: Double)
 
     /** Seven computer drivers with one car each. A person has to be there too: that one only rolls along far behind. */
-    private fun race(density: TrafficDensity, mode: RacerMode, seed: Int, countsBytes: Boolean = false, level: RacerBotLevel = RacerBotLevel.MEDIUM): Ended {
+    private fun race(density: TrafficDensity, mode: RacerMode, seed: Int, countsBytes: Boolean = false, level: RacerBotLevel = RacerBotLevel.MEDIUM, curves: RoadCurves = RoadCurves.NONE): Ended {
         val person = ObjectId()
         var time = 1_000_000L
         var end: RacerFrame.MatchEnd? = null
         val modelOf = HashMap<String, Int>()
         val outBy = mutableListOf<String>()
         var bytes = 0
+        val road = RacerRoad(seed * 7_919L, curves, finish = 5_000.0.takeIf { mode == RacerMode.FINISH })
         val context = object : LiveGameContext {
             override fun broadcast(payload: Any) {
                 when (payload) {
@@ -76,8 +80,8 @@ class RacerBalanceTest {
         val random = Random(seed)
         val match = RacerMatch(
             context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
-            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER),
-            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL), random, now = { time }, level,
+            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER, isPass = curves == RoadCurves.EXTREME),
+            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL, road = road), random, now = { time }, level,
         )
         match.start()
         val startsAt = time + RacerMatch.LEAD_MS
@@ -89,7 +93,7 @@ class RacerBalanceTest {
             time += 50
             val millis = time - startsAt
             if (millis > 0 && millis % 100 == 0L) {
-                val speed = maxOf(START_SPEED, lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER))
+                val speed = maxOf(if (curves == RoadCurves.EXTREME) 55 * KMH else START_SPEED, lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER))
                 place += speed / 10
                 match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${laneX(2)},"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}"""))
             }
@@ -134,6 +138,21 @@ class RacerBalanceTest {
         assertTrue(normal in OUT_IN_NORMAL_TRAFFIC, "$normal are out")
         for (density in TrafficDensity.entries) assertTrue(earlyOf.getValue(RacerMode.FINISH to density) < 0.2, "$density")
         if (races >= 100) assertTrue(wins.all { it.toDouble() / count in SHARE_OF_WINS })
+    }
+
+    @Test
+    fun `computer drivers get up a pass`() {
+        for (mode in RacerMode.entries) for (density in TrafficDensity.entries) {
+            val ended = (1..races).toList().parallelStream().map { race(density, mode, it, countsBytes = true, curves = RoadCurves.EXTREME) }.toList()
+            val all = ended.flatMap { it.standings }
+            val out = all.count { it.isOut }.toDouble() / all.size
+            val times = all.mapNotNull { it.millis }.sorted()
+            println(
+                "RACER pass $mode $density: out ${(out * 100).toInt()} % by ${ended.flatMap { it.outBy }.groupingBy { it }.eachCount()}, in the middle ${times.getOrNull(times.size / 2)?.div(1000)} s, best ${times.firstOrNull()?.div(1000)} s, " +
+                    "${all.map { it.metres }.average().toInt()} m, rams ${all.sumOf { it.rams } / ended.size} a race, ${ended.map { it.seconds }.average().toInt()} s, traffic %.1f KB/s".format(ended.sumOf { it.trafficBytes } / ended.sumOf { it.seconds } / 1024),
+            )
+            if (mode == RacerMode.FINISH) assertTrue(out < 0.45, "$density: $out are out")
+        }
     }
 
     @Test

@@ -48,14 +48,14 @@ class RacerLiveDefinition : LiveGameDefinition {
         val lanes = (settings.getValue("lanes") as String).toInt()
         val finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null
         // Not the seed of the match, that one decides about the traffic too
-        val road = RacerRoad(random.nextLong(MOST_ROADS), RoadCurves.valueOf(settings.getValue("curves") as String), finish)
+        val road = RacerRoad(random.nextLong(MOST_ROADS), RoadCurves.valueOf(settings.getValue("curves") as String), finish, lanes)
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
             looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
             mode = mode,
             finish = finish,
-            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random, isEndless = mode == RacerMode.LAST_DRIVER, lanes),
+            flow = RacerFlow(TrafficDensity.valueOf(settings.getValue("traffic") as String), random, isEndless = mode == RacerMode.LAST_DRIVER, lanes, isPass = road.hairpins.isNotEmpty()),
             rules = RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road),
             random = random,
             now = now,

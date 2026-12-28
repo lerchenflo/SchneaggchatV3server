@@ -40,6 +40,11 @@ class RacerJams(private val every: Double?, private val random: Random) {
         private const val SLOWEST_KMH = 21.0
         private const val FASTEST_KMH = 30.0
         private const val ONCOMING_RARER = 1.4
+        private const val JAM_SPEED = 40 * KMH
+        private const val JAM_SPEED_ON_PASS = 31 * KMH
+
+        /** Whoever makes room and is slower than this is in a jam. On a pass all of them are slow. */
+        fun fastestInJam(isPass: Boolean): Double = if (isPass) JAM_SPEED_ON_PASS else JAM_SPEED
 
         /**
          * The emergency lane is between the lane next to the middle of the road and the one beside it. With a single lane everybody

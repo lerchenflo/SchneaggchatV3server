@@ -23,6 +23,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Ram
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
+import com.lerchenflo.schneaggchatv3server.games.live.racer.MOST_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
@@ -57,14 +58,15 @@ class LiveRacerTest {
     private class Drive(val seconds: Double, val metres: Double, val hits: List<HitKind>)
 
     /** A middling driver alone, for five kilometers or until an oncoming car. */
-    private fun driveAlone(seed: Int, density: TrafficDensity, lanes: Int = NORMAL_LANES, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
+    private fun driveAlone(seed: Int, density: TrafficDensity, lanes: Int = NORMAL_LANES, curves: RoadCurves = RoadCurves.NONE, look: (Long, RacerFlow, CarState) -> Unit = { _, _, _ -> }): Drive {
         val random = Random(seed)
-        val flow = RacerFlow(density, random, lanes = lanes).also { it.fill() }
-        val car = RacerCar(CarState(laneX(if (lanes == 1) 0 else 1), 0.0, START_SPEED, 0.0), carOf(ESTATE), rules = RaceRules(lanes = lanes))
-        val driver = RacerBot(RacerSkill.MIDDLING, random, carOf(ESTATE), RaceRules(lanes = lanes))
+        val rules = RaceRules(lanes = lanes, road = RacerRoad(seed * 7_919L, curves, finish = 5_000.0, lanes))
+        val flow = RacerFlow(density, random, lanes = lanes, isPass = curves == RoadCurves.EXTREME).also { it.fill() }
+        val car = RacerCar(CarState(laneX(if (lanes == 1) 0 else 1), 0.0, START_SPEED, 0.0), carOf(ESTATE), rules = rules)
+        val driver = RacerBot(RacerSkill.MIDDLING, random, carOf(ESTATE), rules)
         val hits = mutableListOf<HitKind>()
         var millis = 0L
-        while (car.state.place < 5_000 && HitKind.HEAD_ON !in hits && millis < 300_000) {
+        while (car.state.place < 5_000 && HitKind.HEAD_ON !in hits && millis < 900_000) {
             millis += 50
             car.controls = driver.decide(millis, car.state, flow.vehicles)
             if (lanes == 1 && driver.isHeldUp && millis % 4_000 == 0L) flow.horn("driver", car.state, millis, emptyList())
@@ -268,7 +270,7 @@ class LiveRacerTest {
         }
 
         private fun roadOf(start: JsonNode) =
-            RacerRoad(start.get("road").longValue(), RoadCurves.valueOf(start.get("curves").stringValue()), start.get("finish")?.takeIf { it.isNumber }?.doubleValue())
+            RacerRoad(start.get("road").longValue(), RoadCurves.valueOf(start.get("curves").stringValue()), start.get("finish")?.takeIf { it.isNumber }?.doubleValue(), start.get("lanes").intValue())
 
         private fun place(at: JsonNode, millis: Long) {
             val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0, at.get("turn").doubleValue(), at.get("turnSpeed").doubleValue())
@@ -373,6 +375,21 @@ class LiveRacerTest {
             println("RACER $lanes lanes $density: ${times.size} of 20 through, 5 km in ${times.getOrNull(times.size / 2)} s, ${drives.sumOf { it.hits.size } / 20.0} hits, emergency lane $narrowest m")
             assertTrue(times.size >= if (lanes == 1) 12 else 17, "$lanes $density ${drives.map { it.metres.toInt() }}")
             assertTrue(times[times.size / 2] < 230 && narrowest > 0.15, "$lanes $density")
+        }
+    }
+
+    @Test
+    fun `the traffic of a pass is as slow as its hairpins, and there is a way through with any number of lanes`() {
+        for (lanes in 1..MOST_LANES) for (density in TrafficDensity.entries) {
+            val drives = (1..12).map { seed ->
+                driveAlone(seed, density, lanes, RoadCurves.EXTREME) { millis, flow, car ->
+                    val near = flow.vehicles.filter { abs(it.placeAt(millis) - car.place) < 300 }
+                    near.filter { !it.isOncoming && it.placeAt(millis) > car.place }.forEach { assertTrue(it.speed <= 57 * KMH, "$lanes lanes at $millis: $it") }
+                }
+            }
+            val times = drives.filter { it.metres >= 5_000 }.map { it.seconds }.sorted()
+            println("RACER pass, $lanes lanes $density: ${times.size} of 12 through, 5 km in ${times.getOrNull(times.size / 2)} s, hits a drive ${drives.flatMap { it.hits }.groupingBy { it }.eachCount().mapValues { it.value / 12.0 }}")
+            assertTrue(times.size >= if (lanes == 1) 6 else 10, "$lanes $density ${drives.map { it.metres.toInt() }}")
         }
     }
 
@@ -659,12 +676,12 @@ class LiveRacerTest {
         var crashes = 0
         var rams = 0
         val refused = mutableListOf<String>()
-        for (mode in listOf("FINISH", "LAST_DRIVER")) for (seed in 1..15) {
+        for (curves in listOf("NORMAL", "EXTREME")) for (mode in listOf("FINISH", "LAST_DRIVER")) for (seed in 1..15) {
             val game = RacerLiveDefinition()
             val world = LiveWorld(game).also { game.now = { it.time } }
             val anna = world.player("anna")
             world.lobby("RACER_LIVE", anna)
-            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode","kilometers":"5","traffic":"DENSE","botCount":"7"}}"""))
+            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"$mode","kilometers":"5","traffic":"DENSE","botCount":"7","curves":"$curves"}}"""))
             world.start(anna)
             val phone = Phone(anna, world, isPaceRising = mode == "LAST_DRIVER", seed, hasDelay = true)
             val lostAt = 200 + 10 * seed
@@ -678,7 +695,7 @@ class LiveRacerTest {
             }
             crashes += anna.games("hit").count { it.get("userId").stringValue() == anna.hex && it.get("kind").stringValue() == "REAR" }
             rams += anna.games("ram").count { anna.hex in listOf(it.get("toId").stringValue(), it.get("fromId").stringValue()) }
-            refused += phone.refusals.filter { it.startsWith("BAD_DRIVE") }.map { "$mode seed $seed (lost in step $lostAt): $it" }
+            refused += phone.refusals.filter { it.startsWith("BAD_DRIVE") }.map { "$curves $mode seed $seed (lost in step $lostAt): $it" }
         }
         println("RACER with delay: $crashes crashes, $rams rams, ${refused.size} impossible ways $refused")
         assertTrue(crashes > 10 && rams > 10, "$crashes crashes, $rams rams")

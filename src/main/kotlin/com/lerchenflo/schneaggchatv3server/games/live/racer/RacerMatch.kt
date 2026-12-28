@@ -134,7 +134,8 @@ class RacerMatch(
         val seconds = (at - driver.stateAt) / 1000.0
         val top = PUSH_ROOM + if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
         val way = next.place - driver.state.place
-        fun lowest(millis: Long) = lowestSpeed(millis, rules.isPaceRising)
+        // Before and behind a hairpin the lowest speed is another one within a few meters
+        fun lowest(millis: Long) = minOf(rules.lowestAt(millis, driver.state.place), rules.lowestAt(millis, next.place))
         val room = rules.shortcuts.roomAt(next.place, next.x)
         val gain = maxOf(rules.shortcuts.gainAt(driver.state.place, driver.state.x), rules.shortcuts.gainAt(next.place, next.x))
         return next.speed in lowest(at) - 0.5..top + 0.5 && next.x in room.left..room.right && abs(next.sideways) <= MOST_SIDEWAYS &&
