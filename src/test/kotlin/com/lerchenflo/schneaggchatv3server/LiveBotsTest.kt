@@ -144,12 +144,20 @@ class LiveBotsTest {
 
     @Test
     fun `bots find the odd tile, but not always and in human time`() {
-        matchOfBots("ODD_ONE_OUT_LIVE", bots = 5)
-        val taps = anna.games("roundEnd").flatMap { it.get("taps").toList() }
+        // In a single match it happens that nobody taps a wrong tile
+        val matches = (1..4).map {
+            matchOfBots("ODD_ONE_OUT_LIVE", bots = 5)
+            anna.send("""{"type":"leaveLobby"}""")
+            anna.games("roundEnd").also { anna.received.clear() }
+        }
+        for (roundEnds in matches) {
+            // Nobody has to look any more once the first one has found it
+            val found = roundEnds.count { !it.get("winnerId").isNull }
+            val right = roundEnds.flatMap { it.get("taps").toList() }.count { it.get("isRight").booleanValue() }
+            assertTrue(found in 12..20 && right < 90, "$found rounds, $right of 100")
+        }
+        val taps = matches.flatten().flatMap { it.get("taps").toList() }
         val right = taps.filter { it.get("isRight").booleanValue() }
-        // Nobody has to look any more once the first one has found it
-        val found = anna.games("roundEnd").count { !it.get("winnerId").isNull }
-        assertTrue(found in 12..20 && right.size < 90, "$found rounds, ${right.size} of 100")
         assertTrue(taps.size > right.size, "nobody ever tapped a wrong tile")
         val times = right.map { it.get("reactionMillis").longValue() }
         assertTrue(times.average() in 1_000.0..2_800.0 && times.min() > 400, "${times.average()} ${times.min()}")
