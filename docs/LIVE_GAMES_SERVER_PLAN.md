@@ -384,7 +384,7 @@ tick {
 }
 SnailRow   [slot, x, y, angle, flags]          // x/y tile units (2 decimals), flags bit0 protected, bit1 boosted
 Pickup     { id, type: EXTRA_LIFE|BOOST|LANTERN, idx, expiresAt }
-FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|BOT_TAKEN|
+FeedEvent  { e: TRAIL_CUT|ENCLOSED|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|BOT_TAKEN|
                 EXTRA_SAVED|RESPAWN|DROP_IN, slot?, by?, team?, regionId?, phase? }
 roundEnd { t: "roundEnd", round, winnerTeam: Int?, reason: LAST_TEAM|TIMER|ABORTED,
            results: [{ slot, userId?, team: Int? (null in SOLO), points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }],
@@ -430,14 +430,14 @@ All numbers live in `IoTuning` and are starting values for playtests.
   - own team land and trail not empty -> **claim** (8.4);
   - outside team land -> tile joins the trail; a tile already in the own trail -> **SELF_CRASH**;
   - an enemy trail on that tile, or (2026-12-24) on the tile the head was already on -> that enemy dies (**TRAIL_CUT**, +1 kill). So driving over an enemy's head while outside kills the one with the trail; when both have one there, the one who was there first dies, both when they came in the same step. Teammate trails are harmless.
-  - Land taken away under a snail (2026-12-24): its trail begins on the tile it stands on.
+  - Land taken away under a snail that survives it (protected, extra life): its trail begins on the tile it stands on.
 - Mutual cuts in the same tick: both die. Snails never collide with each other.
 - First 5 s of a round: nobody can die (`protectionUntil`). Respawned snails are protected 2 s (they can still cut).
 - Death: trail removed, held extra dropped (night 2), **land stays** with its owner.
 
 ### 8.4 Claim
 
-Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay (no kill by claiming). Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap.
+Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemies whose head is inside the area when the loop closes die (**ENCLOSED**, `slot` who, `by` who closed it, +1 kill; user 2026-12-28), on own land too. Not teammates, nor protected snails; an extra life costs the trail instead (`EXTRA_SAVED`). Only the trail of somebody who is outside stays in the area. The small gaps beside it harm nobody. Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap.
 
 ### 8.5 Zone
 
@@ -466,7 +466,7 @@ Boundary = team land + the claimer's trail. Flood fill from VOID over all non-bo
 
 ### 8.9 Extras
 
-As in the client draft section 4: one held at a time, expires 35 s after pickup, uncollected ones vanish after 60 s and come back 15 s later at the next spot of the slice (2 inside and 1 near its border per type, the same for every slice), picked up by driving over, dropped on death. EXTRA_LIFE: a cut costs the trail instead of the life. BOOST: `boostFactor` 1.6 for 5 s. LANTERN: effect for 10 s, the client zooms out (D17). Spawn spots once per slice (fields: EXTRA_LIFE, hills: BOOST, forests: LANTERN), a few on slice borders. When two reach one at once, the nearer one gets it. Bots take what they drive over and use a boost when somebody is about to cut them. Not built: HILL tiles at `hillFactor` 0.85.
+As in the client draft section 4: one held at a time, expires 35 s after pickup, uncollected ones vanish after 60 s and come back 15 s later at the next spot of the slice (2 inside and 1 near its border per type, the same for every slice), picked up by driving over, dropped on death. EXTRA_LIFE: a cut or a loop around the snail costs the trail instead of the life. BOOST: `boostFactor` 1.6 for 5 s. LANTERN: effect for 10 s, the client zooms out (D17). Spawn spots once per slice (fields: EXTRA_LIFE, hills: BOOST, forests: LANTERN), a few on slice borders. When two reach one at once, the nearer one gets it. Bots take what they drive over and use a boost when somebody is about to cut them. Not built: HILL tiles at `hillFactor` 0.85.
 
 ### 8.10 Results and highscore
 
