@@ -26,12 +26,13 @@ class TarockLiveDefinition : LiveGameDefinition {
     private val specs = listOf(
         // Everybody deals equally often
         SettingSpec.choice("rounds", listOf("4", "8", "12", "16"), "8", resetsReady = true),
-        SettingSpec.choice("moveSeconds", listOf("20", "30", "60"), "30", resetsReady = true),
+        SettingSpec.choice("moveSeconds", listOf("80", "120", "240"), "120", resetsReady = true),
         SettingSpec.bool("bots", default = true, resetsReady = true),
         SettingSpec.choice("botLevel", TarockBotLevel.entries.map { it.name }, TarockBotLevel.MEDIUM.name, resetsReady = true),
         SettingSpec.bool("messyPile", default = false, resetsReady = true),
         joinRunningSetting(),
-    )
+        SettingSpec.bool(DOUBLING, default = true, resetsReady = true),
+    ) + SWITCHABLE_CONTRACTS.map { SettingSpec.bool(it.settingKey, default = true, resetsReady = true) }
 
     override fun settings(): List<SettingSpec> = specs
 
@@ -54,6 +55,10 @@ class TarockLiveDefinition : LiveGameDefinition {
                 moveMillis = (settings.getValue("moveSeconds") as String).toLong() * 1000,
                 hasMessyPile = settings.getValue("messyPile") as Boolean,
                 botLevel = TarockBotLevel.valueOf(settings.getValue("botLevel") as String),
+                rules = TarockRules(
+                    switchedOff = SWITCHABLE_CONTRACTS.filterNot { settings.getValue(it.settingKey) as Boolean }.toSet(),
+                    hasDoubling = settings.getValue(DOUBLING) as Boolean,
+                ),
             ),
             random = random,
             now = now,
@@ -61,4 +66,12 @@ class TarockLiveDefinition : LiveGameDefinition {
     }
 
     private fun hasBots(settings: Map<String, Any>): Boolean = settings.getValue("bots") as Boolean
+
+    private companion object {
+        const val DOUBLING = "doubling"
+        val SWITCHABLE_CONTRACTS = TarockContract.entries - TarockContract.RUFER
+
+        /** Part of the protocol. */
+        val TarockContract.settingKey: String get() = "contract_$name"
+    }
 }

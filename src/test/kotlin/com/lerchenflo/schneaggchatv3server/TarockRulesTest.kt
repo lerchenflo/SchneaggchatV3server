@@ -18,6 +18,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockKind
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockPhase
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockRound
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockRules
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockSeatView
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockSuit
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockTrick
@@ -126,6 +127,42 @@ class TarockRulesTest {
             assertEquals(t(4) in hand, TarockContract.QUAPILRUFER in round.possibleBids)
             assertEquals(hand.count { !it.isTarock } >= 6, TarockContract.FARBENSOLO in round.possibleBids)
         }
+    }
+
+    @Test
+    fun `games the host switched off can't be bid, the Rufer always can`() {
+        val all = TarockContract.entries - TarockContract.RUFER
+        repeat(100) { seed ->
+            val some = TarockRound.deal(Random(seed), forehand = 0, TarockRules(switchedOff = setOf(TarockContract.ZWICCOLO, TarockContract.TRISCHAKEN)))
+            assertEquals(dealt(seed).possibleBids - TarockContract.ZWICCOLO, some.possibleBids)
+            assertNull(some.bid(TarockContract.ZWICCOLO))
+            assertTrue(TarockContract.TRISCHAKEN !in some.passes(3).possibleBids)
+
+            val none = TarockRound.deal(Random(seed), forehand = 0, TarockRules(switchedOff = all.toSet()))
+            assertEquals(emptyList(), none.possibleBids)
+            assertEquals(listOf(TarockContract.RUFER), none.passes(3).possibleBids)
+        }
+    }
+
+    @Test
+    fun `without doubling nobody doubles, and negative games begin at once`() {
+        val rules = TarockRules(hasDoubling = false)
+        val bettler = TarockRound.deal(Random(1), forehand = 0, rules).withContract(TarockContract.BETTLER, 2)
+        assertEquals(TarockPhase.PLAYING to 2, bettler.phase to bettler.currentSeat)
+        var solo = TarockRound.deal(Random(1), forehand = 0, rules).withContract(TarockContract.SOLODREIER, 2)
+        repeat(solo.hands.size) {
+            assertEquals(TarockPhase.ANNOUNCING, solo.phase)
+            assertEquals(emptyList(), solo.possibleDoubles)
+            assertNull(solo.announce(emptySet(), setOf(DoubleTarget(null))))
+            solo = assertNotNull(solo.announce(emptySet(), emptySet()))
+        }
+        assertEquals(TarockPhase.PLAYING, solo.phase)
+    }
+
+    @Test
+    fun `everything said in the bidding is remembered in its order`() {
+        val round = assertNotNull(dealt().bid(TarockContract.PICCOLO)).passes(2).let { assertNotNull(it.bid(TarockContract.SOLORUFER)) }.passes(1)
+        assertEquals(listOf(1 to TarockContract.PICCOLO, 2 to null, 3 to null, 0 to TarockContract.SOLORUFER, 1 to null), round.bids.map { it.seat to it.contract })
     }
 
     // ── Whole rounds at random ──

@@ -8,7 +8,7 @@ import tools.jackson.databind.JsonNode
 object ClientFrameParser {
 
     private const val MAX_REF_LENGTH = 32
-    private const val MAX_SETTINGS = 20
+    private const val MAX_SETTINGS = 40
     private const val MAX_FEATURES = 50
 
     /** [ref] is echoed in an error this frame causes. */
