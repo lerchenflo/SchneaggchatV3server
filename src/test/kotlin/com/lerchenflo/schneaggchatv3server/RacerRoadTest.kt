@@ -1,9 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.paceFor
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
-import com.lerchenflo.schneaggchatv3server.games.live.racer.outwardsIn
-import com.lerchenflo.schneaggchatv3server.games.live.racer.sidewaysFor
-import com.lerchenflo.schneaggchatv3server.games.live.racer.HIGHEST_PACE
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RoadCurves
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TightBend
@@ -74,14 +72,13 @@ class RacerRoadTest {
     }
 
     @Test
-    fun `the wheel is enough for every car at the highest pace, and at full speed in every bend that is not called tight`() {
+    fun `the wheel is enough for every car at full speed in every bend that is not called tight`() {
         for (curves in curvy) for (road in roads(curves)) {
             val tight = tightBends(road)
             for (place in everyMeter()) {
                 val bend = road.bendAt(place)
                 for (car in CARS) {
-                    if (tight.none { it.isSharp && place in it.from..it.to }) assertTrue(abs(outwardsIn(bend, HIGHEST_PACE)) < sidewaysFor(0.9, HIGHEST_PACE, car), "$curves at $place")
-                    if (tight.none { place in it.from..it.to }) assertTrue(abs(outwardsIn(bend, car.topSpeed)) < sidewaysFor(0.7, car.topSpeed, car), "$curves at $place")
+                    if (tight.none { place in it.from..it.to }) assertTrue(paceFor(bend, car, steer = 0.75) >= car.topSpeed, "$curves at $place")
                 }
             }
         }
@@ -95,7 +92,7 @@ class RacerRoadTest {
         println("RACER sharp bends: ${sharp.map { it.size }.average()} a race (none in ${sharp.count { it.isEmpty() }} of $SEEDS)")
         for ((road, bends) in roads zip sharp) for (bend in bends) {
             assertTrue(bend.radius in 55..80)
-            for (car in CARS) assertTrue(abs(outwardsIn(1.0 / bend.radius, 90 / 3.6)) < sidewaysFor(1.0, 90 / 3.6, car), "90 km/h is slow enough")
+            for (car in CARS) assertTrue(paceFor(1.0 / bend.radius, car) > 90 / 3.6, "90 km/h is slow enough")
             for (before in 1..100) assertTrue(abs(road.bendAt(bend.from - before)) < 1 / 100.0, "no other sharp one right before ${bend.from}")
         }
         assertTrue(roads.all { road -> everyMeter().runningFold(0.0) { turned, place -> turned + road.bendAt(place) }.all { abs(it) < 1.76 } })

@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBotLevel
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerChaser
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
@@ -23,7 +24,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
-import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.bson.types.ObjectId
@@ -60,6 +60,7 @@ class RacerBalanceTest {
                     is RacerFrame.Start -> payload.drivers.forEach { modelOf[it.userId] = it.model }
                     is RacerFrame.Hit -> if (payload.isOut) outBy += payload.kind.name
                     is RacerFrame.Ram -> if (payload.isOut) outBy += "RAM"
+                    is RacerFrame.Caught -> outBy += if (payload.userId == person.toHexString()) "PERSON CAUGHT" else "CAUGHT"
                     is RacerFrame.Traffic, is RacerFrame.Changed -> if (countsBytes) bytes += Json.mapper.writeValueAsBytes(payload).size
                     else -> Unit
                 }
@@ -81,7 +82,7 @@ class RacerBalanceTest {
         val match = RacerMatch(
             context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
             RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER, rules = RaceRules(road = road)),
-            RaceRules(isPaceRising = mode == RacerMode.LAST_DRIVER, impact = CrashImpact.NORMAL, road = road), random, now = { time }, level,
+            RaceRules(impact = CrashImpact.NORMAL, road = road), random, now = { time }, level,
         )
         match.start()
         val startsAt = time + RacerMatch.LEAD_MS
@@ -89,11 +90,13 @@ class RacerBalanceTest {
         var place = -RacerMatch.ROW_LENGTH * (CARS.size / NORMAL_LANES)
         var number = 0
         val ticks = mutableListOf<Long>()
-        while (end == null && time < startsAt + 420_000) {
+        while (end == null && time < startsAt + 620_000) {
             time += 50
             val millis = time - startsAt
             if (millis > 0 && millis % 100 == 0L) {
-                val speed = maxOf(if (curves == RoadCurves.EXTREME) 55 * KMH else START_SPEED, lowestSpeed(millis, isPaceRising = mode == RacerMode.LAST_DRIVER))
+                // In front of the line that ends the race, or that would be over before the computer drivers have decided it
+                val ofTheLine = RacerChaser.on(road).let { (it.placeAt(millis) - it.placeAt(millis - 100)) * 10 }.takeIf { mode == RacerMode.LAST_DRIVER } ?: 0.0
+                val speed = maxOf(if (curves == RoadCurves.EXTREME) 55 * KMH else START_SPEED, ofTheLine).coerceAtMost(185 * KMH)
                 place += speed / 10
                 match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${laneX(2)},"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}"""))
             }

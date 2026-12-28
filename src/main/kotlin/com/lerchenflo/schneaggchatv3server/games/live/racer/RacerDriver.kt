@@ -79,12 +79,24 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** The smallest gap to every vehicle that is level with the car. */
     private val passing = HashMap<Int, Double>()
 
-    fun stateAt(millis: Long): CarState = ((millis - stateAt).coerceIn(0, LONGEST_GUESS_MS) / 1000.0).let {
-        val turn = (state.turn + state.turnSpeed * it).coerceIn(-MOST_TURN, MOST_TURN)
-        val place = state.place + state.speed * it * rules.shortcuts.gainAt(state.place, state.x)
-        val room = rules.shortcuts.roomAt(place, state.x)
-        state.copy(x = (state.x + state.sideways * it).coerceIn(room.left, room.right), place = place, turn = turn)
+    /**
+     * Where the car is at this moment, guessed from its last report and never beyond the rails.
+     * Keywords: guess, extrapolate, place, state, now, millis
+     */
+    fun stateAt(millis: Long): CarState = guess(state, (millis - stateAt).coerceIn(0, LONGEST_GUESS_MS)).let {
+        val room = rules.shortcuts.roomAt(it.place, it.x)
+        it.copy(x = it.x.coerceIn(room.left, room.right))
     }
+
+    /**
+     * Straight on, and the nose turns on as it did.
+     * Keywords: guess, extrapolate, straight, turn, state, millis
+     */
+    private fun guess(from: CarState, millis: Long): CarState =
+        generateSequence(millis) { it - GUESS_STEP_MS }.takeWhile { it > 0 }.fold(from) { before, left ->
+            val seconds = minOf(left, GUESS_STEP_MS) / 1000.0
+            before.straightOn(seconds, rules.shortcuts).let { it.copy(turn = wrapped(it.turn + it.turnSpeed * seconds)) }
+        }
 
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
 
@@ -102,9 +114,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     }
 
     val spareAhead = Spare()
-
-    /** Nobody can stand still or drive back, or a race would never end. */
-    val spareBehind = Spare()
 
     fun toldInSnapshot(millis: Long) {
         toldEpoch = epoch
@@ -159,8 +168,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** The car right before [millis]: what the phone tells with a hit is already the car after it. */
     fun stateBefore(millis: Long): CarState {
         val (state, at) = earlier.lastOrNull { it.second < millis } ?: earlier.firstOrNull() ?: (state to stateAt)
-        val seconds = (millis - at).coerceIn(0, LONGEST_GUESS_MS) / 1000.0
-        return state.copy(x = state.x + state.sideways * seconds, place = state.place + state.speed * seconds * rules.shortcuts.gainAt(state.place, state.x))
+        return guess(state, (millis - at).coerceIn(0, LONGEST_GUESS_MS))
     }
 
     fun giveWheelBack() {
@@ -173,6 +181,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      */
     fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>): DrivenInto? {
         val from = state
+        val isSpared = from.isThrownAround && millis < protectedUntil
         val steps = ((millis - stateAt) / LOOK_MS).toInt().coerceAtLeast(1)
         for (step in 1..steps) {
             val share = step.toDouble() / steps
@@ -186,7 +195,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                 }
                 val gap = gapTo(x, vehicle, at)
                 passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
-                if (vehicle.isHeadOn && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
+                if (!isSpared && vehicle.comesTowards(from, at) && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
             }
         }
         if (next.isOnWrongSide(rules.lanes) && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
@@ -223,6 +232,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private companion object {
         const val SURELY_DEADLY = 0.1
         const val LONGEST_GUESS_MS = 600L
+        const val GUESS_STEP_MS = 50L
 
         /** A hit may be told 500 ms late, and there are 12 to 20 places a second. */
         const val MOST_EARLIER = 16

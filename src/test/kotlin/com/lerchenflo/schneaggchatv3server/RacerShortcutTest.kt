@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.wheelFor
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.racer.BOOST_MS
@@ -28,7 +29,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.damageOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
-import com.lerchenflo.schneaggchatv3server.games.live.racer.wheelForBend
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.bson.types.ObjectId
@@ -183,8 +183,10 @@ class RacerShortcutTest {
                     target != null -> target.x
                     else -> wayAround(shortcut, state)
                 }
-                val across = state.sideways - state.speed * rules.shortcuts.directionAt(state.place, state.x)
-                wheelForBend(state, rules, values) + (middle - state.x - across * 0.2) / 3
+                // On the way in the middle itself goes away from the road
+                val further = (state.place + state.speed * 0.1).coerceAtMost(shortcut.to)
+                val along = if (isOnWay || state.place !in shortcut.from..shortcut.to) 0.0 else shortcut.side * (shortcut.outerEdgeAt(further) - shortcut.outerEdgeAt(state.place)) / 0.1
+                wheelFor(state, sideways = along + (middle - state.x) * 1.5, rules.shortcuts.bendAt(state.place, state.x), values)
             }
             // The way in is tight: whoever comes too fast ends at the tip beside it
             val fastest = if (state.place in shortcut.from - 200..shortcut.from + 120) entrySpeed else 45.0
@@ -195,7 +197,7 @@ class RacerShortcutTest {
             if (liesAbout != null && number % 5 == 0) send("""{"t":"hit","epoch":0,"at":$time,"kind":"TREE","id":$liesAbout}""")
             if ((time - startsAt) % 100 == 0L && hits.none { it.isOut }) {
                 val now = car.state
-                send("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${now.x},"place":${now.place},"speed":${now.speed},"sideways":${now.sideways},"steer":${car.controls.steer},"gas":${car.controls.hasGas},"brake":false,"turn":0,"turnSpeed":0}""")
+                send("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${now.x},"place":${now.place},"speed":${now.speed},"sideways":${now.sideways},"steer":${car.controls.steer},"gas":${car.controls.hasGas},"brake":false,"turn":${now.turn},"turnSpeed":${now.turnSpeed}}""")
             }
             match.tick(time)
         }

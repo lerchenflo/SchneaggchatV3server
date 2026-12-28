@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.wheelFor
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
@@ -38,7 +39,7 @@ class RacerEdgeTest {
         val hits = mutableListOf<HitKind>()
         var isOut = false
         while (car.state.place < SHORTEST_RACE && !isOut && car.time < 300_000) {
-            car.controls = Controls(steer = -0.2, hasGas = car.state.speed < kmh * KMH)
+            car.controls = Controls(wheelFor(car.state, sideways = -1.0, bend = 0.0, carOf(0)), hasGas = car.state.speed < kmh * KMH)
             val now = car.advance(car.time + 50, flow.vehicles).hits.filter { it.kind != HitKind.RAIL }
             hits += now.map { it.kind }
             isOut = now.any { it.kind == HitKind.HEAD_ON && it.strength >= 0.75 }

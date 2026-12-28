@@ -1,11 +1,11 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.paceFor
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
-import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MOST_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBot
@@ -17,7 +17,6 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerSkill
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RoadCurves
 import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
-import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
@@ -51,44 +50,12 @@ class RacerPassTest {
         }
     }
 
-    /** Along the road and back, whatever else it does. */
     @Test
-    fun `the lowest speed lets everybody brake for a hairpin`() {
-        for (seed in 1..20) {
-            val road = pass(seed, finish = null)
-            val rules = RaceRules(isPaceRising = true, road = road)
-            for (millis in listOf(0L, 60_000L, 240_000L)) {
-                val speeds = (0..5_000).map { rules.lowestAt(millis, it.toDouble()) }
-                assertTrue(speeds.all { it in MIN_SPEED..lowestSpeed(millis, isPaceRising = true) })
-                // From meter to meter, less than what the brake can do
-                speeds.zipWithNext { one, next -> assertTrue((one * one - next * next) / 2 <= 6.1, "$one $next") }
-                for (bend in road.hairpins.takeWhile { it.to < 5_000 }) assertTrue(speeds[((bend.from + bend.to) / 2).toInt()] <= 28 * KMH + 1e-9)
-            }
-        }
-    }
-
-    /** The wheel as far as it goes when the car is on the outer side of its lane. Null: it hit the rail. */
-    private fun farthestIn(speed: Double, model: Int, lanes: Int): Double? {
-        val road = pass(1, lanes)
-        val bend = road.hairpins.first()
-        val start = laneX(0)
-        val car = RacerCar(CarState(start, bend.from - 1, speed, 0.0), CARS[model], rules = RaceRules(lanes = lanes, road = road))
-        var farthest = 0.0
-        while (car.state.place < bend.to) {
-            val outside = (car.state.x + car.state.sideways * 0.15 - start) * -bend.side
-            car.controls = Controls(steer = bend.side * (outside / 0.5).coerceIn(-1.0, 1.0), hasGas = car.state.speed < speed)
-            if (car.advance(car.time + 10, emptyList()).hits.any { it.kind == HitKind.RAIL }) return null
-            farthest = maxOf(farthest, abs(car.state.x - start))
-        }
-        return farthest
-    }
-
-    @Test
-    fun `every car gets around a hairpin at the lowest speed there, and none at 60`() {
-        for (lanes in 1..MOST_LANES) for (model in CARS.indices) {
-            val most = (28..80).takeWhile { speed -> farthestIn(speed * KMH, model, lanes).let { it != null && it < 1.5 } }.lastOrNull()
-            println("RACER pass, $lanes lanes, car $model: stays in its lane up to $most km/h")
-            assertTrue(most != null && most in 28..59, "$lanes lanes, car $model: $most")
+    fun `every car gets around a hairpin slowly, and none at 65`() {
+        for (lanes in 1..MOST_LANES) for ((model, values) in CARS.withIndex()) {
+            val most = paceFor(1.0 / pass(1, lanes).hairpins.first().radius, values) / KMH
+            println("RACER pass, $lanes lanes, car $model: holds up to ${most.toInt()} km/h")
+            assertTrue(most in 30.0..64.0, "$lanes lanes, car $model: $most")
         }
     }
 
@@ -126,7 +93,8 @@ class RacerPassTest {
         val road = pass(3)
         val bend = road.hairpins.first()
         val car = RacerCar(CarState(0.0, bend.from, 60 * KMH, 0.0), CARS[0], rules = RaceRules(road = road))
-        while (car.state.place < bend.to - 5) car.advance(car.time + 10, emptyList())
+        car.controls = Controls(hasGas = true)
+        car.advance(4_000, emptyList())
         assertEquals(-bend.side.toDouble(), sign(car.state.x))
         assertTrue(abs(car.state.x) > railX(3) - 2, "${car.state.x}")
     }

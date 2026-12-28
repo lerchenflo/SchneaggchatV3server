@@ -3,14 +3,14 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    /** [road] and [curves] make the same [RacerRoad] on every phone. */
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves) : RacerFrame("start")
+    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest. [chaser]: only for LAST_DRIVER. */
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long, val chaser: RacerChaser?) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
     data class Changed(val vehicles: List<Vehicle>) : RacerFrame("changed")
 
-    /** [turn] and [turnSpeed] as in [Turning], 0 for a car that doesn't slide. */
+    /** All as in [CarState]. */
     data class Driven(
         val userId: String,
         val at: Long,
@@ -55,7 +55,11 @@ sealed class RacerFrame(val t: String) {
 
     data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double, val turn: Double, val turnSpeed: Double) : RacerFrame("corrected")
 
-    data class Finished(val userId: String, val at: Long, val place: Int) : RacerFrame("finished")
+    /** [endsAt] is sooner from the first one on. */
+    data class Finished(val userId: String, val at: Long, val place: Int, val endsAt: Long) : RacerFrame("finished")
+
+    /** By the [RacerChaser], and out. */
+    data class Caught(val userId: String, val at: Long) : RacerFrame("caught")
 
     data class Car(val userId: String, val model: Int, val paint: Int) : RacerFrame("car")
 
@@ -68,6 +72,7 @@ sealed class RacerFrame(val t: String) {
         val vehicles: List<Vehicle>,
         val epoch: Int,
         val road: Long, val curves: RoadCurves,
+        val endsAt: Long, val chaser: RacerChaser?,
     ) : RacerFrame("snapshot")
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")

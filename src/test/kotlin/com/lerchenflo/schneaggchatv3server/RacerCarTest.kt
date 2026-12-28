@@ -16,9 +16,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_CHANGE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LaneChange
 import com.lerchenflo.schneaggchatv3server.games.live.racer.QUICK_LANE_CHANGE_MS
-import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
-import com.lerchenflo.schneaggchatv3server.games.live.racer.lowestSpeed
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
@@ -53,21 +51,11 @@ class RacerCarTest {
         car.advance(car.time + 50, emptyList())
         car.controls = Controls()
         car.putTo(CarState(laneX(0), 500.0, 100 * KMH, sideways = 4.0), at = 2_500)
-        assertEquals(CarState(laneX(0), 500.0, 100 * KMH, sideways = 0.0), car.state)
+        assertEquals(CarState(laneX(0), 500.0, 100 * KMH, sideways = 4.0), car.state)
         assertEquals(2_500, car.time)
         assertEquals(Triple(fill, spin, protection), Triple(car.boostFill, car.spinUntil, car.protectedUntil))
         car.advance(2_600, emptyList())
-        assertEquals(laneX(0), car.state.x, 0.001)
-    }
-
-    @Test
-    fun `without a line the lowest speed rises, the same for everybody`() {
-        assertEquals(listOf(20, 90, 160, 160, 160), listOf(0L, 2L, 4L, 6L, 9L).map { (lowestSpeed(it * 60_000, isPaceRising = true) / KMH).roundToInt() })
-        assertEquals(MIN_SPEED, lowestSpeed(240_000, isPaceRising = false))
-        val car = RacerCar(CarState(laneX(1), 0.0, MIN_SPEED, 0.0), estate, startAt = 0, RaceRules(isPaceRising = true))
-        car.controls = Controls(hasBrake = true)
-        car.advance(120_000, emptyList())
-        assertEquals(90.0, car.state.speed / KMH, 0.1)
+        assertEquals(laneX(0), car.state.x, 0.6)
     }
 
     private val estate = carOf(2)
@@ -88,7 +76,7 @@ class RacerCarTest {
     }
 
     @Test
-    fun `the gas is strong at first and slow near the top, and nobody gets below the lowest speed`() {
+    fun `the gas is strong at first and slow near the top, and the brake stops the car`() {
         val car = car()
         car.controls = Controls(hasGas = true)
         val toHalf = car.secondsUntil { it.speed >= 160 * KMH }
@@ -102,8 +90,7 @@ class RacerCarTest {
         val braked = car.secondsUntil { it.speed <= START_SPEED }
         println("RACER from the top to 80 in $braked s")
         assertTrue(braked in 2.5..5.0, "the brake wins over the gas")
-        car.advance(car.time + 3_000, emptyList())
-        assertEquals(MIN_SPEED, car.state.speed)
+        assertEquals(0.0, car.secondsUntil { it.speed <= 0.0 }.let { car.state.speed })
     }
 
     @Test
@@ -134,17 +121,18 @@ class RacerCarTest {
         val car = car(speed = 150 * KMH)
         val hit = car.advance(20_000, listOf(vehicle(60.0, kind = VehicleKind.VAN)))
         assertEquals(listOf(HitKind.REAR), hit.hits.map { it.kind }, "nobody hits the same van twice while driving through it")
-        assertEquals(MIN_SPEED, car.state.speed)
+        assertTrue(car.state.speed < 60 * KMH)
     }
 
     @Test
     fun `the protection after a hit does not help against oncoming cars`() {
-        val car = car(x = 0.0, speed = 150 * KMH)
+        val car = car(x = laneX(0), speed = 150 * KMH)
         val own = vehicle(20.0, lane = 0)
         val oncoming = vehicle(100.0, lane = 0, isOncoming = true).copy(id = 8)
-        car.controls = Controls(steer = -0.2)
-        val kinds = car.advance(6_000, listOf(own, oncoming)).hits.map { it.kind }
-        assertEquals(HitKind.HEAD_ON, kinds.last(), "$kinds")
+        assertEquals(listOf(HitKind.REAR), car.advance(1_000, listOf(own)).hits.map { it.kind })
+        assertTrue(car.isProtected(car.time))
+        car.putTo(CarState(laneX(0, isOncoming = true), 40.0, 100 * KMH, 0.0), car.time)
+        assertEquals(listOf(HitKind.HEAD_ON), car.advance(car.time + 1_000, listOf(oncoming)).hits.map { it.kind })
     }
 
     @Test

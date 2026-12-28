@@ -592,8 +592,8 @@ class RacerFlow(
         }
         // A little slower than the driver, so that the gap grows again
         val carsAhead = if (vehicle.isOncoming) emptyList() else cars.filter { car ->
-            car.state.place > place && overlap(car.state.x - vehicle.xAt(millis), CAR_WIDTH, vehicle.kind.width) > -0.3
-        }.map { car -> InFront(speed = car.state.speed - 1, room = car.state.place - place - (car.length + vehicle.kind.length) / 2 - KEPT_GAP, least = 0.0) }
+            car.state.place > place && overlap(car.state.x - vehicle.xAt(millis), extentOf(CAR_WIDTH, car.length, car.state.turn), vehicle.kind.width) > -0.3
+        }.map { car -> InFront(speed = (car.state.speed - 1).coerceAtLeast(0.0), room = car.state.place - place - (car.length + vehicle.kind.length) / 2 - KEPT_GAP, least = 0.0) }
         val ahead = vehiclesAhead + carsAhead
         // In steps, so that not every moment of braking is a message
         val slowestVehicle = ahead.filter { it.speed < vehicle.speed && vehicle.speed > it.most + if (it.room > 0) BRAKE_STEP else 0.0 }.minOfOrNull { maxOf(it.speed, it.most - BRAKE_STEP, it.least) }

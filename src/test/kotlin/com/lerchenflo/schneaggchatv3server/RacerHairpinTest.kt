@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.railDamageOf
+import com.lerchenflo.schneaggchatv3server.games.live.racer.speedIntoRail
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
@@ -8,9 +10,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.CarValues
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
-import com.lerchenflo.schneaggchatv3server.games.live.racer.hairpinDamageOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
-import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MOST_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
@@ -21,9 +21,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
-import com.lerchenflo.schneaggchatv3server.games.live.racer.outwardsIn
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
-import com.lerchenflo.schneaggchatv3server.games.live.racer.sidewaysFor
 import org.junit.jupiter.api.Test
 import kotlin.math.PI
 import kotlin.math.abs
@@ -113,29 +111,26 @@ class RacerHairpinTest {
     private class Trip(val seconds: Double, val bendsWithRail: Int, val bends: Int, val slowest: Double, val damage: Int)
 
     /** Alone up the pass. [slowsTo] in km/h for every hairpin, looks [seesLate] ticks late and turns the wheel [misjudges] times as far as needed. */
-    private fun drive(road: RacerRoad, lanes: Int, values: CarValues, slowsTo: Double?, misjudges: Double, isPaceRising: Boolean = false): Trip {
-        val rules = RaceRules(isPaceRising, lanes = lanes, road = road)
+    private fun drive(road: RacerRoad, lanes: Int, values: CarValues, slowsTo: Double?, misjudges: Double): Trip {
+        val rules = RaceRules(lanes = lanes, road = road)
         val lane = laneX(0)
         val car = RacerCar(CarState(lane, 0.0, START_SPEED, 0.0), values, rules = rules)
-        val seen = ArrayDeque<CarState>()
+        val player = NormalPlayer(rules, values, lane, misjudges, looksAhead = 0)
         val railAt = mutableListOf<Double>()
         var slowest = Double.MAX_VALUE
         var damage = 0
         while (car.state.place < FINISH && car.time < 1_200_000) {
-            seen += car.state
-            val state = if (seen.size > REACTION_TICKS) seen.removeFirst() else seen.first()
-            val off = state.x + state.sideways * 0.3 - lane
+            val state = car.state
             val wanted = (slowsTo ?: 999.0) * KMH
             // Brakes so that it is slow enough where the hairpin begins, and stays so until its end
             val room = road.nextTightBend(state.place, 400.0)?.let { it.from - state.place - 8 - state.speed * LOOKS_AHEAD }
             val isInside = road.hairpins.any { state.place in it.from..it.to }
             val isTooFast = state.speed > wanted && (isInside || room != null && state.speed * state.speed - wanted * wanted > 2 * BRAKES_WITH * room)
-            val forBend = -outwardsIn(road.bendAt(car.state.place - car.state.speed * 0.15), car.state.speed) / sidewaysFor(1.0, car.state.speed, values) * misjudges
-            car.controls = Controls((forBend - off * 0.25).coerceIn(-1.0, 1.0), hasGas = !isTooFast && !(isInside && state.speed > wanted - 1), hasBrake = isTooFast)
+            car.controls = Controls(player.decide(state).steer, hasGas = !isTooFast && !(isInside && state.speed > wanted - 1), hasBrake = isTooFast)
             val before = car.state
             if (car.advance(car.time + 50, emptyList()).hits.any { it.kind == HitKind.RAIL }) {
                 railAt += car.state.place
-                if (isInside) damage += hairpinDamageOf(before.speed, CrashImpact.SOFT)
+                if (isInside) damage += railDamageOf(speedIntoRail(before, values, rules.shortcuts), CrashImpact.SOFT)
             }
             if (isInside) slowest = minOf(slowest, car.state.speed)
         }
@@ -159,20 +154,6 @@ class RacerHairpinTest {
             if (brave.any { it.damage > values.health / 2 }) wrong += "$lanes lanes, car $index: 38 km/h costs too much"
         }
         assertEquals(emptyList(), wrong)
-    }
-
-    @Test
-    fun `the lowest speed is slow enough for every hairpin, also when the pace rises`() {
-        for (values in CARS) for (lanes in 1..MOST_LANES) {
-            val radius = roads(lanes).first().hairpins.first().radius
-            assertTrue(abs(outwardsIn(1.0 / radius, MIN_SPEED)) < sidewaysFor(0.9, MIN_SPEED, values), "$lanes")
-        }
-        for (road in roads(3, finish = null).take(5)) {
-            val rules = RaceRules(isPaceRising = true, lanes = 3, road = road)
-            for (bend in road.hairpins.take(100)) assertTrue(rules.lowestAt(3_600_000, (bend.from + bend.to) / 2) <= 28 * KMH + 1e-9)
-            val trip = drive(road, 3, carOf(2), slowsTo = 28.0, misjudges = 1.0, isPaceRising = true)
-            assertTrue(trip.bendsWithRail <= 2, "${trip.bendsWithRail}")
-        }
     }
 
     @Test

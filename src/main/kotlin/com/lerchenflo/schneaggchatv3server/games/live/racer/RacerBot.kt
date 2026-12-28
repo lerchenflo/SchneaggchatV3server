@@ -57,24 +57,15 @@ class RacerSkill(
 class Prey(val car: CarOnRoad, val isCalm: Boolean)
 
 /**
+ * Along the road and nothing else, for somebody whose phone is silent. The road does not do that by itself.
+ * Keywords: steer, road, along, silent, straight, autopilot
+ */
+internal fun alongRoad(car: CarState, rules: RaceRules, values: CarValues) = Controls(steer = wheelFor(car, sideways = 0.0, rules.shortcuts.bendAt(car.place, car.x), values))
+
+/**
  * A computer driver: looks for the lane with the most room and goes around the other drivers. Lanes as in a [Vehicle], and
  * [WRONG_SIDE] is the one next to the middle on the other side.
  */
-private const val BEND_AHEAD_SECONDS = 0.1
-
-/** Of the speed at which a car already drifts to the outside of a bend, this share is steered back too. */
-private const val DRIFT_BACK = 0.5
-
-/** How far the wheel has to be turned so that the car stays where it is across its lane, also on the way into a shortcut and back. Nothing does that by itself. */
-internal fun wheelForBend(car: CarState, rules: RaceRules, values: CarValues): Double {
-    val ahead = car.speed * BEND_AHEAD_SECONDS
-    val direction = rules.shortcuts.directionAt(car.place, car.x)
-    val turnsAway = rules.shortcuts.directionAt(car.place + ahead, car.x + car.sideways * BEND_AHEAD_SECONDS) - direction
-    val outwards = outwardsIn(rules.shortcuts.bendAt(car.place, car.x) + turnsAway / ahead, car.speed)
-    val drift = (car.sideways - car.speed * direction).takeIf { it * outwards > 0 } ?: 0.0
-    return -(outwards + drift * DRIFT_BACK) / sidewaysFor(1.0, car.speed, values)
-}
-
 class RacerBot(private val skill: RacerSkill, private val random: Random, private val values: CarValues, private val rules: RaceRules = RaceRules()) {
     private val lanes = rules.lanes
     private val emergencyLane = RacerJams.emergencyLaneX(lanes)
@@ -86,6 +77,11 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private val slow = if (isPass) SLOW_ON_PASS else START_SPEED
     private val underwaySpeed = if (isPass) UNDERWAY_ON_PASS else START_SPEED
     private val topSpeed = values.topSpeed * skill.pace
+
+    /** The traffic itself brakes for a hairpin, so on a pass it needs more room and looks away less. */
+    private val brakeSeconds = skill.brakeSeconds + if (isPass) MORE_ROOM_ON_PASS else MORE_ROOM
+    private val distraction = skill.distraction * if (isPass) DISTRACTION_ON_PASS else 1.0
+
     /** A vehicle, or another driver as one. */
     private class InTheWay(val vehicle: Vehicle, val length: Double)
 
@@ -99,6 +95,10 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private var blindUntil = 0L
     private var distractedUntil = 0L
     private var slidesSince: Long? = null
+
+    /** Turned across the road or around by a hit. */
+    private var standsSince: Long? = null
+    private var backsUntil = 0L
 
     private var ramsUntil = 0L
     private var ramSide = 0.0
@@ -119,6 +119,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         }
         if (car.isSliding) return catch(millis, car)
         slidesSince = null
+        if (abs(car.turn) > TURNED_AROUND || millis < backsUntil) return comeBack(millis, car)
+        if (standsTooLong(millis, car, STANDS_IN_TRAFFIC_MS)) return comeBack(millis, car)
         if (!car.isOnRoad(lanes)) return alongShortcut(car)
         if (millis < distractedUntil) {
             val straightOn = Controls(hasGas = car.speed < topSpeed)
@@ -145,19 +147,60 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         return Controls(steer, hasGas = !brakes && !isClose && car.speed < wanted, hasBrake = brakes || isTooFast)
     }
 
-    /** Slow enough for every bend that it can't wait to brake for. */
+    /**
+     * Slow enough for every bend that it can't wait to brake for.
+     * Keywords: brake, bend, hairpin, speed, limit, ahead
+     */
     private fun slowerForBends(car: CarState, controls: Controls, brake: Double = BEND_BRAKE): Controls {
         val farthest = (car.speed * car.speed / (2 * brake)).toInt()
         val isTooFast = (0..farthest step bendStep).any { metres ->
             val speed = sqrt((car.speed * car.speed - 2 * brake * metres).coerceAtLeast(0.0))
-            abs(outwardsIn(rules.road.bendAt(car.place + metres), speed)) > sidewaysFor(BEND_STEER, speed, values)
+            abs(rules.road.bendAt(car.place + metres)) * speed > turnRateFor(BEND_STEER, speed, values)
         }
         return if (isTooFast) controls.copy(hasGas = false, hasBrake = true) else controls
     }
 
-    /** Turns the wheel as far as the bend needs it, on top of everything else. */
+    /**
+     * What it steers to across the road becomes a turn of the wheel, with what the bend needs.
+     * Keywords: steer, wheel, bend, lane, sideways
+     */
     private fun withBend(car: CarState, controls: Controls): Controls =
-        controls.copy(steer = (controls.steer + wheelForBend(car, rules, values)).coerceIn(-1.0, 1.0))
+        controls.copy(steer = wheelFor(car, sidewaysFor(controls.steer, abs(car.speed), values), rules.shortcuts.bendAt(car.place, car.x), values))
+
+    /**
+     * Nobody turns around on purpose. Slowly back into the direction of the race, with the reverse gear when something is in the way.
+     * Keywords: turn, around, back, reverse, stuck, wrong way
+     */
+    private fun comeBack(millis: Long, car: CarState): Controls {
+        val room = rules.shortcuts.roomAt(car.place, car.x)
+        // Around over the side with more room
+        val around = sideOf(car.x, (room.left + room.right) / 2) * sideOf(car.forward, 0.0)
+        val wheel = if (abs(car.turn) > POINTS_BACK) Controls(steer = around) else alongRoad(car, rules, values)
+        if (millis < backsUntil) return wheel.copy(hasBrake = true)
+        if (standsTooLong(millis, car, STANDS_LONG_MS, isStuck = isAtRail(car, room))) return wheel.copy(hasBrake = true)
+        return wheel.copy(hasGas = car.forward < TURNING_SPEED, hasBrake = car.forward > TURNING_SPEED + 3)
+    }
+
+    /**
+     * Whether the car stands for [longest] milliseconds by now, then it has to go backwards for a while: from a standstill nobody gets around what is right
+     * in front. [isStuck]: moving a bit doesn't count.
+     * Keywords: stand, stuck, wait, reverse, back, blocked
+     */
+    private fun standsTooLong(millis: Long, car: CarState, longest: Long, isStuck: Boolean = false): Boolean {
+        if (abs(car.forward) > 1 && !isStuck) standsSince = null
+        else if (millis - (standsSince ?: millis.also { standsSince = it }) > longest) {
+            standsSince = null
+            backsUntil = millis + BACKS_MS
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Whether the car could touch a rail while it turns.
+     * Keywords: rail, edge, near, room, stuck
+     */
+    private fun isAtRail(car: CarState, room: RoomAcross): Boolean = minOf(car.x - room.left, room.right - car.x) < values.length / 2 + 0.3
 
     /** Takes none by itself, but may get the wheel of somebody who is on one: in the middle and slowly, whatever is in the way. */
     private fun alongShortcut(car: CarState): Controls {
@@ -168,10 +211,13 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         return withBend(car, Controls(steer, hasGas = car.speed < SHORTCUT_SPEED))
     }
 
-    /** Steers against the slide as soon as the driver has understood it. */
+    /**
+     * Steers against the slide as soon as the driver has understood it.
+     * Keywords: slide, catch, countersteer, reaction, spin
+     */
     private fun catch(millis: Long, car: CarState): Controls {
         val since = slidesSince ?: millis.also { slidesSince = it }
-        return Controls(steer = if (millis - since < skill.reactionMillis) 0.0 else -sideOf(car.turn, 0.0))
+        return Controls(steer = if (millis - since < skill.reactionMillis) 0.0 else -sideOf(car.offCourse, 0.0))
     }
 
     /** Along the emergency lane, slower than on a free road. Null: there is no jam ahead, or no way into the emergency lane. */
@@ -188,7 +234,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
             val closing = (car.speed - speed).coerceAtLeast(0.0)
             place - car.place - values.length / 2 < closing * closing / (2 * BRAKE_FORCE) + closing * CHANGE_SECONDS + BESIDE_ROOM
         }
-        val hasToWait = !isLinedUp && next < car.speed * JAM_SECONDS
+        // Not to a standstill: only a car that rolls gets into the emergency lane
+        val hasToWait = !isLinedUp && next < car.speed * JAM_SECONDS && car.speed > LINES_UP_AT
         lane = 0
         return Controls((off / STEER_ROOM).coerceIn(-1.0, 1.0), hasGas = !isBlocked && !hasToWait && car.speed < topSpeed * JAM_PACE, hasBrake = isBlocked || hasToWait)
     }
@@ -205,7 +252,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     // ── Lanes ──
 
     private fun look(millis: Long, car: CarState, inTheWay: List<InTheWay>, prey: CarState?) {
-        if (random.chance(skill.distraction)) distractedUntil = millis + random.nextLong(DISTRACTED_LEAST_MS, DISTRACTED_MOST_MS)
+        if (random.chance(distraction)) distractedUntil = millis + random.nextLong(DISTRACTED_LEAST_MS, DISTRACTED_MOST_MS)
         if (millis < distractedUntil) return
         if (random.chance(skill.carelessness)) blindUntil = millis + random.nextLong(BLIND_LEAST_MS, BLIND_MOST_MS)
         // Whoever is as slow as the one in front would never want to get past
@@ -228,18 +275,25 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         if (random.chance(skill.mistakes)) lane = reachable.filter { it >= 0 }.randomOrNull(random) ?: lane
         // As slow as the others around it, it falls back behind whoever is between it and a better lane
         val best = seconds.keys.filter { it >= 0 || dares && lanes > 1 }.maxBy(::worth)
-        val fallsBack = prey == null && car.speed < slow && best !in reachable && worth(best) > worth(own) + WORTH_FALLING_BACK
+        val fallsBack = prey == null && car.speed in SLOWEST_FALLING_BACK..slow && best !in reachable && worth(best) > worth(own) + WORTH_FALLING_BACK
         isHeldUp = own != WRONG_SIDE && free(own) < FLASH_SECONDS
-        // With a single lane it is as slow as the others after braking, and would never get past them
-        brakes = fallsBack || !(lanes == 1 && own == WRONG_SIDE) && minOf(freeNow(own), freeNow(lane).coerceAtLeast(if (lane == own) 0.0 else CHANGE_SECONDS)) < skill.brakeSeconds
-        isClose = roomAhead(own, millis, car, inTheWay) < KEPT_GAP
+        // Whoever brakes there needs longer to get past, and somebody comes towards it
+        val isPullingOut = lanes == 1 && lane == WRONG_SIDE
+        val isTooClose = when {
+            // With a single lane it is as slow as the others after braking, and would never get past them
+            lanes == 1 && own == WRONG_SIDE -> false
+            isPullingOut -> freeNow(own) < skill.brakeSeconds
+            else -> lanesTouched(car).minOf(::freeNow) < brakeSeconds
+        }
+        brakes = fallsBack || isTooClose
+        isClose = !isPullingOut && roomAhead(own, millis, car, inTheWay) < KEPT_GAP
     }
 
     private fun isHairpinNear(car: CarState): Boolean = rules.road.hairpins.any { it.to > car.place && it.from < car.place + ROOM_BEFORE_HAIRPIN }
 
     /** Along the next one in the only lane and back in front of it. */
     private fun secondsToPass(millis: Long, car: CarState, inTheWay: List<InTheWay>): Double {
-        val next = inTheWay.filter { !it.vehicle.isHeadOn && 0 in it.vehicle.roadLanes(millis) && it.vehicle.placeAt(millis) > car.place }.minByOrNull { it.vehicle.placeAt(millis) } ?: return 0.0
+        val next = inTheWay.filter { !it.vehicle.comesTowards(car, millis) && 0 in it.vehicle.roadLanes(millis) && it.vehicle.placeAt(millis) > car.place }.minByOrNull { it.vehicle.placeAt(millis) } ?: return 0.0
         val way = next.vehicle.placeAt(millis) - car.place + (values.length + next.length) / 2 + BESIDE_ROOM
         val faster = car.speed - next.vehicle.velocityAt(millis)
         val seconds = (sqrt((faster * faster + 2 * PASSING_FORCE * way).coerceAtLeast(0.0)) - faster) / PASSING_FORCE
@@ -253,7 +307,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         val closing = car.speed - it.vehicle.velocityAt(millis)
         when {
             lane !in it.vehicle.roadLanes(millis) || room < -values.length || closing <= 0 -> null
-            it.vehicle.isHeadOn -> if (millis < blindUntil) null else room / closing - ONCOMING_RESERVE
+            it.vehicle.comesTowards(car, millis) -> if (millis < blindUntil) null else room / closing - ONCOMING_RESERVE
             room < skill.sight -> room / closing - closing / (2 * BRAKE_FORCE)
             else -> null
         }
@@ -266,15 +320,22 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     /** Also of somebody who comes up from behind. */
     private fun isFreeBeside(lane: Int, millis: Long, car: CarState, inTheWay: List<InTheWay>): Boolean = inTheWay.none {
         val ahead = it.vehicle.placeAt(millis) - car.place
-        val closing = (car.speed - it.vehicle.velocityAt(millis)) * if (ahead < 0 && !it.vehicle.isHeadOn) -1 else 1
+        val closing = (car.speed - it.vehicle.velocityAt(millis)) * if (ahead < 0 && !it.vehicle.comesTowards(car, millis)) -1 else 1
         lane in it.vehicle.roadLanes(millis) && abs(ahead) - (values.length + it.length) / 2 < maxOf(BESIDE_ROOM, closing * CHANGE_SECONDS)
     }
 
     private fun Vehicle.roadLanes(millis: Long): List<Int> = when {
-        lanes == 1 && isQueued && (aside?.metresAt(millis) ?: 0.0) > OUT_OF_THE_WAY -> emptyList()
+        lanes == 1 && isQueued && (aside?.metresAt(millis) ?: 0.0) > OUT_OF_THE_WAY && gapTo(if (isOncoming) -emergencyLane else emergencyLane, this, millis) > ROOM_TO_GET_PAST -> emptyList()
         slide == null -> lanesFrom(millis).map { if (isOncoming) WRONG_SIDE - it else it }
         else -> (WRONG_SIDE until lanes).filter { overlap(laneX(0) + it * LANE_WIDTH - xAt(millis), CAR_WIDTH, widthAt(millis)) > 0 }
     }
+
+    /**
+     * The lane the car is in, and the ones of the own side it is partly in: between two lanes it can run into somebody in both.
+     * Keywords: lanes, between, overlap, change, width
+     */
+    private fun lanesTouched(car: CarState): List<Int> =
+        (0 until lanes).filter { overlap(laneX(0) + it * LANE_WIDTH - car.x, CAR_WIDTH, car.widthOf(values)) > TOUCHES_LANE } + laneOf(car.x)
 
     private fun laneOf(x: Double): Int = floor(x / LANE_WIDTH).toInt().coerceIn(WRONG_SIDE, lanes - 1)
 
@@ -299,7 +360,18 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
 
     private companion object {
         const val WRONG_SIDE = -1
+
+        /** In radians. Less than that it just steers back. */
+        const val TURNED_AROUND = 0.8
+        const val POINTS_BACK = 2.2
+        const val TURNING_SPEED = 16 * KMH
+        const val STANDS_LONG_MS = 700L
+        const val STANDS_IN_TRAFFIC_MS = 1_500L
+        const val BACKS_MS = 2_300L
         const val WRONG_SIDE_COST = 1.0
+
+        /** Whoever makes room for a better lane still rolls on. */
+        const val SLOWEST_FALLING_BACK = 20 * KMH
 
         /** To get back to the own side in time. */
         const val ONCOMING_RESERVE = 1.6
@@ -343,18 +415,24 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val JAM_SIGHT = 190.0
         const val JAM_BESIDE = 9.0
         const val JAM_LINED_UP = 0.5
-        const val JAM_SECONDS = 1.5
+        const val JAM_SECONDS = 2.2
+        const val LINES_UP_AT = 25 * KMH
         const val JAM_PACE = 0.8
 
-        const val STEER_ROOM = 1.6
+        const val STEER_ROOM = 3.2
+        const val TOUCHES_LANE = 0.3
+        const val MORE_ROOM = 0.2
+        const val MORE_ROOM_ON_PASS = 0.6
+        const val DISTRACTION_ON_PASS = 0.4
 
         /** With a single lane. */
         const val OUT_OF_THE_WAY = 1.0
+        const val ROOM_TO_GET_PAST = 0.1
         const val PASSING_FORCE = 5.0
-        const val PASSING_RESERVE = 1.25
+        const val PASSING_RESERVE = 1.5
         const val LANE_COST = 0.4
-        const val CALM_SECONDS = 1.9
-        const val CHANGE_SECONDS = 0.7
+        const val CALM_SECONDS = 2.2
+        const val CHANGE_SECONDS = 1.0
         const val KEPT_GAP = 6.0
         const val WORTH_FALLING_BACK = 2.0
         const val CLOSE_FASTER = 1.0

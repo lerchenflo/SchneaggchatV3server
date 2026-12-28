@@ -20,11 +20,13 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.leanOnEachOther
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.sideOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.sidewaysFor
+import com.lerchenflo.schneaggchatv3server.games.live.racer.wheelFor
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,14 +36,23 @@ class RacerLeanTest {
     private val estate = carOf(2)
     private val speed = 40.0
 
+    private companion object {
+        const val MOST_SHOVED = 2.0
+    }
+
     private val rail = railX(NORMAL_LANES) - CAR_WIDTH / 2
 
-    private fun car(x: Double, steer: Double, sideways: Double = 0.0, place: Double = 0.0) = LeaningCar(CarState(x, place, speed, sideways), Controls(steer), estate)
+    private fun car(x: Double, steer: Double, sideways: Double = 0.0, place: Double = 0.0) = LeaningCar(CarState(x, place, speed, sideways, turn = asin(wantedBy(steer) / speed)), estate)
 
     private fun lean(own: LeaningCar, other: LeaningCar) = leanOnEachOther(listOf(own, other), listOf(own to other), seconds = 0.05).getValue(own)
 
-    private class Racer(x: Double, steer: Double, val model: Int = 2) {
-        val car = RacerCar(CarState(x, 0.0, 40.0, 0.0), carOf(model)).also { it.controls = Controls(steer) }
+    private class Racer(x: Double, private val steer: Double, val model: Int = 2) {
+        val car = RacerCar(CarState(x, 0.0, 40.0, 0.0), carOf(model))
+
+        /** Points where it wants to go, however it is pushed. */
+        fun steer() {
+            car.controls = Controls(wheelFor(car.state, sidewaysFor(steer, 40.0, carOf(model)), bend = 0.0, carOf(model)), hasGas = car.state.speed < 40)
+        }
         val x: Double get() = car.state.x
         val sideways: Double get() = car.state.sideways
     }
@@ -50,8 +61,9 @@ class RacerLeanTest {
     private fun drive(vararg racers: Racer, ticks: Int = 40, look: () -> Unit = {}): List<Int> {
         val hits = IntArray(racers.size)
         for (tick in 1..ticks) {
+            racers.forEach { it.steer() }
             racers.forEachIndexed { index, it -> hits[index] += it.car.advance(tick * 50L, emptyList()).hits.count { hit -> hit.kind == HitKind.RAIL } }
-            val cars = racers.map { LeaningCar(it.car.state, it.car.controls, carOf(it.model), isBlockedLeft = it.x <= -rail + 0.05, isBlockedRight = it.x >= rail - 0.05) }
+            val cars = racers.map { LeaningCar(it.car.state, carOf(it.model), isBlockedLeft = it.x <= -rail + 0.05, isBlockedRight = it.x >= rail - 0.05) }
             val pushes = leanOnEachOther(cars, cars.zipWithNext(), seconds = 0.05)
             racers.forEachIndexed { index, it -> it.car.pushed(pushes.getValue(cars[index]), 0.0) }
             look()
@@ -65,24 +77,27 @@ class RacerLeanTest {
     fun `both go the same way, nearer to that of the heavier car, and never turn back`() {
         // An estate against another one, the heavy van and the light tractor
         for (model in listOf(2, 5, 6)) {
-            val (pushing, pushed) = Racer(-6.0, 0.6) to Racer(-6.0 + CAR_WIDTH, 0.0, model)
-            val speeds = mutableListOf<Double>()
-            drive(pushing, pushed) { speeds += pushed.sideways }
-            val shared = wantedBy(0.6) * estate.weight / (estate.weight + carOf(model).weight)
-            assertEquals(shared, pushed.sideways, 0.5, "$model")
-            assertEquals(pushing.sideways, pushed.sideways, 0.4, "$model")
-            assertTrue(speeds.zipWithNext().all { (one, next) -> next > one - 0.05 }, "$speeds")
+            val (pushing, pushed) = Racer(-6.0, 0.5) to Racer(-6.0 + CAR_WIDTH, 0.0, model)
+            val places = mutableListOf<Pair<Double, Double>>()
+            drive(pushing, pushed) { places += pushing.x to pushed.x }
+            val shared = minOf(MOST_SHOVED, wantedBy(0.5) * estate.weight / (estate.weight + carOf(model).weight))
+            assertEquals(shared, sidewaysOf(places.map { it.second }), 0.5, "$model")
+            assertEquals(sidewaysOf(places.map { it.first }), sidewaysOf(places.map { it.second }), 0.4, "$model")
+            assertTrue(places.map { it.second }.zipWithNext().all { (one, next) -> next > one - 0.01 }, "$places")
             assertTrue(CAR_WIDTH - (pushed.x - pushing.x) in 0.0..0.5, "$model")
         }
     }
 
+    /** In the last second, from tick to tick a push fades and comes again. */
+    private fun sidewaysOf(places: List<Double>): Double = places.last() - places[places.size - 21]
+
     @Test
     fun `pushed into a third car all three go the same way`() {
         val racers = listOf(Racer(-6.0, 1.0), Racer(-6.0 + CAR_WIDTH, 0.0), Racer(-6.0 + 2 * CAR_WIDTH, 0.0))
-        drive(*racers.toTypedArray())
-        val speeds = racers.map { it.sideways }
-        assertEquals(wantedBy(1.0) / 3, speeds.average(), 0.5, "$speeds")
-        assertTrue(speeds.max() - speeds.min() < 0.6, "$speeds")
+        val places = racers.map { mutableListOf<Double>() }
+        drive(*racers.toTypedArray()) { racers.zip(places) { racer, its -> its += racer.x } }
+        val speeds = places.map(::sidewaysOf)
+        assertTrue(speeds.all { it > 0.8 } && speeds.max() - speeds.min() < 0.6, "$speeds")
         assertTrue(racers.zipWithNext().all { (one, next) -> next.x - one.x > CAR_WIDTH - 0.6 }, "${racers.map { it.x }}")
     }
 
@@ -171,23 +186,22 @@ class RacerLeanTest {
         while (time < startsAt + 9_000 && hits == 0) {
             time += 50
             val millis = time - startsAt
-            val now = told?.let { CarState(it.x + it.sideways * (time - it.at) / 1000, it.place + it.speed * (time - it.at) / 1000, it.speed, it.sideways) } ?: CarState(theirs.x, theirs.place + theirs.speed * millis / 1000, theirs.speed, 0.0)
+            val now = told?.let { CarState(it.x + it.sideways * (time - it.at) / 1000, it.place + it.speed * (time - it.at) / 1000, it.speed, it.sideways, it.turn) } ?: CarState(theirs.x, theirs.place + theirs.speed * millis / 1000, theirs.speed, 0.0)
             // Somebody silent rolls on alone, and falls back a bit until the server drives
             val isLevel = abs(now.place - car.state.place - car.state.speed * 0.05) < 1.5 && (told != null || !isSilent)
-            car.controls = Controls(if (isLevel) side * steer else 0.0)
+            car.controls = Controls(wheelFor(car.state, sidewaysFor(if (isLevel) side * steer else 0.0, car.state.speed, values), bend = 0.0, values))
             car.advance(millis, emptyList())
             // It wants to be level with the other one
             car.pushed(0.0, now.speed - car.state.speed + (now.place - car.state.place) * 2)
-            val otherSteer = told?.steer ?: 0.0
             val gap = abs(now.x - car.state.x) - CAR_WIDTH
             isTouching = isLevel && (gap < 0 || isTouching && gap < CAR_WIDTH / 2)
             if (isTouching) {
-                val (own, other) = LeaningCar(car.state, car.controls, values) to LeaningCar(now, Controls(otherSteer), otherValues)
+                val (own, other) = LeaningCar(car.state, values) to LeaningCar(now, otherValues)
                 car.pushed(leanOnEachOther(listOf(own, other), listOf(own to other), 0.05).getValue(own), 0.0)
             }
             if (millis % 100 == 0L) {
                 val state = car.state
-                match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${car.controls.steer},"gas":false,"brake":false}"""))
+                match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${car.controls.steer},"gas":false,"brake":false,"turn":${state.turn},"turnSpeed":${state.turnSpeed}}"""))
             }
             match.tick(time)
             val inside = CAR_WIDTH - abs(now.x - car.state.x)
