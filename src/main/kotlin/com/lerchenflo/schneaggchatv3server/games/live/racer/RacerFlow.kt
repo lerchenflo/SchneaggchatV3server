@@ -23,7 +23,10 @@ enum class TrafficDensity(val gap: Double, val jamEvery: Double?, val mostEmpty:
  * Only on the server: which vehicles come, and what they do on the way. Times in milliseconds since the start of the race.
  * [isEndless]: a race without a line, which starts with more room and ends in the thick of it.
  */
-class RacerFlow(private val density: TrafficDensity, private val random: Random, private val isEndless: Boolean = false, private val lanes: Int = NORMAL_LANES) {
+class RacerFlow(
+    private val density: TrafficDensity, private val random: Random, private val isEndless: Boolean = false, private val lanes: Int = NORMAL_LANES,
+    private val rules: RaceRules = RaceRules(lanes = lanes),
+) {
 
     class News(val added: List<Vehicle>, val changed: List<Vehicle>, val jams: List<Jam>)
 
@@ -56,8 +59,19 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /** Vehicles that indicate and look for room. */
     private val wishes = HashMap<Int, Wish>()
-    private val jams = RacerJams(density.jamEvery, random)
+    private val jams = RacerJams(density.jamEvery.takeIf { rules.road.curves != RoadCurves.EXTREME }, random)
     private val stretches = RacerStretches(random)
+    private val accidents = RacerAccidents(lanes, random)
+    private val isPass = rules.road.curves == RoadCurves.EXTREME
+
+    /** Oncoming ones that drive close to the edge of the road, so that it is no safe place. */
+    private val edgeDrivers = HashSet<Int>()
+
+    /** Cars of an accident that nobody has pushed away yet. */
+    private val accidentCars = HashSet<Int>()
+
+    /** An edge driver has an [Vehicle.aside] too, but is in no jam. */
+    val Vehicle.isQueued: Boolean get() = aside != null && kind != VehicleKind.WRECK && id !in edgeDrivers
 
     /** Changed, and not told yet. */
     private val untold = LinkedHashMap<Int, Vehicle>()
@@ -109,8 +123,11 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         wantedSpeeds.keys.retainAll(all.keys)
         moods.keys.retainAll { (id, _) -> id in all }
         wishes.keys.retainAll(all.keys)
+        edgeDrivers.retainAll(all.keys)
+        accidentCars.retainAll(all.keys)
         val newJams = jams.comeUp(first + SENT_AHEAD)
-        val added = rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
+        val crashed = comeAccident(first + SENT_AHEAD, millis)
+        val added = crashed + rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
         val changed = untold
         rollOut(millis).forEach { changed[it.id] = it }
         if (millis >= joinedAt + JOIN_EVERY_MS) {
@@ -120,6 +137,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         slideInto(millis).forEach { changed[it.id] = it }
         clearRoad(millis).forEach { changed[it.id] = it }
         comeBack(millis, cars).forEach { changed[it.id] = it }
+        leaveTheEdge(millis).forEach { changed[it.id] = it }
         goAroundWrecks(millis, cars).forEach { changed[it.id] = it }
         val inFront = inFront(millis)
         for (vehicle in all.values.toList()) if (vehicle.isDriven) follow(vehicle, inFront[vehicle.id].orEmpty(), millis, cars)?.let { changed[it.id] = it }
@@ -322,6 +340,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         wishes -= vehicle.id
         pulledOver -= vehicle.id
         wantedSpeeds -= vehicle.id
+        accidentCars -= vehicle.id
         val slide = vehicle.slide!!
         return show(vehicle.copy(place = vehicle.place.rounded(), speed = vehicle.speed.rounded(), slide = slide.copy(fromX = slide.fromX.rounded(), toX = slide.toX.rounded(), fromTurns = slide.fromTurns.rounded(), toTurns = slide.toTurns.rounded())))
     }
@@ -343,7 +362,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /** Where cars that slid leave no lane open they are moved to the edge of the road after a while, one after the other. */
     private fun clearRoad(millis: Long): List<Vehicle> {
-        val standing = all.values.filter { vehicle -> vehicle.slide?.let { millis > it.endsAt + STANDS_MS } == true }
+        val standing = all.values.filter { vehicle -> vehicle.id !in accidentCars && vehicle.slide?.let { millis > it.endsAt + STANDS_MS } == true }
         return standing.mapNotNull { vehicle ->
             val isOncoming = vehicle.xAt(millis) < 0
             val beside = all.values.filter { !it.isDriven && abs(it.placeAt(millis) - vehicle.placeAt(millis)) < WALL_GAP + LONGEST_VEHICLE }
@@ -364,6 +383,25 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         if (farthest != null && horizon - farthest < row.nextGap && !(isEmptyAt(horizon, millis) && !row.isOncoming)) return null
         return spawn(row, horizon, millis)?.also { row.nextGap = gap(row, horizon) }
     }
+
+    private fun comeAccident(place: Double, millis: Long): List<Vehicle> {
+        val accident = accidents.comeUp(place) { isFreeForAccident(place, millis) } ?: return emptyList()
+        return accident.cars.map { car ->
+            val x = car.x.rounded()
+            val slide = Slide(millis, fromX = x, toX = x, fromTurns = car.turns, toTurns = car.turns, lasts = 1)
+            show(Vehicle(++lastId, car.kind, isOncoming = true, car.lane.coerceAtMost(lanes - 1), millis, (place + car.ahead).rounded(), speed = 0.0, change = null, random.nextInt(LOOKS), hasHazards = true, slide = slide))
+        }.onEach { accidentCars += it.id }
+    }
+
+    /** Not where a shortcut leaves the road on that side or a hairpin is, and not into a jam or somebody. */
+    private fun isFreeForAccident(place: Double, millis: Long): Boolean {
+        val isAtShortcut = rules.shortcuts.all.any { it.side < 0 && place in it.from - FREE_FOR_ACCIDENT..it.to + FREE_FOR_ACCIDENT }
+        val isTaken = all.values.any { it.isOncoming && place - it.placeAt(millis) < if (it.isQueued) ACCIDENT_BEHIND_JAM else FREE_FOR_ACCIDENT }
+        return !isAtShortcut && !isTaken && jams.at(isOncoming = true, place) == null && !isAtHairpin(place, place)
+    }
+
+    private fun isAtHairpin(from: Double, to: Double): Boolean =
+        rules.road.hairpins.any { it.from - BEFORE_HAIRPIN < maxOf(from, to) && it.to + BEFORE_HAIRPIN > minOf(from, to) }
 
     /** Nobody drives alone on the own side for long. */
     private fun isEmptyAt(horizon: Double, millis: Long): Boolean = all.values.none { !it.isOncoming && it.placeAt(millis) > horizon - density.mostEmpty }
@@ -394,6 +432,7 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
             isInGap || ahead.any { it in 0.0..JOINS_AHEAD }
         }.map { vehicle ->
             wishes -= vehicle.id
+            edgeDrivers -= vehicle.id
             // Whoever is between two lanes goes on from there, or it would stand in the emergency lane until its change is over
             val lane = vehicle.change?.takeIf { millis >= it.at }?.to ?: vehicle.lane
             val from = (vehicle.xAt(millis) * direction - laneX(lane)).rounded()
@@ -424,7 +463,9 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     /** The slowest lane is always the outer one. */
     private fun speedsIn(row: Row): ClosedFloatingPointRange<Double> =
-        if (lanes == 1) SINGLE_SPEEDS else (if (row.isOncoming) ONCOMING_SPEEDS else OWN_SPEEDS)[round(row.lane * 2.0 / (lanes - 1)).toInt()]
+        if (isPass) PASS_SPEEDS[outOf(PASS_SPEEDS, row.lane)] else if (lanes == 1) SINGLE_SPEEDS else (if (row.isOncoming) ONCOMING_SPEEDS else OWN_SPEEDS).let { it[outOf(it, row.lane)] }
+
+    private fun outOf(speeds: List<ClosedFloatingPointRange<Double>>, lane: Int): Int = if (lanes == 1) 0 else round(lane * (speeds.size - 1.0) / (lanes - 1)).toInt()
 
     /** Null: there is no room for it now. */
     private fun spawn(row: Row, place: Double, millis: Long, openSeconds: Int = 0): Vehicle? {
@@ -449,7 +490,14 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         if (!row.isOncoming && wallAt(vehicle, row.lane, millis, openSeconds) != null) return null
         lastId++
         wantedSpeeds[vehicle.id] = speed
-        return show(vehicle)
+        return show(if (row.isOncoming && row.lane == lanes - 1 && random.chance(AT_THE_EDGE)) toTheEdge(vehicle, millis) else vehicle)
+    }
+
+    private fun toTheEdge(vehicle: Vehicle, millis: Long): Vehicle {
+        val farthest = railX(lanes) - EDGE_ROOM - vehicle.kind.width / 2 - laneX(vehicle.lane)
+        val aside = (farthest * random.nextDouble(LEAST_TO_EDGE, 1.0)).rounded()
+        edgeDrivers += vehicle.id
+        return vehicle.copy(aside = Aside(millis - ASIDE_MS, from = aside, to = aside))
     }
 
     private fun inLane(isOncoming: Boolean, lane: Int, millis: Long): List<Vehicle> =
@@ -560,7 +608,30 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         if (vehicle.lanesFrom(millis).size > 1 || isJamAhead(vehicle, millis)) return null
         val change = lanesBeside(vehicle.laneAt(millis)).filter { vehicle.isOncoming || !isCleared(it, vehicle, millis) }
             .map { LaneChange(millis + haste.delay, it, haste.lasts) }.firstOrNull { hasRoom(vehicle, it.to, millis, haste, cars) && isAllowed(it) }
-        return change?.let { anchored(vehicle, millis, change = it) }
+        return change?.let { anchored(vehicle, millis, change = it) }?.let { if (it.id in edgeDrivers) fromTheEdge(it, millis) else it }
+    }
+
+    private fun fromTheEdge(vehicle: Vehicle, millis: Long): Vehicle =
+        show(anchored(vehicle, millis).copy(aside = vehicle.aside?.let { Aside(millis, from = it.metresAt(millis).rounded(), to = 0.0) }))
+
+    /** Back into the middle of the lane before something stands at the edge. */
+    private fun leaveTheEdge(millis: Long): List<Vehicle> {
+        val standing = all.values.filter { !it.isDriven && it.xAt(millis) < 0 }.map { it.placeAt(millis) }
+        return edgeDrivers.toList().map(all::getValue).mapNotNull { vehicle ->
+            val aside = vehicle.aside
+            when {
+                aside == null || !vehicle.isDriven -> null.also { edgeDrivers -= vehicle.id }
+                aside.to == 0.0 -> {
+                    if (millis - aside.at >= ASIDE_MS) {
+                        edgeDrivers -= vehicle.id
+                        show(vehicle.copy(aside = null))
+                    }
+                    null
+                }
+                standing.any { vehicle.placeAt(millis) - it in 0.0..SEES_WRECK } -> fromTheEdge(vehicle, millis)
+                else -> null
+            }
+        }
     }
 
     /** It needs two lanes while it changes, so nobody may be beside it in the third one. Whoever is in a hurry doesn't ask, or hardly a lane would be cleared. */
@@ -575,6 +646,8 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
 
     private fun hasRoom(vehicle: Vehicle, lane: Int, millis: Long, haste: Haste, cars: List<CarOnRoad>): Boolean {
         val end = millis + haste.delay + haste.lasts
+        // In a hairpin everybody needs the lane that is free now
+        if (haste !== AROUND_WRECK && isAtHairpin(vehicle.placeAt(millis), vehicle.placeAt(end))) return false
         val isFree = inLane(vehicle.isOncoming, lane, millis).all { other ->
             val room = (other.kind.length + vehicle.kind.length) / 2 + haste.gap
             val before = other.placeAt(millis) - vehicle.placeAt(millis)
@@ -623,6 +696,9 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         private val ONCOMING_SPEEDS = listOf(90.0..110.0, 80.0..100.0, 70.0..85.0)
         /** Not below the lowest speed of the drivers, or nobody could stay behind them. */
         private val SINGLE_SPEEDS = 82.0..95.0
+
+        /** Up and down a mountain pass, slow enough for the hairpins. */
+        private val PASS_SPEEDS = listOf(38.0..46.0, 34.0..40.0, 30.0..36.0)
         private const val HEAVY_SPEED = 85.0
         private const val TRAILER_SPEED = 80.0
 
@@ -720,6 +796,14 @@ class RacerFlow(private val density: TrafficDensity, private val random: Random,
         private const val PULLED_OVER_MS = 5_000L
         private const val PASSED_SOON = 60.0
         private const val HARD_BRAKE = 10.0
+
+        /** Of the outermost oncoming lane, and how far they go at least of what there is room for. */
+        private const val AT_THE_EDGE = 0.3
+        private const val LEAST_TO_EDGE = 0.6
+        private const val EDGE_ROOM = 0.1
+        private const val FREE_FOR_ACCIDENT = 60.0
+        private const val ACCIDENT_BEHIND_JAM = 300.0
+        private const val BEFORE_HAIRPIN = 30.0
         private const val SAME_CRASH_MS = 1_000L
         private const val STANDS_MS = 3_000L
         private const val MOVED_AWAY_MS = 2_500L

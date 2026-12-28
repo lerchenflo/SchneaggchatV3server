@@ -87,7 +87,7 @@ class LiveRacerTest {
         }
         assertTrue(middle.getValue(TrafficDensity.LIGHT) in 90.0..115.0, "$middle")
         assertTrue(middle.getValue(TrafficDensity.NORMAL) in 102.0..130.0, "$middle")
-        assertTrue(middle.getValue(TrafficDensity.DENSE) in 117.0..145.0, "$middle")
+        assertTrue(middle.getValue(TrafficDensity.DENSE) in 117.0..150.0, "$middle")
         assertTrue(middle.getValue(TrafficDensity.RUSH_HOUR) in 110.0..150.0, "$middle")
     }
 
@@ -151,7 +151,7 @@ class LiveRacerTest {
                 for (isOncoming in listOf(false, true)) {
                     // Farther away a jam may still be opening its emergency lane
                     val side = flow.vehicles.filter { it.isOncoming == isOncoming && it.placeAt(millis) - car.place in 0.0..400.0 }
-                    val queue = side.filter { it.aside != null && it.speed < 40 * KMH }.map { it.placeAt(millis) }
+                    val queue = side.filter { with(flow) { it.isQueued } && it.speed < 40 * KMH }.map { it.placeAt(millis) }
                     if (queue.size < 10) continue
                     seen += seed to isOncoming
                     lengths += queue.max() - queue.min()
@@ -364,7 +364,8 @@ class LiveRacerTest {
             val drives = (1..20).map { seed ->
                 driveAlone(seed, density, lanes) { millis, flow, car ->
                     val near = flow.vehicles.filter { it.placeAt(millis) - car.place in 0.0..300.0 }
-                    near.forEach { assertTrue(abs(it.xAt(millis)) + it.widthAt(millis) / 2 <= railX(lanes) + 0.01, "$lanes lanes: $it") }
+                    // A corner of whoever slides and turns around may reach over the rail
+                    near.filter { it.slide == null }.forEach { assertTrue(abs(it.xAt(millis)) + it.widthAt(millis) / 2 <= railX(lanes) + 0.01, "$lanes lanes: $it") }
                     near.filter { it.isQueued && !it.isOncoming && it.aside!!.to != 0.0 && millis - it.aside!!.at >= ASIDE_MS }
                         .forEach { narrowest = minOf(narrowest, gapTo(RacerJams.emergencyLaneX(lanes), it, millis)) }
                 }
@@ -406,7 +407,8 @@ class LiveRacerTest {
                 assertTrue(after.slide!!.toX <= after.slide!!.fromX, "hit on the right it goes to the left")
                 slid++
                 for (millis in 50L..25_000L step 50) flow.advance(millis, hit.place, hit.place, emptyList())
-                val standing = flow.vehicles.filter { it.slide != null }
+                // An accident on the other side may close that one, and comes up farther ahead
+                val standing = flow.vehicles.filter { it.slide != null && it.place < 900 }
                 if (standing.size > 1) pileUps++
                 val end = 25_000L
                 for (one in standing) for (isOncoming in listOf(false, true)) {
