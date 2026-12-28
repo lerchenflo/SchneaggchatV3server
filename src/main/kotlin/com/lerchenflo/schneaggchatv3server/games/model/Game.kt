@@ -56,6 +56,11 @@ enum class Game(
     // via /games/upsertbatch (allowsFriendScores), with the same limits.
     SCHNEAGG_RODEO(higherScoreWins = true, lowerTimeWins = true, maxScore = 500_000, maxPointsPerSecond = 50, allowsFriendScores = true),
 
+    // Snail Rush alone on the phone, without a difficulty (always MEDIUM); the online match is RUNNER_LIVE
+    // and writes no score here. 1 point per metre (at most 26 per second) plus 10 per coin, 20 with double points:
+    // with a magnet up to about 390 per second for a moment. The flat cap equals ~1.2 hours at the full rate.
+    SNAIL_RUSH(higherScoreWins = true, lowerTimeWins = true, maxScore = 2_000_000, maxPointsPerSecond = 450),
+
     // Offline games played on one phone; the host submits every player's result via /games/upsertbatch.
     // Final score of a finished game; timeMillis is always 0.
     // Theoretical maximum of this variant is 424 (105 upper + 35 bonus + 284 lower); the cap leaves headroom.

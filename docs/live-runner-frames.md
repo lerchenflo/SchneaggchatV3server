@@ -6,7 +6,7 @@ Game id `RUNNER_LIVE`, 2 to 8 players with the computer players, no teams, no hi
 
 **The own run is the phone's.** Inputs, crashes and coins show at once on the own phone and are then told to the server, which checks them roughly; that is accepted because nothing counts for a highscore. The server owns the track, pushes, items, lives and points, and runs the computer players and everybody who is offline for more than 10 s.
 
-`RunnerPhysics.kt`, `RunnerObjects.kt` and `RunnerBody.kt` are the same files in the app and on the server, only the package differs. **A change has to go into both**, and breaks matches with phones that don't have it yet.
+`RunnerPhysics.kt`, `RunnerObjects.kt`, `RunnerBody.kt`, `RunnerTrack.kt` and `RunnerPatterns.kt` are the same files in the app and on the server, only the package and the imports differ (`RunnerSharedFilesTest` on both sides). The app builds the track of its solo run with the last two. **A change has to go into both**, and breaks matches with phones that don't have it yet.
 
 ## Settings
 

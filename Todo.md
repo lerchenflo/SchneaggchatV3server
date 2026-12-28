@@ -19,7 +19,7 @@ Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
 - [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
 - [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
-- [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt` and `RunnerBody.kt` have to stay the same in both.
+- [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt`, `RunnerBody.kt`, `RunnerTrack.kt` and `RunnerPatterns.kt` have to stay the same in both.
 - [ ] Party of 5 random games online (`docs/LIVE_GAMES_SERVER_PLAN.md`, 5.9; user, 2026-12-25): the server part is in work on `run/w-server-party`, the app is missing. Jass and Tarock are never drawn, a match of them takes too long.
 - [x] Schneaggman, are the computer ghosts too weak (`game-56`)? Measured on 2026-12-25 with simulated players, 300 rounds of 90 s each, and left as they are: against 4 computer ghosts a weak player wins 7 %, a middling one 40 %, a careful one 70 %; against 3 of them and a person who stands still 21 %, 51 % and 85 %. Ghosts that aim ahead of the runner or go astray less often change almost nothing, ghosts with 180 instead of 200 ms per tile leave the middling player 18 % and 35 %.
 
@@ -52,6 +52,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | Old message fields `receiverId`, `groupMessage`, `legacySenderId` deleted from the database at the first start | No | Never got them, it uses `chatId` |
 | `POST /users/settings` ignores `lastContributePopupShown` and `lastDismissedAnnouncementId` outside of `seen` | No | Sends both only inside `seen` |
 | New game `SCHNEAGGGUESS` (own routes, optional `regionId` / `dailyDay` on the score routes) | No | Never calls it, its own game scores work as before. The global ranking counts the new game too, so points and places in it can move |
+| New game `SNAIL_RUSH` (solo Snail Rush, normal score routes) | No | Never calls it. The global ranking counts the new game too, so points and places in it can move |
 | New game `JASS_COUNTER` | No | Never calls it, not in the global ranking |
 | Online games (socket `/gamews`, `GET /games/live/overview`, invites) | No | Has no online games and never opens the socket |
 | New chat extension `GIFT_LIST` (settings `gift_list`, items `gift` and `gift_vote`) | No | Skips an extension of a type it does not know |

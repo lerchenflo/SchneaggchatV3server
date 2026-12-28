@@ -3037,6 +3037,7 @@ rejected_for(score(ta, 'TETRIS', -1, ok=400), 'Score must not be negative', 'neg
 score(ta, 'TETRIS', 1, millis=-1, ok=400)
 for game, value, millis, why in [('WORDLE', 4, 1000, 'cannot be below 5'), ('WORDLE', 31, 1000, 'cannot exceed 30'),
                                  ('SCHNEAGG_RODEO', 201, 3000, 'points per second'), ('SCHNEAGG_RODEO', 500_001, 10**9, 'cannot exceed 500000'),
+                                 ('SNAIL_RUSH', 1801, 3000, 'points per second'), ('SNAIL_RUSH', 2_000_001, 10**9, 'cannot exceed 2000000'),
                                  ('UNDERCOVER', 0, 1000, 'positive number of wins'), ('UNDERCOVER', 2, 1000, 'cannot exceed 1'),
                                  ('JASS_COUNTER', 0, 0, 'positive number of wins'), ('JASS_COUNTER', 2, 0, 'cannot exceed 1'),
                                  ('YATZI', 1001, 1000, 'cannot exceed 1000'),
@@ -3050,6 +3051,13 @@ score(ta, 'WORDLE', 9, 50_000)
 score(tb, 'WORDLE', 5, 90_000)
 wordle = board('WORDLE')
 check(wordle[:2] == [(b, 5), (a, 9)] if isinstance(wordle, list) else False, f'WORDLE board: fewer letters first: {wordle}')
+# SNAIL_RUSH: more points win, the shorter run ranks equal points; exactly the rate of the run passes
+score(ta, 'SNAIL_RUSH', 1800, 3000, difficulty='MEDIUM')
+score(tb, 'SNAIL_RUSH', 1800, 60_000, difficulty='MEDIUM')
+score(tc, 'SNAIL_RUSH', 5000, 90_000, difficulty='MEDIUM')
+snail = board('SNAIL_RUSH', difficulty='MEDIUM')
+check(snail[:3] == [(c, 5000), (a, 1800), (b, 1800)] if isinstance(snail, list) else False, f'SNAIL_RUSH board: points, then the shorter run: {snail}')
+rejected_for(batch(ta, 'SNAIL_RUSH', [{'userId': b, 'score': 1, 'timeMillis': 1000}], ok=400), 'Batch submission is not allowed', 'SNAIL_RUSH: no friend scores')
 # HONEYCOMB: score always 0, only the time ranks (lower wins); exactly the floor passes
 score(ta, 'HONEYCOMB', 0, 90_000)
 score(tb, 'HONEYCOMB', 0, 5_000)
