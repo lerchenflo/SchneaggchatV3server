@@ -134,13 +134,13 @@ class RacerMatch(
         val seconds = (at - driver.stateAt) / 1000.0
         val top = PUSH_ROOM + if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
         val way = next.place - driver.state.place
-        fun lowest(millis: Long) = lowestSpeed(millis, rules.isPaceRising)
+        val lowest = minOf(rules.lowestAt(at, next.place), rules.lowestAt(at, driver.state.place))
         val room = rules.shortcuts.roomAt(next.place, next.x)
         val gain = maxOf(rules.shortcuts.gainAt(driver.state.place, driver.state.x), rules.shortcuts.gainAt(next.place, next.x))
-        return next.speed in lowest(at) - 0.5..top + 0.5 && next.x in room.left..room.right && abs(next.sideways) <= MOST_SIDEWAYS &&
+        return next.speed in lowest - 0.5..top + 0.5 && next.x in room.left..room.right && abs(next.sideways) <= MOST_SIDEWAYS &&
             abs(next.turn) <= MOST_TURN && abs(next.turnSpeed) <= MOST_TURN_SPEED &&
             abs(next.x - driver.state.x) <= MOST_SIDEWAYS * seconds + 1 &&
-            (driver.goesOnFromSnapshot(next.place, at) || driver.spareBehind.use(lowest(driver.stateAt) * seconds * 0.85 - way, seconds)) &&
+            (driver.goesOnFromSnapshot(next.place, at) || driver.spareBehind.use(minOf(lowest, rules.lowestAt(driver.stateAt, driver.state.place)) * seconds * 0.85 - way, seconds)) &&
             driver.spareAhead.use(way - maxOf(driver.state.speed, next.speed) * seconds * 1.03 * gain, seconds)
     }
 
