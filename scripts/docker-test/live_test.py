@@ -21,7 +21,7 @@ GAMES = [
 # The parts that play a game. Those that are not here test the lobby and the connection, and only run in a full run.
 GAMES_OF_PARTS = {
     'points_match': [GUESS], 'duel_match': [GUESS], 'spectators': [GUESS],
-    'turn_games': ['TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'], 'join_match': ['TIC_TAC_TOE_LIVE'],
+    'turn_games': ['TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'], 'join_match': ['TIC_TAC_TOE_LIVE'], 'switches': ['TIC_TAC_TOE_LIVE'],
     'odd_one_out': ['ODD_ONE_OUT_LIVE'], 'odd_one_out_crowd': ['ODD_ONE_OUT_LIVE'], 'yatzi': ['YATZI_LIVE'], 'undercover': ['UNDERCOVER_LIVE'],
     'jass': ['JASS_LIVE'], 'jass_steigern': ['JASS_LIVE'], 'jass_steigern_five': ['JASS_LIVE'], 'jass_with_bots': ['JASS_LIVE'],
     'schneagg_io': ['SCHNEAGG_IO'], 'schneagg_io_best_of_three': ['SCHNEAGG_IO'], 'wordle': ['WORDLE_LIVE'], 'blockfall': ['BLOCKFALL_LIVE'],
@@ -1856,6 +1856,54 @@ def spectators(host, second, early, late):
     check(end and end['winnerIds'] == [host.id] and end == results_of.get(host.name), 'and watches the duel to its end', end)
 
 
+def switches(host, second):
+    """Every switch in the settings of every game: with a ready player, with computer players and after a match."""
+    welcome = host.connect().wait_type('welcome')
+    second.connect()
+    make_lobby(host, second)
+
+    def flip_all(game):
+        for key in [spec['key'] for spec in game['settings'] if spec['kind'] == 'BOOL']:
+            before = host.lobby()['settings'][key]
+            for wanted in (not before, before):
+                second.socket.send(type='setReady', ready=True)
+                host.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
+                host.socket.send(type='setSettings', settings={key: wanted})
+                if not host.wait_lobby(lambda l: l['settings'][key] is wanted, 5):
+                    broken.append((game['gameId'], key, wanted))
+
+    broken = []
+    games = {game['gameId']: game for game in welcome['games']}
+    for game_id, game in games.items():
+        host.socket.send(type='setGame', gameId=game_id)
+        host.wait_lobby(lambda l: l['gameId'] == game_id)
+        flip_all(game)
+    equal(broken, [], f'every switch of {len(games)} games can be flipped there and back')
+
+    for game_id in ('TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'):
+        second.socket.send(type='leaveLobby')
+        host.wait_lobby(lambda l: len(l['members']) == 1)
+        host.socket.send(type='setGame', gameId=game_id)
+        host.wait_lobby(lambda l: l['gameId'] == game_id)
+        host.socket.send(type='setSettings', settings={'botCount': '1', 'bestOf': '1'})
+        host.wait_lobby(lambda l: l['settings']['botCount'] == '1')
+        keys = [spec['key'] for spec in games[game_id]['settings'] if spec['kind'] == 'BOOL']
+        for moment in ('with a computer player', 'after a match'):
+            if moment == 'after a match':
+                start(host, first='state')
+                host.game(t='resign')
+                host.wait_lobby(lambda l: l['phase'] == 'ENDED', 60)
+                equal(host.ask(type='setSettings', settings={keys[0]: True}), 'WRONG_PHASE', 'no settings while the result is shown')
+                host.socket.send(type='toLobby')
+                host.wait_lobby(lambda l: l['phase'] == 'LOBBY')
+            for key in keys:
+                wanted = not host.lobby()['settings'][key]
+                host.socket.send(type='setSettings', settings={key: wanted})
+                check(host.wait_lobby(lambda l: l['settings'][key] is wanted, 5), f'{game_id}: {key} {moment}')
+        second.socket.send(type='joinLobby', lobbyId=host.lobby()['lobbyId'])
+        host.wait_lobby(lambda l: len(l['members']) == 2)
+
+
 def turn_games(host, second, watcher):
     """Tic Tac Toe and Four in a Row: whole matches, rematch, a lost connection, resigning."""
     for player in (host, second, watcher):
@@ -2257,7 +2305,7 @@ def main():
         if mongo("db.users.countDocuments({username: 'testaccount'})") == '1':
             break
         time.sleep(1)
-    names = [f'live{i}' for i in range(1, 177)]
+    names = [f'live{i}' for i in range(1, 179)]
     users = create_users(*names)
     needs_photos = is_wanted(GUESS) or is_wanted('PARTY_LIVE')
     for _ in range(120 if needs_photos else 0):  # the photo pools fill after startup
@@ -2265,7 +2313,7 @@ def main():
         if code == 200 and {'AT-8', 'AT-8-803'} <= {r['id'] for r in json.loads(text).get('regions') or []}:
             break
         time.sleep(1)
-    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (racer, 2), (blackjack, 3), (elements, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
+    parts = [(connection_rules, 2), (broken_frames, 1), (lobby_rights, 3), (invited_people, 5), (blocked_people, 3), (lobby_chat, 3), (vote_kick, 4), (join_match, 3), (party, 4), (racer, 2), (blackjack, 3), (elements, 3), (points_match, 4), (duel_match, 3), (spectators, 4), (turn_games, 3), (switches, 2), (invite_as_notification, 2), (odd_one_out, 3), (odd_one_out_crowd, 20), (wordle, 4), (blockfall, 4), (yatzi, 4), (undercover, 6), (jass, 5), (tower, 4), (boom_grid, 9), (who_wrote_it, 5), (draw_guess, 4), (rodeo, 4), (runner, 3), (maze, 4), (chess, 3), (salt, 6), (jass_steigern, 4), (jass_steigern_five, 5), (jass_with_bots, 1), (tarock, 3), (swipe, 4), (schneaggo, 3), (against_bots, 6), (schneagg_io, 3), (schneagg_io_best_of_three, 2), (churn, 5)]
     if WANTED:
         parts = [(part, count) for part, count in parts if set(GAMES_OF_PARTS.get(part.__name__, [])) & set(WANTED)]
 
