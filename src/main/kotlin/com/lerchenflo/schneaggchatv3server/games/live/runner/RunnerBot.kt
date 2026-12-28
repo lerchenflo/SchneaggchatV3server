@@ -117,8 +117,12 @@ class RunnerBot(
     private fun secondsTo(thing: RunnerObject, now: Long, distance: Double): Double =
         (thing.placeAt(now, pace) - distance) / (pace.speedAt(distance) + (thing.speed ?: 0.0))
 
+    /**
+     * The nearest obstacle in the lane of the [body], as far as somebody looks ahead, null: none. One they stand on is in nobody's way.
+     * Keywords: next, obstacle, ahead, nearest, lane, see
+     */
     private fun nextObstacle(now: Long, body: RunnerBody, distance: Double, objects: Collection<RunnerObject>): RunnerObject? = objects
-        .filter { it.lane == body.lane && it.kind in OBSTACLES && it.placeAt(now, pace) > distance - 1 && secondsTo(it, now, distance) < SEEN_SECONDS }
+        .filter { it.lane == body.lane && it.kind in OBSTACLES && !body.isStandingOn(it, now, pace) && it.placeAt(now, pace) > distance - 1 && secondsTo(it, now, distance) < SEEN_SECONDS }
         .minByOrNull { it.placeAt(now, pace) }
 
     /** At the end of a roof with the next one right behind it. */
@@ -148,6 +152,16 @@ class RunnerBot(
 
 /** High enough to run on over the platforms. */
 fun RunnerBody.isOnRoof(millis: Long): Boolean = heightAt(millis) >= PLATFORM_HEIGHT - EDGE_HELP
+
+/**
+ * Whether they came down on this obstacle from above and run over it now. Not for a platform, see [isOnRoof].
+ * Keywords: stand, land, top, obstacle, above, height
+ */
+fun RunnerBody.isStandingOn(thing: RunnerObject, millis: Long, pace: RunnerPace): Boolean {
+    val behindStart = distanceAt(millis) - thing.placeAt(millis, pace)
+    val isObstacle = thing.kind == ObjectKind.BLOCK || thing.kind == ObjectKind.LOW || thing.kind == ObjectKind.HIGH
+    return isObstacle && !isInAir() && heightAt(millis) >= LOW_HEIGHT && thing.lane == laneAt(millis) && behindStart in 0.0..(thing.length ?: 0.0)
+}
 
 /** Nothing stands in [lane] that somebody who lands there now had no time to get around. */
 fun RunnerBody.hasRoom(lane: Int, millis: Long, objects: Collection<RunnerObject>, pace: RunnerPace): Boolean {

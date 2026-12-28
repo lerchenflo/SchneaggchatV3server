@@ -1,14 +1,17 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
+import com.lerchenflo.schneaggchatv3server.games.live.runner.BLOCK_HEIGHT
 import com.lerchenflo.schneaggchatv3server.games.live.runner.Contact
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ContactKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.FLY_MS
+import com.lerchenflo.schneaggchatv3server.games.live.runner.HIGH_BAR_TOP
 import com.lerchenflo.schneaggchatv3server.games.live.runner.JUMP_HEIGHT
 import com.lerchenflo.schneaggchatv3server.games.live.runner.JUMP_MS
 import com.lerchenflo.schneaggchatv3server.games.live.runner.LANDING_SAFE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.runner.LANES
 import com.lerchenflo.schneaggchatv3server.games.live.runner.LANE_COUNTS
+import com.lerchenflo.schneaggchatv3server.games.live.runner.LOW_HEIGHT
 import com.lerchenflo.schneaggchatv3server.games.live.runner.MoveKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.ObjectKind
 import com.lerchenflo.schneaggchatv3server.games.live.runner.PLATFORM_HEIGHT
@@ -138,6 +141,22 @@ class LiveRunnerTest {
         assertTrue(contacts(thing(ObjectKind.BLOCK, 2, 30.0, 1.0), moves = mapOf(3_000L to { it.changeLane(3_000, 1) })).isEmpty())
         assertEquals(listOf(ContactKind.SLIP), contacts(thing(ObjectKind.SLIME, 2, 30.0, 1.5)).map { it.kind })
         assertTrue(contacts(thing(ObjectKind.SLIME, 2, 30.0, 1.5), moves = mapOf(3_000L to { it.jump(3_000) })).isEmpty())
+    }
+
+    @Test
+    fun `whoever comes down on an obstacle from above stands on it, its front stays a crash`() {
+        // Six meters from 30 m on: reached after 3.24 s, over after 3.9 s
+        for ((kind, top) in listOf(ObjectKind.BLOCK to BLOCK_HEIGHT, ObjectKind.LOW to LOW_HEIGHT, ObjectKind.HIGH to HIGH_BAR_TOP)) {
+            val obstacle = thing(kind, 2, 30.0, 6.0)
+            val body = RunnerBody(2, RunnerPace(RunnerSpeed.EASY))
+            assertTrue(contacts(obstacle, until = 3_750, moves = mapOf(2_700L to { it.jump(2_700, isHigh = true) }), body = body).isEmpty(), "$kind")
+            assertEquals(top, body.heightAt(3_750), "$kind")
+            assertTrue(contacts(obstacle, until = 5_000, body = body).isEmpty(), "$kind")
+            assertEquals(0.0, body.heightAt(5_000), "$kind: down again behind it")
+            val front = RunnerBody(2, RunnerPace(RunnerSpeed.EASY))
+            assertEquals(listOf(ContactKind.CRASH), contacts(obstacle, until = 3_600, body = front).map { it.kind }, "$kind")
+            assertEquals(0.0, front.heightAt(3_600), "$kind: through it, not on top")
+        }
     }
 
     @Test

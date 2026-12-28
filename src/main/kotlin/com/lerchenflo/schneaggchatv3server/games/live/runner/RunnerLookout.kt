@@ -30,7 +30,8 @@ class RunnerLookout(
 
     init {
         val distances = DoubleArray(STEPS + LANDING_STEPS + 1) { body.distanceAt(now + it * STEP_MS) }
-        for (thing in objects) for (step in 0 until STEPS + LANDING_STEPS) {
+        val inTheWay = objects.filterNot { body.isStandingOn(it, now, pace) }
+        for (thing in inTheWay) for (step in 0 until STEPS + LANDING_STEPS) {
             val millis = now + step * STEP_MS
             val begin = thing.placeAt(millis + STEP_MS, pace) - MARGIN
             val end = thing.placeAt(millis, pace) + (thing.length ?: 0.0) + MARGIN

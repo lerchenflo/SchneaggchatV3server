@@ -300,7 +300,10 @@ class RunnerMatch(
         crash(target, time, obstacle)
     }
 
-    /** What somebody runs into who lands in this lane right now. */
+    /**
+     * What the pushed [runner] runs into who lands in this [lane] at [millis] of the match, null: nothing. On what is low enough they land instead, as in [RunnerBody].
+     * Keywords: push, obstacle, crash, lane, landing, height
+     */
     private fun obstacleAt(runner: Runner, lane: Int, millis: Long): RunnerObject? {
         val distance = runner.body.distanceAt(millis)
         val landing = distance + pace.speedAt(distance) * LANE_CHANGE_MS / 1000
@@ -308,8 +311,8 @@ class RunnerMatch(
         return near(runner, startsAt + millis).find {
             val begin = it.placeAt(millis, pace)
             val top = when (it.kind) {
-                ObjectKind.BLOCK -> BLOCK_HEIGHT
-                ObjectKind.HIGH -> HIGH_BAR_TOP
+                ObjectKind.BLOCK -> BLOCK_HEIGHT - OBSTACLE_HELP
+                ObjectKind.HIGH -> HIGH_BAR_TOP - OBSTACLE_HELP
                 ObjectKind.PLATFORM -> PLATFORM_HEIGHT - EDGE_HELP
                 else -> 0.0
             }
