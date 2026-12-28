@@ -268,7 +268,7 @@ class LiveRacerTest {
         }
 
         private fun roadOf(start: JsonNode) =
-            RacerRoad(start.get("road").longValue(), RoadCurves.valueOf(start.get("curves").stringValue()), start.get("finish")?.takeIf { it.isNumber }?.doubleValue())
+            RacerRoad(start.get("road").longValue(), RoadCurves.valueOf(start.get("curves").stringValue()), start.get("finish")?.takeIf { it.isNumber }?.doubleValue(), start.get("lanes").intValue())
 
         private fun place(at: JsonNode, millis: Long) {
             val state = CarState(at.get("x").doubleValue(), at.get("place").doubleValue(), at.get("speed").doubleValue(), 0.0, at.get("turn").doubleValue(), at.get("turnSpeed").doubleValue())
@@ -481,6 +481,24 @@ class LiveRacerTest {
             world.pass(100)
         }
         error("the race doesn't end")
+    }
+
+    /** The computer drivers need not be good there (user 2026-12-28), but the race has to end and the server must believe the phones. */
+    @Test
+    fun `whole races up the mountain pass, also until the last driver`() {
+        for (lanes in listOf(1, 3, 4)) for (mode in listOf(""""kilometers":"3"""", """"mode":"LAST_DRIVER"""")) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val anna = world.player("anna")
+            world.lobby("RACER_LIVE", anna)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"botCount":"3","curves":"EXTREME","lanes":"$lanes",$mode}}"""))
+            world.start(anna)
+            val phone = Phone(anna, world, "LAST_DRIVER" in mode, seed = lanes)
+            listOf(phone).driveToTheEnd(world)
+            println("RACER whole pass $lanes lanes $mode: ${world.time / 1000} s, ${phone.corrections} corrections, ${anna.games("matchEnd").single().get("standings")}")
+            assertEquals(emptyList(), phone.refusals.take(3), "$lanes $mode")
+            assertEquals(0, phone.corrections, "$lanes $mode")
+        }
     }
 
     private class Against(val seconds: Double, val rams: List<Long>, val refusals: List<String>, val corrections: Int, val botsOut: Int, val isPersonOut: Boolean)
