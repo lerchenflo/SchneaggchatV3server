@@ -199,9 +199,12 @@ class LiveTarockTest {
     @Test
     fun `while the talon still lies there nobody can move, then it goes on`() {
         startMatch(humans = 4)
-        val random = Random(3)
-        fun isWaiting() = tablePhase == "LAYING_AWAY" && state.get("currentSeat").isNull
-        while (!isWaiting()) current()?.let { assertNull(it.moveAtRandom(random)) } ?: world.pass(100)
+        repeat(3) { assertNull(current()!!.game("""{"t":"pass","step":$step}""")) }
+        assertNull(current()!!.game("""{"t":"bid","step":$step,"contract":"RUFER"}"""))
+        assertNull(current()!!.moveAtRandom(Random(3)))
+        assertNull(current()!!.game("""{"t":"half","step":$step,"index":1}"""))
+        assertNull(current()!!.moveAtRandom(Random(3)))
+        assertEquals("LAYING_AWAY" to null, tablePhase to current())
         val declarer = players.first { it.hex == state.items("seats")[state.get("declarerSeat").intValue()].get("userId").stringValue() }
         assertEquals(12, declarer.hand.get("cards").size())
         for (player in players) {
