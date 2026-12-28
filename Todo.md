@@ -166,6 +166,7 @@ Source: user 2026-12-24 (security review), for later. Today every handler calls 
 - [ ] Seed new: Draw & Guess, online game in Spiele: one draws a word, the others guess it in time; German, English or Italian words, hints, rounds with a twist (one color, one line, mirrored, fading), a like for good drawings *(night run 2026-12-24)*
 - [ ] Seed update "game-schneagg-rodeo": also online with up to 8 riders: all start together, see each other on the track and send their ravens to somebody else; the last one in the saddle or the most points win *(night run 2026-12-24)*
 - [ ] Seed new: Snail Rush (German "Schneagga-Rennen"), online game in Spiele: run through Vorarlberg on five lanes, dodge, jump and duck, collect coins and items, push the others off their lane; the last one running or the most points win *(night run 2026-12-24)*
+- [ ] Seed new: solo Snail Rush (German "Schneagga-Rennen allein"), new in 3.1.3: run alone and offline on three lanes until the first crash, with its own high score list *(app session, 2026-12-28)*
 - [ ] Seed new: Party, online in Spiele: 2 to 8 people play 5 random games in a row, whoever wins the most games wins the party *(night run 2026-12-24)*
 
 ## GitHub issues
