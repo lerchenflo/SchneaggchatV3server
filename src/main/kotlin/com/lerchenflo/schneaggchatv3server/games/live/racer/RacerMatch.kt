@@ -159,7 +159,7 @@ class RacerMatch(
         val beforeAt = driver.stateAt
         val met = driver.follow(next, at, flow.vehicles)
         driver.moveTo(next, at)
-        if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.id, at, strength = 1.0)
+        if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.vehicle.id, at, met.strength)
         if (finish == null || next.place < finish) return
         val share = ((finish - before.place) / (next.place - before.place)).coerceIn(0.0, 1.0)
         val time = beforeAt + ((at - beforeAt) * share).toLong()
@@ -209,16 +209,24 @@ class RacerMatch(
         if (isObstacle && !driver.struck.add(checkNotNull(id))) return
         val isProtected = at < driver.protectedUntil
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
-        if (!isProtected || kind == HitKind.HEAD_ON) driver.hurt(damageOf(kind, strength, rules.impact), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
+        if (!isProtected || kind == HitKind.HEAD_ON) driver.hurt(damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
         if (kind == HitKind.REAR || kind == HitKind.TREE) driver.protectedUntil = at + protectedMillis(strength)
         if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
-        val slid = id?.takeUnless { isObstacle || isDeadly(kind, strength, rules.impact) }?.let { flow.crash(it, driver.hex, strikerOf(driver.stateBefore(at), driver.values), at) }
+        val slid = id?.takeUnless { isObstacle || isDeadly(kind, strength, rules.impact) }?.let {
+            flow.crash(it, driver.hex, strikerOf(driver.stateBefore(at), driver.values), at) ?: if (kind == HitKind.HEAD_ON) flow.stopAfterCrash(it, at) else null
+        }
         val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
         val wreckId = leaveWreck(driver)
         context.broadcast(
             RacerFrame.Hit(driver.hex, startsAt + at, kind, id, protectedUntil, (strength * 100).roundToInt() / 100.0, driver.health, isOut = driver.outAt != null, wreckId),
         )
         if (slid != null) context.broadcast(RacerFrame.Changed(listOf(slid)))
+    }
+
+    private fun damageOf(driver: RacerDriver, kind: HitKind, at: Long, strength: Double): Int {
+        val before = driver.stateBefore(at)
+        val isInHairpin = kind == HitKind.RAIL && rules.road.hairpins.any { before.place in it.from..it.to }
+        return if (isInHairpin) hairpinDamageOf(before.speed, rules.impact) else damageOf(kind, strength, rules.impact)
     }
 
     /** The phones get it before the frame that says who it was. Null: still driving, or no room for one. */

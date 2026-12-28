@@ -24,6 +24,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
+import com.lerchenflo.schneaggchatv3server.games.live.racer.damageOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.isDeadly
 import com.lerchenflo.schneaggchatv3server.games.live.racer.isLevel
 import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
@@ -255,6 +256,20 @@ class RacerCarTest {
         val (isDeadly, speed) = hitWith(0.6)
         assertFalse(isDeadly)
         assertTrue(speed < 150 * KMH)
+    }
+
+    /** User 2026-12-28: only a crash that is too fast is the end, a slow one costs speed and health and the car gets out of the way. */
+    @Test
+    fun `a slow head-on crash is survived, a fast one is the end`() {
+        for (kind in listOf(VehicleKind.SMALL_CAR, VehicleKind.VAN, VehicleKind.TRUCK)) for ((own, other, isTheEnd) in listOf(Triple(28, 80, false), Triple(60, 40, false), Triple(60, 80, true), Triple(200, 90, true))) {
+            val oncoming = vehicle(60.0, lane = 0, isOncoming = true, speed = other * KMH, kind = kind)
+            val car = car(x = oncoming.xAt(0), speed = own * KMH)
+            val hit = car.advance(6_000, listOf(oncoming)).hits.single { it.kind == HitKind.HEAD_ON }
+            assertEquals(isTheEnd, isDeadly(HitKind.HEAD_ON, hit.strength, CrashImpact.NORMAL), "$own against $other: ${hit.strength}")
+            val damage = damageOf(HitKind.HEAD_ON, hit.strength, CrashImpact.NORMAL)
+            println("RACER head-on $own against $other km/h, $kind: strength ${"%.2f".format(hit.strength)}, damage $damage")
+            if (!isTheEnd) assertTrue(damage in 5..60, "$damage")
+        }
     }
 
     @Test

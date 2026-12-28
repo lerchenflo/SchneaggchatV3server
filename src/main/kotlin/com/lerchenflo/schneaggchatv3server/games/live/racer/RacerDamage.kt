@@ -12,13 +12,20 @@ fun damageOf(kind: HitKind, strength: Double, impact: CrashImpact): Int =
     if (isDeadly(kind, strength, impact)) DEADLY else (hardDamageOf(kind, strength) * impact.damageShare).roundToInt()
 
 private fun hardDamageOf(kind: HitKind, strength: Double): Int = when (kind) {
-    HitKind.HEAD_ON -> between(50, 120, strength)
+    HitKind.HEAD_ON -> between(8, 110, strength)
     HitKind.REAR -> between(4, 34, strength)
     HitKind.RAIL -> between(1, 8, strength)
     HitKind.SCRAPE -> between(1, 5, strength)
     HitKind.TREE -> between(8, 40, strength)
     HitKind.LOG -> between(3, 12, strength)
 }
+
+/** Into the rail of a hairpin with this [speed]: whoever doesn't brake for them doesn't get far. */
+fun hairpinDamageOf(speed: Double, impact: CrashImpact): Int =
+    (between(1, 100, ((speed - HAIRPIN_HARMLESS) / (HAIRPIN_HARDEST - HAIRPIN_HARMLESS)).coerceIn(0.0, 1.0)) * impact.damageShare).roundToInt()
+
+private const val HAIRPIN_HARMLESS = 45 * KMH
+private const val HAIRPIN_HARDEST = 200 * KMH
 
 /** To the car that is pushed, more in the emergency lane of a jam. One that can hardly be felt costs nothing. */
 fun damageOf(ram: Ram, isInJam: Boolean, impact: CrashImpact): Int {

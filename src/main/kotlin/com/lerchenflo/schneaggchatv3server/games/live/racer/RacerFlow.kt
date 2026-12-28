@@ -82,6 +82,9 @@ class RacerFlow(
     private val wantedSpeeds = HashMap<Int, Double>()
     private val rollingWrecks = HashMap<Int, RollingWreck>()
 
+    /** After a crash that did not throw them off the road. */
+    private val standsUntil = HashMap<Int, Long>()
+
     /** With a single lane: on the shoulder for a light horn, until then. */
     private val pulledOver = HashMap<Int, Long>()
 
@@ -125,6 +128,7 @@ class RacerFlow(
         wishes.keys.retainAll(all.keys)
         edgeDrivers.retainAll(all.keys)
         accidentCars.retainAll(all.keys)
+        standsUntil.keys.retainAll(all.keys)
         val newJams = jams.comeUp(first + SENT_AHEAD)
         val crashed = comeAccident(first + SENT_AHEAD, millis)
         val added = crashed + rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
@@ -334,6 +338,14 @@ class RacerFlow(
         if (millis < (crashedUntil[by to id] ?: 0) || millis < vehicle.at && vehicle.slide != null) return null
         crashedUntil[by to id] = millis + SAME_CRASH_MS
         return slideAfter(vehicle, striker, millis, lanes)?.let(::slides)
+    }
+
+    /** Too heavy to be thrown off the road, but it doesn't push the car along either. Drives on after a while. */
+    fun stopAfterCrash(id: Int, millis: Long): Vehicle? {
+        val vehicle = all[id]?.takeIf { it.isDriven } ?: return null
+        val at = maxOf(millis, vehicle.at)
+        standsUntil[id] = at + STANDS_AFTER_CRASH_MS
+        return show(anchored(vehicle, at, speed = 0.0).copy(hasHazards = true))
     }
 
     private fun slides(vehicle: Vehicle): Vehicle {
@@ -595,7 +607,7 @@ class RacerFlow(
     private fun speedUp(vehicle: Vehicle, millis: Long, ahead: List<InFront>): Vehicle? {
         val wanted = wantedSpeeds[vehicle.id] ?: return null
         val next = minOf(wanted, vehicle.speed + SPEED_UP_STEP)
-        val isFree = ahead.all { next <= it.most }
+        val isFree = ahead.all { next <= it.most } && millis >= (standsUntil[vehicle.id] ?: 0)
         return if (vehicle.isQueued || next < vehicle.speed + 0.5 || millis < vehicle.at + SPEED_UP_EVERY_MS || !isFree) null else anchored(vehicle, millis, speed = next)
     }
 
@@ -768,6 +780,7 @@ class RacerFlow(
         private const val CUT_IN_DELAY_MS = 1_000L
         private const val CUT_IN_PAUSE_MS = 8_000L
         private const val SPEED_UP_STEP = 2.0
+        private const val STANDS_AFTER_CRASH_MS = 2_500L
         private const val SPEED_UP_EVERY_MS = 600L
 
         /** Of the wrecks from the wrong side, so that they matter now and then. */

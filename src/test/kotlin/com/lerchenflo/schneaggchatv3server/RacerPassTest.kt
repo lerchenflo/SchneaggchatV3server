@@ -6,7 +6,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarValues
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CrashImpact
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.hairpinDamageOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MIN_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.MOST_LANES
@@ -108,7 +110,7 @@ class RacerPassTest {
         }
     }
 
-    private class Trip(val seconds: Double, val bendsWithRail: Int, val bends: Int, val slowest: Double)
+    private class Trip(val seconds: Double, val bendsWithRail: Int, val bends: Int, val slowest: Double, val damage: Int)
 
     /** Alone up the pass. [slowsTo] in km/h for every hairpin, looks [seesLate] ticks late and turns the wheel [misjudges] times as far as needed. */
     private fun drive(road: RacerRoad, lanes: Int, values: CarValues, slowsTo: Double?, misjudges: Double, isPaceRising: Boolean = false): Trip {
@@ -118,6 +120,7 @@ class RacerPassTest {
         val seen = ArrayDeque<CarState>()
         val railAt = mutableListOf<Double>()
         var slowest = Double.MAX_VALUE
+        var damage = 0
         while (car.state.place < FINISH && car.time < 1_200_000) {
             seen += car.state
             val state = if (seen.size > REACTION_TICKS) seen.removeFirst() else seen.first()
@@ -129,10 +132,14 @@ class RacerPassTest {
             val isTooFast = state.speed > wanted && (isInside || room != null && state.speed * state.speed - wanted * wanted > 2 * BRAKES_WITH * room)
             val forBend = -outwardsIn(road.bendAt(car.state.place - car.state.speed * 0.15), car.state.speed) / sidewaysFor(1.0, car.state.speed, values) * misjudges
             car.controls = Controls((forBend - off * 0.25).coerceIn(-1.0, 1.0), hasGas = !isTooFast && !(isInside && state.speed > wanted - 1), hasBrake = isTooFast)
-            if (car.advance(car.time + 50, emptyList()).hits.any { it.kind == HitKind.RAIL }) railAt += car.state.place
+            val before = car.state
+            if (car.advance(car.time + 50, emptyList()).hits.any { it.kind == HitKind.RAIL }) {
+                railAt += car.state.place
+                if (isInside) damage += hairpinDamageOf(before.speed, CrashImpact.SOFT)
+            }
             if (isInside) slowest = minOf(slowest, car.state.speed)
         }
-        return Trip(car.time / 1000.0, road.hairpins.count { bend -> railAt.any { it in bend.from..bend.to + 40 } }, road.hairpins.size, slowest / KMH)
+        return Trip(car.time / 1000.0, road.hairpins.count { bend -> railAt.any { it in bend.from..bend.to + 40 } }, road.hairpins.size, slowest / KMH, damage)
     }
 
     @Test
@@ -145,10 +152,11 @@ class RacerPassTest {
             val careful = listOf(0.8, 1.0, 1.2).map { trips(28.0, it) }
             val brave = trips(38.0, 1.0)
             val blind = trips(null, 1.0)
-            println("RACER pass $lanes lanes, car $index: rail at 28 km/h ${careful.map { "%.2f".format(railShare(it)) }}, at 38 ${"%.2f".format(railShare(brave))}, without braking ${"%.2f".format(railShare(blind))}; 5 km in ${careful[1].map { it.seconds }.average().toInt()}, ${brave.map { it.seconds }.average().toInt()}, ${blind.map { it.seconds }.average().toInt()} s")
+            println("RACER pass $lanes lanes, car $index: rail at 28 km/h ${careful.map { "%.2f".format(railShare(it)) }}, at 38 ${"%.2f".format(railShare(brave))}, without braking ${"%.2f".format(railShare(blind))}; 5 km in ${careful[1].map { it.seconds }.average().toInt()}, ${brave.map { it.seconds }.average().toInt()}, ${blind.map { it.seconds }.average().toInt()} s; damage with SOFT ${brave.map { it.damage }.average().toInt()}, ${blind.map { it.damage }.average().toInt()} of ${values.health}")
             if (railShare(careful[1]) >= 0.05 || careful.any { railShare(it) >= 0.2 }) wrong += "$lanes lanes, car $index: whoever brakes doesn't get round"
             if (railShare(blind) < 0.9) wrong += "$lanes lanes, car $index: gets round without braking"
-            if (blind.map { it.seconds }.average() <= brave.map { it.seconds }.average()) wrong += "$lanes lanes, car $index: braking isn't worth it"
+            if (blind.any { it.damage < values.health }) wrong += "$lanes lanes, car $index: gets to the finish without braking"
+            if (brave.any { it.damage > values.health / 2 }) wrong += "$lanes lanes, car $index: 38 km/h costs too much"
         }
         assertEquals(emptyList(), wrong)
     }

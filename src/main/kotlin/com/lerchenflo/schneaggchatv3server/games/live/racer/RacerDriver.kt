@@ -126,6 +126,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         stateAt = millis
     }
 
+    /** An oncoming vehicle that a phone drove through, [strength] as in [hitStrength]. */
+    class DrivenInto(val vehicle: Vehicle, val strength: Double)
+
     /** Against a flood from one phone. */
     class PerSecond {
         private val at = ArrayDeque<Long>()
@@ -168,7 +171,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      * What happened on the way to [next], from what the phone tells: close passes for the boost, and an oncoming vehicle it drove
      * through. Between two reports the car went straight.
      */
-    fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>): Vehicle? {
+    fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>): DrivenInto? {
         val from = state
         val steps = ((millis - stateAt) / LOOK_MS).toInt().coerceAtLeast(1)
         for (step in 1..steps) {
@@ -183,11 +186,18 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                 }
                 val gap = gapTo(x, vehicle, at)
                 passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
-                if (vehicle.isHeadOn && -gap > surelyInside && vehicle.id !in grazed) return vehicle
+                if (vehicle.isHeadOn && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
             }
         }
         if (next.isOnWrongSide(rules.lanes) && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
         return null
+    }
+
+    /** The phone knows better how fast and how far aside it was, so a hit that is only just deadly is not. */
+    private fun sureStrength(state: CarState, vehicle: Vehicle, millis: Long): Double {
+        val strength = hitStrength(HitKind.HEAD_ON, state, vehicle, millis)
+        val deadlyFrom = rules.impact.deadlyFrom ?: return strength
+        return if (strength < deadlyFrom || strength >= deadlyFrom + SURELY_DEADLY) strength else deadlyFrom - 0.01
     }
 
     private fun passed(vehicle: Vehicle, gap: Double, speed: Double) {
@@ -211,6 +221,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     }
 
     private companion object {
+        const val SURELY_DEADLY = 0.1
         const val LONGEST_GUESS_MS = 600L
 
         /** A hit may be told 500 ms late, and there are 12 to 20 places a second. */

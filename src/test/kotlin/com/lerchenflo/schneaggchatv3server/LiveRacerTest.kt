@@ -42,6 +42,7 @@ import tools.jackson.databind.JsonNode
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -420,6 +421,18 @@ class LiveRacerTest {
             println("RACER $lanes lanes: $slid of 200 slide after a hit, $pileUps pile-ups")
             assertTrue(slid > 100 && pileUps > 10, "$slid $pileUps")
         }
+    }
+
+    @Test
+    fun `an oncoming vehicle that is too heavy to be thrown aside stops after a crash and then drives on`() {
+        val flow = RacerFlow(TrafficDensity.LIGHT, Random(3)).also { it.fill() }
+        val truck = flow.vehicles.filter { it.isOncoming }.maxBy { it.place }
+        val stopped = assertNotNull(flow.stopAfterCrash(truck.id, 100))
+        assertEquals(0.0 to true, stopped.speed to stopped.hasHazards)
+        for (millis in 150L..2_500L step 50) flow.advance(millis, 300.0, 300.0, emptyList())
+        assertEquals(stopped.place, flow.find(truck.id)!!.placeAt(2_500), 0.01)
+        for (millis in 2_550L..8_000L step 50) flow.advance(millis, 300.0, 300.0, emptyList())
+        assertTrue(flow.find(truck.id)!!.speed > 5)
     }
 
     @Test
