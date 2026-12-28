@@ -35,7 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The mountain pass of [RoadCurves.EXTREME]: one hairpin after the other, steadily uphill. */
-class RacerPassTest {
+class RacerHairpinTest {
 
     private companion object {
         const val FINISH = 5_000.0
