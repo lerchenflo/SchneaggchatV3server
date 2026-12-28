@@ -1856,11 +1856,18 @@ def spectators(host, second, early, late):
     check(end and end['winnerIds'] == [host.id] and end == results_of.get(host.name), 'and watches the duel to its end', end)
 
 
+# The server drops what comes faster than a person can tap
+SWITCH_PAUSE = .3
+
+
 def switches(host, second):
     """Every switch in the settings of every game: with a ready player, with computer players and after a match."""
     welcome = host.connect().wait_type('welcome')
     second.connect()
     make_lobby(host, second)
+
+    def refusals():
+        return [f['code'] for player in (host, second) for f in player.socket.frames if f['type'] == 'error']
 
     def flip_all(game):
         for key in [spec['key'] for spec in game['settings'] if spec['kind'] == 'BOOL']:
@@ -1869,6 +1876,7 @@ def switches(host, second):
                 second.socket.send(type='setReady', ready=True)
                 host.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
                 host.socket.send(type='setSettings', settings={key: wanted})
+                time.sleep(SWITCH_PAUSE)
                 if not host.wait_lobby(lambda l: l['settings'][key] is wanted, 5):
                     broken.append((game['gameId'], key, wanted))
 
@@ -1879,6 +1887,7 @@ def switches(host, second):
         host.wait_lobby(lambda l: l['gameId'] == game_id)
         flip_all(game)
     equal(broken, [], f'every switch of {len(games)} games can be flipped there and back')
+    equal(refusals(), [], 'and none of it is refused')
 
     for game_id in ('TIC_TAC_TOE_LIVE', 'FOUR_IN_A_ROW_LIVE'):
         second.socket.send(type='leaveLobby')
@@ -2321,7 +2330,7 @@ def main():
         try:
             part(*own)
         except Exception:
-            check(False, f'{part.__name__} stopped', traceback.format_exc())
+            check(False, f'{part.__name__} stopped', traceback.format_exc()[-300:])
         finally:
             # A match that a part leaves open would take one of the 30 places until the end
             for player in own:
