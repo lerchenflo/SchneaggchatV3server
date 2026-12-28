@@ -217,14 +217,12 @@ class SchneaggIoRulesTest {
     }
 
     @Test
-    fun `an enemy trail inside a claim stays and nobody dies`() {
+    fun `an enemy trail inside a claim stays, only the head decides`() {
         val board = Board(0, 1)
         board.trail(1, 14..15, 17..17)
         board.openLoop()
 
-        LandClaim(board.world).claim(board.snail(0))
-
-        assertTrue(board.snail(1).isAlive)
+        assertTrue(LandClaim(board.world).claim(board.snail(0)).isEmpty())
         assertEquals(tiles(14..15, 17..17), board.snail(1).trail)
     }
 
@@ -339,7 +337,7 @@ class SchneaggIoRulesTest {
         board.give(1, 21..21, 17..17)
         board.trail(1, 21..21, 18..19)
         board.place(1, Pose(21.5, 19.5, PI / 2))
-        LandClaim(board.world).claim(board.snail(0))
+        assertTrue(LandClaim(board.world).claim(board.snail(0)).isEmpty())
         assertEquals(World.NOBODY, board.world.ownerAt(water))
         assertEquals(1, board.world.ownerAt(tile(21, 17)), "enemy land stays")
         assertEquals(listOf(0, 0, 0), listOf(15, 18, 19).map { board.world.ownerAt(tile(21, it)) })
@@ -522,6 +520,70 @@ class SchneaggIoRulesTest {
         val state = board.extras.state()
         assertEquals(listOf(ExtraType.LANTERN to tile(22, 35)), state.pickups.map { it.type to it.tile })
         assertTrue(state.held.isEmpty() && state.effects.isEmpty())
+    }
+
+    // Enclosed
+
+    /** Slot 0's next step closes its loop, slot 1 drives inside it. */
+    private fun Board.aimToClose() {
+        openLoop()
+        place(0, Pose(20.5, 19.9, PI / 2))
+        place(1, Pose(14.5, 17.5, 0.0))
+    }
+
+    @Test
+    fun `who is inside a loop when an enemy closes it dies at once`() {
+        val board = Board(0, 1)
+        board.give(1, 13..15, 17..17)
+        board.give(1, 5..8, 20..20)
+        board.aimToClose()
+        board.step()
+        assertFalse(board.snail(1).isAlive, "on own land too")
+        assertTrue(board.snail(1).trail.isEmpty())
+        assertEquals(4, board.world.landOf(1), "the land outside stays")
+        assertEquals(listOf(1, IoTuning.KILL_POINTS), listOf(board.snail(0).kills, board.snail(0).points))
+        assertEquals(listOf(FeedEvent(FeedType.ENCLOSED, slot = 1, by = 0), FeedEvent(FeedType.TEAM_OUT, team = 1)), board.feed())
+    }
+
+    @Test
+    fun `teammates, protected snails and those outside live on when a loop is closed`() {
+        val board = Board(0, 1, 0, 1)
+        board.aimToClose()
+        board.snail(1).protectedUntil = 60_000
+        board.place(2, Pose(16.5, 17.5, 0.0))
+        // On the land the loop began on
+        board.place(3, Pose(12.5, 20.5, 0.0))
+        board.step()
+        assertTrue(board.world.snails.all { it.isAlive })
+        assertEquals(0, board.world.ownerAt(tile(14, 17)))
+        assertEquals(0, board.snail(0).kills)
+        repeat(8) { board.step() }
+        assertTrue(board.snail(1).trail.size > 1, "the protected one drives on with a trail")
+    }
+
+    @Test
+    fun `an extra life saves once from being enclosed`() {
+        val board = Board(0, 1)
+        board.aimToClose()
+        board.hold(1, ExtraType.EXTRA_LIFE)
+        board.step()
+        assertTrue(board.snail(1).isAlive)
+        assertEquals(0, board.snail(0).kills)
+        assertEquals(listOf(FeedEvent(FeedType.EXTRA_SAVED, slot = 1, by = 0)), board.feed())
+    }
+
+    @Test
+    fun `who dies in a loop takes no extra any more and leaves the own one behind`() {
+        val inside = tile(15, 17)
+        val board = Board(0, 1, spots = mapOf(ExtraType.BOOST to listOf(listOf(inside))))
+        board.aimToClose()
+        board.aimRight(1, 14, 17)
+        board.hold(1, ExtraType.LANTERN)
+        board.extras.advance(50_000)
+        board.step()
+        val state = board.extras.state()
+        assertTrue(state.held.isEmpty())
+        assertEquals(setOf(ExtraType.BOOST, ExtraType.LANTERN), state.pickups.map { it.type }.toSet())
     }
 
     // Zone

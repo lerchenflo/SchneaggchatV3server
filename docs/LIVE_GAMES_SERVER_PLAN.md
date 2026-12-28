@@ -384,7 +384,7 @@ tick {
 }
 SnailRow   [slot, x, y, angle, flags]          // x/y tile units (2 decimals), flags bit0 protected, bit1 boosted
 Pickup     { id, type: EXTRA_LIFE|BOOST|LANTERN, idx, expiresAt }
-FeedEvent  { e: TRAIL_CUT|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|BOT_TAKEN|
+FeedEvent  { e: TRAIL_CUT|ENCLOSED|SELF_CRASH|ZONE_DEATH|ZONE_WARNING|ZONE_PHASE|REGION_TAKEN|TEAM_OUT|NEW_HOME|BOT_TAKEN|
                 EXTRA_SAVED|RESPAWN|DROP_IN, slot?, by?, team?, regionId?, phase? }
 roundEnd { t: "roundEnd", round, winnerTeam: Int?, reason: LAST_TEAM|TIMER|ABORTED,
            results: [{ slot, userId?, team: Int? (null in SOLO), points, kills, landTiles }], teamResults: [{ team, score, alive, roundsWon }],
@@ -437,7 +437,7 @@ All numbers live in `IoTuning` and are starting values for playtests.
 
 ### 8.4 Claim
 
-Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay (no kill by claiming). Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap.
+Boundary = team land + the claimer's trail. Flood fill from VOID over all non-boundary tiles; every tile not reached plus the trail goes to the claimer, except blocking tiles and frozen tiles (8.5). Enemy trails inside the area stay. An enemy whose head is on one of these tiles dies at once (**ENCLOSED**, +1 kill for the claimer; user 2026-12-28), also on own land; not teammates, not protected snails, not somebody on land the claimer's team already had, and an extra life saves (`EXTRA_SAVED`). Then (2026-12-24) free tiles between a newly claimed tile and team land in the same row or column go to the claimer too, when the gap is at most 2 tiles wide (`SMALL_GAP_TILES`); obstacles, frozen tiles and enemy land are no gap, and nobody in a gap dies.
 
 ### 8.5 Zone
 
