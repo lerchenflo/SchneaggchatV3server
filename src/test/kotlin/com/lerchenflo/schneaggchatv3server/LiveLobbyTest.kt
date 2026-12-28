@@ -939,6 +939,13 @@ class LiveLobbyTest {
     // ── Broken frames ──
 
     @Test
+    fun `one frame changes 1 to 40 settings`() {
+        fun parse(count: Int) = ClientFrameParser.parse(ClientFrameParser.open("""{"type":"setSettings","settings":{${(1..count).joinToString { "\"key$it\":true" }}}}""").node)
+        for (count in listOf(1, 40)) assertEquals(count, (parse(count) as ClientFrame.SetSettings).settings.size)
+        for (count in listOf(0, 41)) assertEquals("BAD_MESSAGE", assertFailsWith<LiveRefusal> { parse(count) }.code.name)
+    }
+
+    @Test
     fun `every broken frame is refused as BAD_MESSAGE`() {
         val id = ObjectId.get().toHexString()
         val valid = listOf(

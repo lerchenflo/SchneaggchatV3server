@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBonus
+import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockContract
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.tarock.TarockSuit
@@ -193,6 +194,66 @@ class LiveTarockTest {
             val shown = (1..12).flatMap { seed -> LiveTarockTest().run { startMatch(humans); talonMillis(Random(seed)) } }
             assertTrue(shown.isNotEmpty() && shown.all { it in 8_000L..12_000L }, "$humans people: $shown")
         }
+    }
+
+    @Test
+    fun `while the talon still lies there nobody can move, then it goes on`() {
+        startMatch(humans = 4)
+        val random = Random(3)
+        fun isWaiting() = tablePhase == "LAYING_AWAY" && state.get("currentSeat").isNull
+        while (!isWaiting()) current()?.let { assertNull(it.moveAtRandom(random)) } ?: world.pass(100)
+        val declarer = players.first { it.hex == state.items("seats")[state.get("declarerSeat").intValue()].get("userId").stringValue() }
+        assertEquals(12, declarer.hand.get("cards").size())
+        for (player in players) {
+            assertEquals(step, player.hand.get("step").intValue())
+            assertEquals(0, player.hand.get("layAwayCount").intValue())
+            assertTrue(listOf("bids", "playable", "callable", "canLayAway", "mustLayAway", "canAnnounce", "canDouble").all { player.hand.items(it).isEmpty() }, "${player.hand}")
+            assertEquals("NOT_YOUR_TURN", player.game("""{"t":"announce","step":$step,"bonuses":[],"doubles":[]}"""))
+        }
+        val (waitingStep, endsAt) = step to state.get("phaseEndsAt").longValue()
+        world.pass(endsAt - world.time - 200)
+        assertEquals(waitingStep, step)
+        world.pass(400)
+        assertEquals("ANNOUNCING" to state.get("declarerSeat"), tablePhase to state.get("currentSeat"))
+        assertEquals(0, state.get("talon").size())
+    }
+
+    @Test
+    fun `everybody sees who said what in the bidding, and it begins anew every round`() {
+        startMatch(humans = 4)
+        assertEquals(0, state.get("bids").size())
+        val first = state.get("currentSeat").intValue()
+        assertNull(current()!!.game("""{"t":"pass","step":$step}"""))
+        assertNull(current()!!.game("""{"t":"bid","step":$step,"contract":"PICCOLO"}"""))
+        assertEquals(listOf(first to null, (first + 1) % 4 to "PICCOLO"), state.items("bids").map { it.get("seat").intValue() to it.get("contract").takeUnless { bid -> bid.isNull }?.stringValue() })
+        playMatch(Random(4))
+        val starts = watcher.games("state").distinctBy { it.get("round").intValue() }
+        assertEquals(4, starts.size)
+        assertTrue(starts.all { it.get("bids").size() == 0 })
+    }
+
+    @Test
+    fun `computer players only bid what the host allows, and don't double when it is off`() {
+        val off = listOf(TarockContract.TRISCHAKEN, TarockContract.PICCOLO, TarockContract.SOLORUFER, TarockContract.DREIER)
+        for (level in TarockBotLevel.entries) LiveTarockTest().apply {
+            startMatch(humans = 1, settings = off.joinToString(prefix = "\"rounds\":\"8\",\"botLevel\":\"$level\",\"doubling\":false,") { "\"contract_$it\":false" })
+            playMatch(Random(6))
+            val states = watcher.games("state")
+            assertEquals(8, watcher.games("matchEnd").single().get("rounds").intValue())
+            val said = states.flatMap { it.items("bids") }.mapNotNull { it.get("contract").takeUnless { bid -> bid.isNull }?.stringValue() }.toSet()
+            assertTrue(said.isNotEmpty() && off.none { it.name in said }, "$level: $said")
+            assertTrue(states.all { it.get("doubles").size() == 0 })
+        }
+    }
+
+    @Test
+    fun `a phone that remembers the old time to move keeps its other settings`() {
+        world.lobby("TAROCK_LIVE", players[0])
+        assertNull(players[0].send("""{"type":"setSettings","settings":{"moveSeconds":"30","rounds":"12","contract_BETTLER":false}}"""))
+        val settings = players[0].lobby.get("settings")
+        assertEquals(listOf("120", "12"), listOf("moveSeconds", "rounds").map { settings.get(it).stringValue() })
+        assertEquals(listOf(false, true), listOf("contract_BETTLER", "contract_DREIER").map { settings.get(it).booleanValue() })
+        assertEquals("BAD_SETTINGS", players[0].send("""{"type":"setSettings","settings":{"moveSeconds":"30"}}"""))
     }
 
     @Test

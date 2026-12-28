@@ -151,7 +151,7 @@ All frames are JSON objects with `type`. Ids are 24-hex strings. Times are epoch
 | `leaveLobby` | - | member | |
 | `setVisibility` | `visibility` | host | |
 | `setGame` | `gameId` | host, phase LOBBY | settings reset to defaults, ready reset, suggestions cleared |
-| `setSettings` | `settings: {key: value}` | host, phase LOBBY | partial patch, validated by the game's schema |
+| `setSettings` | `settings: {key: value}` | host, phase LOBBY | partial patch, validated by the game's schema, 1 to 40 entries |
 | `setTeam` | `team: Int?` | self, if `teamAssignment = PICK` | null = no preference |
 | `assignTeam` | `userId`, `team: Int?` | host | |
 | `shuffleTeams` | - | host | |
