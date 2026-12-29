@@ -76,7 +76,7 @@ const val RAIL_PRESS_NO_GAS_MS = 1_500L
 const val RAIL_PRESS_FROM = 2.0
 
 /** Pressed on hurts like a hit with the speed that the pressure gives a car in so many seconds. */
-const val RAIL_PRESS_SECONDS = 1.0
+const val RAIL_PRESS_SECONDS = 1.6
 
 /** At a flat angle the rail turns the nose along itself, so fast in radians per second. Steeper the car stops and needs the reverse gear. */
 const val RAIL_TURNS = 2.5
