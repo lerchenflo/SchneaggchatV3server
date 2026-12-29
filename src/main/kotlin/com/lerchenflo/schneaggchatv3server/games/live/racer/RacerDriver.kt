@@ -232,6 +232,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>): DrivenInto? {
         val from = state
         val isSpared = from.isThrownAround && millis < protectedUntil
+        // Gas and brake change the speed a lot between two reports, and the phone counts in smaller steps: in doubt for the driver
+        val fastest = maxOf(from.speed, next.speed)
         val steps = ((millis - stateAt) / LOOK_MS).toInt().coerceAtLeast(1)
         for (step in 1..steps) {
             val share = step.toDouble() / steps
@@ -240,7 +242,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             val place = from.place + (next.place - from.place) * share
             for (vehicle in vehicles) {
                 if (!isLevel(place, values.length, vehicle, at)) {
-                    passing.remove(vehicle.id)?.let { passed(vehicle, it, next.speed) }
+                    passing.remove(vehicle.id)?.let { passed(vehicle, it, fastest) }
                     continue
                 }
                 val gap = gapTo(x, vehicle, at)
@@ -248,8 +250,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                 if (!isSpared && vehicle.comesTowards(from, at) && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
             }
         }
-        if (next.isOnWrongSide(rules.lanes) && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
-        if (next.isDrifting && next.speed >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
+        if (next.isOnWrongSide(rules.lanes) && fastest >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
+        if (next.isDrifting && fastest >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
         return null
     }
 
