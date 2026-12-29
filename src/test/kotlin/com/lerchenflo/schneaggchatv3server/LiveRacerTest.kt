@@ -1045,7 +1045,7 @@ class LiveRacerTest {
         race(""""kilometers":"3"""", anna, ben)
         world.pass(4_100)
         val good = mapOf(
-            "drive" to mapOf("number" to "1", "epoch" to "0", "at" to "${world.time}", "x" to "2", "place" to "3", "speed" to "23", "sideways" to "0", "steer" to "0", "gas" to "true", "brake" to "false", "turn" to "0", "turnSpeed" to "0"),
+            "drive" to mapOf("number" to "1", "epoch" to "0", "at" to "${world.time}", "x" to "2", "place" to "3", "speed" to "23", "sideways" to "0", "steer" to "0", "gas" to "true", "brake" to "false", "turn" to "0", "turnSpeed" to "0", "handbrake" to "true", "drift" to "1"),
             "hit" to mapOf("epoch" to "0", "at" to "${world.time}", "kind" to "\"REAR\"", "id" to "1"),
             "car" to mapOf("model" to "1", "paint" to "1"),
         )
@@ -1059,6 +1059,48 @@ class LiveRacerTest {
         assertEquals("RUNNING", ben.phase)
         assertTrue(ben.games("driven").all { it.get("place").doubleValue().isFinite() && it.get("place").doubleValue() < 200 })
         assertTrue(ben.games("hit").none { it.get("userId").stringValue() == ben.hex })
+    }
+
+    /** Ben's view of what Anna sends: the e-brake and the side of the drift, frame by frame. */
+    private fun driftsSeen(settings: String, vararg extras: String): List<Pair<Boolean, Int>> {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(settings, anna, ben)
+        world.pass(4_100)
+        extras.forEachIndexed { index, extra ->
+            world.pass(100)
+            assertNull(anna.game("""{"t":"drive","number":${index + 1},"epoch":0,"at":${world.time},"x":${laneX(0)},"place":${START_SPEED * 0.1 * (index + 1)},"speed":$START_SPEED,"sideways":0,"steer":0,"gas":true,"brake":false$extra}"""))
+        }
+        return ben.games("driven").filter { it.get("userId").stringValue() == anna.hex }.map { it.get("handbrake").booleanValue() to it.get("drift").intValue() }
+    }
+
+    @Test
+    fun `the others see the e-brake and the drift, and without the setting nobody drifts`() {
+        val told = arrayOf(""","handbrake":true,"drift":1""", ""","drift":-1""", ""","handbrake":null,"drift":null""", "")
+        assertEquals(listOf(true to 1, false to -1, false to 0, false to 0), driftsSeen(""""kilometers":"3"""", *told))
+    }
+
+    @Test
+    fun `with drifting switched off a drift counts as none`() {
+        assertEquals(listOf(true to 0, false to 0), driftsSeen(""""kilometers":"3","drift":false""", ""","handbrake":true,"drift":1""", ""","drift":-1"""))
+    }
+
+    @Test
+    fun `a drift ends when the server takes the wheel, and a side that does not exist is refused`() {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(""""kilometers":"3"""", anna, ben)
+        assertTrue(anna.games("start").single().get("drift").booleanValue(), "on by default")
+        world.pass(4_200)
+        fun drive(number: Int, drift: Int) = anna.game("""{"t":"drive","number":$number,"epoch":0,"at":${world.time},"x":${laneX(0)},"place":2,"speed":$START_SPEED,"sideways":0,"steer":0,"gas":true,"brake":false,"handbrake":true,"drift":$drift}""")
+        assertEquals("BAD_MESSAGE", drive(1, 2))
+        assertNull(drive(2, 1))
+        ben.disconnect()
+        ben.connect()
+        fun annaIn(frame: JsonNode) = frame.get("drivers").toList().single { it.get("userId").stringValue() == anna.hex }
+        val snapshot = ben.games("snapshot").last()
+        assertEquals(true to 1, snapshot.get("drift").booleanValue() to annaIn(snapshot).get("drift").intValue())
+        world.pass(2_000)
+        val last = ben.games("driven").last { it.get("userId").stringValue() == anna.hex }
+        assertEquals(false to 0, last.get("handbrake").booleanValue() to last.get("drift").intValue())
     }
 
     @Test

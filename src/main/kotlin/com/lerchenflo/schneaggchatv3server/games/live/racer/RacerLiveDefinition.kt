@@ -34,6 +34,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("lanes", (1..MOST_LANES).map { it.toString() }, NORMAL_LANES.toString(), resetsReady = true),
         SettingSpec.choice("curves", RoadCurves.entries.map { it.name }, RoadCurves.NORMAL.name, resetsReady = true),
         SettingSpec.choice("impact", CrashImpact.entries.map { it.name }, CrashImpact.NORMAL.name, resetsReady = true),
+        SettingSpec.bool("drift", default = true, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
         SettingSpec.choice("botLevel", RacerBotLevel.entries.map { it.name }, RacerBotLevel.MEDIUM.name, resetsReady = true),
     )
@@ -61,6 +62,7 @@ class RacerLiveDefinition : LiveGameDefinition {
             random = random,
             now = now,
             botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),
+            isDriftAllowed = settings.getValue("drift") as Boolean,
         )
     }
 }

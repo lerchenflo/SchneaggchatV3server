@@ -22,6 +22,7 @@ All reset ready. Nobody can join a running race.
 | `lanes` | CHOICE | `"1"`, `"2"`, `"3"`, `"4"`: for each direction | `"3"` |
 | `curves` | CHOICE | `"NONE"`, `"NORMAL"`, `"STRONG"`, `"EXTREME"`: bends and hills, NONE is straight and flat, EXTREME a mountain pass with hairpins | `"NORMAL"` |
 | `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
+| `drift` | BOOL | drifting with the e-brake (user 2026-12-29). Off: it does nothing | `true` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer drivers drive, also the one for somebody who is away | `"MEDIUM"` |
 
@@ -31,7 +32,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 
 | t | fields | |
 |---|---|---|
-| `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake`, `turn`?, `turnSpeed`? | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1. `speed`, `turn` and `turnSpeed` as below, missing = 0 |
+| `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake`, `turn`?, `turnSpeed`?, `handbrake`?, `drift`? | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1. `speed`, `turn` and `turnSpeed` as below, missing = 0. `handbrake`: the e-brake, missing = `false`. `drift`: 1 = the car drifts to the right, -1 = to the left, 0 or missing = no drift, anything else is a `BAD_MESSAGE`. With the setting off it counts as 0 |
 | `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `TREE`, `LOG` with that of the obstacle on a shortcut, `RAIL` without |
 | `fell` | `epoch`, `at` | the own car has fallen (`RacerShortcuts.isFallen`): its middle is past the edge of a bridge, or it was too slow for a jump. The phone sends no `drive` until it stands on the road again |
 | `horn` | `at`, `isOn`? | light horn, held: `true` when it is pressed and again every 500 ms, `false` when it is let go. Missing = `true`. The server drops more than 5 `true` in a second without an answer, never a `false`, except when the horn is off already |
@@ -42,24 +43,24 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 ## Server -> client
 
 ```
-start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser }
+start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser, drift }
 traffic     { t, vehicles: [vehicle] }                         new ones ahead
 changed     { t, vehicles: [vehicle] }                         known ones, anchored again (lane change, speed), at most every 200 ms; answers to the light horn at once
-driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake, turn, turnSpeed }
+driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake, handbrake, turn, turnSpeed, drift }
 hit         { t, userId, at, kind, id, protectedUntil, strength, health, isOut, wreckId }
 ram         { t, fromId, toId, at, sideways, forward, ownSideways, ownForward, counts, fromHealth, toHealth, isOut, wreckId, turning }
 horn        { t, userId, at, isOn }                            computer drivers let go after 250 ms, 3 of 10 flash twice
 jam         { t, at, from, to, isOncoming }                    a traffic jam about 900 m ahead of the first driver
 blinker     { t, userId, side }
 boost       { t, userId, at, until }
-corrected   { t, epoch, at, x, place, speed, turn, turnSpeed } only to the sender
+corrected   { t, epoch, at, x, place, speed, turn, turnSpeed, drift } only to the sender
 finished    { t, userId, at, place, endsAt }
 caught      { t, userId, at }                                  LAST_DRIVER: by the line, and out
 chaser      { place, speed, gain }
 car         { t, userId, model, paint }
-snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser }
+snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift }
 matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
-driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed }
+driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift }
 vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, lasts }, look, grumpy, hasHazards, driverId, aside: { at, from, to }, slide: { at, fromX, toX, fromTurns, toTurns, lasts } }
 ```
 
@@ -76,6 +77,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - `road`: a whole number from 0 to below 2^53. Together with `curves`, `finish` and `lanes` it makes the same `RacerRoad` on every phone.
 - `speed`: along the road, **below 0 against the direction of the race**. `sideways`: across it, to the right. Together the real velocity.
 - `turn`: from the direction of the road to where the nose points, in radians from -PI to PI and positive to the right, **always set**. `turnSpeed`: how fast the nose turns in the world, in a second, without the bend of the road.
+- `drift` (user 2026-12-29): in `start` and `snapshot` a Boolean, whether drifting is allowed in this race. In `driven`, `corrected` and `driver` the side as in `drive`, always set. It becomes 0 when the server takes the wheel and after a `fell`.
 - `endsAt`: when the race ends at the latest. `finished` has it too, because the first one who arrives makes it sooner.
 - `chaser`: the line of LAST_DRIVER. So many seconds `s` after `startsAt` it is at `place + speed * s + gain * s * s / 2`. No frame comes for its way.
 - `turning` of a `ram`: the turning speed that the car of `toId` starts to slide with (`RacerCar.pushed`), 0 for every other ram.

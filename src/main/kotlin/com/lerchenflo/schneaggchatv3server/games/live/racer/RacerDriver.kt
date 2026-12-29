@@ -18,6 +18,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         private set
     var controls = Controls()
 
+    /** The e-brake, and the side the car drifts to: 1 right, -1 left, 0 none. Both as the phone told them last, the server itself never drifts. */
+    var hasHandbrake = false
+    var drift = 0
+
     /** Only while the server drives: computer drivers, and people whose phone is silent. */
     var car: RacerCar? = null
         private set
@@ -177,10 +181,24 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         }
     }
 
+    /**
+     * The server drives from [millis] on, if it does not already. A drift ends with it.
+     * Keywords: take over, wheel, server, silent, computer driver
+     */
     fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), values, millis, rules).also {
         car = it
+        stopDrifting()
         moveTo(it.state, millis)
         epoch++
+    }
+
+    /**
+     * The e-brake is off and the drift is over.
+     * Keywords: drift, handbrake, stop, end, reset
+     */
+    private fun stopDrifting() {
+        hasHandbrake = false
+        drift = 0
     }
 
     /** At 0 the driver is out, so [least] is 1 for whoever must not be. */
@@ -211,6 +229,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         protectedUntil = fallsUntil + protectedMillis(strength = 1.0)
         car?.putTo(next, fallsUntil, protectedUntil = protectedUntil)
         passing.clear()
+        stopDrifting()
         moveTo(next, fallsUntil)
         epoch++
         toldEpoch = epoch
@@ -264,13 +283,17 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         if (stateAt >= boostUntil) boostFill = minOf(1.0, boostFill + share)
     }
 
+    /**
+     * This driver in `start` and `snapshot`, with server times: [startsAt] is the one of the start.
+     * Keywords: frame, snapshot, start, driver, convert
+     */
     fun toFrame(startsAt: Long, millis: Long) = stateAt(millis).let {
         RacerFrame.Driver(
             userId = hex, x = it.x, place = it.place, speed = it.speed, sideways = it.sideways, model = model, paint = paint,
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
-            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed,
+            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = drift,
         )
     }
 

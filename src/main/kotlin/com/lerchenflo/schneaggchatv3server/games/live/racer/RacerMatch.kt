@@ -31,6 +31,8 @@ class RacerMatch(
     private val random: Random,
     private val now: () -> Long,
     private val botLevel: RacerBotLevel = RacerBotLevel.MEDIUM,
+    /** Chosen in the lobby. Without it the e-brake does nothing. */
+    private val isDriftAllowed: Boolean = true,
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
@@ -69,7 +71,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, isDriftAllowed))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -109,12 +111,18 @@ class RacerMatch(
 
     // ── Driving ──
 
+    /**
+     * What a phone tells about its own car. It counts when it is new and possible, otherwise the phone is told where the car is.
+     * Keywords: drive, report, phone, place, controls, drift, check
+     */
     private fun drive(driver: RacerDriver, fields: FrameFields) {
         val number = fields.int("number")
         val epoch = fields.int("epoch")
         val at = fields.at()
         val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0)
         val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"))
+        val hasHandbrake = fields.has("handbrake") && fields.boolean("handbrake")
+        val drift = fields.drift()
         if (epoch != driver.epoch) {
             if (driver.toldEpoch != driver.epoch) correct(driver)
             return
@@ -130,8 +138,20 @@ class RacerMatch(
         driver.lastNumber = number
         driver.phoneDroveAt = at
         driver.controls = controls
+        driver.hasHandbrake = hasHandbrake
+        driver.drift = drift
         go(driver, next, at)
         tellDriven(driver)
+    }
+
+    /**
+     * 1 for a drift to the right, -1 to the left, 0 for none, when it is missing, or when the lobby has switched drifting off.
+     * Keywords: drift, side, direction, read, field, setting
+     */
+    private fun FrameFields.drift(): Int {
+        val side = if (has("drift")) int("drift") else 0
+        if (side !in -1..1) bad("drift must be -1, 0 or 1")
+        return if (isDriftAllowed) side else 0
     }
 
     /**
@@ -151,13 +171,17 @@ class RacerMatch(
             (driver.goesOnFromSnapshot(next.place, at) || driver.spareAhead.use((abs(way) - fastest * seconds * 1.03 * gain) / maxOf(1.0, gain), seconds))
     }
 
+    /**
+     * Tells a phone where the server has its car, from where it has to go on.
+     * Keywords: correct, put back, place, phone, epoch
+     */
     private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
         driver.toldEpoch = driver.epoch
         if (millisNow() >= driver.nextCorrectionLogAt) {
             driver.nextCorrectionLogAt = millisNow() + CORRECTION_LOG_PAUSE_MS
             AppLogger.warn("Street race: a phone was not where it may be and was put to ${it.place.toInt()} m. Its last accepted message is ${millisNow() - driver.phoneDroveAt} ms old", user = driver.id, tag = "racer_corrected")
         }
-        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed))
+        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, driver.drift))
     }
 
     /** The car is at [next] now, and what that means: the line, or an oncoming vehicle on the way there. */
@@ -174,12 +198,16 @@ class RacerMatch(
         context.broadcast(RacerFrame.Finished(driver.hex, startsAt + time, drivers.count { other -> other.finishedAt.let { it != null && it < time } } + 1, endsAt()))
     }
 
+    /**
+     * Where a car is and what its driver does, to everybody else, and also to its own phone while the server drives.
+     * Keywords: tell, send, broadcast, driven, place, controls
+     */
     private fun tellDriven(driver: RacerDriver) {
         val state = driver.state
         val isOwnPhoneDriving = driver.car == null
         val driven = RacerFrame.Driven(
             driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
-            state.turn, state.turnSpeed,
+            driver.hasHandbrake, state.turn, state.turnSpeed, driver.drift,
         )
         context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
     }
@@ -431,7 +459,7 @@ class RacerMatch(
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, isDriftAllowed))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
