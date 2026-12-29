@@ -244,10 +244,14 @@ fun paceFor(bend: Double, car: CarValues, steer: Double = 1.0): Double {
 
 /**
  * How hard a car is pressed against the outer rail of a [bend] (one by its radius), in meters per second in a second: what the bend needs and the tires don't
- * hold, also with the wheel turned fully. 0 when they hold it.
+ * hold, also with the wheel turned fully. 0 when they hold it. At the rail a fast car has only [SIDEWAYS_MOST], or going along it would be cheaper than braking.
  * Keywords: rail, wall, press, bend, outside, force, tires
  */
-fun railPressure(bend: Double, speed: Double, car: CarValues): Double = (abs(speed) * (abs(bend * speed) - turnRateFor(1.0, abs(speed), car))).coerceAtLeast(0.0)
+fun railPressure(bend: Double, speed: Double, car: CarValues): Double {
+    val pace = abs(speed)
+    val holds = minOf(pace * turnRateFor(1.0, pace, car), car.steering * SIDEWAYS_MOST / BEND_SECONDS)
+    return (pace * abs(bend * speed) - holds).coerceAtLeast(0.0)
+}
 
 /** Slower than this a car stands. */
 const val STANDS = 0.05

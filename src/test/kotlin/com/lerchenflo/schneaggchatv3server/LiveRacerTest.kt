@@ -630,6 +630,46 @@ class LiveRacerTest {
         assertTrue(hardest < 6, "$hardest")
     }
 
+    /** The traffic is faster than everybody at the start and after a crash (user 2026-12-29). Whoever was behind by then must not drive into the car. */
+    @Test
+    fun `nobody is run over from behind at the start, after a crash, or while getting going again`() {
+        val runOver = mutableListOf<String>()
+        var closest = Double.MAX_VALUE
+        var cameUp = 0
+        for (lanes in listOf(1, 3)) for (density in TrafficDensity.entries) for (seed in 1..12) for (crashAt in listOf(0L, 15_000L)) {
+            val flow = RacerFlow(density, Random(seed), lanes = lanes).also { it.fill() }
+            val x = laneX(seed % lanes)
+            var place = 0.0
+            var speed = START_SPEED
+            var behind = emptySet<Int>()
+            fun room(vehicle: Vehicle, millis: Long) = place - vehicle.placeAt(millis) - (vehicle.kind.length + carOf(ESTATE).length) / 2
+            for (millis in 50L..crashAt + 20_000 step 50) {
+                // Stands for 3 s, then gets going as slowly as the weakest car uphill
+                speed = when {
+                    millis < crashAt -> 200 * KMH
+                    crashAt > 0 && millis < crashAt + 3_000 -> 0.0
+                    else -> minOf(speed + 6.0 * 0.05, 160 * KMH)
+                }
+                place += speed * 0.05
+                flow.advance(millis, place, place, listOf(CarOnRoad(CarState(x, place, speed, 0.0), carOf(ESTATE).length)))
+                val near = flow.vehicles.filter { !it.isOncoming && it.slide == null }
+                if (millis <= maxOf(crashAt, 50L)) behind = near.filter { room(it, millis) > 5 }.map { it.id }.toSet()
+                for (vehicle in near.filter { it.id in behind && gapTo(x, it, millis) < 0 }) {
+                    val room = room(vehicle, millis)
+                    if (room < 40) cameUp++
+                    if (room > -(vehicle.kind.length + carOf(ESTATE).length)) closest = minOf(closest, room)
+                    if (room <= 0) {
+                        runOver += "$lanes lanes $density seed $seed crash $crashAt at $millis: $vehicle"
+                        behind = behind - vehicle.id
+                    }
+                }
+            }
+        }
+        println("RACER from behind: closest $closest m, $cameUp times closer than 40 m, run over ${runOver.size}")
+        assertTrue(cameUp > 0)
+        assertTrue(runOver.isEmpty(), "${runOver.size}: ${runOver.firstOrNull()}")
+    }
+
     @Test
     fun `a wreck in the way counts once, also for somebody who can hardly get past it`() {
         for (pedals in listOf(Controls(), Controls(hasBrake = true), Controls(hasGas = true))) for (speed in listOf(CREEPS, 50 * KMH, 100 * KMH, 200 * KMH)) {

@@ -74,8 +74,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private val bendStep = if (isPass) HAIRPIN_STEP else BEND_STEP
 
     /** Slower than this it does not get past anybody. */
-    private val slow = if (isPass) SLOW_ON_PASS else START_SPEED
-    private val underwaySpeed = if (isPass) UNDERWAY_ON_PASS else START_SPEED
+    private val slow = if (isPass) SLOW_ON_PASS else SLOW
+    private val underwaySpeed = if (isPass) UNDERWAY_ON_PASS else SLOW
     private val topSpeed = values.topSpeed * skill.pace
 
     /** The traffic itself brakes for a hairpin, so on a pass it needs more room and looks away less. */
@@ -95,7 +95,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private var blindUntil = 0L
     private var distractedUntil = 0L
 
-    /** Keeps this speed until then. */
+    /** How fast it was when it looked away. */
     private var distractedSpeed = 0.0
     private var slidesSince: Long? = null
 
@@ -126,8 +126,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         if (standsTooLong(millis, car, STANDS_IN_TRAFFIC_MS)) return comeBack(millis, car)
         if (!car.isOnRoad(lanes)) return alongShortcut(car)
         if (millis < distractedUntil) {
-            // Its foot stays where it is: with the strong gas it would be far too fast when it looks again
-            val straightOn = Controls(hasGas = car.speed < minOf(topSpeed, distractedSpeed))
+            // Between hairpins it would be far too fast when it looks again, so there its foot stays where it is
+            val straightOn = Controls(hasGas = car.speed < if (isPass) minOf(topSpeed, distractedSpeed) else topSpeed)
             // Nobody overlooks a hairpin, only how close it is
             return withBend(car, if (isPass) slowerForBends(car, straightOn, brake = LATE_BEND_BRAKE) else straightOn)
         }
@@ -408,6 +408,8 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         const val COUNTS_ON_BRAKE = 12.0
         const val LATE_BEND_BRAKE = 11.5
 
+        /** About the traffic in the middle of the own side. */
+        const val SLOW = 110 * KMH
         const val SLOW_ON_PASS = 30 * KMH
         const val UNDERWAY_ON_PASS = 60 * KMH
 

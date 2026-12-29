@@ -476,19 +476,25 @@ class RacerFlow(
         else -> ROLLING.random(random)
     }
 
-    /** The slowest lane is always the outer one. */
+    /**
+     * Kilometers per hour in this lane, the slowest one is always the outer one.
+     * Keywords: speed, lane, range, traffic, oncoming, pass
+     */
     private fun speedsIn(row: Row): ClosedFloatingPointRange<Double> = when {
-        lanes == 1 -> if (isPass) SINGLE_SPEEDS_ON_PASS else SINGLE_SPEEDS
+        lanes == 1 -> if (isPass) SINGLE_SPEEDS_ON_PASS else if (row.isOncoming) SINGLE_ONCOMING_SPEEDS else SINGLE_OWN_SPEEDS
         else -> (if (isPass) SPEEDS_ON_PASS else if (row.isOncoming) ONCOMING_SPEEDS else OWN_SPEEDS)[round(row.lane * 2.0 / (lanes - 1)).toInt()]
     }
 
-    /** Null: there is no room for it now. */
+    /**
+     * A new vehicle at [place], as fast as its lane and its kind allow. Null: there is no room for it now.
+     * Keywords: spawn, new, vehicle, traffic, speed, truck, trailer
+     */
     private fun spawn(row: Row, place: Double, millis: Long, openSeconds: Int = 0): Vehicle? {
         val kind = kindFor(row.lane, place)
         val range = speedsIn(row)
         val most = when (kind) {
-            VehicleKind.TRUCK, VehicleKind.COACH -> minOf(range.endInclusive, HEAVY_SPEED)
-            VehicleKind.CAR_WITH_TRAILER -> minOf(range.endInclusive, TRAILER_SPEED)
+            VehicleKind.TRUCK, VehicleKind.COACH -> minOf(range.endInclusive, if (row.isOncoming) ONCOMING_HEAVY_SPEED else HEAVY_SPEED)
+            VehicleKind.CAR_WITH_TRAILER -> minOf(range.endInclusive, if (row.isOncoming) ONCOMING_TRAILER_SPEED else TRAILER_SPEED)
             else -> range.endInclusive
         }
         val wanted = (range.start + random.nextDouble() * (most - range.start).coerceAtLeast(0.0)) * KMH
@@ -706,17 +712,19 @@ class RacerFlow(
         private const val TRUCKS_AMONG_TRUCKS = 0.7
         private const val TELL_EVERY_MS = 200L
 
-        /** Kilometers per hour by lane, from the middle of the road. */
-        private val OWN_SPEEDS = listOf(85.0..110.0, 70.0..95.0, 50.0..75.0)
+        /** Kilometers per hour by lane, from the middle of the road. The own side is only about 40 slower than the drivers (user 2026-12-29). */
+        private val OWN_SPEEDS = listOf(115.0..140.0, 100.0..125.0, 80.0..105.0)
         private val ONCOMING_SPEEDS = listOf(90.0..110.0, 80.0..100.0, 70.0..85.0)
-        /** Not below the lowest speed of the drivers, or nobody could stay behind them. */
-        private val SINGLE_SPEEDS = 82.0..95.0
+        private val SINGLE_OWN_SPEEDS = 112.0..125.0
+        private val SINGLE_ONCOMING_SPEEDS = 82.0..95.0
 
         /** What the tires of the drivers hold in a hairpin too, so nobody is run over there. Above [RacerJams.fastestInJam]. */
         private val SPEEDS_ON_PASS = listOf(37.0..42.0, 35.0..40.0, 32.0..37.0)
         private val SINGLE_SPEEDS_ON_PASS = 33.0..38.0
-        private const val HEAVY_SPEED = 85.0
-        private const val TRAILER_SPEED = 80.0
+        private const val HEAVY_SPEED = 110.0
+        private const val TRAILER_SPEED = 105.0
+        private const val ONCOMING_HEAVY_SPEED = 85.0
+        private const val ONCOMING_TRAILER_SPEED = 80.0
 
         /** Of those outside of the lane next to the middle, about 1 in 12 of all. */
         private const val WITH_TRAILER = 0.22

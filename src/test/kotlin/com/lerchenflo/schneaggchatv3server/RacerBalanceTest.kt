@@ -219,7 +219,8 @@ class RacerBalanceTest {
             println("RACER way through $density: closed for more than 1 s $closed times in ${races * 3} races, longest $longest ms, longest empty stretch ${emptiest.toInt()} m")
             // Now and then somebody has to brake or use the other side, that is wanted (user 2026-12-26). Here a wreck is left every 8 s
             assertTrue(closed <= races * 3 && longest <= 6_000, "$density $longest ms, ${lost.firstOrNull()}")
-            assertTrue(emptiest < 300, "$density $emptiest")
+            // Fast traffic drives apart farther until somebody gets there, the gaps are as before (user 2026-12-29)
+            assertTrue(emptiest < 400, "$density $emptiest")
         }
     }
 

@@ -264,7 +264,7 @@ class RacerCarTest {
     @Test
     fun `every car has its own top speed, and a heavy one is pushed less`() {
         val tops = CARS.map { values -> car(values = values).also { it.controls = Controls(hasGas = true); it.advance(90_000, emptyList()) }.state.speed / KMH }
-        assertEquals(listOf(260, 220, 252, 222, 225, 218, 192), tops.map { it.roundToInt() })
+        assertEquals(listOf(221, 187, 214, 189, 191, 185, 163), tops.map { it.roundToInt() })
         val left = CarState(x = 2.0, place = 100.0, speed = 50.0, sideways = 5.0)
         val right = CarState(x = 3.7, place = 101.0, speed = 50.0, sideways = 0.0)
         val (van, tractor) = carOf(5) to carOf(6)
