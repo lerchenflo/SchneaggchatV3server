@@ -15,6 +15,11 @@
 - Every release has its own to-do list: the "Release X.Y.Z" section in the app's `todo/Todo.md`. A release goes out only when its features are completely implemented, server and app: check both sides against that list first.
 - Take care at a public release, when `beta` goes to `main`: real data gets migrated, the released app versions are in use, and server and app don't go out at the same moment. Collect what matters for it (deploy order, breaking changes, one-time migrations) in `Todo.md` or the plan while building.
 
+## Working alone on the games
+
+- Work, commit and go on to the next step without asking as long as a change only touches the games (user 2026-12-29): `src/main/kotlin/com/lerchenflo/schneaggchatv3server/games/`, their tests and their docs. This goes before the diff review after every step.
+- Everything else still needs the user's OK: files outside of that, and every push.
+
 ## Website i18n (`src/main/resources/static/i18n/`)
 
 - When adding new `data-i18n` strings, only translate them into `strings-de.xml` and `strings-en.xml`. Skip `strings-de-at.xml` (Vorarlbergerisch) for new strings — the loader already falls back to the inline German text in the HTML when a key is missing from a locale file, so this is safe.
