@@ -82,14 +82,14 @@ class RacerCarTest {
         val toHalf = car.secondsUntil { it.speed >= 160 * KMH }
         val toTop = car.secondsUntil { it.speed >= estate.topSpeed - 2 * KMH }
         println("RACER 80 to 160 in $toHalf s, on to the top in $toTop s")
-        assertTrue(toHalf in 2.5..5.0 && toTop in 6.0..16.0 && toTop > toHalf)
+        assertTrue(toHalf in 1.5..3.0 && toTop in 4.0..10.0 && toTop > toHalf)
         car.advance(car.time + 10_000, emptyList())
         assertEquals(estate.topSpeed, car.state.speed, 0.01)
 
         car.controls = Controls(hasGas = true, hasBrake = true)
         val braked = car.secondsUntil { it.speed <= START_SPEED }
         println("RACER from the top to 80 in $braked s")
-        assertTrue(braked in 2.5..5.0, "the brake wins over the gas")
+        assertTrue(braked in 1.5..3.0, "the brake wins over the gas")
         assertEquals(0.0, car.secondsUntil { it.speed <= 0.0 }.let { car.state.speed })
     }
 
@@ -110,7 +110,8 @@ class RacerCarTest {
         assertTrue(seconds in 0.3..0.9)
         val events = car.advance(car.time + 5_000, emptyList())
         assertEquals(listOf(HitKind.RAIL), events.hits.map { it.kind }, "leaning on the rail is one hit")
-        assertEquals(railX(NORMAL_LANES) - CAR_WIDTH / 2, car.state.x, 0.01)
+        val atRail = railX(NORMAL_LANES) - CAR_WIDTH / 2
+        assertTrue(car.state.x in atRail - 0.3..atRail + 0.01, "with the wheel turned it stands a bit across there: ${car.state}")
     }
 
     @Test

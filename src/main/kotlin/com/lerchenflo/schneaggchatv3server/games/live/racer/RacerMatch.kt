@@ -31,8 +31,6 @@ class RacerMatch(
     private val random: Random,
     private val now: () -> Long,
     private val botLevel: RacerBotLevel = RacerBotLevel.MEDIUM,
-    /** Chosen in the lobby. Without it the e-brake does nothing. */
-    private val isDriftAllowed: Boolean = true,
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
@@ -71,7 +69,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, isDriftAllowed))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -119,10 +117,8 @@ class RacerMatch(
         val number = fields.int("number")
         val epoch = fields.int("epoch")
         val at = fields.at()
-        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0)
-        val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"))
-        val hasHandbrake = fields.has("handbrake") && fields.boolean("handbrake")
-        val drift = fields.drift()
+        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0, fields.drift())
+        val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"), hasHandbrake = fields.has("handbrake") && fields.boolean("handbrake"))
         if (epoch != driver.epoch) {
             if (driver.toldEpoch != driver.epoch) correct(driver)
             return
@@ -138,8 +134,6 @@ class RacerMatch(
         driver.lastNumber = number
         driver.phoneDroveAt = at
         driver.controls = controls
-        driver.hasHandbrake = hasHandbrake
-        driver.drift = drift
         go(driver, next, at)
         tellDriven(driver)
     }
@@ -151,7 +145,7 @@ class RacerMatch(
     private fun FrameFields.drift(): Int {
         val side = if (has("drift")) int("drift") else 0
         if (side !in -1..1) bad("drift must be -1, 0 or 1")
-        return if (isDriftAllowed) side else 0
+        return if (rules.hasDrift) side else 0
     }
 
     /**
@@ -181,7 +175,7 @@ class RacerMatch(
             driver.nextCorrectionLogAt = millisNow() + CORRECTION_LOG_PAUSE_MS
             AppLogger.warn("Street race: a phone was not where it may be and was put to ${it.place.toInt()} m. Its last accepted message is ${millisNow() - driver.phoneDroveAt} ms old", user = driver.id, tag = "racer_corrected")
         }
-        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, driver.drift))
+        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, it.drift))
     }
 
     /** The car is at [next] now, and what that means: the line, or an oncoming vehicle on the way there. */
@@ -207,7 +201,7 @@ class RacerMatch(
         val isOwnPhoneDriving = driver.car == null
         val driven = RacerFrame.Driven(
             driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
-            driver.hasHandbrake, state.turn, state.turnSpeed, driver.drift,
+            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift,
         )
         context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
     }
@@ -459,7 +453,7 @@ class RacerMatch(
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, isDriftAllowed))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
@@ -509,11 +503,16 @@ class RacerMatch(
     private fun isDrivenByServer(driver: RacerDriver, time: Long): Boolean =
         context.isBot(driver.id) || time - startsAt - driver.stateAt > SILENT_MS || !driver.presence.isAwaited(time)
 
-    /** The server's own hand: a computer driver, or straight on for somebody whose phone is silent. */
+    /**
+     * The server's own hand: a computer driver, or straight on for somebody whose phone is silent. Neither drifts, so a drift that the phone began gets no gas
+     * and runs out.
+     * Keywords: steer, computer driver, silent, server, tick, drift, end
+     */
     private fun steer(driver: RacerDriver, millis: Long) {
         val car = driver.takeWheel(maxOf(driver.stateAt, millis - tickMillis))
         val isPlayed = context.isBot(driver.id) || !driver.presence.isAwaited(startsAt + millis)
         if (isPlayed) play(driver, car, millis) else car.controls = alongRoad(car.state, rules, driver.values)
+        if (car.state.isDrifting) car.controls = car.controls.copy(hasGas = false)
         driver.controls = car.controls
         val events = car.advance(millis, flow.vehicles)
         go(driver, car.state, millis)

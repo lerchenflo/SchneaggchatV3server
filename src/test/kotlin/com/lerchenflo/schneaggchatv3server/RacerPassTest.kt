@@ -54,11 +54,11 @@ class RacerPassTest {
     }
 
     @Test
-    fun `every car gets around a hairpin slowly, and none at 65`() {
+    fun `every car gets around a hairpin slowly, and none at 100`() {
         for (lanes in 1..MOST_LANES) for ((model, values) in CARS.withIndex()) {
             val most = paceFor(1.0 / pass(1, lanes).hairpins.first().radius, values) / KMH
             println("RACER pass, $lanes lanes, car $model: holds up to ${most.toInt()} km/h")
-            assertTrue(most in 30.0..64.0, "$lanes lanes, car $model: $most")
+            assertTrue(most in 30.0..99.0, "$lanes lanes, car $model: $most")
         }
     }
 

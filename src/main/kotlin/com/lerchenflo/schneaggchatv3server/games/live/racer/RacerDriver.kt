@@ -18,10 +18,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         private set
     var controls = Controls()
 
-    /** The e-brake, and the side the car drifts to: 1 right, -1 left, 0 none. Both as the phone told them last, the server itself never drifts. */
-    var hasHandbrake = false
-    var drift = 0
-
     /** Only while the server drives: computer drivers, and people whose phone is silent. */
     var car: RacerCar? = null
         private set
@@ -182,23 +178,13 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     }
 
     /**
-     * The server drives from [millis] on, if it does not already. A drift ends with it.
+     * The server drives from [millis] on, if it does not already. A drift goes on and has to run out, see [CarState.driftedOn].
      * Keywords: take over, wheel, server, silent, computer driver
      */
     fun takeWheel(millis: Long): RacerCar = car ?: RacerCar(stateAt(millis), values, millis, rules).also {
         car = it
-        stopDrifting()
         moveTo(it.state, millis)
         epoch++
-    }
-
-    /**
-     * The e-brake is off and the drift is over.
-     * Keywords: drift, handbrake, stop, end, reset
-     */
-    private fun stopDrifting() {
-        hasHandbrake = false
-        drift = 0
     }
 
     /** At 0 the driver is out, so [least] is 1 for whoever must not be. */
@@ -229,7 +215,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         protectedUntil = fallsUntil + protectedMillis(strength = 1.0)
         car?.putTo(next, fallsUntil, protectedUntil = protectedUntil)
         passing.clear()
-        stopDrifting()
         moveTo(next, fallsUntil)
         epoch++
         toldEpoch = epoch
@@ -240,8 +225,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     }
 
     /**
-     * What happened on the way to [next], from what the phone tells: close passes for the boost, and an oncoming vehicle it drove
+     * What happened on the way to [next], from what the phone tells: close passes and drifting for the boost, and an oncoming vehicle it drove
      * through. Between two reports the car went straight.
+     * Keywords: follow, way, report, close pass, drift, boost, fill, head-on
      */
     fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>): DrivenInto? {
         val from = state
@@ -263,6 +249,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             }
         }
         if (next.isOnWrongSide(rules.lanes) && next.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
+        if (next.isDrifting && next.speed >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
         return null
     }
 
@@ -293,7 +280,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
-            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = drift,
+            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = it.drift,
         )
     }
 
@@ -303,8 +290,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         /** The phone and the server don't count quite the same. */
         const val ENOUGH_BOOST = 0.8
 
-        /** A close pass of an oncoming vehicle every second, on the wrong side all the time. */
-        const val MOST_FILL_PER_SECOND = CLOSE_ONCOMING_FILL + WRONG_SIDE_FILL
+        /** A close pass of an oncoming vehicle every second, on the wrong side and in a drift all the time. */
+        const val MOST_FILL_PER_SECOND = CLOSE_ONCOMING_FILL + WRONG_SIDE_FILL + DRIFT_FILL
         const val MISSED_FILL_COUNTS_MS = 30_000L
         const val LONGEST_GUESS_MS = 600L
         const val GUESS_STEP_MS = 50L

@@ -14,6 +14,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.ASIDE_MS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarOnRoad
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.DRIFT_FILL_FROM
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LANE_WIDTH
@@ -1085,12 +1086,12 @@ class LiveRacerTest {
     }
 
     @Test
-    fun `a drift ends when the server takes the wheel, and a side that does not exist is refused`() {
+    fun `a drift runs out when the server takes the wheel, and a side that does not exist is refused`() {
         val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
         race(""""kilometers":"3"""", anna, ben)
         assertTrue(anna.games("start").single().get("drift").booleanValue(), "on by default")
         world.pass(4_200)
-        fun drive(number: Int, drift: Int) = anna.game("""{"t":"drive","number":$number,"epoch":0,"at":${world.time},"x":${laneX(0)},"place":2,"speed":$START_SPEED,"sideways":0,"steer":0,"gas":true,"brake":false,"handbrake":true,"drift":$drift}""")
+        fun drive(number: Int, drift: Int) = anna.game("""{"t":"drive","number":$number,"epoch":0,"at":${world.time},"x":${laneX(0)},"place":2,"speed":$START_SPEED,"sideways":0,"steer":0,"gas":true,"brake":false,"handbrake":true,"turn":0.8,"drift":$drift}""")
         assertEquals("BAD_MESSAGE", drive(1, 2))
         assertNull(drive(2, 1))
         ben.disconnect()
@@ -1098,9 +1099,30 @@ class LiveRacerTest {
         fun annaIn(frame: JsonNode) = frame.get("drivers").toList().single { it.get("userId").stringValue() == anna.hex }
         val snapshot = ben.games("snapshot").last()
         assertEquals(true to 1, snapshot.get("drift").booleanValue() to annaIn(snapshot).get("drift").intValue())
-        world.pass(2_000)
-        val last = ben.games("driven").last { it.get("userId").stringValue() == anna.hex }
-        assertEquals(false to 0, last.get("handbrake").booleanValue() to last.get("drift").intValue())
+        world.pass(4_000)
+        val seen = ben.games("driven").filter { it.get("userId").stringValue() == anna.hex }
+        assertEquals(false to 0, seen.last().let { it.get("handbrake").booleanValue() to it.get("drift").intValue() })
+        assertTrue(seen.all { abs(it.get("turn").doubleValue()) < 1.2 }, "nobody spins by the own drift")
+    }
+
+    /** What the button says after drifting straight on for so many [seconds]: null is a full boost. */
+    private fun boostAfterDrift(speed: Double, seconds: Int, settings: String = ""): String? {
+        val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+        race(""""kilometers":"3","traffic":"LIGHT"$settings""", anna, ben)
+        world.pass(4_100)
+        for (number in 1..seconds * 10) {
+            world.pass(100)
+            assertNull(anna.game("""{"t":"drive","number":$number,"epoch":0,"at":${world.time},"x":${laneX(0)},"place":${speed * 0.1 * number},"speed":$speed,"sideways":0,"steer":0,"gas":true,"brake":false,"drift":1}"""))
+        }
+        return anna.game("""{"t":"boost","at":${world.time}}""")
+    }
+
+    @Test
+    fun `drifting fills the boost, but not slowly and not without the setting`() {
+        assertEquals("NOT_READY", boostAfterDrift(DRIFT_FILL_FROM + 1, seconds = 4))
+        assertNull(boostAfterDrift(DRIFT_FILL_FROM + 1, seconds = 9))
+        assertEquals("NOT_READY", boostAfterDrift(DRIFT_FILL_FROM - 1, seconds = 9))
+        assertEquals("NOT_READY", boostAfterDrift(DRIFT_FILL_FROM + 1, seconds = 9, ""","drift":false"""))
     }
 
     @Test

@@ -50,7 +50,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         val finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null
         // Not the seed of the match, that one decides about the traffic too
         val road = RacerRoad(random.nextLong(MOST_ROADS), RoadCurves.valueOf(settings.getValue("curves") as String), finish, lanes)
-        val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road)
+        val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road, hasDrift = settings.getValue("drift") as Boolean)
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
@@ -62,7 +62,6 @@ class RacerLiveDefinition : LiveGameDefinition {
             random = random,
             now = now,
             botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),
-            isDriftAllowed = settings.getValue("drift") as Boolean,
         )
     }
 }

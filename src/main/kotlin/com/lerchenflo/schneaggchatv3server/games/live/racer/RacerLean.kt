@@ -32,8 +32,8 @@ class LeaningCar(val state: CarState, val values: CarValues, val isBlockedLeft: 
     /** The sideways speed that the driver steers to: where the nose points. */
     val steersTo: Double get() = state.forward * sin(state.turn)
 
-    /** Whoever leans on somebody goes across its own nose too, but a hit turns farther. */
-    val isTurned: Boolean get() = abs(state.turn) > TURNED_FROM || abs(state.turnSpeed) > SLIDES_FROM_TURNING
+    /** Whoever leans on somebody goes across its own nose too, but a hit or a drift turns farther. */
+    val isTurned: Boolean get() = state.isDrifting || abs(state.turn) > TURNED_FROM || abs(state.turnSpeed) > SLIDES_FROM_TURNING
 }
 
 /**

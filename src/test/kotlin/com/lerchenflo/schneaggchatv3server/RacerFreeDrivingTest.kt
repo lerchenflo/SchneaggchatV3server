@@ -27,6 +27,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.paceFor
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
+import com.lerchenflo.schneaggchatv3server.games.live.racer.wheelFor
 import com.lerchenflo.schneaggchatv3server.games.live.racer.straightOn
 import org.junit.jupiter.api.Test
 import kotlin.math.PI
@@ -167,7 +168,7 @@ class RacerFreeDrivingTest {
                 assertTrue(abs(car.state.pace) < 1, "it stands: ${car.state}")
                 car.drive(3.0) { Controls(steer = side * 1.0, hasBrake = true) }
                 assertTrue(abs(car.state.x) < most - 4, "${car.state}")
-                car.drive(5.0) { Controls(steer = if (abs(it.turn) < 0.1) 0.0 else -side * 1.0, hasGas = true) }
+                car.drive(5.0) { Controls(wheelFor(it, sideways = 0.0, bend = 0.0, estate), hasGas = true) }
                 assertTrue(car.state.speed > 5, "${car.state}")
             }
         }
