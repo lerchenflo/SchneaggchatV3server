@@ -37,7 +37,7 @@ class RacerMatch(
         RacerDriver(id, CarState(laneX(index % rules.lanes), -ROW_LENGTH * (index / rules.lanes), START_SPEED, sideways = 0.0), rules)
     }
     private val bots = HashMap<ObjectId, RacerBot>()
-    private val chaser = if (mode == RacerMode.LAST_DRIVER) RacerChaser.on(rules.road) else null
+    private val chaser = if (mode == RacerMode.LAST_DRIVER) RacerChaser.on(rules.road, rules.hasTraffic) else null
     private val hunts = RacerHunts(random, context::isBot, rules.lanes)
 
     private val characters by lazy(LazyThreadSafetyMode.NONE, ::dealCharacters)

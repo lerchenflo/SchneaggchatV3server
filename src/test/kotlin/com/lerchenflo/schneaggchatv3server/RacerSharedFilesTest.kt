@@ -12,15 +12,15 @@ import kotlin.test.assertEquals
 class RacerSharedFilesTest {
 
     private val checksums = mapOf(
-        "RacerPhysics" to "0bade7229906d6bf19789eb816d522de2e7bd16b7d24838cca44a30e1bf43d76",
+        "RacerPhysics" to "74912085db92e3bd52403da5bfd05b0ad8290c6ece23013ae5000bac8fc46f6e",
         "RacerCars" to "04f78c36dc604f96120f1dc06056f508f30672bf6f723e71eef872f7e70e78bd",
         "RacerTraffic" to "2d148acf5b5bf99bce6dd82419a05b7e41d87553f59752b71d38943ac1ebe518",
         "RacerHits" to "ea68a5fdc040d26e95e00f4b8e004b5f433e7817ccf2ce1bb420718b6153f69c",
-        "RacerCar" to "f5d2a63045abada104bc65b86519f33f3b4a0b56aed72ad950c6e9309ac5854e",
+        "RacerCar" to "f5dd239be961ea198762a20f231f7e6d1ed20eeb2b0a51ea54e4e691ba3d268a",
         "RacerLean" to "215d50f57d94e7c9872cd4c85b12924683d1e650b68392b31e76d2fc32b92dfb",
         "RacerRoad" to "398350b55eed1860e48d91f1ef9f30ce05e47807e307d8e7c66813f119b57dca",
         "RacerShortcuts" to "14f03b1e83cad386bf66787309698a94e905391a09826a33faedc7bac8272452",
-        "RacerChaser" to "8271969bc242f898cd7ea25147a775ffbc56e26c30147904b5769668d1a722ef",
+        "RacerChaser" to "9c117c1d8ad25ebd038d301adc29c90c47fc57e636c97ed5acb76ddb9d7995ca",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

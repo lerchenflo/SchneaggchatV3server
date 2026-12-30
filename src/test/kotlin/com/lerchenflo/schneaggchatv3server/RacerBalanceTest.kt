@@ -95,7 +95,7 @@ class RacerBalanceTest {
             val millis = time - startsAt
             if (millis > 0 && millis % 100 == 0L) {
                 // In front of the line that ends the race, or that would be over before the computer drivers have decided it
-                val ofTheLine = RacerChaser.on(road).let { (it.placeAt(millis) - it.placeAt(millis - 100)) * 10 }.takeIf { mode == RacerMode.LAST_DRIVER } ?: 0.0
+                val ofTheLine = RacerChaser.on(road, density.hasTraffic).let { (it.placeAt(millis) - it.placeAt(millis - 100)) * 10 }.takeIf { mode == RacerMode.LAST_DRIVER } ?: 0.0
                 val speed = maxOf(if (curves == RoadCurves.EXTREME) 55 * KMH else START_SPEED, ofTheLine).coerceAtMost(185 * KMH)
                 place += speed / 10
                 match.onInput(person, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":$time,"x":${laneX(2)},"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":false,"brake":false}"""))

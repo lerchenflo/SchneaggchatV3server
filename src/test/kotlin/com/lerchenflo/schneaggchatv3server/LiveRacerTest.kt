@@ -37,6 +37,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.damageOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
+import com.lerchenflo.schneaggchatv3server.games.live.racer.isDeadly
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.util.Json
 import org.junit.jupiter.api.Test
@@ -197,6 +198,9 @@ class LiveRacerTest {
         val refusals = mutableListOf<String>()
         var corrections = 0
 
+        /** By a head-on crash that this phone calls deadly. */
+        var outAt: Long? = null
+
         fun step() {
             deliver()
             val frames = player.received.take(arrivedFrames())
@@ -208,9 +212,14 @@ class LiveRacerTest {
             own.controls = driver.decide(millis, own.state, vehicles.values)
             val events = own.advance(millis, vehicles.values)
             val state = own.state
-            tell("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${world.time},"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${own.controls.steer},"gas":${own.controls.hasGas},"brake":${own.controls.hasBrake},"turn":${state.turn},"turnSpeed":${state.turnSpeed}}""")
+            tell("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${startsAt + own.time},"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${own.controls.steer},"gas":${own.controls.hasGas},"brake":${own.controls.hasBrake},"turn":${state.turn},"turnSpeed":${state.turnSpeed}}""")
             events.hits.forEach { tell("""{"t":"hit","epoch":$epoch,"at":${startsAt + it.at},"kind":"${it.kind}","id":${it.vehicle?.id}}""") }
             if (own.boost()) tell("""{"t":"boost","at":${world.time}}""")
+            // As the app does it: such a hit is the end at once, whatever the server makes of it
+            events.hits.find { isDeadly(it.kind, it.strength, rules.impact) }?.let {
+                isOver = true
+                outAt = startsAt + it.at
+            }
         }
 
         /** 100 to 200 ms late when the phone has a delay. */
@@ -758,6 +767,8 @@ class LiveRacerTest {
         var crashes = 0
         var rams = 0
         val refused = mutableListOf<String>()
+        var deaths = 0
+        var disagreed = 0
         for (curves in listOf("NORMAL", "EXTREME")) for (mode in listOf("FINISH", "LAST_DRIVER")) for (seed in 1..15) {
             val game = RacerLiveDefinition()
             val world = LiveWorld(game).also { game.now = { it.time } }
@@ -777,9 +788,13 @@ class LiveRacerTest {
             }
             crashes += anna.games("hit").count { it.get("userId").stringValue() == anna.hex && it.get("kind").stringValue() == "REAR" }
             rams += anna.games("ram").count { anna.hex in listOf(it.get("toId").stringValue(), it.get("fromId").stringValue()) }
+            phone.outAt?.let { outAt ->
+                deaths++
+                if (anna.games("hit").none { it.get("userId").stringValue() == anna.hex && it.get("isOut").booleanValue() && abs(it.get("at").longValue() - outAt) < 300 }) disagreed++
+            }
             refused += phone.refusals.filter { it.startsWith("BAD_DRIVE") }.map { "$curves $mode seed $seed (lost in step $lostAt): $it" }
         }
-        println("RACER with delay: $crashes crashes, $rams rams, ${refused.size} impossible ways $refused")
+        println("RACER with delay: $crashes crashes, $rams rams, $deaths times out head-on for the phone, $disagreed of them not for the server, ${refused.size} impossible ways $refused")
         assertTrue(crashes > 10 && rams > 10, "$crashes crashes, $rams rams")
         assertEquals(emptyList(), refused)
     }

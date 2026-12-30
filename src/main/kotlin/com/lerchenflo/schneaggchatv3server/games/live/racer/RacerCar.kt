@@ -332,7 +332,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
     }
 
     /**
-     * Nobody gets through a rail: what goes into it is lost, along it the car goes on. At a flat angle the rail turns the nose along itself.
+     * Nobody gets through a rail: what goes into it is lost, along it the car goes on. Unless it hits nearly straight on, the rail turns the nose along itself.
      * Keywords: rail, wall, hit, friction, slow, edge, side
      */
     private fun meetRail(events: DriveEvents) {
@@ -356,16 +356,17 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
                 if (isUnharmed && pressure > RAIL_PRESS_FROM) spinUntil = maxOf(spinUntil, time + RAIL_PRESS_NO_GAS_MS)
             }
             val pressBrake = if (isUnharmed) RAIL_PRESS_BRAKE_UNHARMED else RAIL_PRESS_BRAKE
-            val lost = (RAIL_FRICTION * into + RAIL_BRAKE * STEP_MS / 1000.0) * rules.impact.share + pressBrake * pressure * STEP_MS / 1000.0
+            val brakes = RAIL_BRAKE * (abs(state.speed) / RAIL_BRAKES_FULLY_FROM).coerceAtMost(1.0)
+            val lost = (RAIL_FRICTION * into + brakes * STEP_MS / 1000.0) * rules.impact.share + pressBrake * pressure * STEP_MS / 1000.0
             state = state.copy(x = if (isRight) right else left, speed = sign(state.speed) * (abs(state.speed) - lost).coerceAtLeast(0.0), sideways = if (into > 0) 0.0 else state.sideways)
-            turnAlongRail(isRight)
         }
+        if (isOver || isAtRail && controls.hasGas && abs(state.pace) < RAIL_FREES_BELOW) turnAlongRail(isRight = state.x > (left + right) / 2)
         // Not a new hit as long as the car stays there
         isAtRail = isOver || isAtRail && minOf(state.x - left, right - state.x) < FREE_GAP
     }
 
     /**
-     * At a flat angle to the rail the nose turns along it, with gas also when the car has come to a stop there. At a steep one nothing happens.
+     * The nose turns along the rail, with gas also when the car has come to a stop there. Nearly straight into it nothing happens.
      * Keywords: rail, wall, turn, nose, along, angle
      */
     private fun turnAlongRail(isRight: Boolean) {

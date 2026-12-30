@@ -90,7 +90,8 @@ class RacerCarTest {
         val braked = car.secondsUntil { it.speed <= START_SPEED }
         println("RACER from the top to 80 in $braked s")
         assertTrue(braked in 1.5..3.0, "the brake wins over the gas")
-        assertEquals(0.0, car.secondsUntil { it.speed <= 0.0 }.let { car.state.speed })
+        // From there it goes on into the reverse gear at once
+        assertEquals(0.0, car.secondsUntil { it.speed <= 0.0 }.let { car.state.speed }, 0.3)
     }
 
     @Test

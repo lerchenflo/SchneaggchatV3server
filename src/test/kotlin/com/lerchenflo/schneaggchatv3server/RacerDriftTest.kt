@@ -18,7 +18,8 @@ import kotlin.test.assertTrue
 class RacerDriftTest {
     private val estate = carOf(2)
     private val pull = Controls(steer = 1.0, hasGas = true, hasHandbrake = true)
-    private val hold = Controls(steer = 0.6, hasGas = true)
+    /** Less than that is a wider circle, which ends at the rail (user 2026-12-30: less sideways). */
+    private val hold = Controls(steer = 1.0, hasGas = true)
 
     private fun car(kmh: Double = 60.0, hasDrift: Boolean = true) =
         RacerCar(CarState(0.0, 100.0, kmh * KMH, 0.0), estate, rules = RaceRules(lanes = MOST_LANES, hasDrift = hasDrift))
