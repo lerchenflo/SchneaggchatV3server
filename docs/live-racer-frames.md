@@ -12,11 +12,11 @@ Meters, meters per second. `x` is sideways: 0 is the line in the middle of the r
 
 ## Settings
 
-All reset ready. Nobody can join a running race.
+All reset ready, except `joinRunning`. Nobody can join a running race, only a free ride (`mode` FREE, see "Free ride").
 
 | key | kind | values | default |
 |---|---|---|---|
-| `mode` | CHOICE | `"FINISH"`, `"LAST_DRIVER"` | `"FINISH"` |
+| `mode` | CHOICE | `"FINISH"`, `"LAST_DRIVER"`, `"FREE"` | `"FINISH"` |
 | `kilometers` | CHOICE | `"3"`, `"5"`, `"8"`; only counts in FINISH | `"5"` |
 | `traffic` | CHOICE | `"NONE"` (user 2026-12-30), `"LIGHT"`, `"NORMAL"`, `"DENSE"`, `"RUSH_HOUR"` | `"NORMAL"` |
 | `lanes` | CHOICE | `"1"`, `"2"`, `"3"`, `"4"`: for each direction | `"3"` |
@@ -26,6 +26,7 @@ All reset ready. Nobody can join a running race.
 | `rails` | BOOL | rails beside the road (user 2026-12-30). Off: everybody may leave the road and drive on the land. Off by default once app and server both know the land, until then a car stops at the rails anyway | `true` |
 | `surface` | CHOICE | `"ASPHALT"`, `"MIXED"`, `"DIRT"`: what the road is made of (user 2026-12-30). DIRT has no lanes and no traffic. The dirt stretches come with the shared files, until then every road drives like asphalt | `"ASPHALT"` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
+| `joinRunning` | CHOICE | as in the other games (`joinMatch`, `canJoin`), only has an effect in FREE | `"NEW_VIEWERS"` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer drivers drive, also the one for somebody who is away | `"MEDIUM"` |
 
 ## Client -> server (`game.payload`)
@@ -41,7 +42,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 | `horn` | `at`, `isOn`? | light horn, held: `true` when it is pressed and again every 500 ms, `false` when it is let go. Missing = `true`. The server drops more than 5 `true` in a second without an answer, never a `false`, except when the horn is off already |
 | `boost` | `at` | uses the full boost |
 | `blinker` | `side` | `OFF`, `LEFT`, `RIGHT`, `HAZARD`: what the driver switched on, only when it changes. More than 5 in a second are dropped without an answer. Also possible before `startsAt` |
-| `car` | `model`, `paint` | the own car, numbers from 0 to 99, only before `startsAt`. `model` decides how it drives (`carOf` in `RacerCars.kt`), an unknown one drives like the estate; `paint` is only passed on. Whoever chose a look in the lobby (`setLook`) already starts with it |
+| `car` | `model`, `paint` | the own car, numbers from 0 to 99, only before `startsAt`, in FREE at any time (more than 5 in a second are dropped then). `model` decides how it drives (`carOf` in `RacerCars.kt`), an unknown one drives like the estate; `paint` is only passed on. Whoever chose a look in the lobby (`setLook`) already starts with it |
 
 ## Server -> client
 
@@ -61,6 +62,8 @@ finished    { t, userId, at, place, endsAt }
 caught      { t, userId, at }                                  LAST_DRIVER: by the line, and out
 chaser      { place, speed, gain }
 car         { t, userId, model, paint }
+joined      { t, driver }                                      FREE: somebody has a car from now on
+left        { t, userId }                                      FREE: that car is gone
 snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface }
 matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
 driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift }
@@ -96,6 +99,17 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - **Back on the road (user 2026-12-30):** `backOnRoad` counts only without rails, with the current `epoch`, for a car off the road and off every shortcut that has got less than 3 m within the last 2.5 s by its reports, at most once in 3 s. The car then stands in the outer own lane at its `place`, or up to 60 m behind it, so that a car's length is free to every other car and vehicle there. In a traffic jam that lane is full, then it stands in the emergency lane. `turn` 0, no damage, protected as after a fall. Its phone gets `corrected` with the new `epoch` and `protectedUntil`, everybody else a `driven`. In every other case nothing comes back. `protectedUntil` is in every `corrected`, null for a car that is not protected.
 - `snapshot` comes to everybody who joins or reconnects; `epoch` is the receiver's own. `matchEnd` is also the lobby's `results`.
 - `place` in `finished` and in `standings` is the rank.
+
+## Free ride
+
+`mode` FREE (user 2026-12-30): driving for fun, without an end.
+
+- `finish`, `chaser` and `endsAt` are `null`, `kilometers` is ignored. Choosing FREE sets `traffic` to NONE, leaving it sets it back to NORMAL; the host can change it either way.
+- Nothing costs health: `hit`, `ram` and `fell` come as always, with `health` unchanged, `isOut` false and `wreckId` null. `impact` is still told, a phone takes no damage from it here.
+- A person joins with `joinMatch`: the others get `joined` with the `driver`, the new one a `snapshot`. The car stands beside a person who drives, level or up to 60 m behind, protected; without one at the start. It is model 0 and paint 0 until the phone sends `car`. With 8 cars a computer driver goes (`left`) to make room.
+- Leaving the lobby removes the car at once (`left`). Without a connection the server drives it on as in a race, then `left`. Whoever comes back gets it again with the same model and paint (`joined`, `snapshot`).
+- A computer driver more than 300 m ahead of the foremost person rolls on at about 30 km/h, from 500 m ahead on it stands, until a person is near again. Traffic is only around people.
+- The race ends when no person drives any more: `matchEnd` with empty `winnerIds` and `standings`.
 
 ## Rules
 

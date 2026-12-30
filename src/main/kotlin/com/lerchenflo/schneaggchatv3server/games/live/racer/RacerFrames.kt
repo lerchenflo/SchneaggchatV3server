@@ -3,8 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest. [chaser]: only for LAST_DRIVER. [drift]: drifting is allowed. [hasTraffic]: false for a race without other vehicles. [hasRails]: false when cars may leave the road. [surface]: what the road is made of. */
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long, val chaser: RacerChaser?, val drift: Boolean, val hasTraffic: Boolean, val hasRails: Boolean, val surface: RoadSurface) : RacerFrame("start")
+    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest, null in a free ride. [chaser]: only for LAST_DRIVER. [drift]: drifting is allowed. [hasTraffic]: false for a race without other vehicles. [hasRails]: false when cars may leave the road. [surface]: what the road is made of. */
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long?, val chaser: RacerChaser?, val drift: Boolean, val hasTraffic: Boolean, val hasRails: Boolean, val surface: RoadSurface) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
@@ -78,12 +78,18 @@ sealed class RacerFrame(val t: String) {
         val vehicles: List<Vehicle>,
         val epoch: Int,
         val road: Long, val curves: RoadCurves,
-        val endsAt: Long, val chaser: RacerChaser?,
+        val endsAt: Long?, val chaser: RacerChaser?,
         val drift: Boolean,
         val hasTraffic: Boolean,
         val hasRails: Boolean,
         val surface: RoadSurface,
     ) : RacerFrame("snapshot")
+
+    /** In a free ride: somebody has got a car and drives along from now on. */
+    data class Joined(val driver: Driver) : RacerFrame("joined")
+
+    /** In a free ride: the car of [userId] is gone. */
+    data class Left(val userId: String) : RacerFrame("left")
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")
 
@@ -121,8 +127,8 @@ sealed class RacerFrame(val t: String) {
 /** The names are the values in the frames. */
 enum class Blinker { OFF, LEFT, RIGHT, HAZARD }
 
-/** FINISH: first over the line. LAST_DRIVER: the last one driving. The names are values of a lobby setting. */
-enum class RacerMode { FINISH, LAST_DRIVER }
+/** FINISH: first over the line. LAST_DRIVER: the last one driving. FREE: a free ride without damage and ranking, to join and leave at any time. The names are values of a lobby setting. */
+enum class RacerMode { FINISH, LAST_DRIVER, FREE }
 
 /** What the road is made of. DIRT is a dirt track without lanes, so without traffic. The names are values of a lobby setting. */
 enum class RoadSurface { ASPHALT, MIXED, DIRT }

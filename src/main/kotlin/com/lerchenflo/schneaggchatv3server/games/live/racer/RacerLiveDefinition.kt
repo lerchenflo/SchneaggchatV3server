@@ -6,7 +6,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LobbyPlayer
 import com.lerchenflo.schneaggchatv3server.games.live.engine.SettingSpec
+import com.lerchenflo.schneaggchatv3server.games.live.engine.applyPatch
 import com.lerchenflo.schneaggchatv3server.games.live.engine.botCountSetting
+import com.lerchenflo.schneaggchatv3server.games.live.engine.joinRunningSetting
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import kotlin.random.Random
@@ -22,7 +24,7 @@ class RacerLiveDefinition : LiveGameDefinition {
 
     override val gameId = "RACER_LIVE"
     override val minPlayers = 1
-    override val maxPlayers = 8
+    override val maxPlayers = RacerMatch.MOST_DRIVERS
 
     /** Replaced in tests. */
     internal var now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
@@ -40,11 +42,26 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("surface", RoadSurface.entries.map { it.name }, RoadSurface.ASPHALT.name, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
         SettingSpec.choice("botLevel", RacerBotLevel.entries.map { it.name }, RacerBotLevel.MEDIUM.name, resetsReady = true),
+        // Only a free ride has seats to give, see RacerMatch.botSeats
+        joinRunningSetting(),
     )
 
     override fun partySettings(players: Int): Map<String, Any> = mapOf(BOT_COUNT_SETTING to "0")
 
     override fun settings(): List<SettingSpec> = specs
+
+    /** A free ride starts without traffic and a race with it again, unless the host says otherwise. */
+    override fun patch(current: Map<String, Any>, patch: Map<String, Any>): Map<String, Any> {
+        val next = specs.applyPatch(current, patch)
+        val wasFree = current["mode"] == RacerMode.FREE.name
+        val isFree = next["mode"] == RacerMode.FREE.name
+        val preset = when {
+            !wasFree && isFree -> mapOf("traffic" to TrafficDensity.NONE.name)
+            wasFree && !isFree && current["traffic"] == TrafficDensity.NONE.name -> mapOf("traffic" to TrafficDensity.NORMAL.name)
+            else -> emptyMap()
+        }
+        return next + (preset - patch.keys)
+    }
 
     override fun create(context: LiveGameContext, players: List<LobbyPlayer>, settings: Map<String, Any>, seed: Long): LiveGame {
         val random = Random(seed)
@@ -63,7 +80,7 @@ class RacerLiveDefinition : LiveGameDefinition {
             looks = players.mapNotNull { player -> player.look?.let { player.userId to it } }.toMap(),
             mode = mode,
             finish = finish,
-            flow = RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER, lanes, rules),
+            flow = RacerFlow(density, random, isEndless = mode != RacerMode.FINISH, lanes, rules),
             rules = rules,
             random = random,
             now = now,

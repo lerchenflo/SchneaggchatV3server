@@ -127,7 +127,8 @@ class LiveJoinMatchTest {
 
     @Test
     fun `in every game with computer players a viewer joins, plays on to the end and is in the result`() {
-        val games = definitions.filter { "joinRunning" in it.defaults() }
+        // Only the free ride of the race has seats, and that one has no end: see RacerFreeRideTest
+        val games = definitions.filter { "joinRunning" in it.defaults() && it.gameId != "RACER_LIVE" }
         assertEquals(botSettings.keys, games.map { it.gameId }.toSet(), "every game with computer players has the setting")
         for (gameId in botSettings.keys) {
             watchMatch(gameId, botSettings.getValue(gameId), ben)

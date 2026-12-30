@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.games.live.racer
 
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.chance
@@ -36,9 +37,15 @@ class RacerMatch(
     private val surface: RoadSurface = RoadSurface.ASPHALT,
 ) : LiveGame {
 
+    /** A free ride: nothing costs anything, nobody wins, and people come and go. */
+    private val isFree = mode == RacerMode.FREE
+
     private val drivers = driverIds.mapIndexed { index, id ->
         RacerDriver(id, CarState(laneX(index % rules.lanes), -ROW_LENGTH * (index / rules.lanes), START_SPEED, sideways = 0.0), rules)
-    }
+    }.toMutableList()
+
+    /** Model and paint of those whose car was taken away in a free ride: they get it back when they return. */
+    private val parked = HashMap<ObjectId, Pair<Int, Int>>()
     private val bots = HashMap<ObjectId, RacerBot>()
     private val chaser = if (mode == RacerMode.LAST_DRIVER) RacerChaser.on(rules.road, rules.hasTraffic) else null
     private val hunts = RacerHunts(random, context::isBot, rules.lanes)
@@ -72,7 +79,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails, surface))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, hasRails, surface))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -105,10 +112,17 @@ class RacerMatch(
     private fun FrameFields.at(): Long = (double("at").toLong() - startsAt).coerceIn(0, millisNow().coerceAtLeast(0))
 
     private fun dress(driver: RacerDriver, model: Int, paint: Int) {
-        if (now() >= startsAt) return context.sendError(driver.id, ErrorCode.WRONG_PHASE.name, "The race has started")
+        val hasStarted = now() >= startsAt
+        if (hasStarted && !isFree) return context.sendError(driver.id, ErrorCode.WRONG_PHASE.name, "The race has started")
         if (!PlayerLook.isPossible(model, paint)) refuse(ErrorCode.BAD_MESSAGE, "Unknown look")
-        driver.model = model
-        driver.paint = paint
+        if (hasStarted) {
+            if (!driver.dresses.mayGo(millisNow())) return
+            driver.changeCar(model, paint, millisNow())
+            bots -= driver.id
+        } else {
+            driver.model = model
+            driver.paint = paint
+        }
         context.broadcast(RacerFrame.Car(driver.hex, model, paint))
     }
 
@@ -159,7 +173,8 @@ class RacerMatch(
      */
     private fun isPossible(driver: RacerDriver, next: CarState, at: Long): Boolean {
         val seconds = (at - driver.stateAt) / 1000.0
-        val top = PUSH_ROOM + if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
+        val own = if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
+        val top = PUSH_ROOM + if (driver.stateAt < driver.changedCarAt + AFTER_BOOST_MS) maxOf(own, driver.formerTopSpeed) else own
         val way = next.place - driver.state.place
         val room = rules.shortcuts.roomAt(next.place, next.x)
         val gain = maxOf(rules.shortcuts.gainAt(driver.state.place, driver.state.x), rules.shortcuts.gainAt(next.place, next.x))
@@ -300,10 +315,10 @@ class RacerMatch(
         if (isObstacle && !driver.struck.add(checkNotNull(id))) return
         val isSpared = at < driver.protectedUntil && (kind != HitKind.HEAD_ON || driver.stateBefore(at).isThrownAround)
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
-        if (!isSpared) driver.hurt(damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
+        if (!isSpared) suffer(driver, damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
         if (kind == HitKind.REAR || kind == HitKind.TREE) driver.protectedUntil = at + protectedMillis(strength)
         if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
-        val slid = id?.takeUnless { isObstacle || isDeadly(kind, strength, rules.impact) }?.let {
+        val slid = id?.takeUnless { isObstacle || !isFree && isDeadly(kind, strength, rules.impact) }?.let {
             flow.crash(it, driver.hex, strikerOf(driver.stateBefore(at), driver.values), at) ?: if (kind == HitKind.HEAD_ON) flow.stopAfterCrash(it, at) else null
         }
         val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
@@ -344,7 +359,7 @@ class RacerMatch(
      * Keywords: fall, bridge, slope, shortcut, back, reset, out, damage
      */
     private fun fall(driver: RacerDriver, shortcut: Shortcut, at: Long) {
-        driver.hurt(fallDamageOf(rules.impact), at, if (rules.impact == CrashImpact.HARD) 0 else leastHealth(driver, at))
+        suffer(driver, fallDamageOf(rules.impact), at, if (rules.impact == CrashImpact.HARD) 0 else leastHealth(driver, at))
         val isOut = driver.outAt != null
         if (!isOut) driver.fallBackTo(CarState(laneX(rules.lanes - 1), shortcut.from, speed = 0.0, sideways = 0.0), at)
         val state = driver.state
@@ -365,6 +380,14 @@ class RacerMatch(
         val wreck = flow.leaveWreck(driver.hex, driver.stateAt(millisNow()), millisNow()) ?: return null
         context.broadcast(RacerFrame.Traffic(listOf(wreck)))
         return wreck.id
+    }
+
+    /**
+     * As [RacerDriver.hurt], but a free ride costs nothing.
+     * Keywords: damage, health, hurt, free ride
+     */
+    private fun suffer(driver: RacerDriver, points: Int, millis: Long, least: Int) {
+        if (!isFree) driver.hurt(points, millis, least)
     }
 
     /** Nobody comes back from a tunnel to a lost race. */
@@ -490,8 +513,8 @@ class RacerMatch(
     private fun push(from: RacerDriver, to: RacerDriver, push: Ram, millis: Long, turning: Double = 0.0, counts: Boolean = false, damage: Int = 0, ownDamage: Int = 0) {
         ramReadyAt[setOf(from.id, to.id)] = millis + RAM_PAUSE_MS
         joined += setOf(from.id, to.id)
-        to.hurt(damage, millis, leastHealth(to, millis))
-        from.hurt(ownDamage, millis, least = 1)
+        suffer(to, damage, millis, leastHealth(to, millis))
+        suffer(from, ownDamage, millis, least = 1)
         val wreckId = leaveWreck(to)
         context.broadcast(
             RacerFrame.Ram(
@@ -508,17 +531,71 @@ class RacerMatch(
     }
 
     override fun onLeave(userId: ObjectId) {
-        driverOf(userId)?.presence?.left(now())
+        val driver = driverOf(userId) ?: return
+        if (isFree) takeAway(driver) else driver.presence.left(now())
     }
 
     override fun onArrive(userId: ObjectId) {
+        if (userId in parked && giveCar(userId)) tellJoined(userId)
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails, surface))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, hasRails, surface))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
+
+    // ── Coming and going in a free ride ──
+
+    /** A free ride can always be joined, how many people fit is up to the lobby. A race never. */
+    override val botSeats: List<BotSeat> get() = if (isFree) listOf(BotSeat { giveCar(it) }) else emptyList()
+
+    /** The others get a `joined`, only the new one needs everything. */
+    override val isStateForAllAfterTakeover = false
+
+    override fun onSeatTaken(userId: ObjectId) = tellJoined(userId)
+
+    /**
+     * A car for somebody who joins or comes back: standing beside a person who drives, or at the start without one. In a full field a computer driver
+     * makes room. False: there is no room.
+     * Keywords: join, add, driver, seat, free ride, spot, bot
+     */
+    private fun giveCar(userId: ObjectId): Boolean {
+        if (driverOf(userId) != null) return false
+        if (drivers.size >= MOST_DRIVERS) takeAway(drivers.find { context.isBot(it.id) } ?: return false)
+        val millis = millisNow().coerceAtLeast(0)
+        val beside = drivers.find { !context.isBot(it.id) }?.stateAt(millis)
+        val driver = RacerDriver(userId, CarState(laneX(rules.lanes - 1), beside?.place ?: 0.0, speed = 0.0, sideways = 0.0), rules)
+        parked.remove(userId)?.let { (model, paint) ->
+            driver.model = model
+            driver.paint = paint
+        }
+        driver.standAgainAt(freeSpotFor(driver, millis), millis)
+        drivers += driver
+        return true
+    }
+
+    /**
+     * Tells everybody else about the car of [userId].
+     * Keywords: tell, joined, new, driver, frame
+     */
+    private fun tellJoined(userId: ObjectId) {
+        val driver = driverOf(userId) ?: return
+        context.broadcastTo(RacerFrame.Joined(driver.toFrame(startsAt, millisNow().coerceAtLeast(0)))) { it != userId }
+    }
+
+    /**
+     * The car leaves a free ride, and everybody is told. A person gets it back when they return.
+     * Keywords: remove, leave, gone, driver, free ride
+     */
+    private fun takeAway(driver: RacerDriver) {
+        drivers -= driver
+        bots -= driver.id
+        joined.removeAll { driver.id in it }
+        ramReadyAt.keys.removeAll { driver.id in it }
+        if (!context.isBot(driver.id)) parked[driver.id] = driver.model to driver.paint
+        context.broadcast(RacerFrame.Left(driver.hex))
+    }
 
     // ── Time ──
 
@@ -533,6 +610,7 @@ class RacerMatch(
                 if (isTimeToTell) tellDriven(driver)
             }
             if (driver.isDriving && driver.presence.isGoneForGood(nowMillis)) {
+                if (isFree) return@forEach takeAway(driver)
                 driver.putOut(millis)
                 context.broadcast(RacerFrame.Hit(driver.hex, nowMillis, HitKind.RAIL, id = null, protectedUntil = null, strength = 1.0, driver.health, isOut = true, wreckId = null))
             }
@@ -540,7 +618,8 @@ class RacerMatch(
         ramEachOther(millis)
         chase(millis)
         val cars = cars(millis)
-        val places = cars.map { it.state.place }
+        // Computer drivers that are far ahead in a free ride get no traffic of their own
+        val places = if (isFree) drivers.filterNot { context.isBot(it.id) }.map { it.stateAt(millis).place } else cars.map { it.state.place }
         if (places.isNotEmpty()) {
             val news = flow.advance(millis, places.max(), places.min(), cars)
             news.jams.forEach { context.broadcast(RacerFrame.JamAhead(nowMillis, it.from, it.to, it.isOncoming)) }
@@ -575,12 +654,27 @@ class RacerMatch(
         val isPlayed = context.isBot(driver.id) || !driver.presence.isAwaited(startsAt + millis)
         if (isPlayed) play(driver, car, millis) else car.controls = alongRoad(car.state, rules, driver.values)
         if (car.state.isDrifting) car.controls = car.controls.copy(hasGas = false)
+        if (isFree && context.isBot(driver.id)) car.controls = waitingForPeople(car.state, car.controls, millis)
         driver.controls = car.controls
         val events = car.advance(millis, flow.vehicles)
         go(driver, car.state, millis)
         events.hits.forEach { if (driver.isDriving) hit(driver, it.kind, it.id, it.at, it.strength) }
         val shortcut = rules.shortcuts.at(car.state.place)
         events.fellAt?.let { if (driver.isDriving && shortcut != null) fall(driver, shortcut, it) }
+    }
+
+    /**
+     * In a free ride a computer driver that is far ahead of everybody rolls on slowly, and even farther ahead stands, until somebody is near again. Or it
+     * would be gone for good.
+     * Keywords: bot, wait, ahead, slow, free ride, controls
+     */
+    private fun waitingForPeople(state: CarState, controls: Controls, millis: Long): Controls {
+        val foremost = drivers.filterNot { context.isBot(it.id) }.maxOfOrNull { it.stateAt(millis).place } ?: return controls
+        val ahead = state.place - foremost
+        if (ahead <= BOTS_WAIT_AHEAD) return controls
+        val speed = if (ahead <= BOTS_STAND_AHEAD) BOTS_WAIT_SPEED else 0.0
+        // No brake on a car that stands: that would be the reverse gear
+        return controls.copy(hasGas = state.speed < speed, hasBrake = state.speed > speed + 1, hasHandbrake = false)
     }
 
     private fun play(driver: RacerDriver, car: RacerCar, millis: Long) {
@@ -641,6 +735,7 @@ class RacerMatch(
         val isOver = driving.none { !context.isBot(it.id) } || when (mode) {
             RacerMode.FINISH -> millis >= lastMoment()
             RacerMode.LAST_DRIVER -> drivers.size > 1 && driving.size <= 1 || millis >= lastMoment()
+            RacerMode.FREE -> false
         }
         if (!isOver) return false.also { decidedAt = null }
         val since = decidedAt ?: millis.also { decidedAt = it }
@@ -648,7 +743,7 @@ class RacerMatch(
     }
 
     private fun end() {
-        val standings = drivers.ranked(order()) { driver, place ->
+        val standings = drivers.filterNot { isFree }.ranked(order()) { driver, place ->
             RacerFrame.Standing(driver.hex, place, metresOf(driver).toInt().coerceAtLeast(0), driver.finishedAt, driver.rams, driver.closePasses, isOut = driver.outAt != null)
         }
         val matchEnd = RacerFrame.MatchEnd(standings.filter { it.place == 1 }.map { it.userId }, standings)
@@ -673,6 +768,14 @@ class RacerMatch(
 
     companion object {
         const val LEAD_MS = 4_000L
+
+        /** In a free ride: meters a computer driver may be ahead of the foremost person, how fast it goes on then, and from where on it stands. */
+        const val BOTS_WAIT_AHEAD = 300.0
+        const val BOTS_STAND_AHEAD = 500.0
+        const val BOTS_WAIT_SPEED = 30 * KMH
+
+        /** Cars on the road at once, computer drivers too. */
+        const val MOST_DRIVERS = 8
 
         /** Not longer: a phone that stays silent on purpose would never be out. */
         const val LAST_HEALTH_KEPT_MS = 30_000L

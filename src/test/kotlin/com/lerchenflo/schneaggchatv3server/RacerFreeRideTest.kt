@@ -1,0 +1,124 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
+import tools.jackson.databind.JsonNode
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class RacerFreeRideTest {
+
+    private val game = RacerLiveDefinition()
+    private val world = LiveWorld(game).also { game.now = { it.time } }
+    private val anna = world.player("anna")
+    private val ben = world.player("ben")
+
+    private fun LivePlayer.set(settings: String) = assertNull(send("""{"type":"setSettings","settings":{$settings}}"""))
+    private fun LivePlayer.setting(key: String): JsonNode = lobby.get("settings").get(key)
+    private fun LivePlayer.join() = send("""{"type":"joinMatch","join":true}""")
+
+    /** Anna starts a free ride, ben watches. */
+    private fun ride(settings: String = """"botCount":"0""""): JsonNode {
+        val lobbyId = world.lobby("RACER_LIVE", anna)
+        anna.set(""""mode":"FREE",$settings""")
+        ben.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
+        world.start(anna)
+        world.pass(4_500)
+        return anna.games("start").single()
+    }
+
+    private fun ids(players: JsonNode) = players.toList().map { it.get("userId").stringValue() }
+
+    @Test
+    fun `a free ride has no end, no line and no traffic unless the host wants it`() {
+        world.lobby("RACER_LIVE", anna)
+        anna.set(""""mode":"FREE"""")
+        assertEquals("NONE", anna.setting("traffic").stringValue())
+        anna.set(""""mode":"FINISH"""")
+        assertEquals("NORMAL", anna.setting("traffic").stringValue())
+        anna.set(""""mode":"FREE"""")
+        anna.set(""""traffic":"LIGHT"""")
+        anna.set(""""mode":"LAST_DRIVER"""")
+        assertEquals("LIGHT", anna.setting("traffic").stringValue())
+        anna.set(""""mode":"FREE","botCount":"0"""")
+        world.start(anna)
+        val start = anna.games("start").single()
+        assertEquals("FREE", start.get("mode").stringValue())
+        assertTrue(listOf("finish", "chaser", "endsAt").all { start.get(it).isNull }, start.toString())
+        world.pass(15 * 60_000L)
+        assertEquals("RUNNING", anna.phase)
+    }
+
+    @Test
+    fun `a person joins and leaves a free ride, and the others are told`() {
+        ride()
+        assertNull(ben.join())
+        world.pass(200)
+        assertEquals(listOf(anna.hex, ben.hex), ids(ben.games("snapshot").last().get("drivers")))
+        val joined = anna.games("joined").single().get("driver")
+        assertEquals(ben.hex, joined.get("userId").stringValue())
+        assertTrue(joined.get("protectedUntil").isNumber)
+        assertEquals(emptyList(), ben.games("joined"))
+
+        ben.send("""{"type":"leaveLobby"}""")
+        assertEquals(listOf(ben.hex), anna.games("left").map { it.get("userId").stringValue() })
+        assertEquals("RUNNING", anna.phase)
+
+        anna.send("""{"type":"leaveLobby"}""")
+        world.pass(3_000)
+        assertEquals(0, world.runningTimers)
+    }
+
+    @Test
+    fun `without a word the car goes after a while and comes back with its driver`() {
+        ride(""""botCount":"1"""")
+        assertNull(ben.join())
+        world.pass(200)
+        assertNull(ben.game("""{"t":"car","model":2,"paint":3}"""))
+        ben.disconnect()
+        world.pass(60_000)
+        assertEquals(listOf(ben.hex), anna.games("left").map { it.get("userId").stringValue() })
+        ben.connect()
+        if (ben.all("lobby").isEmpty() || ben.games("snapshot").none { ben.hex in ids(it.get("drivers")) }) ben.send("""{"type":"joinLobby","lobbyId":"${anna.lobby.get("lobbyId").stringValue()}"}""")
+        world.pass(200)
+        val back = anna.games("joined").last().get("driver")
+        assertEquals(ben.hex, back.get("userId").stringValue())
+        assertEquals(2 to 3, back.get("model").intValue() to back.get("paint").intValue())
+    }
+
+    @Test
+    fun `nothing costs health, and the car can be changed while driving`() {
+        ride()
+        assertNull(anna.game("""{"t":"car","model":3,"paint":4}"""))
+        assertEquals(3, anna.games("car").last().get("model").intValue())
+        // Without a word the server takes the wheel. A drive with an old epoch is answered with the new one
+        world.pass(1_500)
+        anna.game("""{"t":"drive","number":1,"epoch":-1,"at":${world.time},"x":0,"place":0,"speed":0,"sideways":0,"steer":0,"gas":false,"brake":false}""")
+        val epoch = anna.games("corrected").last().get("epoch").intValue()
+        repeat(30) {
+            world.pass(1_000)
+            assertNull(anna.game("""{"t":"hit","epoch":$epoch,"at":${world.time},"kind":"RAIL"}"""))
+        }
+        assertEquals(30, anna.games("hit").size)
+        assertEquals(1, anna.games("hit").map { it.get("health").intValue() }.toSet().size)
+        assertTrue(anna.games("hit").none { it.get("isOut").booleanValue() })
+    }
+
+    @Test
+    fun `a computer driver waits for the people, and makes room in a full ride`() {
+        ride(""""botCount":"7","curves":"NONE"""")
+        world.pass(3 * 60_000L)
+        assertEquals("RUNNING", anna.phase)
+        val bot = BotIds.of(1).toHexString()
+        val last = anna.games("driven").last { it.get("userId").stringValue() == bot }
+        val own = anna.games("driven").last { it.get("userId").stringValue() == anna.hex }
+        assertTrue(last.get("place").doubleValue() - own.get("place").doubleValue() < 600, "${last.get("place")} ${own.get("place")}")
+
+        assertNull(ben.join())
+        world.pass(200)
+        assertEquals(1, anna.games("left").size)
+        assertEquals(8, ben.games("snapshot").last().get("drivers").size())
+    }
+}

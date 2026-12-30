@@ -40,6 +40,26 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     var paint = 0
     val values: CarValues get() = carOf(model)
 
+    /** Changes of the car in a free ride. */
+    val dresses = PerSecond()
+
+    /** The top speed of the car before the last change, and when that was. */
+    var formerTopSpeed = 0.0
+        private set
+    var changedCarAt = 0L
+        private set
+
+    /**
+     * Another car at [millis], in the middle of the ride. The speed of the old one still counts for a while.
+     * Keywords: change, car, model, vehicle, free ride, speed
+     */
+    fun changeCar(model: Int, paint: Int, millis: Long) {
+        formerTopSpeed = values.topSpeed
+        changedCarAt = millis
+        this.model = model
+        this.paint = paint
+    }
+
     var boostFill = 0.0
     var boostUntil = 0L
 
