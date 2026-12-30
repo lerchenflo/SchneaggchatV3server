@@ -307,7 +307,8 @@ class RacerMatch(
     private fun reportObstacle(driver: RacerDriver, kind: HitKind, id: Int, at: Long) {
         val state = driver.stateAt(at)
         val obstacles = if (driver.isOnLand(state)) treesNear(state, course, land) else rules.shortcuts.at(state.place)?.obstacles.orEmpty()
-        val obstacle = obstacles.find { it.id == id && it.kind.name == kind.name } ?: return
+        // A phone tells a house as a tree
+        val obstacle = obstacles.find { it.id == id && (it.kind.name == kind.name || it.kind == ObstacleKind.HOUSE && kind == HitKind.TREE) } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
             overlap(state.x - obstacle.x, driver.values.width, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
         if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle, driver.values.width))

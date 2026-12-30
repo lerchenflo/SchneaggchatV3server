@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLand
+import com.lerchenflo.schneaggchatv3server.games.live.racer.ObstacleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
@@ -119,6 +121,18 @@ class RacerBackOnRoadTest {
             }
             assertTrue(farthest > railX(NORMAL_LANES) + 20, "$curves $seed $side got only $farthest m aside")
         }
+    }
+
+    @Test
+    fun `a house on the land is solid, and a phone tells it as a tree`() {
+        val race = Race()
+        val land = RacerLand(race.rules.road, race.rules.shortcuts.all, railX(NORMAL_LANES))
+        val house = (-4..4).asSequence().flatMap { east -> (5..40).asSequence().flatMap { north -> land.treesOn(east, north) } }.first { it.kind == ObstacleKind.HOUSE }
+        val atTheWall = CarState(house.x, house.place - house.kind.halfLength - 1.5, 20.0, 0.0)
+        race.hold(atTheWall, 500)
+        val health = race.driver().health
+        race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"hit","epoch":${race.driver().epoch},"at":${race.time},"kind":"TREE","id":${house.id}}"""))
+        assertTrue(race.driver().health < health, "${race.driver().health} of $health at $house")
     }
 
     @Test

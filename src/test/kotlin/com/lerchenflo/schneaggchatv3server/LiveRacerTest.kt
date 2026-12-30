@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.isDirtAt
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RoadSurface
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ram
 import com.lerchenflo.schneaggchatv3server.games.live.racer.strikerOf
 import com.lerchenflo.schneaggchatv3server.games.live.racer.isQueued
@@ -308,6 +310,28 @@ class LiveRacerTest {
         assertEquals(mapOf(anna.hex to (0 to 0), ben.hex to (4 to 12)), cars)
         assertNull(anna.game("""{"t":"car","model":2,"paint":3}"""))
         assertEquals(2, viewer.games("car").single().get("model").intValue())
+    }
+
+    @Test
+    fun `the traffic is slower on the dirt stretches of a mixed road, and fast again after them`() {
+        val speeds = mutableMapOf(true to mutableListOf<Double>(), false to mutableListOf<Double>())
+        for (seed in 1..6) {
+            val rules = RaceRules(road = RacerRoad(seed * 31L, RoadCurves.NONE, finish = 5_000.0, NORMAL_LANES), surface = RoadSurface.MIXED)
+            val flow = RacerFlow(TrafficDensity.LIGHT, Random(seed), rules = rules).also { it.fill() }
+            for (millis in 50L..200_000L step 50) {
+                val place = millis * 0.02
+                flow.advance(millis, place, place, emptyList())
+                if (millis % 5_000 != 0L) continue
+                // Only those that have been on their ground for a while
+                for (vehicle in flow.vehicles.filter { !it.isOncoming && it.speed > 0 }) {
+                    val at = vehicle.placeAt(millis)
+                    val isDirt = rules.isDirtAt(at)
+                    if (at > 1_000 && rules.isDirtAt(at - 100) == isDirt) speeds.getValue(isDirt) += vehicle.speed
+                }
+            }
+        }
+        val share = speeds.getValue(true).average() / speeds.getValue(false).average()
+        assertTrue(share in 0.62..0.8, "$share of ${speeds.mapValues { it.value.size }}")
     }
 
     @Test

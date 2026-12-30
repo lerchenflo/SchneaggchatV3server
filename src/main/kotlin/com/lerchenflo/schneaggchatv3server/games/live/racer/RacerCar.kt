@@ -76,6 +76,9 @@ fun CarState.straightOn(seconds: Double, shortcuts: RacerShortcuts): CarState {
     return copy(x = shortcuts.xAfter(place, to, x + sideways * seconds), place = to).turnedBy(shortcuts.turnBetween(place, to, x) - turnsAway)
 }
 
+/** So far off a spot of the map its place on the road may be, in meters. */
+private const val LOST_FROM = 2.0
+
 /**
  * As [straightOn], for a car off the road: straight on over the map of the [course] and back to the nearest place of the road. x may be far out then.
  * Keywords: move, offroad, map, land, straight, step, seconds
@@ -87,8 +90,12 @@ fun CarState.straightOnMap(seconds: Double, course: RacerCourse, shortcuts: Race
     val north = from.north + (course.aheadNorth * speed - course.aheadEast * sideways) * seconds
     val to = course.toRoad(east, north, around = place)
     // The last search has left the course at the new place
+    val newHeading = course.heading
+    // Far inside of a hairpin there may be no place of the road that fits: then the car stops and stays, it is not thrown elsewhere
+    val found = course.toMap(to.place, to.x)
+    if (hypot(found.east - east, found.north - north) > LOST_FROM) return copy(speed = 0.0, sideways = 0.0)
     // Also from the land one can get onto a way, where it leaves the road
-    val turned = wrapped(heading - course.heading) + shortcuts.turnBetween(place, to.place, to.x)
+    val turned = wrapped(heading - newHeading) + shortcuts.turnBetween(place, to.place, to.x)
     return copy(x = shortcuts.xAfter(place, to.place, to.x), place = to.place).turnedBy(turned)
 }
 
@@ -129,6 +136,9 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
 
     /** There are no rails here and no way has the car. The ways keep their rails for now. */
     private val isOpen: Boolean get() = !rules.hasRails && !rules.shortcuts.holds(state.place, state.x)
+    /** The ways with their places on the map. */
+    private val wayCourse by lazy { RacerCourse(rules.road, rules.shortcuts.all) }
+
     private val isOffRoad: Boolean get() = isOpen && !state.isOnRoad(rules.lanes) && !rules.isOnLot(state)
 
     /** [advance] has come this far. */
@@ -151,6 +161,15 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
 
     /** How long the front wheel has been up, in seconds. It counts no longer than [LONGEST_WHEELIE] until the pedals are let go. */
     private var wheelieFor = 0.0
+
+    /** How high above the land the car is, in meters: after it has driven over a ramp or a crest. */
+    var airHeight = 0.0
+        private set
+
+    /** How fast the car goes up, and the ground under it a step ago. Null: not known, the car is on the road. */
+    private var climb = 0.0
+    private var groundBefore: Double? = null
+    private val isFlying: Boolean get() = airHeight > FLIES_FROM
 
     /** How far the wheel has turned the car at once, in radians. It is part of the [state]. */
     private var turnedAtOnce = 0.0
@@ -229,6 +248,11 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
      * Keywords: correct, server, place, set, reset, teleport, boost, protect
      */
     fun putTo(next: CarState, at: Long, boostUntil: Long = this.boostUntil, protectedUntil: Long = this.protectedUntil) {
+        // A small correction does not end a jump
+        if (hypot(next.place - state.place, next.x - state.x) > ENDS_A_JUMP) {
+            airHeight = 0.0
+            groundBefore = null
+        }
         state = next
         this.boostUntil = boostUntil
         this.protectedUntil = protectedUntil
@@ -258,7 +282,10 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
             }
             meetRail(events)
             rules.shortcuts.at(state.place)?.obstacles?.forEach { meet(it, millis / 1000.0, events) }
-            if (isOffRoad) treesNear(state, course, land).forEach { meet(it, millis / 1000.0, events) }
+            if (isOffRoad) treesNear(state, course, land).forEach {
+                // A jump clears a tree, not a house
+                if (airHeight < OVER_A_TREE || it.kind == ObstacleKind.HOUSE) meet(it, millis / 1000.0, events)
+            }
             for (vehicle in vehicles) meet(vehicle, before, time - millis, events)
             throwOffAfter(events, known)
         }
@@ -266,11 +293,64 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
     }
 
     /**
+     * Without rails one drives off a way over its edge onto the land, then the car gets the numbers of the road. Not through the walls of a tunnel, not from
+     * a bridge, and not where the way is so far from the road that there is no land: a rail holds there as usual. Whether the edge is open where the car is.
+     * Keywords: way, leave, edge, land, offroad, shortcut
+     */
+    private fun leaveWay(): Boolean {
+        if (rules.hasRails) return false
+        val way = rules.shortcuts.at(state.place)?.takeIf { it.isOnWay(state.place, state.x) } ?: return false
+        val along = way.alongAt(state.place)
+        if (way.tunnel?.contains(along) == true || way.bridge?.contains(along) == true) return false
+        val room = rules.shortcuts.roomAt(state.place, state.x)
+        val half = state.widthOf(values) / 2
+        if (state.x in room.left + half..room.right - half) return true
+        val spot = wayCourse.toMap(state.place, state.x)
+        val heading = wayCourse.heading
+        val to = wayCourse.toRoad(spot.east, spot.north, around = state.place)
+        if (abs(to.x) > railX(rules.lanes) + FENCE_AT - half) return false
+        // The last search has left the course at the new place of the road
+        // Past the edge itself: farther on the numbers of the way end
+        if (state.x !in room.left..room.right) {
+            state = state.copy(place = to.place, x = to.x).turnedBy(wrapped(heading - wayCourse.heading))
+        }
+        return true
+    }
+
+    /**
+     * From the land onto a way that is under the car, not into a tunnel or onto a bridge from the side.
+     * Keywords: way, enter, land, offroad, shortcut, onto
+     */
+    private fun enterWay() {
+        val way = rules.shortcuts.at(state.place)?.takeIf { state.x * it.side > railX(rules.lanes) && state.place in it.leaves..it.joins } ?: return
+        val spot = wayCourse.toMap(state.place, state.x)
+        val roadHeading = wayCourse.heading
+        var along = way.alongAt(state.place)
+        var aside = 0.0
+        repeat(WAY_SEARCH_STEPS) {
+            wayCourse.goAlongWay(way, along.coerceIn(0.0, way.length))
+            val east = spot.east - wayCourse.east
+            val north = spot.north - wayCourse.north
+            along += east * wayCourse.aheadEast + north * wayCourse.aheadNorth
+            aside = east * wayCourse.aheadNorth - north * wayCourse.aheadEast
+        }
+        // At its ends a way is entered where it leaves the road
+        if (along < WAY_ENDS || along > way.length - WAY_ENDS || way.tunnel?.contains(along) == true || way.bridge?.contains(along) == true) return
+        val inner = way.innerEdgeAt(along) - ENTRY_WIDTH / 2
+        if (aside * way.side !in inner..inner + way.widthAt(along)) return
+        val wayHeading = wayCourse.heading
+        state = state.copy(place = way.leaves + along * way.gain, x = way.middle + aside).turnedBy(wrapped(roadHeading - wayHeading))
+    }
+
+    /**
      * One step of the car: it drifts or its tires hold, and it goes on. In the air it only goes on.
      * Keywords: step, drive, physics, drift, tires, seconds
      */
     private fun move(seconds: Double) {
-        if (rules.shortcuts.isInAir(state.place, state.x)) return goOn(seconds)
+        if (isFlying || rules.shortcuts.isInAir(state.place, state.x)) {
+            goOn(seconds)
+            return followGround(seconds)
+        }
         val side = if (isSpinning(time)) 0 else driftFrom(state, controls, wheel())
         val isForced = isForcedLoose(seconds)
         if (side != 0) startDrift(side) else if (isForced) startDrift(sign(controls.steer).toInt())
@@ -279,6 +359,38 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         wheelieFor = if (values.isMotorcycle && !isSpinning(time) && canWheelie(state, controls)) wheelieFor + seconds else 0.0
         if (wheelieFor > 0 && wheelieFor <= LONGEST_WHEELIE) fill(WHEELIE_FILL * seconds)
         goOn(seconds)
+        followGround(seconds)
+    }
+
+    /**
+     * Off the road the car follows the ground up and down. Where that falls away faster than a car does, it flies until it meets it again.
+     * Keywords: jump, air, fly, ramp, ground, gravity, land
+     */
+    private fun followGround(seconds: Double) {
+        if (!isOffRoad) {
+            airHeight = 0.0
+            groundBefore = null
+            return
+        }
+        val spot = course.toMap(state.place, state.x)
+        val ground = land.heightAt(spot.east, spot.north)
+        val before = groundBefore
+        groundBefore = ground
+        if (before == null) {
+            climb = 0.0
+            return
+        }
+        val falling = climb - FALLS * seconds
+        val height = before + airHeight + falling * seconds
+        if (height > ground) {
+            airHeight = height - ground
+            climb = falling
+        } else {
+            airHeight = 0.0
+            // The ground is made of flat triangles: without the springs every edge between two would throw the car
+            val rises = ((ground - before) / seconds).coerceIn(-STEEPEST_CLIMB, STEEPEST_CLIMB)
+            climb += (rises - climb) * (seconds / SPRINGS_SECONDS).coerceAtMost(1.0)
+        }
     }
 
     /**
@@ -392,6 +504,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         // With rails the lot ends in a wall beside the road
         val isLeavingLot = rules.hasLot && rules.hasRails && before.place < 0 && state.place >= 0 && !state.isOnRoad(rules.lanes)
         if (isLeavingLot) state = before.copy(speed = 0.0, sideways = 0.0, turn = state.turn)
+        if (!rules.hasRails && wasOffRoad) enterWay()
         if (state.place >= if (rules.hasLot) BEHIND_LOT else BEHIND_START) return
         // Out on the land another place can be the nearest one behind the barrier: moving the car onto the barrier would throw it far, so it just stops
         state = if (wasOffRoad) before.copy(speed = 0.0, sideways = 0.0, turn = state.turn) else state.copy(place = if (rules.hasLot) BEHIND_LOT else BEHIND_START, speed = state.speed.coerceAtLeast(0.0))
@@ -403,7 +516,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
      * Keywords: rail, wall, hit, friction, slow, edge, side
      */
     private fun meetRail(events: DriveEvents) {
-        if (rules.shortcuts.isWithoutRails(state.place, state.x)) {
+        if (rules.shortcuts.isWithoutRails(state.place, state.x) || leaveWay()) {
             isAtRail = false
             return
         }
@@ -576,6 +689,18 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         /** At the highest speed against an oncoming car about a meter. */
         const val STEP_MS = 10L
 
+        /** From this height on the car is in the air, below that its springs take it. In meters. */
+        private const val FLIES_FROM = 0.3
+        private const val STEEPEST_CLIMB = 7.0
+
+        /** Twice as hard as gravity, or a car would sail over every crest. In meters per second in a second. */
+        private const val FALLS = 2 * GRAVITY
+        private const val WAY_SEARCH_STEPS = 4
+        private const val WAY_ENDS = 8.0
+        private const val SPRINGS_SECONDS = 0.15
+        private const val OVER_A_TREE = 2.5
+        private const val ENDS_A_JUMP = 10.0
+
         /** A hit of at least this strength, from 0 to 1, throws a rider off, and so long it takes to get back on. */
         const val THROWN_OFF_FROM = 0.35
         const val GETS_BACK_ON_MS = 2_000L
@@ -692,7 +817,7 @@ fun RaceRules.isOnLot(state: CarState): Boolean = hasLot && state.place < 0 && a
 
 /** So long a wheelie counts at most, in seconds, and how much of the boost it fills in one of them. */
 const val LONGEST_WHEELIE = 2.5
-private const val WHEELIE_FILL = 0.12
+const val WHEELIE_FILL = 0.12
 private val WHEELIE_SPEEDS = 1.0..16.0
 private const val WHEELIE_STEERS_UP_TO = 0.3
 

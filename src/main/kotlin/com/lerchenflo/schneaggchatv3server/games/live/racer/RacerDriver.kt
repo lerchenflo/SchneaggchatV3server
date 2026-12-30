@@ -361,7 +361,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private fun fillForWheelie(from: CarState, next: CarState, seconds: Double) {
         val before = wheelieFor
         wheelieFor = if (values.isMotorcycle && (canWheelie(from, controls) || canWheelie(next, controls))) before + seconds else 0.0
-        if (wheelieFor > 0) fill(WHEELIE_FILL_HERE * (minOf(wheelieFor, LONGEST_WHEELIE) - before).coerceAtLeast(0.0))
+        if (wheelieFor > 0) fill(WHEELIE_FILL * (minOf(wheelieFor, LONGEST_WHEELIE) - before).coerceAtLeast(0.0))
     }
 
     /** The phone knows better how fast and how far aside it was, so a hit that is only just deadly is not. */
@@ -401,9 +401,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
         /** In meters, for two clocks that don't agree. */
         const val COUNTS_AT_ONCE = 0.5
-
-        /** As the phone's own, which the shared files keep to themselves: so much of the boost in a second of a wheelie. */
-        const val WHEELIE_FILL_HERE = 0.12
 
         /** The phone and the server don't count quite the same. */
         const val ENOUGH_BOOST = 0.8

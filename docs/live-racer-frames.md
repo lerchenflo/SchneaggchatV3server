@@ -111,6 +111,14 @@ With `rails` off (user 2026-12-30) a car drives anywhere up to a fence 150 m bes
 - Trees are solid: `hit` with `TREE` and the id of the tree (`treesNear`).
 - A silent phone's car rolls out and stands. A computer driver drives back to the road, backing up when a tree holds it.
 
+## Traffic on dirt
+
+On a `MIXED` road the traffic drives 70 % of its speed on the dirt stretches (user 2026-12-30), told as any change of speed (`changed`). A `DIRT` road has no traffic.
+
+## Houses
+
+Houses stand on the land (app commit `6c27f49bf`). The phone tells a crash into one as `hit` with `kind` `TREE` and the id of the house.
+
 ## Motorcycles
 
 Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are narrow, a wheelie fills the boost, and a hit of strength 0.35 or more throws the rider off, protected until 2 s later plus the usual time (`protectedUntil` of the `hit`).

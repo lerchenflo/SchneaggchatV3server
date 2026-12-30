@@ -9,6 +9,16 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/** The ramps of earth: in this many percent of the squares of this size there is one. All in meters. */
+private const val RAMP_SQUARE = 90.0
+private const val RAMPS_IN_PERCENT = 35
+private const val RAMP_LONG = 16.0
+private const val RAMP_DROP = 4.0
+private const val RAMP_WIDE = 8.0
+private const val RAMP_HIGH = 2.2
+private const val RAMPS_FROM_ROAD = 22.0
+private const val RAMP_SEED = 0x7A3BL
+
 /** The parking lot of a free ride, behind the start: so long, and so far to each side of the middle of the road. In meters. */
 const val LOT_LENGTH = 240.0
 const val LOT_HALF = 50.0
@@ -68,6 +78,13 @@ private const val TRACK_HALF = 2.6
 /** The land is split into squares of so many meters, each with its own trees and a picture of its own. */
 const val LAND_TILE = 120
 private const val TREES_TRIED = 60
+
+private const val FIRST_HOUSE = 100_000_000
+private const val HOUSES_IN_PERCENT = 18
+private const val HOUSE_FROM_ROAD = 40.0
+private const val HOUSE_YARD = 12.0
+private const val STEEPEST_WITH_HOUSE = 0.2
+private const val HOUSE_SEED = 0x51CDL
 private const val FIRST_TREE = 1_000_000
 private const val TILES_ACROSS = 1024
 private const val TREE_FROM_ROAD = 24.0
@@ -242,7 +259,27 @@ class RacerLand(private val road: RacerRoad, private val ways: List<Shortcut>, p
         val wild = smooth((fromAny - LEVEL_ASIDE) / BLENDS_WITHIN)
         val land = sum / weights + if (isPass) passCrags(east, north, fromAny) else hillsAt(east, north, fromAny) * hills / weights + crags(east, north, fromAny)
         val height = (beside - BELOW_ROAD) * (1 - wild) + land * wild
-        return Corner(levelledForLot(shifted(height, east, north, fromRoad), east, north), fromAny, place)
+        val ramped = if (fromAny in RAMPS_FROM_ROAD..FENCE_AT - RAMPS_FROM_ROAD) height + rampAt(east, north) else height
+        return Corner(levelledForLot(shifted(ramped, east, north, fromRoad), east, north), fromAny, place)
+    }
+
+    /**
+     * How much a ramp of earth raises the ground here. Some squares of the land have one: up over its length to the north or to the south, then a sharp drop.
+     * Keywords: ramp, jump, land, bump, height, offroad
+     */
+    private fun rampAt(east: Double, north: Double): Double {
+        val column = floor(east / RAMP_SQUARE).toInt()
+        val row = floor(north / RAMP_SQUARE).toInt()
+        fun chosen(choice: Int, below: Int) = chosenFrom(road.seed xor RAMP_SEED, keyOf(column, row) * 4 + choice, below)
+        if (chosen(0, 100) >= RAMPS_IN_PERCENT) return 0.0
+        val middleEast = (column + 0.3 + chosen(1, 40) / 100.0) * RAMP_SQUARE
+        val middleNorth = (row + 0.3 + chosen(2, 40) / 100.0) * RAMP_SQUARE
+        val aside = abs(east - middleEast)
+        // From its foot to its top
+        val up = (north - middleNorth) * (if (chosen(3, 2) == 0) 1 else -1) + RAMP_LONG / 2
+        if (aside >= RAMP_WIDE || up <= 0 || up >= RAMP_LONG + RAMP_DROP) return 0.0
+        val climbed = if (up <= RAMP_LONG) up / RAMP_LONG else 1 - (up - RAMP_LONG) / RAMP_DROP
+        return RAMP_HIGH * climbed * smooth((RAMP_WIDE - aside) / LAND_CELL)
     }
 
     /** Around the parking lot the ground is level and slowly becomes the land. The lot lies behind the start, where the road goes straight north. */
@@ -297,18 +334,32 @@ class RacerLand(private val road: RacerRoad, private val ways: List<Shortcut>, p
     }
 
     /**
-     * The trees on the tile after so many times [LAND_TILE] meters to the east and to the north. They are the same for everybody. Their place is that to the north and
+     * The trees and the house on the tile after so many times [LAND_TILE] meters to the east and to the north. They are the same for everybody. Their place is that to the north and
      * their x that to the east, as for a car on a straight road to the north.
      * Keywords: trees, forest, tile, land, obstacles, seed
      */
     fun treesOn(east: Int, north: Int): List<Obstacle> = trees.getOrPut(keyOf(east, north)) {
         val first = FIRST_TREE + ((east + TILES_ACROSS / 2) * TILES_ACROSS + north + TILES_ACROSS / 2) * TREES_TRIED
-        (0 until TREES_TRIED).mapNotNull { index ->
+        val house = houseOn(east, north)
+        listOfNotNull(house) + (0 until TREES_TRIED).mapNotNull { index ->
             fun chosen(choice: Int, below: Int) = chosenFrom(road.seed.inv(), (first + index) * 3L + choice, below)
             val x = (east + chosen(0, 10_000) / 10_000.0) * LAND_TILE
             val place = (north + chosen(1, 10_000) / 10_000.0) * LAND_TILE
-            Obstacle(first + index, ObstacleKind.TREE, place, x).takeIf { hasRoomForTree(x, place) && chosen(2, 100) < 55 + 45 * sin(x * 0.021) * sin(place * 0.017) }
+            Obstacle(first + index, ObstacleKind.TREE, place, x).takeIf { (house == null || hypot(x - house.x, place - house.place) > HOUSE_YARD) && hasRoomForTree(x, place) && chosen(2, 100) < 55 + 45 * sin(x * 0.021) * sin(place * 0.017) }
         }
+    }
+
+    /** Some tiles have a house, where the land is flat enough and far enough from the road. */
+    private fun houseOn(east: Int, north: Int): Obstacle? {
+        val number = (east + TILES_ACROSS / 2) * TILES_ACROSS + north + TILES_ACROSS / 2
+        fun chosen(choice: Int, below: Int) = chosenFrom(road.seed xor HOUSE_SEED, number * 3L + choice, below)
+        if (chosen(0, 100) >= HOUSES_IN_PERCENT) return null
+        val x = (east + (20 + chosen(1, 60)) / 100.0) * LAND_TILE
+        val place = (north + (20 + chosen(2, 60)) / 100.0) * LAND_TILE
+        if (!hasRoomForTree(x, place) || corner((x / LAND_CELL).roundToInt(), (place / LAND_CELL).roundToInt()).fromRoad < HOUSE_FROM_ROAD) return null
+        val spot = MapSpot(x, place)
+        if (hypot(slopeTowards(spot, heading = 0.0), slopeTowards(spot, heading = PI / 2)) > STEEPEST_WITH_HOUSE) return null
+        return Obstacle(FIRST_HOUSE + number, ObstacleKind.HOUSE, place, x)
     }
 
     private fun hasRoomForTree(east: Double, north: Double): Boolean {

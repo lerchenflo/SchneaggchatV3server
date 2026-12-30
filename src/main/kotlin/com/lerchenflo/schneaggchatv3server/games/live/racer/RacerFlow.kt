@@ -504,7 +504,7 @@ class RacerFlow(
             VehicleKind.CAR_WITH_TRAILER -> minOf(range.endInclusive, if (row.isOncoming) ONCOMING_TRAILER_SPEED else TRAILER_SPEED)
             else -> range.endInclusive
         }
-        val wanted = (range.start + random.nextDouble() * (most - range.start).coerceAtLeast(0.0)) * KMH
+        val wanted = (range.start + random.nextDouble() * (most - range.start).coerceAtLeast(0.0)) * KMH * paceAt(place)
         val nearest = inLane(row.isOncoming, row.lane, millis).filter { it.placeAt(millis) <= place }.minByOrNull { place - it.placeAt(millis) }
         // Whoever drives behind the other one must not catch up while somebody sees it
         val speed = if (nearest == null) wanted else ((place - nearest.placeAt(millis)) / MEET_SECONDS).let { room ->
@@ -517,7 +517,7 @@ class RacerFlow(
         val vehicle = Vehicle(lastId + 1, kind, row.isOncoming, row.lane, millis, place.rounded(), speed.rounded(), change = null, look = random.nextInt(LOOKS))
         if (!row.isOncoming && wallAt(vehicle, row.lane, millis, openSeconds) != null) return null
         lastId++
-        wantedSpeeds[vehicle.id] = speed
+        wantedSpeeds[vehicle.id] = speed / paceAt(place)
         return show(if (row.isOncoming && row.lane == lanes - 1 && random.chance(AT_THE_EDGE)) toTheEdge(vehicle, millis) else vehicle)
     }
 
@@ -572,7 +572,10 @@ class RacerFlow(
         return last.sortedBy { (_, at) -> at }.distinctBy { (vehicle, _) -> vehicle.id }.filter { (vehicle, _) -> vehicle.speed > FALLS_BACK_TO }.map { (vehicle, at) ->
             val less = if (at - millis < URGENT_MS) FALL_BACK_FAST else FALL_BACK
             val speed = maxOf(FALLS_BACK_TO, vehicle.speed - less)
-            wantedSpeeds[vehicle.id] = maxOf(slowest, speed)
+            val pace = paceAt(vehicle.placeAt(millis))
+            // Kept as on asphalt. Not yet slowed for dirt it must not come out as a faster one
+            val onAsphalt = if (pace == 1.0) speed else minOf(speed / pace, wantedSpeeds[vehicle.id] ?: (speed / pace))
+            wantedSpeeds[vehicle.id] = maxOf(slowest, onAsphalt)
             anchored(vehicle, millis, speed)
         }
     }
@@ -611,7 +614,7 @@ class RacerFlow(
         val ahead = vehiclesAhead + carsAhead
         // In steps, so that not every moment of braking is a message
         val slowestVehicle = ahead.filter { it.speed < vehicle.speed && vehicle.speed > it.most + if (it.room > 0) BRAKE_STEP else 0.0 }.minOfOrNull { maxOf(it.speed, it.most - BRAKE_STEP, it.least) }
-        val most = slowestVehicle ?: return speedUp(vehicle, millis, ahead)
+        val most = listOfNotNull(slowestVehicle, slowedByDirt(vehicle, millis)).minOrNull() ?: return speedUp(vehicle, millis, ahead)
         return if (vehicle.speed <= most + 0.1) null else anchored(vehicle, millis, speed = most)
     }
 
@@ -622,10 +625,32 @@ class RacerFlow(
     }
 
     private fun speedUp(vehicle: Vehicle, millis: Long, ahead: List<InFront>): Vehicle? {
-        val wanted = wantedSpeeds[vehicle.id] ?: return null
+        val wanted = wantedAt(vehicle, millis) ?: return null
         val next = minOf(wanted, vehicle.speed + SPEED_UP_STEP)
         val isFree = ahead.all { next <= it.most } && millis >= (standsUntil[vehicle.id] ?: 0)
         return if (vehicle.isQueued || next < vehicle.speed + 0.5 || millis < vehicle.at + SPEED_UP_EVERY_MS || !isFree) null else anchored(vehicle, millis, speed = next)
+    }
+
+    /**
+     * How much of its speed on asphalt the traffic drives at this [place].
+     * Keywords: pace, dirt, surface, slower, traffic, share
+     */
+    private fun paceAt(place: Double): Double = if (rules.isDirtAt(place)) PACE_ON_DIRT else 1.0
+
+    /**
+     * What [vehicle] drives on a free road where it is now, in meters a second. Null: it has no speed of its own, as one that came up in a jam.
+     * Keywords: wanted, speed, dirt, traffic, free road
+     */
+    private fun wantedAt(vehicle: Vehicle, millis: Long): Double? = wantedSpeeds[vehicle.id]?.let { it * paceAt(vehicle.placeAt(millis)) }
+
+    /**
+     * The next step down for one that has come onto dirt too fast, as calm as speeding up. Null: nothing to do, also while it looks for room.
+     * Keywords: dirt, brake, slow down, traffic, speed
+     */
+    private fun slowedByDirt(vehicle: Vehicle, millis: Long): Double? {
+        if (vehicle.isQueued || vehicle.id in wishes || millis < vehicle.at + SPEED_UP_EVERY_MS || !rules.isDirtAt(vehicle.placeAt(millis))) return null
+        val wanted = wantedAt(vehicle, millis) ?: return null
+        return if (vehicle.speed > wanted + 0.5) maxOf(wanted, vehicle.speed - SPEED_UP_STEP) else null
     }
 
     /** How a vehicle changes the lane: after [delay] ms within [lasts] ms, with [gap] meters to the others and no wall for [wallSeconds]. */
@@ -800,6 +825,9 @@ class RacerFlow(
         private const val CUT_IN_DELAY_MS = 1_000L
         private const val CUT_IN_PAUSE_MS = 8_000L
         private const val SPEED_UP_STEP = 2.0
+
+        /** On dirt, of the speed on asphalt. */
+        private const val PACE_ON_DIRT = 0.7
         private const val STANDS_AFTER_CRASH_MS = 2_500L
         private const val SPEED_UP_EVERY_MS = 600L
 
