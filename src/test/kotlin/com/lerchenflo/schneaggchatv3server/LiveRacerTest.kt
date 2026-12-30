@@ -1258,6 +1258,25 @@ class LiveRacerTest {
     }
 
     @Test
+    fun `a dirt track has no traffic, and start and snapshot tell the kind of road`() {
+        for ((setting, surface, hasTraffic) in listOf(Triple("", "ASPHALT", true), Triple(""","surface":"MIXED"""", "MIXED", true), Triple(""","surface":"DIRT"""", "DIRT", false))) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+            world.lobby("RACER_LIVE", anna, ben)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"botCount":"0","traffic":"NORMAL"$setting}}"""))
+            world.start(anna, ben)
+            ben.disconnect()
+            ben.connect()
+            for (frame in listOf(anna.games("start").single(), ben.games("snapshot").last())) {
+                assertEquals(surface, frame.get("surface").stringValue())
+                assertEquals(hasTraffic, frame.get("hasTraffic").booleanValue(), surface)
+                assertEquals(hasTraffic, frame.get("vehicles").size() > 0, surface)
+            }
+        }
+    }
+
+    @Test
     fun `many small steps ahead are no shortcut`() {
         val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
         race(""""kilometers":"3"""", anna, ben)

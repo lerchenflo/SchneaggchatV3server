@@ -3,8 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest. [chaser]: only for LAST_DRIVER. [drift]: drifting is allowed. [hasTraffic]: false for a race without other vehicles. [hasRails]: false when cars may leave the road. */
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long, val chaser: RacerChaser?, val drift: Boolean, val hasTraffic: Boolean, val hasRails: Boolean) : RacerFrame("start")
+    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest. [chaser]: only for LAST_DRIVER. [drift]: drifting is allowed. [hasTraffic]: false for a race without other vehicles. [hasRails]: false when cars may leave the road. [surface]: what the road is made of. */
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long, val chaser: RacerChaser?, val drift: Boolean, val hasTraffic: Boolean, val hasRails: Boolean, val surface: RoadSurface) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
@@ -82,6 +82,7 @@ sealed class RacerFrame(val t: String) {
         val drift: Boolean,
         val hasTraffic: Boolean,
         val hasRails: Boolean,
+        val surface: RoadSurface,
     ) : RacerFrame("snapshot")
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")
@@ -122,3 +123,6 @@ enum class Blinker { OFF, LEFT, RIGHT, HAZARD }
 
 /** FINISH: first over the line. LAST_DRIVER: the last one driving. The names are values of a lobby setting. */
 enum class RacerMode { FINISH, LAST_DRIVER }
+
+/** What the road is made of. DIRT is a dirt track without lanes, so without traffic. The names are values of a lobby setting. */
+enum class RoadSurface { ASPHALT, MIXED, DIRT }

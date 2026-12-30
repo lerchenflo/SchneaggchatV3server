@@ -37,6 +37,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.bool("drift", default = true, resetsReady = true),
         // Off by default as soon as the shared files know the land beside the road
         SettingSpec.bool("rails", default = true, resetsReady = true),
+        SettingSpec.choice("surface", RoadSurface.entries.map { it.name }, RoadSurface.ASPHALT.name, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
         SettingSpec.choice("botLevel", RacerBotLevel.entries.map { it.name }, RacerBotLevel.MEDIUM.name, resetsReady = true),
     )
@@ -52,7 +53,9 @@ class RacerLiveDefinition : LiveGameDefinition {
         val finish = if (mode == RacerMode.FINISH) (settings.getValue("kilometers") as String).toDouble() * 1000 else null
         // Not the seed of the match, that one decides about the traffic too
         val road = RacerRoad(random.nextLong(MOST_ROADS), RoadCurves.valueOf(settings.getValue("curves") as String), finish, lanes)
-        val density = TrafficDensity.valueOf(settings.getValue("traffic") as String)
+        val surface = RoadSurface.valueOf(settings.getValue("surface") as String)
+        // A dirt track has no lanes the traffic could drive in
+        val density = if (surface == RoadSurface.DIRT) TrafficDensity.NONE else TrafficDensity.valueOf(settings.getValue("traffic") as String)
         val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road, hasDrift = settings.getValue("drift") as Boolean, hasTraffic = density.hasTraffic)
         return RacerMatch(
             context = context,
@@ -66,6 +69,7 @@ class RacerLiveDefinition : LiveGameDefinition {
             now = now,
             botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),
             hasRails = settings.getValue("rails") as Boolean,
+            surface = surface,
         )
     }
 }

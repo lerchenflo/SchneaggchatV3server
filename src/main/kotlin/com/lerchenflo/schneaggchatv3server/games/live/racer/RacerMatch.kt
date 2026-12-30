@@ -33,6 +33,7 @@ class RacerMatch(
     private val botLevel: RacerBotLevel = RacerBotLevel.MEDIUM,
     /** Without them everybody may leave the road. */
     private val hasRails: Boolean = true,
+    private val surface: RoadSurface = RoadSurface.ASPHALT,
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
@@ -71,7 +72,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails, surface))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -514,7 +515,7 @@ class RacerMatch(
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails, surface))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false

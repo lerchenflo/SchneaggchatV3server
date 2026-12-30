@@ -24,6 +24,7 @@ All reset ready. Nobody can join a running race.
 | `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
 | `drift` | BOOL | drifting with the e-brake (user 2026-12-29). Off: it does nothing | `true` |
 | `rails` | BOOL | rails beside the road (user 2026-12-30). Off: everybody may leave the road and drive on the land. Off by default once app and server both know the land, until then a car stops at the rails anyway | `true` |
+| `surface` | CHOICE | `"ASPHALT"`, `"MIXED"`, `"DIRT"`: what the road is made of (user 2026-12-30). DIRT has no lanes and no traffic. The dirt stretches come with the shared files, until then every road drives like asphalt | `"ASPHALT"` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer drivers drive, also the one for somebody who is away | `"MEDIUM"` |
 
@@ -45,7 +46,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 ## Server -> client
 
 ```
-start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser, drift, hasTraffic, hasRails }
+start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface }
 traffic     { t, vehicles: [vehicle] }                         new ones ahead
 changed     { t, vehicles: [vehicle] }                         known ones, anchored again (lane change, speed), at most every 200 ms; answers to the light horn at once
 driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake, handbrake, turn, turnSpeed, drift }
@@ -60,7 +61,7 @@ finished    { t, userId, at, place, endsAt }
 caught      { t, userId, at }                                  LAST_DRIVER: by the line, and out
 chaser      { place, speed, gain }
 car         { t, userId, model, paint }
-snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails }
+snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface }
 matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
 driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift }
 vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, lasts }, look, grumpy, hasHazards, driverId, aside: { at, from, to }, slide: { at, fromX, toX, fromTurns, toTurns, lasts } }
@@ -80,7 +81,8 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - `speed`: along the road, **below 0 against the direction of the race**. `sideways`: across it, to the right. Together the real velocity.
 - `turn`: from the direction of the road to where the nose points, in radians from -PI to PI and positive to the right, **always set**. `turnSpeed`: how fast the nose turns in the world, in a second, without the bend of the road.
 - `drift` (user 2026-12-29): in `start` and `snapshot` a Boolean, whether drifting is allowed in this race. In `driven`, `corrected` and `driver` the side as in `drive`, always set. It is 0 after a `fell`. When the server takes the wheel in a drift, it gives no gas and `drift` becomes 0 within about 2 s.
-- `hasTraffic` (user 2026-12-30): in `start` and `snapshot`, `false` only with `traffic` NONE. A phone takes a missing one as `true`.
+- `hasTraffic` (user 2026-12-30): in `start` and `snapshot`, `false` with `traffic` NONE and with `surface` DIRT. A phone takes a missing one as `true`.
+- `surface` (user 2026-12-30): in `start` and `snapshot`, the setting as it is. A phone takes a missing one as `ASPHALT`.
 - `hasRails` (user 2026-12-30): in `start` and `snapshot`, `false` when the lobby has switched `rails` off. A phone takes a missing one as `true`.
 - `endsAt`: when the race ends at the latest. `finished` has it too, because the first one who arrives makes it sooner.
 - `chaser`: the line of LAST_DRIVER. So many seconds `s` after `startsAt` it is at `place + speed * s + gain * s * s / 2`. No frame comes for its way.
