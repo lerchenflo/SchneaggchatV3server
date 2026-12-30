@@ -1105,6 +1105,7 @@ class LiveRacerTest {
             "drive" to mapOf("number" to "1", "epoch" to "0", "at" to "${world.time}", "x" to "2", "place" to "3", "speed" to "23", "sideways" to "0", "steer" to "0", "gas" to "true", "brake" to "false", "turn" to "0", "turnSpeed" to "0", "handbrake" to "true", "drift" to "1"),
             "hit" to mapOf("epoch" to "0", "at" to "${world.time}", "kind" to "\"REAR\"", "id" to "1"),
             "car" to mapOf("model" to "1", "paint" to "1"),
+            "backOnRoad" to mapOf("epoch" to "0", "at" to "${world.time}"),
         )
         val bad = listOf("null", "\"x\"", "[]", "{}", "true", "1e999", "-1e308", "9".repeat(400), "-9223372036854775808", "99999999999")
         for ((type, fields) in good) for (field in fields.keys) for (value in bad) {
@@ -1238,18 +1239,19 @@ class LiveRacerTest {
     }
 
     @Test
-    fun `start and snapshot tell whether there is traffic`() {
-        for ((traffic, hasTraffic) in listOf("NONE" to false, "NORMAL" to true)) {
+    fun `start and snapshot tell whether there is traffic, and whether there are rails`() {
+        for ((traffic, hasTraffic, rails) in listOf(Triple("NONE", false, ""), Triple("NORMAL", true, ""","rails":true"""), Triple("NORMAL", true, ""","rails":false"""))) {
             val game = RacerLiveDefinition()
             val world = LiveWorld(game).also { game.now = { it.time } }
             val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
             world.lobby("RACER_LIVE", anna, ben)
-            assertNull(anna.send("""{"type":"setSettings","settings":{"botCount":"0","traffic":"$traffic"}}"""))
+            assertNull(anna.send("""{"type":"setSettings","settings":{"botCount":"0","traffic":"$traffic"$rails}}"""))
             world.start(anna, ben)
             ben.disconnect()
             ben.connect()
             for (frame in listOf(anna.games("start").single(), ben.games("snapshot").last())) {
                 assertEquals(hasTraffic, frame.get("hasTraffic").booleanValue())
+                assertEquals(!rails.endsWith("false"), frame.get("hasRails").booleanValue(), "on by default for now")
                 assertEquals(hasTraffic, frame.get("vehicles").size() > 0)
             }
         }

@@ -31,6 +31,8 @@ class RacerMatch(
     private val random: Random,
     private val now: () -> Long,
     private val botLevel: RacerBotLevel = RacerBotLevel.MEDIUM,
+    /** Without them everybody may leave the road. */
+    private val hasRails: Boolean = true,
 ) : LiveGame {
 
     private val drivers = driverIds.mapIndexed { index, id ->
@@ -69,7 +71,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -83,6 +85,8 @@ class RacerMatch(
         val fields = FrameFields(payload)
         val type = fields.string("t")
         if (type == "car") return dress(driver, fields.int("model"), fields.int("paint"))
+        // Before the checks that answer with an error: this one is never refused aloud
+        if (type == "backOnRoad") return backOnRoad(driver, fields.int("epoch"), fields.at())
         if (!driver.isDriving) return context.sendError(userId, OUT, "Your race is over")
         if (type == "blinker") return blink(driver, fields.enum<Blinker>("side"))
         if (now() < startsAt) return context.sendError(userId, ErrorCode.NOT_RUNNING.name, "The race has not started")
@@ -169,13 +173,70 @@ class RacerMatch(
      * Tells a phone where the server has its car, from where it has to go on.
      * Keywords: correct, put back, place, phone, epoch
      */
-    private fun correct(driver: RacerDriver) = driver.stateAt(millisNow()).let {
-        driver.toldEpoch = driver.epoch
+    private fun correct(driver: RacerDriver) {
         if (millisNow() >= driver.nextCorrectionLogAt) {
             driver.nextCorrectionLogAt = millisNow() + CORRECTION_LOG_PAUSE_MS
-            AppLogger.warn("Street race: a phone was not where it may be and was put to ${it.place.toInt()} m. Its last accepted message is ${millisNow() - driver.phoneDroveAt} ms old", user = driver.id, tag = "racer_corrected")
+            AppLogger.warn("Street race: a phone was not where it may be and was put to ${driver.stateAt(millisNow()).place.toInt()} m. Its last accepted message is ${millisNow() - driver.phoneDroveAt} ms old", user = driver.id, tag = "racer_corrected")
         }
-        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, it.drift))
+        tellPlace(driver)
+    }
+
+    /**
+     * The place of its car, to the phone that has to go on from there.
+     * Keywords: tell, place, phone, epoch, corrected, protect
+     */
+    private fun tellPlace(driver: RacerDriver) = driver.stateAt(millisNow()).let {
+        driver.toldEpoch = driver.epoch
+        val protectedUntil = driver.protectedUntil.takeIf { until -> until > millisNow() }?.let { until -> startsAt + until }
+        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, it.drift, protectedUntil))
+    }
+
+    // ── Back on the road ──
+
+    /**
+     * Whoever hardly moves off the road may be put back onto it, standing and protected as after a fall. Anything else is ignored without a word:
+     * the phone may just not know yet that its car drives again.
+     * Keywords: stuck, back, road, land, button, reset, protect
+     */
+    private fun backOnRoad(driver: RacerDriver, epoch: Int, at: Long) {
+        val millis = millisNow()
+        val isStuck = isOffRoad(driver.state) && driver.hardlyMovedFor(at) >= STUCK_MS
+        if (hasRails || millis < 0 || !driver.isDriving || epoch != driver.epoch || driver.isFalling(millis) || millis < driver.backOnRoadAgainAt || !isStuck) return
+        driver.backOnRoadAgainAt = millis + BACK_ON_ROAD_PAUSE_MS
+        driver.controls = Controls()
+        driver.standAgainAt(freeSpotFor(driver, millis), millis)
+        tellPlace(driver)
+        tellDriven(driver)
+    }
+
+    /**
+     * Whether a car stands on the land, neither on the road nor on a shortcut.
+     * Keywords: off road, land, shortcut, beside, outside
+     */
+    private fun isOffRoad(state: CarState): Boolean = !state.isOnRoad(rules.lanes) && rules.shortcuts.at(state.place)?.isOnWay(state.place, state.x) != true
+
+    /**
+     * Where [driver] can stand on the road: in the outer lane level with the car, or as far behind that as it takes to have a car's length to everybody else.
+     * In a traffic jam that lane is full, then in the emergency lane.
+     * Keywords: free, room, place, lane, gap, stand, nearest, jam
+     */
+    private fun freeSpotFor(driver: RacerDriver, millis: Long): CarState {
+        val lanes = listOf(laneX(rules.lanes - 1), RacerJams.emergencyLaneX(rules.lanes))
+        val x = lanes.find { freePlaceIn(it, driver, millis) != null } ?: lanes.first()
+        return CarState(x, freePlaceIn(x, driver, millis) ?: driver.state.place, speed = 0.0, sideways = 0.0)
+    }
+
+    /**
+     * The nearest free place at [x] for a standing car, in meters along the road, level with [driver] or up to [FREE_PLACE_WITHIN] behind. Null: there is none.
+     * Keywords: free, room, place, gap, behind, nearest
+     */
+    private fun freePlaceIn(x: Double, driver: RacerDriver, millis: Long): Double? {
+        val length = driver.values.length
+        val inTheWay = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) to it.values }
+            .filter { (state, values) -> overlap(state.x - x, state.widthOf(values), CAR_WIDTH) > 0 }.map { (state, values) -> state.place to state.lengthOf(values) } +
+            flow.vehicles.filter { gapTo(x, it, millis) < 0 }.map { it.placeAt(millis) to it.lengthAt(millis) }
+        return (0..FREE_PLACE_WITHIN).map { (driver.state.place - it).coerceAtLeast(RacerCar.BEHIND_START) }
+            .find { place -> inTheWay.all { (other, itsLength) -> overlap(other - place, itsLength, length) <= -length } }
     }
 
     /** The car is at [next] now, and what that means: the line, or an oncoming vehicle on the way there. */
@@ -453,7 +514,7 @@ class RacerMatch(
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt(), chaser, rules.hasDrift, rules.hasTraffic, hasRails))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
@@ -603,7 +664,11 @@ class RacerMatch(
         return compareBy<RacerDriver> { it.finishedAt ?: Long.MAX_VALUE }.thenBy { it.outAt != null }.thenByDescending { metresOf(it) }
     }
 
-    private fun driverOf(userId: ObjectId): RacerDriver? = drivers.find { it.id == userId }
+    /**
+     * Null for a spectator. Not private, so that a test can put a car where no phone gets it yet.
+     * Keywords: find, driver, user, id
+     */
+    internal fun driverOf(userId: ObjectId): RacerDriver? = drivers.find { it.id == userId }
 
     companion object {
         const val LEAD_MS = 4_000L
@@ -618,6 +683,13 @@ class RacerMatch(
         const val SILENT_MS = 1_000L
 
         const val AFTER_FIRST_MS = 60_000L
+
+        /** The button comes after 3 s, but the last reports of a phone may still be on their way. */
+        const val STUCK_MS = 2_500L
+        const val BACK_ON_ROAD_PAUSE_MS = 3_000L
+
+        /** In whole meters. */
+        private const val FREE_PLACE_WITHIN = 60
 
         /** By then the [RacerChaser] has caught everybody. */
         const val LONGEST_MS = 10 * 60_000L

@@ -1,0 +1,185 @@
+package com.lerchenflo.schneaggchatv3server
+
+import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
+import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFrame
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMatch
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMode
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerRoad
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RoadCurves
+import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
+import com.lerchenflo.schneaggchatv3server.games.live.racer.gapTo
+import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
+import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
+import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
+import com.lerchenflo.schneaggchatv3server.util.Json
+import kotlin.math.abs
+import kotlin.random.Random
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import org.bson.types.ObjectId
+import org.junit.jupiter.api.Test
+
+/** The button for whoever is stuck beside the road (docs/live-racer-frames.md, `backOnRoad`). The cars are put there by hand, no phone gets there yet. */
+class RacerBackOnRoadTest {
+
+    private companion object {
+        const val FINISH = 5_000.0
+        val OUTER = laneX(NORMAL_LANES - 1)
+        val LAND = railX(NORMAL_LANES) + 30
+    }
+
+    /** Two phones without a mind of their own, against a real match. */
+    private class Race(hasRails: Boolean = false, density: TrafficDensity = TrafficDensity.NONE, seed: Int = 1, val road: RacerRoad = RacerRoad(7_919L, RoadCurves.NONE, FINISH)) : LiveGameContext {
+        val stuck = ObjectId()
+        val other = ObjectId()
+        val corrections = mutableListOf<RacerFrame.Corrected>()
+        val drivenToOthers = mutableListOf<RacerFrame.Driven>()
+        val errors = mutableListOf<String>()
+        var time = 1_000_000L
+        val startsAt = time + RacerMatch.LEAD_MS
+        val rules = RaceRules(road = road, hasTraffic = density.hasTraffic)
+        val flow = RacerFlow(density, Random(seed), rules = rules)
+        val match = RacerMatch(this, listOf(stuck, other), emptyMap(), RacerMode.FINISH, FINISH, flow, rules, Random(seed), now = { time }, hasRails = hasRails)
+        private val places = HashMap<ObjectId, CarState>()
+
+        init {
+            match.start()
+            time = startsAt
+        }
+
+        fun driver(id: ObjectId = stuck) = assertNotNull(match.driverOf(id))
+
+        /** [who] stays at [state] or moves by [speed] meters a second for so many [millis]. The other one stands far behind unless it was put somewhere. */
+        fun hold(state: CarState, millis: Int, speed: Double = 0.0) {
+            for (step in 1..millis / 50) {
+                time += 50
+                driver().moveTo(state.copy(place = state.place + speed * step * 0.05), time - startsAt)
+                driver(other).moveTo(places[other] ?: CarState(OUTER, 0.0, 0.0, 0.0), time - startsAt)
+                match.tick(time)
+            }
+        }
+
+        fun putOther(state: CarState) { places[other] = state }
+
+        /** The answer, null when there is none. */
+        fun press(epoch: Int = driver().epoch): RacerFrame.Corrected? {
+            val before = corrections.size
+            match.onInput(stuck, Json.mapper.readTree("""{"t":"backOnRoad","epoch":$epoch,"at":$time}"""))
+            return corrections.getOrNull(before)
+        }
+
+        override fun broadcast(payload: Any) = Unit
+        override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
+            if (payload is RacerFrame.Driven && payload.userId == stuck.toHexString() && isFor(other)) drivenToOthers += payload
+        }
+        override fun send(userId: ObjectId, payload: Any) { if (payload is RacerFrame.Corrected && userId == stuck) corrections += payload }
+        override fun sendError(userId: ObjectId, code: String, message: String) { errors += code }
+        override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> = emptyList()
+        override fun seatOf(userId: ObjectId) = userId
+        override fun isBot(userId: ObjectId) = false
+        override fun isHost(userId: ObjectId) = true
+        override fun <T> runInBackground(work: () -> T, then: (T) -> Unit) = then(work())
+        override fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore>, summary: Any) = Unit
+        override fun abort(code: String, message: String) = error(message)
+    }
+
+    private val onLand = CarState(LAND, 1_000.0, 0.0, 0.0, turn = 1.2)
+
+    @Test
+    fun `whoever is stuck on the land stands on the road again, protected and unhurt, and drives on from there`() {
+        val race = Race()
+        race.hold(onLand, 3_000)
+        val (epoch, health) = race.driver().epoch to race.driver().health
+        val back = assertNotNull(race.press())
+        assertEquals(listOf(OUTER, 1_000.0, 0.0, 0.0, 0.0), listOf(back.x, back.place, back.speed, back.turn, back.turnSpeed))
+        assertEquals(epoch + 1, back.epoch)
+        assertTrue(assertNotNull(back.protectedUntil) > race.time)
+        assertEquals(health, race.driver().health)
+        assertEquals(OUTER to 1_000.0, race.drivenToOthers.last().let { it.x to it.place }, "the others see it too")
+        race.time += 100
+        race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":1,"epoch":${back.epoch},"at":${race.time},"x":$OUTER,"place":1000.1,"speed":1,"sideways":0,"steer":0,"gas":true,"brake":false}"""))
+        assertEquals(1_000.1, race.driver().state.place)
+        assertEquals(1, race.corrections.size)
+        assertEquals(emptyList(), race.errors)
+    }
+
+    @Test
+    fun `everybody else presses in vain, and hears nothing`() {
+        fun ignored(why: String, race: Race = Race(), epoch: Int? = null, prepare: Race.() -> Unit) {
+            race.prepare()
+            assertEquals(null, race.press(epoch ?: race.driver().epoch), why)
+            assertEquals(emptyList(), race.errors, why)
+        }
+        ignored("with rails", Race(hasRails = true)) { hold(onLand, 3_000) }
+        ignored("not long enough") { hold(onLand.copy(place = 900.0), 1_000); hold(onLand, 2_000) }
+        ignored("it still moves") { hold(onLand, 3_000, speed = 2.0) }
+        ignored("on the road") { hold(onLand.copy(x = OUTER), 3_000) }
+        ignored("an old epoch", epoch = -1) { hold(onLand, 3_000) }
+        ignored("out") { hold(onLand, 3_000); driver().putOut(time - startsAt) }
+        ignored("before the start") { driver().moveTo(onLand, -5_000); time = startsAt - 1_000 }
+    }
+
+    @Test
+    fun `on a shortcut the button does nothing, however far from the road that is`() {
+        val road = (1L..200L).map { RacerRoad(it * 7_919, RoadCurves.EXTREME, FINISH) }.first { RaceRules(road = it).shortcuts.all.isNotEmpty() }
+        val race = Race(road = road)
+        val way = race.rules.shortcuts.all.first()
+        val place = (way.leaves + way.joins) / 2
+        val room = race.rules.shortcuts.roomAt(place, way.middle)
+        val onWay = CarState((room.left + room.right) / 2, place, 0.0, 0.0)
+        assertTrue(way.isOnWay(onWay.place, onWay.x) && !onWay.isOnRoad(NORMAL_LANES))
+        race.hold(onWay, 3_000)
+        assertEquals(null, race.press())
+    }
+
+    @Test
+    fun `once in three seconds, and only when it is stuck again`() {
+        val race = Race()
+        race.hold(onLand, 3_000)
+        assertNotNull(race.press())
+        race.hold(onLand, 2_400)
+        assertEquals(null, race.press())
+        race.hold(onLand, 800)
+        assertNotNull(race.press())
+    }
+
+    @Test
+    fun `nobody is put into somebody else`() {
+        val race = Race()
+        race.putOther(CarState(OUTER, 1_001.0, 0.0, 0.0))
+        race.hold(onLand, 3_000)
+        val back = assertNotNull(race.press())
+        val length = CARS[0].length
+        assertTrue(1_001 - back.place in 2 * length - 0.01..2 * length + 1.01, "${back.place}")
+
+        for (density in TrafficDensity.entries - TrafficDensity.NONE) {
+            var closest = Double.MAX_VALUE
+            var movedBack = 0
+            var inJam = 0
+            for (seed in 1..40) {
+                val busy = Race(density = density, seed = seed)
+                // At the start the outer lane is still nearly empty
+                busy.hold(onLand.copy(place = 10.0 * seed), 40_000, speed = 40.0)
+                val level = 1_600 + 10.0 * seed
+                busy.hold(onLand.copy(place = level), 3_000)
+                val millis = busy.time - busy.startsAt
+                val there = assertNotNull(busy.press(), "$density $seed")
+                if (there.x != OUTER) inJam++
+                val inLane = busy.flow.vehicles.filter { gapTo(there.x, it, millis) < 0 }
+                val room = inLane.minOfOrNull { abs(it.placeAt(millis) - there.place) - (it.lengthAt(millis) + length) / 2 } ?: continue
+                closest = minOf(closest, room)
+                if (there.place < level) movedBack++
+                assertTrue(there.place in level - 60..level)
+            }
+            println("RACER back on the road $density: closest vehicle $closest m, $movedBack of 40 farther back, $inJam in the emergency lane of a jam")
+            assertTrue(closest >= length - 0.01 && movedBack > 0, "$density $closest")
+        }
+    }
+}

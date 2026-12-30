@@ -2287,6 +2287,8 @@ def racer(driver, watcher):
     if not corrected:
         return
     epoch, place, at = corrected['epoch'], corrected['place'], corrected['at'] / 1000
+    check(first['hasRails'] is True and first['hasTraffic'] is True, 'racer: rails and traffic are told', first)
+    driver.game(t='backOnRoad', epoch=epoch, at=int(time.time() * 1000))  # ignored, or there would be a second corrected at the end
     driver.game(t='horn', at=int(time.time() * 1000), isOn=True)
     check(watcher.wait_game('horn', 5, userId=driver.id, isOn=True), 'racer: everybody sees the light horn')
     driver.game(t='horn', at=int(time.time() * 1000), isOn=False)

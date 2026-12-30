@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
+import kotlin.math.hypot
 
 /** A driver's car as everybody else on the road sees it. */
 class CarOnRoad(val state: CarState, val length: Double)
@@ -154,7 +155,26 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private val surelyInside = CAR_WIDTH * (rules.impact.deadlyFrom ?: 0.5)
     private val earlier = ArrayDeque<Pair<CarState, Long>>()
 
+    /** Where the car last was after it had moved by [STUCK_METRES], and since when. It has stayed near there. */
+    private var stayedAt = start
+    private var stayedSince = 0L
+    var backOnRoadAgainAt = 0L
+
+    /**
+     * For how long the car has got less than [STUCK_METRES] away, in milliseconds up to [millis].
+     * Keywords: stuck, stand, still, hardly, moved, time
+     */
+    fun hardlyMovedFor(millis: Long): Long = millis - stayedSince
+
+    /**
+     * The car is at [next] since [millis].
+     * Keywords: move, place, report, state, history
+     */
     fun moveTo(next: CarState, millis: Long) {
+        if (hypot(next.place - stayedAt.place, next.x - stayedAt.x) >= STUCK_METRES) {
+            stayedAt = next
+            stayedSince = millis
+        }
         if (earlier.size == MOST_EARLIER) earlier.removeFirst()
         earlier += next to millis
         state = next
@@ -212,10 +232,19 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      */
     fun fallBackTo(next: CarState, millis: Long) {
         fallsUntil = millis + FALL_MS
-        protectedUntil = fallsUntil + protectedMillis(strength = 1.0)
-        car?.putTo(next, fallsUntil, protectedUntil = protectedUntil)
+        standAgainAt(next, fallsUntil)
+    }
+
+    /**
+     * Goes on at [next] from [millis] on, protected for a while, whoever drives. What the phone sent before counts no more.
+     * Keywords: put, place, reset, back, road, epoch, protect
+     */
+    fun standAgainAt(next: CarState, millis: Long) {
+        protectedUntil = millis + protectedMillis(strength = 1.0)
+        car?.putTo(next, millis, protectedUntil = protectedUntil)
         passing.clear()
-        moveTo(next, fallsUntil)
+        moveTo(next, millis)
+        stayedSince = millis
         epoch++
         toldEpoch = epoch
     }
@@ -288,6 +317,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     private companion object {
         const val SURELY_DEADLY = 0.1
+        const val STUCK_METRES = 3.0
 
         /** The phone and the server don't count quite the same. */
         const val ENOUGH_BOOST = 0.8

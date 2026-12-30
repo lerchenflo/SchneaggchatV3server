@@ -23,6 +23,7 @@ All reset ready. Nobody can join a running race.
 | `curves` | CHOICE | `"NONE"`, `"NORMAL"`, `"STRONG"`, `"EXTREME"`: bends and hills, NONE is straight and flat, EXTREME a mountain pass with hairpins | `"NORMAL"` |
 | `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
 | `drift` | BOOL | drifting with the e-brake (user 2026-12-29). Off: it does nothing | `true` |
+| `rails` | BOOL | rails beside the road (user 2026-12-30). Off: everybody may leave the road and drive on the land. Off by default once app and server both know the land, until then a car stops at the rails anyway | `true` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer drivers drive, also the one for somebody who is away | `"MEDIUM"` |
 
@@ -35,6 +36,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 | `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake`, `turn`?, `turnSpeed`?, `handbrake`?, `drift`? | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1. `speed`, `turn` and `turnSpeed` as below, missing = 0. `handbrake`: the e-brake, missing = `false`. `drift`: 1 = the car drifts to the right, -1 = to the left, 0 or missing = no drift, anything else is a `BAD_MESSAGE`. With the setting off it counts as 0 |
 | `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `TREE`, `LOG` with that of the obstacle on a shortcut, `RAIL` without |
 | `fell` | `epoch`, `at` | the own car has fallen (`RacerShortcuts.isFallen`): its middle is past the edge of a bridge, or it was too slow for a jump. The phone sends no `drive` until it stands on the road again |
+| `backOnRoad` | `epoch`, `at` | stuck off the road (user 2026-12-30): please put my car back. The app offers it to whoever has hardly moved there for 3 s. Never answered with an error, see `corrected` |
 | `horn` | `at`, `isOn`? | light horn, held: `true` when it is pressed and again every 500 ms, `false` when it is let go. Missing = `true`. The server drops more than 5 `true` in a second without an answer, never a `false`, except when the horn is off already |
 | `boost` | `at` | uses the full boost |
 | `blinker` | `side` | `OFF`, `LEFT`, `RIGHT`, `HAZARD`: what the driver switched on, only when it changes. More than 5 in a second are dropped without an answer. Also possible before `startsAt` |
@@ -43,7 +45,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 ## Server -> client
 
 ```
-start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser, drift, hasTraffic }
+start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser, drift, hasTraffic, hasRails }
 traffic     { t, vehicles: [vehicle] }                         new ones ahead
 changed     { t, vehicles: [vehicle] }                         known ones, anchored again (lane change, speed), at most every 200 ms; answers to the light horn at once
 driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake, handbrake, turn, turnSpeed, drift }
@@ -53,12 +55,12 @@ horn        { t, userId, at, isOn }                            computer drivers 
 jam         { t, at, from, to, isOncoming }                    a traffic jam about 900 m ahead of the first driver
 blinker     { t, userId, side }
 boost       { t, userId, at, until }
-corrected   { t, epoch, at, x, place, speed, turn, turnSpeed, drift } only to the sender
+corrected   { t, epoch, at, x, place, speed, turn, turnSpeed, drift, protectedUntil } only to the sender
 finished    { t, userId, at, place, endsAt }
 caught      { t, userId, at }                                  LAST_DRIVER: by the line, and out
 chaser      { place, speed, gain }
 car         { t, userId, model, paint }
-snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic }
+snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails }
 matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
 driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift }
 vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, lasts }, look, grumpy, hasHazards, driverId, aside: { at, from, to }, slide: { at, fromX, toX, fromTurns, toTurns, lasts } }
@@ -79,6 +81,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - `turn`: from the direction of the road to where the nose points, in radians from -PI to PI and positive to the right, **always set**. `turnSpeed`: how fast the nose turns in the world, in a second, without the bend of the road.
 - `drift` (user 2026-12-29): in `start` and `snapshot` a Boolean, whether drifting is allowed in this race. In `driven`, `corrected` and `driver` the side as in `drive`, always set. It is 0 after a `fell`. When the server takes the wheel in a drift, it gives no gas and `drift` becomes 0 within about 2 s.
 - `hasTraffic` (user 2026-12-30): in `start` and `snapshot`, `false` only with `traffic` NONE. A phone takes a missing one as `true`.
+- `hasRails` (user 2026-12-30): in `start` and `snapshot`, `false` when the lobby has switched `rails` off. A phone takes a missing one as `true`.
 - `endsAt`: when the race ends at the latest. `finished` has it too, because the first one who arrives makes it sooner.
 - `chaser`: the line of LAST_DRIVER. So many seconds `s` after `startsAt` it is at `place + speed * s + gain * s * s / 2`. No frame comes for its way.
 - `turning` of a `ram`: the turning speed that the car of `toId` starts to slide with (`RacerCar.pushed`), 0 for every other ram.
@@ -88,6 +91,7 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - `ram`: `toId` adds `sideways` and `forward` to its own car, `fromId` the two `own...` values (`RacerCar.pushed`). `counts` (2026-12-27, always there): this one is added to `rams` in the standings. False for soft ones and when the server only moves two cars apart. Those that only push sideways are for the phones: a car that the server drives already gives way by itself, see "Leaning" under Rules.
 - `corrected`: the server did not accept where the phone says it is. It goes on from these values, with the new `epoch`. Comes once per `epoch`, and not at all when `snapshot` already told it; frames with an older `epoch` don't count.
 - `fell` (`userId`, `at`, `epoch`, `x`, `place`, `protectedUntil`, `health`, `isOut`) goes to everybody (user 2026-12-28). The car stands again at `x` and `place`, where the shortcut leaves the road, in the outer own lane; `epoch` is the new one of the driver. It costs 30 points times `damageShare` (NONE: none). With HARD the driver is out: `protectedUntil` is null and there is no wreck. No `hit` and no `corrected` comes besides it. Everybody shows the fall for `FALL_MS` (1.2 s), then the car stands there, and `protectedUntil` counts from then on. A `fell` where nobody can fall is answered with `corrected`.
+- **Back on the road (user 2026-12-30):** `backOnRoad` counts only without rails, with the current `epoch`, for a car off the road and off every shortcut that has got less than 3 m within the last 2.5 s by its reports, at most once in 3 s. The car then stands in the outer own lane at its `place`, or up to 60 m behind it, so that a car's length is free to every other car and vehicle there. In a traffic jam that lane is full, then it stands in the emergency lane. `turn` 0, no damage, protected as after a fall. Its phone gets `corrected` with the new `epoch` and `protectedUntil`, everybody else a `driven`. In every other case nothing comes back. `protectedUntil` is in every `corrected`, null for a car that is not protected.
 - `snapshot` comes to everybody who joins or reconnects; `epoch` is the receiver's own. `matchEnd` is also the lobby's `results`.
 - `place` in `finished` and in `standings` is the rank.
 
