@@ -588,7 +588,8 @@ class RacerFlow(
         val next = HashMap<Int, MutableList<Vehicle>>()
         for (row in rows) {
             val direction = if (row.isOncoming) -1 else 1
-            inLane(row.isOncoming, row.lane, millis).sortedBy { it.placeAt(millis) * direction }.zipWithNext { one, other -> next.getOrPut(one.id) { mutableListOf() } += other }
+            inLane(row.isOncoming, row.lane, millis).sortedBy { it.placeAt(millis) * direction }.zipWithNext()
+                .forEach { (one, other) -> next.getOrPut(one.id) { mutableListOf() } += other }
         }
         return next
     }
@@ -694,7 +695,7 @@ class RacerFlow(
     private fun anchored(vehicle: Vehicle, millis: Long, speed: Double = vehicle.speed, change: LaneChange? = vehicle.change): Vehicle {
         if (vehicle.slide != null) return vehicle
         val isOver = vehicle.change?.let { millis >= it.endsAt } == true
-        val lane = if (isOver) vehicle.change!!.to else vehicle.lane
+        val lane = if (isOver) vehicle.change.to else vehicle.lane
         val kept = change.takeUnless { isOver && it == vehicle.change }
         return vehicle.copy(lane = lane, at = millis, place = vehicle.placeAt(millis).rounded(), speed = speed.rounded(), change = kept).also { all[it.id] = it }
     }

@@ -261,7 +261,7 @@ object TarockNetInputs {
             val card = (move as? TarockMove.Play)?.card
             val takes = card != null && kind != null && winningIndex(round.table + card, kind) == round.table.size
             put(takes)
-            put(card != null && takes && kind != null && view.hidden.none { danger -> winningIndex(round.table + card + danger, kind) == round.table.size + 1 && later.any { view.canHold(it, danger) } })
+            put(card != null && takes && view.hidden.none { danger -> winningIndex(round.table + card + danger, kind) == round.table.size + 1 && later.any { view.canHold(it, danger) } })
             put(if (card == null) 0f else card.points / 5f)
             put(if (takes) (tablePoints + checkNotNull(card).thirds) / 30f else 0f)
             put(card?.isTarock == true)

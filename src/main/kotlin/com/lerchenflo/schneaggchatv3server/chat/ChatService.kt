@@ -571,7 +571,7 @@ class ChatService(
             )
         }
 
-        pendingEvent?.let { eventType ->
+        pendingEvent.let { eventType ->
             // GROUP_MEMBER_LEFT has no separate target - the actor is the subject of their own event.
             val targets = if (eventType == SystemEventType.GROUP_MEMBER_LEFT) emptyList() else listOf(targetUserId)
             systemMessageService.chatEvent(

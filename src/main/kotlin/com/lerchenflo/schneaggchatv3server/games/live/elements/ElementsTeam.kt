@@ -205,7 +205,7 @@ class ElementsTeam(
     fun onInput(seat: ElementsSeat, type: String, fields: FrameFields) {
         val isCurrent = fields.int("epoch") == epoch
         when (type) {
-            "moves" -> readPlace(seat, fields)?.takeIf { isCurrent }?.let { move(seat, it) }
+            "moves" -> readPlace(seat, fields).takeIf { isCurrent }?.let { move(seat, it) }
             "gem" -> fields.int("id").let { if (isCurrent && isPlaying) takeGem(seat, it) }
             "lever" -> turnLever(seat, fields.string("id"), fields.boolean("isOn"), isCurrent)
             "died" -> {
