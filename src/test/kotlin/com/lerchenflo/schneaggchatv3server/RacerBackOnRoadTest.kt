@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
@@ -42,11 +44,12 @@ class RacerBackOnRoadTest {
         val corrections = mutableListOf<RacerFrame.Corrected>()
         val drivenToOthers = mutableListOf<RacerFrame.Driven>()
         val errors = mutableListOf<String>()
+        var bot: ObjectId? = null
         var time = 1_000_000L
         val startsAt = time + RacerMatch.LEAD_MS
-        val rules = RaceRules(road = road, hasTraffic = density.hasTraffic)
+        val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails)
         val flow = RacerFlow(density, Random(seed), rules = rules)
-        val match = RacerMatch(this, listOf(stuck, other), emptyMap(), RacerMode.FINISH, FINISH, flow, rules, Random(seed), now = { time }, hasRails = hasRails)
+        val match = RacerMatch(this, listOf(stuck, other), emptyMap(), RacerMode.FINISH, FINISH, flow, rules, Random(seed), now = { time })
         private val places = HashMap<ObjectId, CarState>()
 
         init {
@@ -83,7 +86,7 @@ class RacerBackOnRoadTest {
         override fun sendError(userId: ObjectId, code: String, message: String) { errors += code }
         override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> = emptyList()
         override fun seatOf(userId: ObjectId) = userId
-        override fun isBot(userId: ObjectId) = false
+        override fun isBot(userId: ObjectId) = userId == bot
         override fun isHost(userId: ObjectId) = true
         override fun <T> runInBackground(work: () -> T, then: (T) -> Unit) = then(work())
         override fun finish(matchEnd: Any, winnerIds: List<String>, scores: List<ServerScore>, summary: Any) = Unit
@@ -91,6 +94,54 @@ class RacerBackOnRoadTest {
     }
 
     private val onLand = CarState(LAND, 1_000.0, 0.0, 0.0, turn = 1.2)
+
+    @Test
+    fun `a phone drives onto the land and about on it, and the server believes it, also on a pass`() {
+        for (curves in listOf(RoadCurves.NONE, RoadCurves.NORMAL, RoadCurves.EXTREME)) for (seed in 1L..5L) for (side in listOf(-1.0, 1.0)) {
+            val race = Race(road = RacerRoad(seed * 7_919, curves, FINISH))
+            val phone = RacerCar(race.driver().state, race.driver().values, 0, race.rules)
+            var (number, farthest, epoch) = Triple(0, 0.0, 0)
+            for (step in 1..400) {
+                race.time += 80
+                // Away from the road, along the land for a while, and back
+                val aim = side * if (step < 150) 1.2 else if (step < 250) 0.0 else -1.2
+                phone.controls = Controls(steer = ((aim - phone.state.turn) * 2).coerceIn(-1.0, 1.0), hasGas = phone.state.speed < 25)
+                phone.advance(race.time - race.startsAt, emptyList())
+                farthest = maxOf(farthest, abs(phone.state.x))
+                val it = phone.state
+                race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${race.time},"x":${it.x},"place":${it.place},"speed":${it.speed},"sideways":${it.sideways},"steer":0,"gas":true,"brake":false,"turn":${it.turn},"turnSpeed":${it.turnSpeed}}"""))
+                race.match.tick(race.time)
+                epoch = race.driver().epoch
+                assertEquals(emptyList(), race.errors, "$curves $seed $side at step $step: $it.place $it.x")
+            }
+            assertTrue(farthest > railX(NORMAL_LANES) + 20, "$curves $seed $side got only $farthest m aside")
+        }
+    }
+
+    @Test
+    fun `nobody jumps over the land`() {
+        val race = Race()
+        race.hold(onLand, 1_000)
+        race.time += 80
+        race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":1,"epoch":${race.driver().epoch},"at":${race.time},"x":$LAND,"place":1500,"speed":20,"sideways":0,"steer":0,"gas":true,"brake":false}"""))
+        assertEquals(listOf(RacerMatch.BAD_DRIVE), race.errors)
+    }
+
+    @Test
+    fun `on the land a silent phone's car stands, and a computer driver comes back to the road`() {
+        val race = Race()
+        race.bot = race.other
+        race.driver().moveTo(onLand.copy(speed = 15.0), 0)
+        race.driver(race.other).moveTo(CarState(-LAND, 1_000.0, 0.0, 0.0), 0)
+        var isBack = false
+        repeat(600) {
+            race.time += 50
+            race.match.tick(race.time)
+            isBack = isBack || abs(race.driver(race.other).state.x) <= railX(NORMAL_LANES)
+        }
+        assertTrue(isBack, "${race.driver(race.other).state.x}")
+        assertTrue(abs(race.driver().state.speed) < 1 && abs(race.driver().state.x) > railX(NORMAL_LANES), "${race.driver().state.x} at ${race.driver().state.speed}")
+    }
 
     @Test
     fun `whoever is stuck on the land stands on the road again, protected and unhurt, and drives on from there`() {
@@ -165,8 +216,8 @@ class RacerBackOnRoadTest {
             var inJam = 0
             for (seed in 1..40) {
                 val busy = Race(density = density, seed = seed)
-                // At the start the outer lane is still nearly empty
-                busy.hold(onLand.copy(place = 10.0 * seed), 40_000, speed = 40.0)
+                // At the start the outer lane is still nearly empty. Driven on the road: for the traffic a car on the land counts where it left it
+                busy.hold(CarState(OUTER, 10.0 * seed, 0.0, 0.0), 40_000, speed = 40.0)
                 val level = 1_600 + 10.0 * seed
                 busy.hold(onLand.copy(place = level), 3_000)
                 val millis = busy.time - busy.startsAt

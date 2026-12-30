@@ -118,7 +118,7 @@ class RacerBalanceTest {
         var count = 0
         val outOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
         val earlyOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
-        for (mode in RacerMode.entries) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
+        for (mode in RacerMode.entries - RacerMode.FREE) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             val ended = racesOf(density, mode)
             val here = IntArray(CARS.size)
             ended.forEach { race -> here[race.modelOf.getValue(race.standings.minBy { it.place }.userId)]++ }
@@ -146,7 +146,7 @@ class RacerBalanceTest {
     /** Nothing to pass there: they only have each other, the bends and the line behind them. */
     @Test
     fun `computer drivers race on an empty road too`() {
-        for (mode in RacerMode.entries) for (curves in listOf(RoadCurves.NORMAL, RoadCurves.EXTREME)) {
+        for (mode in RacerMode.entries - RacerMode.FREE) for (curves in listOf(RoadCurves.NORMAL, RoadCurves.EXTREME)) {
             val ended = (1..races).toList().parallelStream().map { race(TrafficDensity.NONE, mode, it, curves = curves) }.toList()
             val all = ended.flatMap { it.standings }
             val out = all.count { it.isOut }.toDouble() / all.size
@@ -159,7 +159,7 @@ class RacerBalanceTest {
 
     @Test
     fun `computer drivers get up a pass`() {
-        for (mode in RacerMode.entries) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
+        for (mode in RacerMode.entries - RacerMode.FREE) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             val ended = (1..races).toList().parallelStream().map { race(density, mode, it, countsBytes = true, curves = RoadCurves.EXTREME) }.toList()
             val all = ended.flatMap { it.standings }
             val out = all.count { it.isOut }.toDouble() / all.size

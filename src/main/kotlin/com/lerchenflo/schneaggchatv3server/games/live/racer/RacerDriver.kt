@@ -2,7 +2,6 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import org.bson.types.ObjectId
-import kotlin.math.hypot
 
 /** A driver's car as everybody else on the road sees it. */
 class CarOnRoad(val state: CarState, val length: Double)
@@ -11,6 +10,12 @@ class CarOnRoad(val state: CarState, val length: Double)
 class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRules) {
     val hex: String = id.toHexString()
     val presence = Presence()
+
+    /** Keeps the place that was asked for last, so every driver has an own one. */
+    private val course by lazy { RacerCourse(rules.road, rules.shortcuts.all) }
+
+    /** The last place along the road of a car that was not on the land. */
+    private var roadPlace = start.place
 
     /** The last accepted place, at [stateAt]. */
     var state = start
@@ -142,10 +147,23 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private fun guess(from: CarState, millis: Long): CarState =
         generateSequence(millis) { it - GUESS_STEP_MS }.takeWhile { it > 0 }.fold(from) { before, left ->
             val seconds = minOf(left, GUESS_STEP_MS) / 1000.0
-            before.straightOn(seconds, rules.shortcuts).let { it.copy(turn = wrapped(it.turn + it.turnSpeed * seconds)) }
+            val next = if (isOnLand(before)) before.straightOnMap(seconds, course, rules.shortcuts) else before.straightOn(seconds, rules.shortcuts)
+            next.let { it.copy(turn = wrapped(it.turn + it.turnSpeed * seconds)) }
         }
 
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
+
+    /**
+     * Whether a car at [state] is on the land, neither on the road nor on a way. Never with rails.
+     * Keywords: land, off road, beside, outside, ground
+     */
+    fun isOnLand(state: CarState): Boolean = rules.groundOf(state) == CarGround.LAND
+
+    /**
+     * Where along the road this driver counts for the traffic: off the road still where the car left it.
+     * Keywords: place, road, last, traffic, land, count
+     */
+    fun roadPlaceAt(millis: Long): Double = stateAt(millis).let { if (isOnLand(it)) roadPlace else it.place }
 
     /** Meters that don't fit the speed, for clocks that don't agree. They come back slowly: many small steps are no shortcut. */
     class Spare {
@@ -191,7 +209,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      * Keywords: move, place, report, state, history
      */
     fun moveTo(next: CarState, millis: Long) {
-        if (hypot(next.place - stayedAt.place, next.x - stayedAt.x) >= STUCK_METRES) {
+        if (rules.metresBetween(next, stayedAt, course) >= STUCK_METRES) {
             stayedAt = next
             stayedSince = millis
         }
@@ -199,6 +217,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         earlier += next to millis
         state = next
         stateAt = millis
+        if (!isOnLand(next)) roadPlace = next.place
     }
 
     /** An oncoming vehicle that a phone drove through, [strength] as in [hitStrength]. */
@@ -284,7 +303,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         // Gas and brake change the speed a lot between two reports, and the phone counts in smaller steps: in doubt for the driver
         val fastest = maxOf(from.speed, next.speed)
         val steps = ((millis - stateAt) / LOOK_MS).toInt().coerceAtLeast(1)
-        for (step in 1..steps) {
+        // Off the road there is no traffic. And between two legs of a pass the nearest place jumps, the way between would cross the road
+        val isOverLand = isOnLand(from) || isOnLand(next)
+        for (step in 1..if (isOverLand) 0 else steps) {
             val share = step.toDouble() / steps
             val at = stateAt + ((millis - stateAt) * share).toLong()
             val x = from.x + (next.x - from.x) * share

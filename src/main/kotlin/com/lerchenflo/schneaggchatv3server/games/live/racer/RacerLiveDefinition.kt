@@ -37,7 +37,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         SettingSpec.choice("curves", RoadCurves.entries.map { it.name }, RoadCurves.NORMAL.name, resetsReady = true),
         SettingSpec.choice("impact", CrashImpact.entries.map { it.name }, CrashImpact.NORMAL.name, resetsReady = true),
         SettingSpec.bool("drift", default = true, resetsReady = true),
-        // Off by default as soon as the shared files know the land beside the road
+        // Off by default as soon as the app says that its side of the land is ready
         SettingSpec.bool("rails", default = true, resetsReady = true),
         SettingSpec.choice("surface", RoadSurface.entries.map { it.name }, RoadSurface.ASPHALT.name, resetsReady = true),
         botCountSetting(maxPlayers, default = 3),
@@ -73,7 +73,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         val surface = RoadSurface.valueOf(settings.getValue("surface") as String)
         // A dirt track has no lanes the traffic could drive in
         val density = if (surface == RoadSurface.DIRT) TrafficDensity.NONE else TrafficDensity.valueOf(settings.getValue("traffic") as String)
-        val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road, hasDrift = settings.getValue("drift") as Boolean, hasTraffic = density.hasTraffic)
+        val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road, hasDrift = settings.getValue("drift") as Boolean, hasTraffic = density.hasTraffic, hasRails = settings.getValue("rails") as Boolean)
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
@@ -85,7 +85,6 @@ class RacerLiveDefinition : LiveGameDefinition {
             random = random,
             now = now,
             botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),
-            hasRails = settings.getValue("rails") as Boolean,
             surface = surface,
         )
     }
