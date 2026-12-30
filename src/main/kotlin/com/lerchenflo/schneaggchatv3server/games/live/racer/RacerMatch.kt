@@ -301,7 +301,7 @@ class RacerMatch(
         val state = driver.stateAt(at)
         val isNear = overlap(state.place - vehicle.placeAt(at), driver.values.length, vehicle.lengthAt(at)) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
         if (!isNear || kind == HitKind.REAR && at < driver.protectedUntil) return
-        hit(driver, kind, vehicle.id, at, hitStrength(kind, driver.stateBefore(at), vehicle, at))
+        hit(driver, kind, vehicle.id, at, hitStrength(kind, driver.stateBefore(at), vehicle, at, driver.values.width))
     }
 
     private fun reportObstacle(driver: RacerDriver, kind: HitKind, id: Int, at: Long) {
@@ -310,7 +310,7 @@ class RacerMatch(
         val obstacle = obstacles.find { it.id == id && it.kind.name == kind.name } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
             overlap(state.x - obstacle.x, driver.values.width, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
-        if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle))
+        if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle, driver.values.width))
     }
 
     /** [id]: of the vehicle, or of the obstacle on a shortcut. */

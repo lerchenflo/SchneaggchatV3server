@@ -366,7 +366,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     /** The phone knows better how fast and how far aside it was, so a hit that is only just deadly is not. */
     private fun sureStrength(state: CarState, vehicle: Vehicle, millis: Long): Double {
-        val strength = hitStrength(HitKind.HEAD_ON, state, vehicle, millis)
+        val strength = hitStrength(HitKind.HEAD_ON, state, vehicle, millis, values.width)
         val deadlyFrom = rules.impact.deadlyFrom ?: return strength
         return if (strength < deadlyFrom || strength >= deadlyFrom + SURELY_DEADLY) strength else deadlyFrom - 0.01
     }
