@@ -16,6 +16,8 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -45,6 +47,7 @@ class RacerMatch(
     /** Model and paint of those whose car was taken away in a free ride: they get it back when they return. */
     private val parked = HashMap<ObjectId, Pair<Int, Int>>()
     private val course by lazy(LazyThreadSafetyMode.NONE) { RacerCourse(rules.road, rules.shortcuts.all) }
+    private val land by lazy(LazyThreadSafetyMode.NONE) { RacerLand(rules.road, rules.shortcuts.all, railX(rules.lanes)) }
     private val bots = HashMap<ObjectId, RacerBot>()
     private val chaser = if (mode == RacerMode.LAST_DRIVER) RacerChaser.on(rules.road, rules.hasTraffic) else null
     private val hunts = RacerHunts(random, context::isBot, rules.lanes)
@@ -255,13 +258,13 @@ class RacerMatch(
 
     /** The car is at [next] now, and what that means: the line, or an oncoming vehicle on the way there. */
     private fun go(driver: RacerDriver, next: CarState, at: Long) {
-        val before = driver.state
+        val counted = driver.progress
         val beforeAt = driver.stateAt
         val met = driver.follow(next, at, flow.vehicles)
         driver.moveTo(next, at)
         if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.vehicle.id, at, met.strength)
-        if (finish == null || next.place < finish) return
-        val share = ((finish - before.place) / (next.place - before.place)).coerceIn(0.0, 1.0)
+        if (finish == null || driver.progress < finish) return
+        val share = ((finish - counted) / (driver.progress - counted)).coerceIn(0.0, 1.0)
         val time = beforeAt + ((at - beforeAt) * share).toLong()
         driver.finishedAt = time
         context.broadcast(RacerFrame.Finished(driver.hex, startsAt + time, drivers.count { other -> other.finishedAt.let { it != null && it < time } } + 1, endsAt()))
@@ -301,7 +304,8 @@ class RacerMatch(
 
     private fun reportObstacle(driver: RacerDriver, kind: HitKind, id: Int, at: Long) {
         val state = driver.stateAt(at)
-        val obstacle = rules.shortcuts.at(state.place)?.obstacles?.find { it.id == id && it.kind.name == kind.name } ?: return
+        val obstacles = if (driver.isOnLand(state)) treesNear(state, course, land) else rules.shortcuts.at(state.place)?.obstacles.orEmpty()
+        val obstacle = obstacles.find { it.id == id && it.kind.name == kind.name } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
             overlap(state.x - obstacle.x, CAR_WIDTH, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
         if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle))
@@ -428,14 +432,8 @@ class RacerMatch(
 
     private fun isOnLand(state: CarState): Boolean = rules.groundOf(state) == CarGround.LAND
 
-    /**
-     * Whether others can ram, lean on or push this car right now. Not on the land yet: the shared files can't tell how two cars meet there.
-     * Keywords: touch, ram, lean, falling, land, contact
-     */
-    private fun canTouch(driver: RacerDriver, millis: Long): Boolean = driver.isDriving && !driver.isFalling(millis) && !isOnLand(driver.stateAt(millis))
-
     private fun ramEachOther(millis: Long) {
-        val driving = drivers.filter { canTouch(it, millis) }
+        val driving = drivers.filter { it.isDriving && !it.isFalling(millis) }
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
             if (!one.isDriving || !other.isDriving) continue
             val pair = setOf(one.id, other.id)
@@ -444,32 +442,76 @@ class RacerMatch(
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
         }
-        leanOnEachOther(drivers.filter { canTouch(it, millis) }, millis)
+        leanOnEachOther(drivers.filter { it.isDriving && !it.isFalling(millis) }, millis)
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
-        val push = ram(from.stateAt(millis), to.stateAt(millis), from.values, to.values, wayGainAt(from.stateAt(millis))) ?: return false
+        val own = from.stateAt(millis)
+        val other = to.stateAt(millis)
+        val there = seen(own, other)
+        val push = ram(own, there, from.values, to.values, wayGainAt(own)) ?: return false
         if (from.car != null && hunts.isSpared(to, millis)) return false
         hunts.rammed(to, millis)
         val counts = abs(push.pushedSideways) + push.pushedForward >= REAL_RAM
         if (counts) from.rams++
-        val turning = if (millis < to.turnedAgainAt) 0.0 else turningBy(from.stateAt(millis), to.stateAt(millis), from.values, to.values, rules.impact, wayGainAt(from.stateAt(millis)))
+        val turning = if (millis < to.turnedAgainAt) 0.0 else turningBy(own, there, from.values, to.values, rules.impact, wayGainAt(own))
         if (turning != 0.0) {
             to.turnedAgainAt = millis + TURNED_PAUSE_MS
             to.protectedUntil = maxOf(to.protectedUntil, millis + PROTECTED_MS)
         }
-        move(from, to, push, turning)
-        push(from, to, push, millis, turning, counts, damageOf(push, flow.isInJam(to.stateAt(millis), millis), rules.impact), ownDamageOf(push, rules.impact))
+        val told = turnedFor(push, own, own, other)
+        move(from, to, told, turning)
+        push(from, to, told, millis, turning, counts, damageOf(push, !isOnLand(other) && flow.isInJam(other, millis), rules.impact), ownDamageOf(push, rules.impact))
         return true
     }
 
     /** On every tick, so that a computer driver gives way evenly. Phones do it for their own car. */
     private fun leanOnEachOther(driving: List<RacerDriver>, millis: Long) {
         if (joined.isEmpty() || driving.none { it.car != null }) return
+        val (onLand, onRoad) = joined.partition { pair -> driving.any { it.id in pair && isOnLand(it.stateAt(millis)) } }
         val cars = driving.associate { it.id to leaning(it, millis) }
-        val touching = joined.map { pair -> pair.mapNotNull(cars::get) }.filter { it.size == 2 }.map { (one, other) -> one to other }
+        val touching = onRoad.map { pair -> pair.mapNotNull(cars::get) }.filter { it.size == 2 }.map { (one, other) -> one to other }
         val pushes = leanOnEachOther(cars.values.toList(), touching, tickMillis / 1000.0)
         for (driver in driving) driver.car?.pushed(pushes.getValue(cars.getValue(driver.id)), forward = 0.0)
+        for (pair in onLand) driving.filter { it.id in pair }.takeIf { it.size == 2 }?.let { (one, other) -> leanOnTheLand(one, other, millis) }
+    }
+
+    /**
+     * Two that lean on each other off the road, as seen from the first one.
+     * Keywords: lean, land, push, two, cars, map
+     */
+    private fun leanOnTheLand(one: RacerDriver, other: RacerDriver, millis: Long) {
+        val own = one.stateAt(millis)
+        val there = other.stateAt(millis)
+        val first = leaning(one, millis)
+        val second = leaningCar(seen(own, there), other.values, flow.vehicles, rules, millis)
+        val pushes = leanOnEachOther(listOf(first, second), listOf(first to second), tickMillis / 1000.0)
+        val push = Ram(pushedSideways = pushes.getValue(second), pushedForward = 0.0, ownSideways = pushes.getValue(first), ownForward = 0.0)
+        move(one, other, turnedFor(push, own, own, there))
+    }
+
+    /**
+     * [other] in the numbers of [own], see [RaceRules.seenFrom].
+     * Keywords: seen, other, car, numbers, map
+     */
+    private fun seen(own: CarState, other: CarState): CarState = rules.seenFrom(own, other, course)
+
+    /**
+     * [push] was worked out with the directions of the road at [frame]. Off the road the road points elsewhere at another car, so each side of it is turned
+     * for the car that gets it: [own] the one that pushes, [pushed] the other.
+     * Keywords: push, turn, rotate, land, direction, ram
+     */
+    private fun turnedFor(push: Ram, frame: CarState, own: CarState, pushed: CarState): Ram {
+        if (!isOnLand(own) && !isOnLand(pushed)) return push
+        fun headingAt(state: CarState): Double = course.toMap(state.place, state.x).let { course.heading }
+        val from = headingAt(frame)
+        fun turned(state: CarState, sideways: Double, forward: Double): Pair<Double, Double> {
+            val by = headingAt(state) - from
+            return sideways * cos(by) - forward * sin(by) to forward * cos(by) + sideways * sin(by)
+        }
+        val (ownSideways, ownForward) = turned(own, push.ownSideways, push.ownForward)
+        val (pushedSideways, pushedForward) = turned(pushed, push.pushedSideways, push.pushedForward)
+        return Ram(pushedSideways = pushedSideways, pushedForward = pushedForward, ownSideways = ownSideways, ownForward = ownForward)
     }
 
     private fun leaning(driver: RacerDriver, millis: Long): LeaningCar =
@@ -481,7 +523,8 @@ class RacerMatch(
     }
 
     private fun isApart(one: RacerDriver, other: RacerDriver, millis: Long): Boolean {
-        val (a, b) = one.stateAt(millis) to other.stateAt(millis)
+        val a = one.stateAt(millis)
+        val b = seen(a, other.stateAt(millis))
         return -sidewaysOverlap(one, a, other, b) >= APART_GAP || -alongOverlap(one, a, other, b) >= APART_GAP
     }
 
@@ -505,18 +548,20 @@ class RacerMatch(
      * Keywords: separate, apart, overlap, push, cars, inside
      */
     private fun separate(one: RacerDriver, other: RacerDriver, millis: Long) {
-        val (a, b) = one.stateAt(millis) to other.stateAt(millis)
+        val a = one.stateAt(millis)
+        val there = other.stateAt(millis)
+        val b = seen(a, there)
         val sideways = sidewaysOverlap(one, a, other, b)
         val along = alongOverlap(one, a, other, b)
         if (sideways <= 0 || along <= 0) return
         if (sideways <= along) {
             val away = sideOf(b.x, a.x) * APART
-            val apart = Ram(pushedSideways = away, pushedForward = 0.0, ownSideways = -away, ownForward = 0.0)
+            val apart = turnedFor(Ram(pushedSideways = away, pushedForward = 0.0, ownSideways = -away, ownForward = 0.0), a, a, there)
             if (leaning(one, millis).isTurned || leaning(other, millis).isTurned) move(one, other, apart)
             return push(one, other, apart, millis)
         }
         val (behind, front) = if (a.place < b.place) one to other else other to one
-        val apart = Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART)
+        val apart = turnedFor(Ram(pushedSideways = 0.0, pushedForward = APART, ownSideways = 0.0, ownForward = -APART), a, behind.stateAt(millis), front.stateAt(millis))
         move(behind, front, apart)
         push(behind, front, apart, millis)
     }
@@ -646,7 +691,7 @@ class RacerMatch(
      */
     private fun chase(millis: Long) {
         val line = chaser?.placeAt(millis) ?: return
-        drivers.filter { it.isDriving && it.stateAt(millis).place < line }.forEach {
+        drivers.filter { it.isDriving && it.progressAt(millis) < line }.forEach {
             it.putOut(millis)
             context.broadcast(RacerFrame.Caught(it.hex, startsAt + millis))
         }
@@ -665,7 +710,7 @@ class RacerMatch(
         val isPlayed = context.isBot(driver.id) || !driver.presence.isAwaited(startsAt + millis)
         if (driver.isOnLand(car.state)) {
             // A silent phone's car rolls out and stands, a computer driver comes back
-            car.controls = if (context.isBot(driver.id)) towardsRoad(car.state) else Controls()
+            car.controls = if (context.isBot(driver.id)) towardsRoad(driver, car.state, millis) else Controls()
             flashHorn(driver, millis)
         } else if (isPlayed) play(driver, car, millis) else car.controls = alongRoad(car.state, rules, driver.values)
         if (car.state.isDrifting) car.controls = car.controls.copy(hasGas = false)
@@ -701,12 +746,16 @@ class RacerMatch(
     }
 
     /**
-     * A computer driver that got onto the land turns back to the road, not too fast. Straight to it, around nothing.
-     * Keywords: bot, land, back, road, steer, controls
+     * A computer driver that got onto the land turns back to the road, not too fast. Straight to it, around nothing: stuck against a tree it goes backwards
+     * for a moment.
+     * Keywords: bot, land, back, road, steer, controls, stuck, tree
      */
-    private fun towardsRoad(state: CarState): Controls {
+    private fun towardsRoad(driver: RacerDriver, state: CarState, millis: Long): Controls {
         val aim = -sideOf(state.x, 0.0) * BACK_TO_ROAD_ANGLE
         val steer = wrapped(aim - state.turn).coerceIn(-1.0, 1.0)
+        if (driver.hardlyMovedFor(millis) >= BOT_STUCK_MS) driver.backsUntil = millis + BOT_BACKS_MS
+        // The brake on a standing car is the reverse gear
+        if (millis < driver.backsUntil) return Controls(-steer, hasBrake = true)
         return Controls(steer, hasGas = state.forward < BACK_TO_ROAD_SPEED, hasBrake = state.forward > BACK_TO_ROAD_SPEED + 3)
     }
 
@@ -783,7 +832,7 @@ class RacerMatch(
         context.finish(matchEnd, matchEnd.winnerIds)
     }
 
-    private fun metresOf(driver: RacerDriver): Double = driver.state.place.coerceAtMost(finish ?: Double.MAX_VALUE)
+    private fun metresOf(driver: RacerDriver): Double = driver.progress.coerceAtMost(finish ?: Double.MAX_VALUE)
 
     private fun order(): Comparator<RacerDriver> {
         if (mode == RacerMode.LAST_DRIVER) {
@@ -810,6 +859,8 @@ class RacerMatch(
         /** A computer driver on the land: in radians from the direction of the road to where it heads, and how fast. */
         const val BACK_TO_ROAD_ANGLE = 1.0
         const val BACK_TO_ROAD_SPEED = 50 * KMH
+        private const val BOT_STUCK_MS = 2_000L
+        private const val BOT_BACKS_MS = 1_500L
 
         /** Cars on the road at once, computer drivers too. */
         const val MOST_DRIVERS = 8

@@ -17,6 +17,13 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** The last place along the road of a car that was not on the land. */
     private var roadPlace = start.place
 
+    /**
+     * How far along the road the driver counts for the ranking, the finish and the chasing line: their place. Only without rails the nearest place of the
+     * road can jump, to another leg of a hairpin, and then this follows as fast as the car could drive at most.
+     */
+    var progress = start.place
+        private set
+
     /** The last accepted place, at [stateAt]. */
     var state = start
         private set
@@ -151,6 +158,20 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             next.let { it.copy(turn = wrapped(it.turn + it.turnSpeed * seconds)) }
         }
 
+    /**
+     * As [progress], at [millis].
+     * Keywords: progress, ranking, finish, line, counted, place
+     */
+    fun progressAt(millis: Long): Double = countedAt(stateAt(millis), millis)
+
+    private fun countedAt(next: CarState, millis: Long): Double {
+        if (rules.hasRails) return next.place
+        // On a way more than a meter of the road passes in a meter
+        val gain = maxOf(1.0, rules.shortcuts.gainAt(state.place, state.x), rules.shortcuts.gainAt(next.place, next.x))
+        val most = values.boostSpeed * gain * (millis - stateAt).coerceAtLeast(0) / 1000.0 + COUNTS_AT_ONCE
+        return progress + (next.place - progress).coerceIn(-most, most)
+    }
+
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
 
     /**
@@ -198,6 +219,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private var stayedSince = 0L
     var backOnRoadAgainAt = 0L
 
+    /** A computer driver that is stuck on the land goes backwards until then. */
+    var backsUntil = 0L
+
     /**
      * For how long the car has got less than [STUCK_METRES] away, in milliseconds up to [millis].
      * Keywords: stuck, stand, still, hardly, moved, time
@@ -209,6 +233,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      * Keywords: move, place, report, state, history
      */
     fun moveTo(next: CarState, millis: Long) {
+        progress = countedAt(next, millis)
         if (rules.metresBetween(next, stayedAt, course) >= STUCK_METRES) {
             stayedAt = next
             stayedSince = millis
@@ -359,6 +384,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private companion object {
         const val SURELY_DEADLY = 0.1
         const val STUCK_METRES = 3.0
+
+        /** In meters, for two clocks that don't agree. */
+        const val COUNTS_AT_ONCE = 0.5
 
         /** The phone and the server don't count quite the same. */
         const val ENOUGH_BOOST = 0.8

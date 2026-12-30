@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sign
 import kotlin.math.sin
@@ -251,6 +252,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
             }
             meetRail(events)
             rules.shortcuts.at(state.place)?.obstacles?.forEach { meet(it, millis / 1000.0, events) }
+            if (isOffRoad) treesNear(state, course, land).forEach { meet(it, millis / 1000.0, events) }
             for (vehicle in vehicles) meet(vehicle, before, time - millis, events)
         }
         return events
@@ -278,10 +280,13 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         turnNose(seconds)
         turnAtOnce(seconds)
         val slope = slopeAhead()
-        val forward = forwardAfter(state.forward, seconds, controls.takeUnless { isSpinning(time) } ?: controls.copy(hasGas = false), isBoosting(time), values, power, slope)
+        val surface = surface()
+        val strength = power * values.speedOn(surface)
+        val forward = forwardAfter(state.forward, seconds, controls.takeUnless { isSpinning(time) } ?: controls.copy(hasGas = false), isBoosting(time), values, strength, slope)
         val isPushed = time < driftPushUntil && forward > 0 && controls.hasGas && !controls.hasBrake
-        val pushed = if (isPushed) minOf(forward + DRIFT_PUSH_FORCE * seconds, maxOf(forward, values.topSpeed * power)) else forward
-        state = state.moving(pushed, asideAfter(state.aside, seconds))
+        val pushed = if (isPushed) minOf(forward + DRIFT_PUSH_FORCE * seconds, maxOf(forward, values.topSpeed * strength)) else forward
+        // Loose ground stops a slide later
+        state = state.moving(pushed, asideAfter(state.aside, seconds * values.gripOn(surface)))
     }
 
     /**
@@ -320,8 +325,8 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
      * Keywords: drift, step, boost, fill, push, reward, seconds
      */
     private fun drift(seconds: Double) {
-        val mostSpeed = if (isBoosting(time)) values.boostSpeed else values.topSpeed * power
-        state = state.driftedOn(controls, wheel(), rules.shortcuts.gripAt(state.place, state.x), mostSpeed, values, seconds)
+        val mostSpeed = if (isBoosting(time)) values.boostSpeed else values.topSpeed * power * values.speedOn(surface())
+        state = state.driftedOn(controls, wheel(), grip(), mostSpeed, values, seconds)
         driftedFor += seconds
         if (state.speed >= DRIFT_FILL_FROM) fill(DRIFT_FILL * seconds)
         if (!state.isDrifting && driftedFor >= DRIFT_PUSH_AFTER) driftPushUntil = time + DRIFT_PUSH_MS
@@ -351,19 +356,28 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         state = state.turnedBy(turning)
     }
 
+    /** Beside the road dirt or grass, on the road and on a way asphalt: a way has its own [RacerShortcuts.gripAt]. */
+    private fun surface(): Surface = if (isOffRoad) land.surfaceAt(state.place, state.x) else Surface.ASPHALT
+
+    private fun grip(): Double = rules.shortcuts.gripAt(state.place, state.x) * values.gripOn(surface())
+
     /**
      * How far the wheel is turned, from -1 to 1, and how much of it the ground and a spin leave.
      * Keywords: steer, wheel, grip, spin, control
      */
-    private fun wheel(): Double = controls.steer.coerceIn(-1.0, 1.0) * rules.shortcuts.gripAt(state.place, state.x) * if (isSpinning(time)) SPIN_CONTROL else 1.0
+    private fun wheel(): Double = controls.steer.coerceIn(-1.0, 1.0) * grip() * if (isSpinning(time)) SPIN_CONTROL else 1.0
 
     /**
      * Moves the car straight on for [seconds], but not past the barrier behind the start.
      * Keywords: move, straight, place, barrier, start, seconds
      */
     private fun goOn(seconds: Double) {
-        state = if (isOffRoad) state.straightOnMap(seconds, course, rules.shortcuts) else state.straightOn(seconds, rules.shortcuts)
-        if (state.place < BEHIND_START) state = state.copy(place = BEHIND_START, speed = state.speed.coerceAtLeast(0.0))
+        val before = state
+        val wasOffRoad = isOffRoad
+        state = if (wasOffRoad) state.straightOnMap(seconds, course, rules.shortcuts) else state.straightOn(seconds, rules.shortcuts)
+        if (state.place >= BEHIND_START) return
+        // Out on the land another place can be the nearest one behind the barrier: moving the car onto the barrier would throw it far, so it just stops
+        state = if (wasOffRoad) before.copy(speed = 0.0, sideways = 0.0, turn = state.turn) else state.copy(place = BEHIND_START, speed = state.speed.coerceAtLeast(0.0))
     }
 
     /**
@@ -533,6 +547,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
     companion object {
         /** At the highest speed against an oncoming car about a meter. */
         const val STEP_MS = 10L
+
         const val SCRAPE_PUSH = 5.0
 
         /** Only this far beside a vehicle the next touch is a new hit. */
@@ -547,6 +562,27 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         /** There is a barrier behind the start. */
         const val BEHIND_START = -60.0
     }
+}
+
+/** A tree farther away than this can't touch a car. */
+private const val TREE_NEAR = 8.0
+
+/**
+ * The trees of the [land] that are close to a car off the road, given in its numbers as if they stood on the road.
+ * Keywords: trees, near, land, offroad, obstacles, collision
+ */
+fun treesNear(state: CarState, course: RacerCourse, land: RacerLand): List<Obstacle> {
+    val spot = course.toMap(state.place, state.x)
+    val aheadEast = course.aheadEast
+    val aheadNorth = course.aheadNorth
+    fun tiles(at: Double) = floor((at - TREE_NEAR) / LAND_TILE).toInt()..floor((at + TREE_NEAR) / LAND_TILE).toInt()
+    return tiles(spot.east).flatMap { east -> tiles(spot.north).flatMap { north -> land.treesOn(east, north) } }
+        .filter { abs(it.x - spot.east) < TREE_NEAR && abs(it.place - spot.north) < TREE_NEAR }
+        .map {
+            val further = it.x - spot.east
+            val onwards = it.place - spot.north
+            Obstacle(it.id, it.kind, place = state.place + aheadEast * further + aheadNorth * onwards, x = state.x + aheadNorth * further - aheadEast * onwards)
+        }
 }
 
 /** What a car drives on: the road, a way past it, or the open land. */
@@ -571,4 +607,20 @@ fun RaceRules.metresBetween(a: CarState, b: CarState, course: RacerCourse): Doub
     val from = course.toMap(a.place, a.x)
     val to = course.toMap(b.place, b.x)
     return hypot(from.east - to.east, from.north - to.north)
+}
+
+/**
+ * The [other] car in the numbers of the [own] one, as if both were on one straight road: over the map of the [course] when one of them is off the road.
+ * Ramming, leaning and overlap work with it as they do on the road.
+ * Keywords: other, seen, car, map, convert, collision, ram
+ */
+fun RaceRules.seenFrom(own: CarState, other: CarState, course: RacerCourse): CarState {
+    if (groundOf(own) != CarGround.LAND && groundOf(other) != CarGround.LAND) return other
+    val there = course.toMap(other.place, other.x)
+    val otherHeading = course.heading
+    val here = course.toMap(own.place, own.x)
+    val further = there.east - here.east
+    val onwards = there.north - here.north
+    val moved = other.copy(place = own.place + course.aheadEast * further + course.aheadNorth * onwards, x = own.x + course.aheadNorth * further - course.aheadEast * onwards)
+    return moved.turnedBy(wrapped(otherHeading - course.heading))
 }

@@ -45,6 +45,7 @@ class RacerBackOnRoadTest {
         val drivenToOthers = mutableListOf<RacerFrame.Driven>()
         val errors = mutableListOf<String>()
         var bot: ObjectId? = null
+        val rams = mutableListOf<RacerFrame.Ram>()
         var time = 1_000_000L
         val startsAt = time + RacerMatch.LEAD_MS
         val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails)
@@ -78,7 +79,9 @@ class RacerBackOnRoadTest {
             return corrections.getOrNull(before)
         }
 
-        override fun broadcast(payload: Any) = Unit
+        override fun broadcast(payload: Any) {
+            if (payload is RacerFrame.Ram) rams += payload
+        }
         override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
             if (payload is RacerFrame.Driven && payload.userId == stuck.toHexString() && isFor(other)) drivenToOthers += payload
         }
@@ -116,6 +119,44 @@ class RacerBackOnRoadTest {
             }
             assertTrue(farthest > railX(NORMAL_LANES) + 20, "$curves $seed $side got only $farthest m aside")
         }
+    }
+
+    @Test
+    fun `computer drivers find back from anywhere on the land, past the trees`() {
+        for (curves in listOf(RoadCurves.NORMAL, RoadCurves.EXTREME)) for (seed in 1L..10L) {
+            val race = Race(road = RacerRoad(seed * 7_919, curves, FINISH))
+            race.bot = race.other
+            race.driver(race.other).moveTo(CarState(if (seed % 2 == 0L) 90.0 else -90.0, 200.0 * seed, 0.0, 0.0, turn = seed.toDouble() % 3 - 1), 0)
+            var isBack = false
+            repeat(1_200) {
+                race.time += 50
+                race.match.tick(race.time)
+                isBack = isBack || abs(race.driver(race.other).state.x) <= railX(NORMAL_LANES)
+            }
+            assertTrue(isBack, "$curves $seed: ${race.driver(race.other).state.place} ${race.driver(race.other).state.x}")
+        }
+    }
+
+    @Test
+    fun `a jump of the nearest place counts only as fast as the car could drive`() {
+        val race = Race()
+        race.hold(onLand, 1_000)
+        val before = race.driver().progress
+        race.time += 1_000
+        race.driver().moveTo(onLand.copy(place = 1_600.0), race.time - race.startsAt)
+        assertTrue(race.driver().progress - before < 100, "${race.driver().progress}")
+        repeat(30) { race.time += 1_000; race.driver().moveTo(onLand.copy(place = 1_600.0), race.time - race.startsAt) }
+        assertEquals(1_600.0, race.driver().progress)
+    }
+
+    @Test
+    fun `two cars on the land push each other`() {
+        val race = Race()
+        val rams = race.rams
+        race.putOther(CarState(LAND + 0.5, 1_000.0, 0.0, 0.0))
+        race.hold(CarState(LAND - 0.5, 1_000.0, 0.0, 0.0), 1_000)
+        assertTrue(rams.isNotEmpty())
+        assertTrue(rams.all { abs(it.sideways) + abs(it.forward) > 0 })
     }
 
     @Test

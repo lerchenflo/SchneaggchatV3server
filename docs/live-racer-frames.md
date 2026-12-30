@@ -23,7 +23,7 @@ All reset ready, except `joinRunning`. Nobody can join a running race, only a fr
 | `curves` | CHOICE | `"NONE"`, `"NORMAL"`, `"STRONG"`, `"EXTREME"`: bends and hills, NONE is straight and flat, EXTREME a mountain pass with hairpins | `"NORMAL"` |
 | `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
 | `drift` | BOOL | drifting with the e-brake (user 2026-12-29). Off: it does nothing | `true` |
-| `rails` | BOOL | rails beside the road (user 2026-12-30). Off: everybody may leave the road and drive on the land. Off by default once app and server both know the land, until then a car stops at the rails anyway | `true` |
+| `rails` | BOOL | rails beside the road (user 2026-12-30). Off: everybody may leave the road and drive on the land. Off by default as soon as it has been tried on a phone (see "Off the road") | `true` |
 | `surface` | CHOICE | `"ASPHALT"`, `"MIXED"`, `"DIRT"`: what the road is made of (user 2026-12-30). DIRT has no lanes and no traffic. The dirt stretches come with the shared files, until then every road drives like asphalt | `"ASPHALT"` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
 | `joinRunning` | CHOICE | as in the other games (`joinMatch`, `canJoin`), only has an effect in FREE | `"NEW_VIEWERS"` |
@@ -99,6 +99,17 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 - **Back on the road (user 2026-12-30):** `backOnRoad` counts only without rails, with the current `epoch`, for a car off the road and off every shortcut that has got less than 3 m within the last 2.5 s by its reports, at most once in 3 s. The car then stands in the outer own lane at its `place`, or up to 60 m behind it, so that a car's length is free to every other car and vehicle there. In a traffic jam that lane is full, then it stands in the emergency lane. `turn` 0, no damage, protected as after a fall. Its phone gets `corrected` with the new `epoch` and `protectedUntil`, everybody else a `driven`. In every other case nothing comes back. `protectedUntil` is in every `corrected`, null for a car that is not protected.
 - `snapshot` comes to everybody who joins or reconnects; `epoch` is the receiver's own. `matchEnd` is also the lobby's `results`.
 - `place` in `finished` and in `standings` is the rank.
+
+## Off the road
+
+With `rails` off (user 2026-12-30) a car drives anywhere up to a fence 150 m beside the road (`RacerLand`, `RacerCourse`: shared files). `place` and `x` stay the only position: off the road `place` is the nearest place of the road and `x` may be far out. On a way of a shortcut `x` begins 1000 m behind the rail.
+
+- A report is checked by the distance on the map when a car is on the land, or gets onto or off a way.
+- Ranking, finish and the line of LAST_DRIVER count a progress that follows `place` at most as fast as the car could drive (with a boost), so a jump of the nearest place to another leg of a hairpin neither catches anybody at once nor is a free skip. On the road it is `place`. No frame carries it.
+- A driver on the land is left out of the traffic, the horn, jams and hunts, and counts for the traffic where they left the road. No close passes, head-on hits or wreck there.
+- Cars ram, lean on and push each other there too (`RaceRules.seenFrom`). The values of a `ram` are in each car's own directions, as always.
+- Trees are solid: `hit` with `TREE` and the id of the tree (`treesNear`).
+- A silent phone's car rolls out and stands. A computer driver drives back to the road, backing up when a tree holds it.
 
 ## Free ride
 
