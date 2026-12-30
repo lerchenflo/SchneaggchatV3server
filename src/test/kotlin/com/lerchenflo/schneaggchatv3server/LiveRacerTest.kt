@@ -83,7 +83,7 @@ class LiveRacerTest {
 
     @Test
     fun `a middling driver gets through the traffic, slower the denser it is`() {
-        val middle = TrafficDensity.entries.associateWith { density ->
+        val middle = (TrafficDensity.entries - TrafficDensity.NONE).associateWith { density ->
             val drives = (1..100).map { driveAlone(it, density) }
             val rear = drives.sumOf { drive -> drive.hits.count { it == HitKind.REAR } } / 100.0
             val out = drives.count { HitKind.HEAD_ON in it.hits }
@@ -253,7 +253,7 @@ class LiveRacerTest {
                     val me = frame.get("drivers").toList().find { it.get("userId").stringValue() == player.hex } ?: return
                     number = me.get("lastNumber").intValue()
                     model = me.get("model").intValue()
-                    rules = rules.copy(lanes = frame.get("lanes").intValue(), impact = CrashImpact.valueOf(frame.get("impact").stringValue()), road = roadOf(frame))
+                    rules = rules.copy(hasTraffic = frame.get("hasTraffic").booleanValue(), lanes = frame.get("lanes").intValue(), impact = CrashImpact.valueOf(frame.get("impact").stringValue()), road = roadOf(frame))
                     if (!::driver.isInitialized) driver = RacerBot(RacerSkill.MIDDLING, Random(seed), carOf(model), rules)
                     place(me, maxOf(0, world.time - startsAt))
                 }
@@ -385,7 +385,7 @@ class LiveRacerTest {
 
     @Test
     fun `the traffic of a pass is as slow as its hairpins, and there is a way through with any number of lanes`() {
-        for (lanes in 1..MOST_LANES) for (density in TrafficDensity.entries) {
+        for (lanes in 1..MOST_LANES) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             // With one lane every second one meets an oncoming car, so it takes more of them to tell
             val tries = if (lanes == 1) 36 else 12
             val drives = (1..tries).map { seed ->
@@ -510,7 +510,8 @@ class LiveRacerTest {
     }
 
     private fun List<Phone>.driveToTheEnd(world: LiveWorld = this@LiveRacerTest.world) {
-        repeat(6_000) {
+        // LAST_DRIVER ends after 10 minutes at the latest
+        repeat(6_200) {
             if (first().player.phase != "RUNNING") return
             forEach { it.step() }
             world.pass(100)
@@ -606,7 +607,7 @@ class LiveRacerTest {
         var closest = Double.MAX_VALUE
         var hardest = 0.0
         var followers = 0
-        for (density in TrafficDensity.entries) for (seed in 1..15) for (lane in 0 until NORMAL_LANES) {
+        for (density in TrafficDensity.entries - TrafficDensity.NONE) for (seed in 1..15) for (lane in 0 until NORMAL_LANES) {
             val flow = RacerFlow(density, Random(seed)).also { it.fill() }
             var place = 700.0
             val speeds = HashMap<Int, Double>()
@@ -636,7 +637,7 @@ class LiveRacerTest {
         val runOver = mutableListOf<String>()
         var closest = Double.MAX_VALUE
         var cameUp = 0
-        for (lanes in listOf(1, 3)) for (density in TrafficDensity.entries) for (seed in 1..12) for (crashAt in listOf(0L, 15_000L)) {
+        for (lanes in listOf(1, 3)) for (density in TrafficDensity.entries - TrafficDensity.NONE) for (seed in 1..12) for (crashAt in listOf(0L, 15_000L)) {
             val flow = RacerFlow(density, Random(seed), lanes = lanes).also { it.fill() }
             val x = laneX(seed % lanes)
             var place = 0.0
@@ -904,7 +905,7 @@ class LiveRacerTest {
 
     @Test
     fun `whoever stays in the lane and flashes gets it cleared, and only grumpy ones pull in`() {
-        for (density in TrafficDensity.entries) for (kmh in listOf(200, 240)) {
+        for (density in TrafficDensity.entries - TrafficDensity.NONE) for (kmh in listOf(200, 240)) {
             val flashes = (1..300).map { flashOnce(it, lane = it % 3, kmh / 3.6, density) }
             val withVehicles = flashes.filter { it.seen.isNotEmpty() }
             val seen = withVehicles.sumOf { it.seen.size }
@@ -1050,7 +1051,7 @@ class LiveRacerTest {
 
     @Test
     fun `most computer drivers reach the finish, and hardly any is out after a kilometer`() {
-        for (traffic in TrafficDensity.entries.map { it.name }) {
+        for (traffic in (TrafficDensity.entries - TrafficDensity.NONE).map { it.name }) {
             val races = (1..RACES).toList().parallelStream().map { balance(traffic, it) }.toList()
             val share = races.sumOf { it.botsIn } / (7.0 * RACES)
             val early = races.sumOf { race -> race.outAfterKm.count { it < 1 } } / (7.0 * RACES)
@@ -1145,24 +1146,98 @@ class LiveRacerTest {
         assertTrue(seen.all { abs(it.get("turn").doubleValue()) < 1.2 }, "nobody spins by the own drift")
     }
 
-    /** What the button says after drifting straight on for so many [seconds]: null is a full boost. */
-    private fun boostAfterDrift(speed: Double, seconds: Int, settings: String = ""): String? {
+    /** What the button says after driving straight on for so many [seconds], drifting unless [drift] is 0: null is a full boost. */
+    private fun boostAfter(speed: Double, seconds: Int, settings: String = "", traffic: String = "LIGHT", drift: Int = 1, x: Double = laneX(0)): String? {
         val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
-        race(""""kilometers":"3","traffic":"LIGHT"$settings""", anna, ben)
+        race(""""kilometers":"3","traffic":"$traffic"$settings""", anna, ben)
         world.pass(4_100)
         for (number in 1..seconds * 10) {
             world.pass(100)
-            assertNull(anna.game("""{"t":"drive","number":$number,"epoch":0,"at":${world.time},"x":${laneX(0)},"place":${speed * 0.1 * number},"speed":$speed,"sideways":0,"steer":0,"gas":true,"brake":false,"drift":1}"""))
+            assertNull(anna.game("""{"t":"drive","number":$number,"epoch":0,"at":${world.time},"x":$x,"place":${speed * 0.1 * number},"speed":$speed,"sideways":0,"steer":0,"gas":true,"brake":false,"drift":$drift}"""))
         }
         return anna.game("""{"t":"boost","at":${world.time}}""")
     }
 
     @Test
     fun `drifting fills the boost, but not slowly and not without the setting`() {
-        assertEquals("NOT_READY", boostAfterDrift(DRIFT_FILL_FROM + 1, seconds = 4))
-        assertNull(boostAfterDrift(DRIFT_FILL_FROM + 1, seconds = 9))
-        assertEquals("NOT_READY", boostAfterDrift(DRIFT_FILL_FROM - 1, seconds = 9))
-        assertEquals("NOT_READY", boostAfterDrift(DRIFT_FILL_FROM + 1, seconds = 9, ""","drift":false"""))
+        assertEquals("NOT_READY", boostAfter(DRIFT_FILL_FROM + 1, seconds = 4))
+        assertNull(boostAfter(DRIFT_FILL_FROM + 1, seconds = 9))
+        assertEquals("NOT_READY", boostAfter(DRIFT_FILL_FROM - 1, seconds = 9))
+        assertEquals("NOT_READY", boostAfter(DRIFT_FILL_FROM + 1, seconds = 9, ""","drift":false"""))
+    }
+
+    /** Full after 25 s, and the server allows for 20 % less (user 2026-12-30). */
+    @Test
+    fun `without traffic the boost fills by itself, faster in a drift, and the wrong side gives nothing extra`() {
+        val fast = 130 * KMH
+        fun after(seconds: Int, traffic: String = "NONE", drift: Int = 0, x: Double = laneX(0), speed: Double = fast) = boostAfter(speed, seconds, traffic = traffic, drift = drift, x = x)
+        assertEquals("NOT_READY", after(18))
+        assertNull(after(21))
+        assertNull(after(21, speed = 30 * KMH), "at any speed")
+        assertEquals("NOT_READY", after(18, x = -laneX(0)))
+        assertEquals("NOT_READY", after(4, drift = 1))
+        assertNull(after(7, drift = 1))
+        assertEquals("NOT_READY", after(21, traffic = "LIGHT", speed = 30 * KMH), "only there")
+    }
+
+    @Test
+    fun `a road without traffic stays empty, and a wreck still lies on it`() {
+        for (lanes in 1..MOST_LANES) for (curves in RoadCurves.entries) for (isEndless in listOf(false, true)) {
+            val rules = RaceRules(lanes = lanes, road = RacerRoad(lanes * 7_919L, curves, finish = 12_000.0, lanes), hasTraffic = false)
+            val flow = RacerFlow(TrafficDensity.NONE, Random(lanes), isEndless, lanes, rules).also { it.fill() }
+            var wreck: Vehicle? = null
+            for (millis in 50L..200_000L step 50) {
+                val place = 60.0 * millis / 1000
+                val car = CarState(laneX(0), place, 60.0, 0.0)
+                if (millis == 100_000L) wreck = flow.leaveWreck("someone", car.copy(place = place + 300), millis)
+                if (millis % 5_000 == 0L) assertEquals(emptyList(), flow.horn("driver", car, millis, emptyList()))
+                val news = flow.advance(millis, place, place, listOf(CarOnRoad(car, carOf(ESTATE).length)))
+                assertTrue(news.added.isEmpty() && news.jams.isEmpty(), "$lanes $curves at $millis")
+                assertTrue(flow.vehicles.all { it.id == wreck?.id }, "$lanes $curves at $millis")
+                if (millis in 100_000L..104_000L) assertEquals(1, flow.vehicles.size)
+            }
+            assertTrue(flow.vehicles.isEmpty(), "the wreck is forgotten behind the last one")
+        }
+    }
+
+    @Test
+    fun `whole races without traffic, with one lane, up the pass and until the last driver`() {
+        for (lanes in listOf(1, 3)) for (curves in listOf(RoadCurves.NORMAL, RoadCurves.EXTREME)) for (mode in listOf(""""kilometers":"3"""", """"mode":"LAST_DRIVER"""")) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val anna = world.player("anna")
+            world.lobby("RACER_LIVE", anna)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"botCount":"3","traffic":"NONE","curves":"$curves","lanes":"$lanes",$mode}}"""))
+            world.start(anna)
+            val start = anna.games("start").single()
+            assertEquals(false to 0, start.get("hasTraffic").booleanValue() to start.get("vehicles").size())
+            val phone = Phone(anna, world, seed = lanes)
+            listOf(phone).driveToTheEnd(world)
+            val name = "$lanes lanes $curves $mode"
+            println("RACER whole empty $name: ${world.time / 1000} s, ${anna.games("boost").size} boosts, ${phone.corrections} corrections, ${anna.games("matchEnd").single().get("standings")}")
+            assertTrue(anna.games("traffic").flatMap { it.get("vehicles").toList() }.all { it.get("kind").stringValue() == "WRECK" }, name)
+            assertEquals(emptyList(), anna.games("jam"), name)
+            assertEquals(emptyList(), phone.refusals.take(3), name)
+            assertEquals(0, phone.corrections, name)
+        }
+    }
+
+    @Test
+    fun `start and snapshot tell whether there is traffic`() {
+        for ((traffic, hasTraffic) in listOf("NONE" to false, "NORMAL" to true)) {
+            val game = RacerLiveDefinition()
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val (anna, ben) = listOf("anna", "ben").map { world.player(it) }
+            world.lobby("RACER_LIVE", anna, ben)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"botCount":"0","traffic":"$traffic"}}"""))
+            world.start(anna, ben)
+            ben.disconnect()
+            ben.connect()
+            for (frame in listOf(anna.games("start").single(), ben.games("snapshot").last())) {
+                assertEquals(hasTraffic, frame.get("hasTraffic").booleanValue())
+                assertEquals(hasTraffic, frame.get("vehicles").size() > 0)
+            }
+        }
     }
 
     @Test

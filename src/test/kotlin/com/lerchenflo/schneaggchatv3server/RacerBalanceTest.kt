@@ -81,8 +81,8 @@ class RacerBalanceTest {
         val random = Random(seed)
         val match = RacerMatch(
             context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
-            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER, rules = RaceRules(road = road)),
-            RaceRules(impact = CrashImpact.NORMAL, road = road), random, now = { time }, level,
+            RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER, rules = RaceRules(road = road, hasTraffic = density.hasTraffic)),
+            RaceRules(impact = CrashImpact.NORMAL, road = road, hasTraffic = density.hasTraffic), random, now = { time }, level,
         )
         match.start()
         val startsAt = time + RacerMatch.LEAD_MS
@@ -118,7 +118,7 @@ class RacerBalanceTest {
         var count = 0
         val outOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
         val earlyOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
-        for (mode in RacerMode.entries) for (density in TrafficDensity.entries) {
+        for (mode in RacerMode.entries) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             val ended = racesOf(density, mode)
             val here = IntArray(CARS.size)
             ended.forEach { race -> here[race.modelOf.getValue(race.standings.minBy { it.place }.userId)]++ }
@@ -139,13 +139,27 @@ class RacerBalanceTest {
         println("RACER wins of $count: ${names.indices.joinToString { "${names[it]} ${wins[it] * 1000 / count / 10.0} %" }}")
         val normal = outOf.getValue(RacerMode.FINISH to TrafficDensity.NORMAL)
         assertTrue(normal in OUT_IN_NORMAL_TRAFFIC, "$normal are out")
-        for (density in TrafficDensity.entries) assertTrue(earlyOf.getValue(RacerMode.FINISH to density) < 0.2, "$density")
+        for (density in TrafficDensity.entries - TrafficDensity.NONE) assertTrue(earlyOf.getValue(RacerMode.FINISH to density) < 0.2, "$density")
         if (races >= 100) assertTrue(wins.all { it.toDouble() / count in SHARE_OF_WINS })
+    }
+
+    /** Nothing to pass there: they only have each other, the bends and the line behind them. */
+    @Test
+    fun `computer drivers race on an empty road too`() {
+        for (mode in RacerMode.entries) for (curves in listOf(RoadCurves.NORMAL, RoadCurves.EXTREME)) {
+            val ended = (1..races).toList().parallelStream().map { race(TrafficDensity.NONE, mode, it, curves = curves) }.toList()
+            val all = ended.flatMap { it.standings }
+            val out = all.count { it.isOut }.toDouble() / all.size
+            val times = all.mapNotNull { it.millis }.sorted()
+            println("RACER empty $mode $curves: out ${(out * 100).toInt()} % by ${ended.flatMap { it.outBy }.groupingBy { it }.eachCount()}, in the middle ${times.getOrNull(times.size / 2)?.div(1000)} s, rams ${all.sumOf { it.rams } / ended.size} a race, ${ended.map { it.seconds }.average().toInt()} s, longest ${ended.maxOf { it.seconds }.toInt()} s")
+            if (mode == RacerMode.FINISH) assertTrue(out < 0.3, "$curves: $out are out")
+            assertTrue(ended.all { it.seconds < 600 }, "$mode $curves")
+        }
     }
 
     @Test
     fun `computer drivers get up a pass`() {
-        for (mode in RacerMode.entries) for (density in TrafficDensity.entries) {
+        for (mode in RacerMode.entries) for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             val ended = (1..races).toList().parallelStream().map { race(density, mode, it, countsBytes = true, curves = RoadCurves.EXTREME) }.toList()
             val all = ended.flatMap { it.standings }
             val out = all.count { it.isOut }.toDouble() / all.size
@@ -185,7 +199,7 @@ class RacerBalanceTest {
     /** Nobody flashes here: there is a way anyway, past jams and wrecks too. */
     @Test
     fun `there is a way through everywhere, and no long empty road`() {
-        for (density in TrafficDensity.entries) {
+        for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             var closed = 0
             var longest = 0
             var emptiest = 0.0

@@ -158,7 +158,7 @@ class RacerHairpinTest {
 
     @Test
     fun `the traffic of the pass is slow, has no jams and changes no lane in a hairpin`() {
-        for (lanes in 1..MOST_LANES) for (density in TrafficDensity.entries) for (seed in 1..5) {
+        for (lanes in 1..MOST_LANES) for (density in TrafficDensity.entries - TrafficDensity.NONE) for (seed in 1..5) {
             val road = RacerRoad(seed * 7_919L, RoadCurves.EXTREME, FINISH, lanes)
             val flow = RacerFlow(density, Random(seed), lanes = lanes, rules = RaceRules(lanes = lanes, road = road)).also { it.fill() }
             var place = 0.0
