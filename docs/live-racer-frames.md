@@ -24,7 +24,7 @@ All reset ready, except `joinRunning`. Nobody can join a running race, only a fr
 | `impact` | CHOICE | `"NONE"`, `"SOFT"`, `"NORMAL"`, `"HARD"`: how much a crash costs | `"NORMAL"` |
 | `drift` | BOOL | drifting with the e-brake (user 2026-12-29). Off: it does nothing | `true` |
 | `rails` | BOOL | rails beside the road (user 2026-12-30). Off: everybody may leave the road and drive on the land. Off by default as soon as it has been tried on a phone (see "Off the road") | `true` |
-| `surface` | CHOICE | `"ASPHALT"`, `"MIXED"`, `"DIRT"`: what the road is made of (user 2026-12-30). DIRT has no lanes and no traffic. The dirt stretches come with the shared files, until then every road drives like asphalt | `"ASPHALT"` |
+| `surface` | CHOICE | `"ASPHALT"`, `"MIXED"`, `"DIRT"`: what the road is made of (user 2026-12-30). DIRT has no lanes and no traffic. MIXED has long dirt stretches from the seed of the road (`RaceRules.isDirtAt`) | `"ASPHALT"` |
 | `botCount` | CHOICE | as in the other games | `"3"`, in a party `"0"` |
 | `joinRunning` | CHOICE | as in the other games (`joinMatch`, `canJoin`), only has an effect in FREE | `"NEW_VIEWERS"` |
 | `botLevel` | CHOICE | `"EASY"`, `"MEDIUM"`, `"HARD"`: how well the computer drivers drive, also the one for somebody who is away | `"MEDIUM"` |
@@ -42,7 +42,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 5
 | `horn` | `at`, `isOn`? | light horn, held: `true` when it is pressed and again every 500 ms, `false` when it is let go. Missing = `true`. The server drops more than 5 `true` in a second without an answer, never a `false`, except when the horn is off already |
 | `boost` | `at` | uses the full boost |
 | `blinker` | `side` | `OFF`, `LEFT`, `RIGHT`, `HAZARD`: what the driver switched on, only when it changes. More than 5 in a second are dropped without an answer. Also possible before `startsAt` |
-| `car` | `model`, `paint` | the own car, numbers from 0 to 99, only before `startsAt`, in FREE at any time (more than 5 in a second are dropped then). `model` decides how it drives (`carOf` in `RacerCars.kt`), an unknown one drives like the estate; `paint` is only passed on. Whoever chose a look in the lobby (`setLook`) already starts with it |
+| `car` | `model`, `paint` | the own car, numbers from 0 to 99 (7 supermoto, 8 enduro, user 2026-12-30), only before `startsAt`, in FREE at any time (more than 5 in a second are dropped then). `model` decides how it drives (`carOf` in `RacerCars.kt`), an unknown one drives like the estate; `paint` is only passed on. Whoever chose a look in the lobby (`setLook`) already starts with it |
 
 ## Server -> client
 
@@ -111,10 +111,15 @@ With `rails` off (user 2026-12-30) a car drives anywhere up to a fence 150 m bes
 - Trees are solid: `hit` with `TREE` and the id of the tree (`treesNear`).
 - A silent phone's car rolls out and stands. A computer driver drives back to the road, backing up when a tree holds it.
 
+## Motorcycles
+
+Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are narrow, a wheelie fills the boost, and a hit of strength 0.35 or more throws the rider off, protected until 2 s later plus the usual time (`protectedUntil` of the `hit`).
+
 ## Free ride
 
 `mode` FREE (user 2026-12-30): driving for fun, without an end.
 
+- A parking lot lies behind the start (`RaceRules.hasLot`, `isOnLot`): `place` -240 to 0, `x` -50 to 50.
 - `finish`, `chaser` and `endsAt` are `null`, `kilometers` is ignored. Choosing FREE sets `traffic` to NONE, leaving it sets it back to NORMAL; the host can change it either way.
 - Nothing costs health: `hit`, `ram` and `fell` come as always, with `health` unchanged, `isOut` false and `wreckId` null. `impact` is still told, a phone takes no damage from it here.
 - A person joins with `joinMatch`: the others get `joined` with the `driver`, the new one a `snapshot`. The car stands beside a person who drives, level or up to 60 m behind, protected; without one at the start. It is model 0 and paint 0 until the phone sends `car`. With 8 cars a computer driver goes (`left`) to make room.

@@ -34,11 +34,13 @@ class RacerMatch(
     private val random: Random,
     private val now: () -> Long,
     private val botLevel: RacerBotLevel = RacerBotLevel.MEDIUM,
-    private val surface: RoadSurface = RoadSurface.ASPHALT,
 ) : LiveGame {
 
     /** A free ride: nothing costs anything, nobody wins, and people come and go. */
     private val isFree = mode == RacerMode.FREE
+
+    /** As far behind the start as a car can be, with a parking lot to its far end. */
+    private val hindmost = if (rules.hasLot) RacerCar.BEHIND_LOT else RacerCar.BEHIND_START
 
     private val drivers = driverIds.mapIndexed { index, id ->
         RacerDriver(id, CarState(laneX(index % rules.lanes), -ROW_LENGTH * (index / rules.lanes), START_SPEED, sideways = 0.0), rules)
@@ -47,7 +49,7 @@ class RacerMatch(
     /** Model and paint of those whose car was taken away in a free ride: they get it back when they return. */
     private val parked = HashMap<ObjectId, Pair<Int, Int>>()
     private val course by lazy(LazyThreadSafetyMode.NONE) { RacerCourse(rules.road, rules.shortcuts.all) }
-    private val land by lazy(LazyThreadSafetyMode.NONE) { RacerLand(rules.road, rules.shortcuts.all, railX(rules.lanes)) }
+    private val land by lazy(LazyThreadSafetyMode.NONE) { RacerLand(rules.road, rules.shortcuts.all, railX(rules.lanes), rules.hasLot) }
     private val bots = HashMap<ObjectId, RacerBot>()
     private val chaser = if (mode == RacerMode.LAST_DRIVER) RacerChaser.on(rules.road, rules.hasTraffic) else null
     private val hunts = RacerHunts(random, context::isBot, rules.lanes)
@@ -81,7 +83,7 @@ class RacerMatch(
                 it.paint = look.paint
             }
         }
-        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, surface))
+        context.broadcast(RacerFrame.Start(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, rules.surface))
     }
 
     private fun millisNow(): Long = now() - startsAt
@@ -180,7 +182,7 @@ class RacerMatch(
         val from = driver.state
         val room = rules.shortcuts.roomAt(next.place, next.x)
         val fastest = maxOf(abs(from.pace), abs(next.pace))
-        val isFine = abs(next.pace) <= top + 0.5 && next.x in room.left..room.right && next.place >= RacerCar.BEHIND_START - 1 &&
+        val isFine = abs(next.pace) <= top + 0.5 && next.x in room.left..room.right && next.place >= hindmost - 1 &&
             abs(next.turn) <= PI + 0.01 && abs(next.turnSpeed) <= MOST_TURN_SPEED
         if (!isFine) return false
         // Off the road, and where the numbers of a way begin without rails, place and x jump: only the map knows how far it is
@@ -250,9 +252,9 @@ class RacerMatch(
     private fun freePlaceIn(x: Double, driver: RacerDriver, millis: Long): Double? {
         val length = driver.values.length
         val inTheWay = drivers.filter { it !== driver && it.isDriving }.map { it.stateAt(millis) to it.values }.filterNot { driver.isOnLand(it.first) }
-            .filter { (state, values) -> overlap(state.x - x, state.widthOf(values), CAR_WIDTH) > 0 }.map { (state, values) -> state.place to state.lengthOf(values) } +
+            .filter { (state, values) -> overlap(state.x - x, state.widthOf(values), driver.values.width) > 0 }.map { (state, values) -> state.place to state.lengthOf(values) } +
             flow.vehicles.filter { gapTo(x, it, millis) < 0 }.map { it.placeAt(millis) to it.lengthAt(millis) }
-        return (0..FREE_PLACE_WITHIN).map { (driver.state.place - it).coerceAtLeast(RacerCar.BEHIND_START) }
+        return (0..FREE_PLACE_WITHIN).map { (driver.state.place - it).coerceAtLeast(hindmost) }
             .find { place -> inTheWay.all { (other, itsLength) -> overlap(other - place, itsLength, length) <= -length } }
     }
 
@@ -307,7 +309,7 @@ class RacerMatch(
         val obstacles = if (driver.isOnLand(state)) treesNear(state, course, land) else rules.shortcuts.at(state.place)?.obstacles.orEmpty()
         val obstacle = obstacles.find { it.id == id && it.kind.name == kind.name } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
-            overlap(state.x - obstacle.x, CAR_WIDTH, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
+            overlap(state.x - obstacle.x, driver.values.width, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
         if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle))
     }
 
@@ -319,6 +321,8 @@ class RacerMatch(
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
         if (!isSpared) suffer(driver, damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
         if (kind == HitKind.REAR || kind == HitKind.TREE) driver.protectedUntil = at + protectedMillis(strength)
+        // Thrown off a motorcycle: the phone protects the rider until they sit on it again
+        if (driver.values.isMotorcycle && strength >= RacerCar.THROWN_OFF_FROM) driver.protectedUntil = maxOf(driver.protectedUntil, at + RacerCar.GETS_BACK_ON_MS + PROTECTED_MS)
         if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
         val slid = id?.takeUnless { isObstacle || !isFree && isDeadly(kind, strength, rules.impact) }?.let {
             flow.crash(it, driver.hex, strikerOf(driver.stateBefore(at), driver.values), at) ?: if (kind == HitKind.HEAD_ON) flow.stopAfterCrash(it, at) else null
@@ -597,7 +601,7 @@ class RacerMatch(
         val driver = driverOf(userId)
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, surface))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, rules.surface))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false
@@ -734,7 +738,7 @@ class RacerMatch(
         if (ahead <= BOTS_WAIT_AHEAD) return controls
         val speed = if (ahead <= BOTS_STAND_AHEAD) BOTS_WAIT_SPEED else 0.0
         // No brake on a car that stands: that would be the reverse gear
-        return controls.copy(hasGas = state.speed < speed, hasBrake = state.speed > speed + 1, hasHandbrake = false)
+        return controls.copy(hasGas = state.speed < speed, hasBrake = state.speed > if (speed > 0) speed + 1 else ROLLS_ON, hasHandbrake = false)
     }
 
     /**
@@ -854,6 +858,9 @@ class RacerMatch(
         /** In a free ride: meters a computer driver may be ahead of the foremost person, how fast it goes on then, and from where on it stands. */
         const val BOTS_WAIT_AHEAD = 300.0
         const val BOTS_STAND_AHEAD = 500.0
+
+        /** In meters a second: a bot that should stand brakes down to this. */
+        private const val ROLLS_ON = 0.2
         const val BOTS_WAIT_SPEED = 30 * KMH
 
         /** A computer driver on the land: in radians from the direction of the road to where it heads, and how fast. */

@@ -1,5 +1,6 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.FIRST_MOTORCYCLE
 import com.lerchenflo.schneaggchatv3server.games.live.racer.paceFor
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
@@ -58,7 +59,8 @@ class RacerPassTest {
         for (lanes in 1..MOST_LANES) for ((model, values) in CARS.withIndex()) {
             val most = paceFor(1.0 / pass(1, lanes).hairpins.first().radius, values) / KMH
             println("RACER pass, $lanes lanes, car $model: holds up to ${most.toInt()} km/h")
-            assertTrue(most in 30.0..99.0, "$lanes lanes, car $model: $most")
+            // A motorcycle turns quicker than any car, so it may get around at 100
+            assertTrue(most >= 30 && (most < 100 || model >= FIRST_MOTORCYCLE), "$lanes lanes, car $model: $most")
         }
     }
 

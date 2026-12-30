@@ -129,6 +129,3 @@ enum class Blinker { OFF, LEFT, RIGHT, HAZARD }
 
 /** FINISH: first over the line. LAST_DRIVER: the last one driving. FREE: a free ride without damage and ranking, to join and leave at any time. The names are values of a lobby setting. */
 enum class RacerMode { FINISH, LAST_DRIVER, FREE }
-
-/** What the road is made of. DIRT is a dirt track without lanes, so without traffic. The names are values of a lobby setting. */
-enum class RoadSurface { ASPHALT, MIXED, DIRT }

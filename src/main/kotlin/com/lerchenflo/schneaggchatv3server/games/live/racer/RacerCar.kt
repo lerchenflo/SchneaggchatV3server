@@ -39,9 +39,9 @@ data class CarState(val x: Double, val place: Double, val speed: Double, val sid
     val offCourse: Double get() = if (hypot(speed, sideways) < 1) 0.0 else wrapped(turn - atan2(sideways, speed))
 
     /** Across the road: a car that slides takes more room. */
-    fun widthOf(car: CarValues): Double = extentOf(CAR_WIDTH, car.length, turn)
+    fun widthOf(car: CarValues): Double = extentOf(car.width, car.length, turn)
 
-    fun lengthOf(car: CarValues): Double = extentOf(car.length, CAR_WIDTH, turn)
+    fun lengthOf(car: CarValues): Double = extentOf(car.length, car.width, turn)
 
     /** False: beyond the rail, on a shortcut. */
     fun isOnRoad(lanes: Int): Boolean = abs(x) <= railX(lanes)
@@ -111,9 +111,11 @@ class DriveEvents {
  */
 data class RaceRules(
     val lanes: Int = NORMAL_LANES, val impact: CrashImpact = CrashImpact.HARD, val road: RacerRoad = STRAIGHT_ROAD, val hasDrift: Boolean = true, val hasTraffic: Boolean = true,
-    val hasRails: Boolean = true,
+    val hasRails: Boolean = true, val surface: RoadSurface = RoadSurface.ASPHALT,
+    /** A free ride begins beside a big parking lot, see [isOnLot]. */
+    val hasLot: Boolean = false,
 ) {
-    val shortcuts = RacerShortcuts(road, lanes, isOpen = !hasRails)
+    val shortcuts = RacerShortcuts(road, lanes, isOpen = !hasRails, hasLot = hasLot)
 }
 
 /** One car: the own one on a phone, or one of a computer driver on the server. */
@@ -123,11 +125,11 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
 
     /** Only without rails. Both keep what was asked for, so every car has its own. */
     private val course by lazy { RacerCourse(rules.road) }
-    private val land by lazy { RacerLand(rules.road, rules.shortcuts.all, railX(rules.lanes)) }
+    private val land by lazy { RacerLand(rules.road, rules.shortcuts.all, railX(rules.lanes), rules.hasLot) }
 
     /** There are no rails here and no way has the car. The ways keep their rails for now. */
     private val isOpen: Boolean get() = !rules.hasRails && !rules.shortcuts.holds(state.place, state.x)
-    private val isOffRoad: Boolean get() = isOpen && !state.isOnRoad(rules.lanes)
+    private val isOffRoad: Boolean get() = isOpen && !state.isOnRoad(rules.lanes) && !rules.isOnLot(state)
 
     /** [advance] has come this far. */
     var time = startAt
@@ -146,6 +148,9 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
 
     /** A person drives, so the car also reacts at once, see [turnAtOnceFor]. Computer drivers don't need it. */
     var isSteeredByHand = false
+
+    /** How long the front wheel has been up, in seconds. It counts no longer than [LONGEST_WHEELIE] until the pedals are let go. */
+    private var wheelieFor = 0.0
 
     /** How far the wheel has turned the car at once, in radians. It is part of the [state]. */
     private var turnedAtOnce = 0.0
@@ -243,6 +248,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         while (time < until && !hasFallen && events.hits.none { isDeadly(it.kind, it.strength, rules.impact) }) {
             val millis = minOf(STEP_MS, until - time)
             val before = state
+            val known = events.hits.size
             move(millis / 1000.0)
             time += millis
             if (rules.shortcuts.isFallen(state)) {
@@ -254,6 +260,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
             rules.shortcuts.at(state.place)?.obstacles?.forEach { meet(it, millis / 1000.0, events) }
             if (isOffRoad) treesNear(state, course, land).forEach { meet(it, millis / 1000.0, events) }
             for (vehicle in vehicles) meet(vehicle, before, time - millis, events)
+            throwOffAfter(events, known)
         }
         return events
     }
@@ -269,6 +276,8 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         if (side != 0) startDrift(side) else if (isForced) startDrift(sign(controls.steer).toInt())
         if (state.isDrifting) drift(seconds) else drive(seconds)
         fill(roadFillFor(state.isOnWrongSide(rules.lanes), state.speed, rules.hasTraffic) * seconds)
+        wheelieFor = if (values.isMotorcycle && !isSpinning(time) && canWheelie(state, controls)) wheelieFor + seconds else 0.0
+        if (wheelieFor > 0 && wheelieFor <= LONGEST_WHEELIE) fill(WHEELIE_FILL * seconds)
         goOn(seconds)
     }
 
@@ -356,8 +365,13 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         state = state.turnedBy(turning)
     }
 
-    /** Beside the road dirt or grass, on the road and on a way asphalt: a way has its own [RacerShortcuts.gripAt]. */
-    private fun surface(): Surface = if (isOffRoad) land.surfaceAt(state.place, state.x) else Surface.ASPHALT
+    /** A way counts as asphalt here: it has its own [RacerShortcuts.gripAt]. */
+    private fun surface(): Surface = when {
+        rules.isOnLot(state) -> Surface.ASPHALT
+        isOffRoad -> land.surfaceAt(state.place, state.x)
+        rules.isDirtAt(state.place) && !rules.shortcuts.holds(state.place, state.x) -> Surface.DIRT
+        else -> Surface.ASPHALT
+    }
 
     private fun grip(): Double = rules.shortcuts.gripAt(state.place, state.x) * values.gripOn(surface())
 
@@ -375,9 +389,12 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         val before = state
         val wasOffRoad = isOffRoad
         state = if (wasOffRoad) state.straightOnMap(seconds, course, rules.shortcuts) else state.straightOn(seconds, rules.shortcuts)
-        if (state.place >= BEHIND_START) return
+        // With rails the lot ends in a wall beside the road
+        val isLeavingLot = rules.hasLot && rules.hasRails && before.place < 0 && state.place >= 0 && !state.isOnRoad(rules.lanes)
+        if (isLeavingLot) state = before.copy(speed = 0.0, sideways = 0.0, turn = state.turn)
+        if (state.place >= if (rules.hasLot) BEHIND_LOT else BEHIND_START) return
         // Out on the land another place can be the nearest one behind the barrier: moving the car onto the barrier would throw it far, so it just stops
-        state = if (wasOffRoad) before.copy(speed = 0.0, sideways = 0.0, turn = state.turn) else state.copy(place = BEHIND_START, speed = state.speed.coerceAtLeast(0.0))
+        state = if (wasOffRoad) before.copy(speed = 0.0, sideways = 0.0, turn = state.turn) else state.copy(place = if (rules.hasLot) BEHIND_LOT else BEHIND_START, speed = state.speed.coerceAtLeast(0.0))
     }
 
     /**
@@ -490,6 +507,17 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         protectedUntil = time + protectedMillis(strength)
     }
 
+    /**
+     * A hard hit throws the rider off a motorcycle: it stands, and for a moment nothing can be done. [known]: the hits from before this step.
+     * Keywords: fall, motorcycle, rider, crash, hit, off
+     */
+    private fun throwOffAfter(events: DriveEvents, known: Int) {
+        if (!values.isMotorcycle || events.hits.drop(known).none { it.strength >= THROWN_OFF_FROM }) return
+        state = state.copy(speed = 0.0, sideways = 0.0, turnSpeed = 0.0)
+        loseControl(GETS_BACK_ON_MS)
+        protectedUntil = maxOf(protectedUntil, time + GETS_BACK_ON_MS + PROTECTED_MS)
+    }
+
     /** Nobody gets through the side of a vehicle. */
     private fun holdBeside(vehicle: Vehicle) {
         val x = vehicle.xAt(time)
@@ -548,6 +576,10 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         /** At the highest speed against an oncoming car about a meter. */
         const val STEP_MS = 10L
 
+        /** A hit of at least this strength, from 0 to 1, throws a rider off, and so long it takes to get back on. */
+        const val THROWN_OFF_FROM = 0.35
+        const val GETS_BACK_ON_MS = 2_000L
+
         const val SCRAPE_PUSH = 5.0
 
         /** Only this far beside a vehicle the next touch is a new hit. */
@@ -561,6 +593,9 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
 
         /** There is a barrier behind the start. */
         const val BEHIND_START = -60.0
+
+        /** With a parking lot the barrier is at its far end. */
+        const val BEHIND_LOT = -LOT_LENGTH + 5
     }
 }
 
@@ -594,6 +629,8 @@ enum class CarGround { ROAD, WAY, LAND }
  */
 fun RaceRules.groundOf(state: CarState): CarGround = when {
     shortcuts.holds(state.place, state.x) -> CarGround.WAY
+    // The parking lot counts as road: flat and level with it
+    isOnLot(state) -> CarGround.ROAD
     !hasRails && !state.isOnRoad(lanes) -> CarGround.LAND
     else -> CarGround.ROAD
 }
@@ -624,3 +661,44 @@ fun RaceRules.seenFrom(own: CarState, other: CarState, course: RacerCourse): Car
     val moved = other.copy(place = own.place + course.aheadEast * further + course.aheadNorth * onwards, x = own.x + course.aheadNorth * further - course.aheadEast * onwards)
     return moved.turnedBy(wrapped(otherHeading - course.heading))
 }
+
+/** What the road is made of. MIXED: asphalt with long stretches of dirt in between. */
+enum class RoadSurface { ASPHALT, MIXED, DIRT }
+
+/** A mixed road is cut into blocks of so many pieces, each but the first has one dirt stretch of at least [LEAST_DIRT_PIECES]. */
+private const val BLOCK_PIECES = 8
+private const val LEAST_DIRT_PIECES = 3
+private const val DIRT_PIECE = 120.0
+
+/**
+ * Whether the road is a dirt track at this [place]. The same for everybody in a race.
+ * Keywords: dirt, road, surface, mixed, stretch, place
+ */
+fun RaceRules.isDirtAt(place: Double): Boolean {
+    if (surface != RoadSurface.MIXED) return surface == RoadSurface.DIRT
+    val piece = floor(place / DIRT_PIECE).toInt()
+    val block = piece.floorDiv(BLOCK_PIECES)
+    if (block <= 0) return false
+    val length = LEAST_DIRT_PIECES + chosenFrom(road.seed xor 0x5A5A, block * 2L, 3)
+    val first = chosenFrom(road.seed xor 0x5A5A, block * 2L + 1, BLOCK_PIECES - length + 1)
+    return piece.mod(BLOCK_PIECES) - first in 0..<length
+}
+
+/**
+ * Whether a car is on the parking lot: flat asphalt on both sides of the road behind the start.
+ * Keywords: lot, parking, free ride, asphalt, drift
+ */
+fun RaceRules.isOnLot(state: CarState): Boolean = hasLot && state.place < 0 && abs(state.x) <= LOT_HALF
+
+/** So long a wheelie counts at most, in seconds, and how much of the boost it fills in one of them. */
+const val LONGEST_WHEELIE = 2.5
+private const val WHEELIE_FILL = 0.12
+private val WHEELIE_SPEEDS = 1.0..16.0
+private const val WHEELIE_STEERS_UP_TO = 0.3
+
+/**
+ * Whether a motorcycle that drives so has its front wheel up: full gas from slow, nearly straight on.
+ * Keywords: wheelie, motorcycle, front wheel, gas, trick
+ */
+fun canWheelie(state: CarState, controls: Controls): Boolean =
+    controls.hasGas && !controls.hasBrake && abs(controls.steer) <= WHEELIE_STEERS_UP_TO && state.forward in WHEELIE_SPEEDS

@@ -2255,13 +2255,13 @@ def racer(driver, watcher):
     driver.wait_lobby(lambda l: l['settings']['kilometers'] == '3')
     watcher.socket.send(type='joinLobby', lobbyId=lobby['lobbyId'], asSpectator=True)
     driver.wait_lobby(lambda l: len(l['members']) == 2)
-    driver.socket.send(type='setLook', model=7, paint=9)
-    check(watcher.wait_lobby(lambda l: any(m['userId'] == driver.id and m['look'] == {'model': 7, 'paint': 9} for m in l['members'])), 'racer: everybody in the lobby sees the chosen car')
+    driver.socket.send(type='setLook', model=42, paint=9)
+    check(watcher.wait_lobby(lambda l: any(m['userId'] == driver.id and m['look'] == {'model': 42, 'paint': 9} for m in l['members'])), 'racer: everybody in the lobby sees the chosen car')
     driver.socket.send(type='setReady', ready=True)
     driver.wait_lobby(lambda l: any(m['ready'] for m in l['members']))
     driver.socket.send(type='start')
     first = driver.wait_game('start', 15)
-    check(first and first['finish'] == 3000 and first['lanes'] == 2 and first['impact'] == 'SOFT' and len(first['drivers']) == 1 and first['drivers'][0]['health'] == 90 and first['drivers'][0]['model'] == 7 and first['vehicles'], 'racer: the start has the traffic', first)
+    check(first and first['finish'] == 3000 and first['lanes'] == 2 and first['impact'] == 'SOFT' and len(first['drivers']) == 1 and first['drivers'][0]['health'] == 90 and first['drivers'][0]['model'] == 42 and first['vehicles'], 'racer: the start has the traffic', first)
     if not first:
         return
     driver.game(t='car', model=2, paint=5)

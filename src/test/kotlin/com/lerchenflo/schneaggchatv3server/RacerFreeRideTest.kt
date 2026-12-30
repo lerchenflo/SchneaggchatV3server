@@ -1,5 +1,12 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
+import com.lerchenflo.schneaggchatv3server.games.live.racer.FIRST_MOTORCYCLE
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerDriver
+import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
+import org.bson.types.ObjectId
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLiveDefinition
 import tools.jackson.databind.JsonNode
@@ -30,6 +37,21 @@ class RacerFreeRideTest {
     }
 
     private fun ids(players: JsonNode) = players.toList().map { it.get("userId").stringValue() }
+
+    @Test
+    fun `a wheelie fills the boost of a motorcycle on the server too, but not without end`() {
+        for ((model, fill) in listOf(FIRST_MOTORCYCLE to 0.3, 0 to 0.0)) {
+            val driver = RacerDriver(ObjectId(), CarState(laneX(0), 0.0, 5.0, 0.0), RaceRules())
+            driver.model = model
+            driver.controls = Controls(hasGas = true)
+            for (step in 1..50) {
+                val next = CarState(laneX(0), step * 0.6, 6.0, 0.0)
+                driver.follow(next, step * 100L, emptyList())
+                driver.moveTo(next, step * 100L)
+            }
+            assertEquals(fill, driver.boostFill, 0.001, "model $model")
+        }
+    }
 
     @Test
     fun `a free ride has no end, no line and no traffic unless the host wants it`() {

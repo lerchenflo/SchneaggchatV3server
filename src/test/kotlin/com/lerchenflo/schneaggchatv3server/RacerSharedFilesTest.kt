@@ -13,16 +13,16 @@ class RacerSharedFilesTest {
 
     private val checksums = mapOf(
         "RacerPhysics" to "74912085db92e3bd52403da5bfd05b0ad8290c6ece23013ae5000bac8fc46f6e",
-        "RacerCars" to "28a0c10e4c0f09398d8cd1168fe4ad498b1f8c823f907cec99799e2afc7f2e78",
+        "RacerCars" to "ce1f5475a9876568a109df44c31353b495f784b2dc998c0174d84131615123f3",
         "RacerTraffic" to "2d148acf5b5bf99bce6dd82419a05b7e41d87553f59752b71d38943ac1ebe518",
         "RacerHits" to "ea68a5fdc040d26e95e00f4b8e004b5f433e7817ccf2ce1bb420718b6153f69c",
-        "RacerCar" to "711b826787d86fdee611d5f8245242268c7ee8c04c5198d3396767519ec6afb8",
+        "RacerCar" to "0250974b3c239f0172cc8d4b0dc8fd3eddc51cc5b899a8f59f49bfef07540bba",
         "RacerLean" to "215d50f57d94e7c9872cd4c85b12924683d1e650b68392b31e76d2fc32b92dfb",
         "RacerRoad" to "398350b55eed1860e48d91f1ef9f30ce05e47807e307d8e7c66813f119b57dca",
-        "RacerShortcuts" to "2cb7f9ff7da459b953a8c5cecc0b6fd2dad4f7b71b58c21bc002ef7c6b80f2c3",
+        "RacerShortcuts" to "e2b994341f807e97427961a4371280cb2c8c89413677491e2f7527489b4959e7",
         "RacerChaser" to "9c117c1d8ad25ebd038d301adc29c90c47fc57e636c97ed5acb76ddb9d7995ca",
         "RacerCourse" to "211012f1a5e58c969627ff73c82c05a5f7a5d6fb840460419e77c494a033591b",
-        "RacerLand" to "63c260e0bc262d72435c2062aa08e90d907d2561273b1e00664e18ac9b402971",
+        "RacerLand" to "4bf01b80fe2327fe60a34bf3c141f35c54dc8e3df2218c1ea520112fff7cdd4b",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

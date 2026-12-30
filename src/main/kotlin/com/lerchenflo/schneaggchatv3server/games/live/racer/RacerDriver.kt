@@ -211,7 +211,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     fun goesOnFromSnapshot(place: Double, millis: Long): Boolean =
         snapshotAt?.let { millis - it <= SNAPSHOT_COUNTS_MS } == true && place >= snapshotPlace - 1
 
-    private val surelyInside = CAR_WIDTH * (rules.impact.deadlyFrom ?: 0.5)
+    private val surelyInside: Double get() = values.width * (rules.impact.deadlyFrom ?: 0.5)
     private val earlier = ArrayDeque<Pair<CarState, Long>>()
 
     /** Where the car last was after it had moved by [STUCK_METRES], and since when. It has stayed near there. */
@@ -340,14 +340,28 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                     passing.remove(vehicle.id)?.let { passed(vehicle, it, fastest) }
                     continue
                 }
-                val gap = gapTo(x, vehicle, at)
+                val gap = gapTo(x, vehicle, at, values.width)
                 passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
                 if (!isSpared && vehicle.comesTowards(from, at) && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
             }
         }
         fill(roadFillFor(next.isOnWrongSide(rules.lanes), fastest, rules.hasTraffic) * (millis - stateAt) / 1000.0)
         if (next.isDrifting && fastest >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
+        fillForWheelie(from, next, (millis - stateAt) / 1000.0)
         return null
+    }
+
+    /** How long the front wheel of a motorcycle has been up, in seconds. */
+    private var wheelieFor = 0.0
+
+    /**
+     * As the phone does while it drives: a wheelie fills the boost, for a while at most. Without this the server would refuse the boost of a rider.
+     * Keywords: wheelie, boost, fill, motorcycle, seconds
+     */
+    private fun fillForWheelie(from: CarState, next: CarState, seconds: Double) {
+        val before = wheelieFor
+        wheelieFor = if (values.isMotorcycle && (canWheelie(from, controls) || canWheelie(next, controls))) before + seconds else 0.0
+        if (wheelieFor > 0) fill(WHEELIE_FILL_HERE * (minOf(wheelieFor, LONGEST_WHEELIE) - before).coerceAtLeast(0.0))
     }
 
     /** The phone knows better how fast and how far aside it was, so a hit that is only just deadly is not. */
@@ -387,6 +401,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
         /** In meters, for two clocks that don't agree. */
         const val COUNTS_AT_ONCE = 0.5
+
+        /** As the phone's own, which the shared files keep to themselves: so much of the boost in a second of a wheelie. */
+        const val WHEELIE_FILL_HERE = 0.12
 
         /** The phone and the server don't count quite the same. */
         const val ENOUGH_BOOST = 0.8

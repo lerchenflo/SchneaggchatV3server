@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
+import com.lerchenflo.schneaggchatv3server.games.live.racer.FIRST_MOTORCYCLE
 import com.lerchenflo.schneaggchatv3server.games.live.racer.START_SPEED
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerBotLevel
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerChaser
@@ -80,14 +81,14 @@ class RacerBalanceTest {
         }
         val random = Random(seed)
         val match = RacerMatch(
-            context, List(CARS.size) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
+            context, List(FIRST_MOTORCYCLE) { ObjectId() } + person, emptyMap(), mode, finish = 5_000.0.takeIf { mode == RacerMode.FINISH },
             RacerFlow(density, random, isEndless = mode == RacerMode.LAST_DRIVER, rules = RaceRules(road = road, hasTraffic = density.hasTraffic)),
             RaceRules(impact = CrashImpact.NORMAL, road = road, hasTraffic = density.hasTraffic), random, now = { time }, level,
         )
         match.start()
         val startsAt = time + RacerMatch.LEAD_MS
         // The last one on the grid, anywhere else would be refused and the server would drive for this one
-        var place = -RacerMatch.ROW_LENGTH * (CARS.size / NORMAL_LANES)
+        var place = -RacerMatch.ROW_LENGTH * (FIRST_MOTORCYCLE / NORMAL_LANES)
         var number = 0
         val ticks = mutableListOf<Long>()
         while (end == null && time < startsAt + 620_000) {
@@ -113,7 +114,7 @@ class RacerBalanceTest {
 
     @Test
     fun `every car wins now and then, and most computer drivers arrive`() {
-        val names = listOf("sports", "hatch", "estate", "offroad", "pickup", "van", "tractor")
+        val names = listOf("sports", "hatch", "estate", "offroad", "pickup", "van", "tractor", "supermoto", "enduro")
         val wins = IntArray(CARS.size)
         var count = 0
         val outOf = HashMap<Pair<RacerMode, TrafficDensity>, Double>()
@@ -124,11 +125,12 @@ class RacerBalanceTest {
             ended.forEach { race -> here[race.modelOf.getValue(race.standings.minBy { it.place }.userId)]++ }
             here.forEachIndexed { model, won -> wins[model] += won }
             count += ended.size
-            fun of(model: Int) = ended.map { race -> race.standings.single { race.modelOf[it.userId] == model } }
+            // Seven drivers of nine vehicles, so not every race has each
+            fun of(model: Int) = ended.mapNotNull { race -> race.standings.singleOrNull { race.modelOf[it.userId] == model } }
             val cars = names.indices.joinToString { model ->
                 val all = of(model)
                 val times = all.mapNotNull { it.millis }.sorted()
-                "${names[model]} won ${here[model] * 100 / ended.size} % out ${all.count { it.isOut } * 100 / ended.size} % in ${times.getOrNull(times.size / 2)?.div(1000)} s"
+                "${names[model]} won ${here[model] * 100 / ended.size} % out ${all.count { it.isOut } * 100 / maxOf(1, all.size)} % in ${times.getOrNull(times.size / 2)?.div(1000)} s"
             }
             val out = ended.sumOf { race -> race.standings.count { it.isOut } } / (7.0 * ended.size)
             val early = ended.sumOf { race -> race.standings.count { it.isOut && it.metres < 1_000 } } / (7.0 * ended.size)

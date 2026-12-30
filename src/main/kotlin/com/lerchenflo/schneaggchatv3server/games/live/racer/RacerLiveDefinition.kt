@@ -73,7 +73,7 @@ class RacerLiveDefinition : LiveGameDefinition {
         val surface = RoadSurface.valueOf(settings.getValue("surface") as String)
         // A dirt track has no lanes the traffic could drive in
         val density = if (surface == RoadSurface.DIRT) TrafficDensity.NONE else TrafficDensity.valueOf(settings.getValue("traffic") as String)
-        val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road, hasDrift = settings.getValue("drift") as Boolean, hasTraffic = density.hasTraffic, hasRails = settings.getValue("rails") as Boolean)
+        val rules = RaceRules(lanes, CrashImpact.valueOf(settings.getValue("impact") as String), road, hasDrift = settings.getValue("drift") as Boolean, hasTraffic = density.hasTraffic, hasRails = settings.getValue("rails") as Boolean, surface = surface, hasLot = mode == RacerMode.FREE)
         return RacerMatch(
             context = context,
             driverIds = players.map { it.userId }.shuffled(random),
@@ -85,7 +85,6 @@ class RacerLiveDefinition : LiveGameDefinition {
             random = random,
             now = now,
             botLevel = RacerBotLevel.valueOf(settings.getValue("botLevel") as String),
-            surface = surface,
         )
     }
 }

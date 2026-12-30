@@ -38,7 +38,7 @@ class RacerBackOnRoadTest {
     }
 
     /** Two phones without a mind of their own, against a real match. */
-    private class Race(hasRails: Boolean = false, density: TrafficDensity = TrafficDensity.NONE, seed: Int = 1, val road: RacerRoad = RacerRoad(7_919L, RoadCurves.NONE, FINISH)) : LiveGameContext {
+    private class Race(hasRails: Boolean = false, hasLot: Boolean = false, density: TrafficDensity = TrafficDensity.NONE, seed: Int = 1, val road: RacerRoad = RacerRoad(7_919L, RoadCurves.NONE, FINISH)) : LiveGameContext {
         val stuck = ObjectId()
         val other = ObjectId()
         val corrections = mutableListOf<RacerFrame.Corrected>()
@@ -48,7 +48,7 @@ class RacerBackOnRoadTest {
         val rams = mutableListOf<RacerFrame.Ram>()
         var time = 1_000_000L
         val startsAt = time + RacerMatch.LEAD_MS
-        val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails)
+        val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails, hasLot = hasLot)
         val flow = RacerFlow(density, Random(seed), rules = rules)
         val match = RacerMatch(this, listOf(stuck, other), emptyMap(), RacerMode.FINISH, FINISH, flow, rules, Random(seed), now = { time })
         private val places = HashMap<ObjectId, CarState>()
@@ -157,6 +157,31 @@ class RacerBackOnRoadTest {
         race.hold(CarState(LAND - 0.5, 1_000.0, 0.0, 0.0), 1_000)
         assertTrue(rams.isNotEmpty())
         assertTrue(rams.all { abs(it.sideways) + abs(it.forward) > 0 })
+    }
+
+    @Test
+    fun `back on the parking lot and about on it, with rails and without`() {
+        for (hasRails in listOf(true, false)) {
+            val race = Race(hasRails = hasRails, hasLot = true)
+            race.driver().moveTo(CarState(OUTER, 0.0, 0.0, 0.0), 0)
+            val phone = RacerCar(race.driver().state, race.driver().values, 0, race.rules)
+            var (number, farthest, aside, epoch) = listOf(0.0, 0.0, 0.0, 0.0)
+            for (step in 1..600) {
+                race.time += 80
+                // Backwards onto the lot, out to the side on the way. In reverse the wheel turns the nose the other way round
+                val aim = if (phone.state.place > -60 || abs(phone.state.x) > 30) 0.0 else -0.5
+                phone.controls = Controls(steer = ((phone.state.turn - aim) * 2).coerceIn(-1.0, 1.0), hasBrake = true)
+                phone.advance(race.time - race.startsAt, emptyList())
+                val it = phone.state
+                farthest = minOf(farthest, it.place)
+                aside = maxOf(aside, abs(it.x))
+                race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":${(++number).toInt()},"epoch":${epoch.toInt()},"at":${race.time},"x":${it.x},"place":${it.place},"speed":${it.speed},"sideways":${it.sideways},"steer":0,"gas":false,"brake":true,"turn":${it.turn},"turnSpeed":${it.turnSpeed}}"""))
+                race.match.tick(race.time)
+                epoch = race.driver().epoch.toDouble()
+                assertEquals(emptyList(), race.errors, "$hasRails at step $step: ${it.place} ${it.x}")
+            }
+            assertTrue(farthest < -200 && aside > railX(NORMAL_LANES) + 3, "$hasRails: $farthest m behind, $aside m aside")
+        }
     }
 
     @Test
