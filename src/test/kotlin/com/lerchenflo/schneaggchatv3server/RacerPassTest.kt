@@ -36,15 +36,15 @@ class RacerPassTest {
     private fun pass(seed: Int, lanes: Int = 3, finish: Double? = FINISH) = RacerRoad(seed * 7_919L, RoadCurves.EXTREME, finish, lanes)
 
     @Test
-    fun `a pass has only hairpins, to the right and to the left in turn, and climbs all the way`() {
+    fun `a pass has hairpins, to the right and to the left in turn, and climbs all the way`() {
         for (lanes in 1..MOST_LANES) for (finish in listOf(3_000.0, 5_000.0, 8_000.0, null)) for (seed in 1..40) {
             val road = pass(seed, lanes, finish)
-            val end = finish ?: 40_000.0
-            assertTrue(road.hairpins.size >= end / 390, "$lanes lanes to $finish: ${road.hairpins.size}")
+            val end = finish ?: 120_000.0
+            assertTrue(road.hairpins.size >= end / 520, "$lanes lanes to $finish: ${road.hairpins.size}")
             assertTrue(road.hairpins.all { it.isSharp && it.radius > railX(lanes) && it.to <= end - 120 })
             road.hairpins.zipWithNext { one, next ->
                 assertEquals(-one.side, next.side)
-                assertTrue(next.from - one.to in 150.0..290.0, "${next.from - one.to}")
+                assertTrue(next.from - one.to in 150.0..390.0, "${next.from - one.to}")
             }
             assertEquals(0, road.detours.size)
             for (place in 200..(end.toInt() - 1) step 50) {
@@ -55,9 +55,9 @@ class RacerPassTest {
     }
 
     @Test
-    fun `every car gets around a hairpin slowly, and none at 100`() {
+    fun `every car gets around the narrowest hairpin slowly, and none at 100`() {
         for (lanes in 1..MOST_LANES) for ((model, values) in CARS.withIndex()) {
-            val most = paceFor(1.0 / pass(1, lanes).hairpins.first().radius, values) / KMH
+            val most = paceFor(1.0 / pass(1, lanes).hairpins.minOf { it.radius }, values) / KMH
             println("RACER pass, $lanes lanes, car $model: holds up to ${most.toInt()} km/h")
             // A motorcycle turns quicker than any car, so it may get around at 100
             assertTrue(most >= 30 && (most < 100 || model >= FIRST_MOTORCYCLE), "$lanes lanes, car $model: $most")

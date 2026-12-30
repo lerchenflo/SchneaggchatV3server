@@ -149,7 +149,7 @@ class RacerMatch(
         val number = fields.int("number")
         val epoch = fields.int("epoch")
         val at = fields.at()
-        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0, fields.drift())
+        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0, fields.drift(), fields.wheelie(driver))
         val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"), hasHandbrake = fields.has("handbrake") && fields.boolean("handbrake"))
         if (epoch != driver.epoch) {
             if (driver.toldEpoch != driver.epoch) correct(driver)
@@ -179,6 +179,13 @@ class RacerMatch(
         if (side !in -1..1) bad("drift must be -1, 0 or 1")
         return if (rules.hasDrift) side else 0
     }
+
+    /**
+     * How far the front wheel of a motorcycle is up, in radians. 0 when it is missing or impossible, and for every car.
+     * Keywords: wheelie, front wheel, motorcycle, read, field, angle
+     */
+    private fun FrameFields.wheelie(driver: RacerDriver): Double =
+        doubleOrNull("wheelie")?.takeIf { driver.values.isMotorcycle && it in 0.0..WHEELIE_FLIPS } ?: 0.0
 
     /**
      * Whether a car can have got from its last place to [next] by then: not too fast, not through a rail, in any direction.
@@ -225,7 +232,7 @@ class RacerMatch(
     private fun tellPlace(driver: RacerDriver) = driver.stateAt(millisNow()).let {
         driver.toldEpoch = driver.epoch
         val protectedUntil = driver.protectedUntil.takeIf { until -> until > millisNow() }?.let { until -> startsAt + until }
-        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, it.drift, protectedUntil))
+        context.send(driver.id, RacerFrame.Corrected(driver.epoch, now(), it.x, it.place, it.speed, it.turn, it.turnSpeed, it.drift, it.wheelie, protectedUntil))
     }
 
     // ── Back on the road ──
@@ -296,7 +303,7 @@ class RacerMatch(
         val isOwnPhoneDriving = driver.car == null
         val driven = RacerFrame.Driven(
             driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
-            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift,
+            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift, state.wheelie,
         )
         context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
     }

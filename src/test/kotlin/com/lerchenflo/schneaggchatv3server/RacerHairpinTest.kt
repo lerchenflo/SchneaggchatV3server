@@ -68,18 +68,25 @@ class RacerHairpinTest {
     }
 
     @Test
-    fun `hairpins alternate, are wide enough for the road, and nothing else bends it`() {
+    fun `hairpins alternate, are wide enough for the road, and the bends between them cancel each other out`() {
         for (lanes in 1..MOST_LANES) for (road in roads(lanes)) {
             val hairpins = road.hairpins
             assertTrue(hairpins.size >= 10, "${hairpins.size}")
             hairpins.zipWithNext { one, next ->
                 assertEquals(-one.side, next.side)
-                assertTrue(next.from - one.to in 150.0..290.0, "${next.from - one.to} m")
+                assertTrue(next.from - one.to in 150.0..390.0, "${next.from - one.to} m")
             }
             assertTrue(hairpins.all { it.isSharp && it.radius >= railX(lanes) + 8 })
             assertTrue(hairpins.first().from >= 300 && hairpins.last().to <= FINISH - 120)
             assertTrue(road.detours.isEmpty())
-            for (place in 0..FINISH.toInt()) if (hairpins.none { place.toDouble() in it.from..it.to }) assertEquals(0.0, road.bendAt(place.toDouble()))
+            var hasSmaller = false
+            hairpins.zipWithNext { one, next ->
+                val turns = (one.to.toInt() until next.from.toInt()).flatMap { place -> (0..9).map { road.bendAt(place + it * 0.1 + 0.05) * 0.1 } }
+                assertEquals(0.0, turns.sum(), 0.01)
+                assertTrue(turns.all { abs(it) < 0.1 / 40 }, "wider than any hairpin")
+                hasSmaller = hasSmaller || turns.any { it != 0.0 }
+            }
+            assertTrue(hasSmaller)
             for (bend in hairpins) assertEquals(165 * PI / 180, (0 until ((bend.to - bend.from) * 10).toInt()).sumOf { abs(road.bendAt(bend.from + it * 0.1 + 0.05)) * 0.1 }, 0.06)
         }
     }

@@ -25,6 +25,7 @@ sealed class RacerFrame(val t: String) {
         val turn: Double,
         val turnSpeed: Double,
         val drift: Int,
+        val wheelie: Double,
     ) : RacerFrame("driven")
 
     data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
@@ -56,7 +57,7 @@ sealed class RacerFrame(val t: String) {
     data class Boost(val userId: String, val at: Long, val until: Long) : RacerFrame("boost")
 
     /** [protectedUntil]: null when the car is not protected, or no longer. */
-    data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double, val turn: Double, val turnSpeed: Double, val drift: Int, val protectedUntil: Long?) : RacerFrame("corrected")
+    data class Corrected(val epoch: Int, val at: Long, val x: Double, val place: Double, val speed: Double, val turn: Double, val turnSpeed: Double, val drift: Int, val wheelie: Double, val protectedUntil: Long?) : RacerFrame("corrected")
 
     /** [endsAt] is sooner from the first one on. */
     data class Finished(val userId: String, val at: Long, val place: Int, val endsAt: Long) : RacerFrame("finished")
@@ -111,6 +112,7 @@ sealed class RacerFrame(val t: String) {
         val turn: Double,
         val turnSpeed: Double,
         val drift: Int,
+        val wheelie: Double,
     )
 
     data class Standing(

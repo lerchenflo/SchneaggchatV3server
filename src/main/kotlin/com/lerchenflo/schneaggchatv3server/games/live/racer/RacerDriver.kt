@@ -371,24 +371,12 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         }
         fill(roadFillFor(next.isOnWrongSide(rules.lanes), fastest, rules.hasTraffic) * (millis - stateAt) / 1000.0)
         if (next.isDrifting && fastest >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
-        fillForWheelie(from, next, (millis - stateAt) / 1000.0)
+        // As the phone does while it drives, or the server would refuse the boost of a rider
+        if (from.isInWheelie && next.isInWheelie) fill(WHEELIE_FILL * (millis - stateAt) / 1000.0)
         return null
     }
 
     private var lastOnLandAt: Long? = null
-
-    /** How long the front wheel of a motorcycle has been up, in seconds. */
-    private var wheelieFor = 0.0
-
-    /**
-     * As the phone does while it drives: a wheelie fills the boost, for a while at most. Without this the server would refuse the boost of a rider.
-     * Keywords: wheelie, boost, fill, motorcycle, seconds
-     */
-    private fun fillForWheelie(from: CarState, next: CarState, seconds: Double) {
-        val before = wheelieFor
-        wheelieFor = if (values.isMotorcycle && (canWheelie(from, controls) || canWheelie(next, controls))) before + seconds else 0.0
-        if (wheelieFor > 0) fill(WHEELIE_FILL * (minOf(wheelieFor, LONGEST_WHEELIE) - before).coerceAtLeast(0.0))
-    }
 
     /** The phone knows better how fast and how far aside it was, so a hit that is only just deadly is not. */
     private fun sureStrength(state: CarState, vehicle: Vehicle, millis: Long): Double {
@@ -417,7 +405,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
-            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = it.drift,
+            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = it.drift, wheelie = it.wheelie,
         )
     }
 

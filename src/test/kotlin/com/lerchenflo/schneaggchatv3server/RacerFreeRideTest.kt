@@ -46,18 +46,36 @@ class RacerFreeRideTest {
     private fun ids(players: JsonNode) = players.toList().map { it.get("userId").stringValue() }
 
     @Test
-    fun `a wheelie fills the boost of a motorcycle on the server too, but not without end`() {
-        for ((model, fill) in listOf(FIRST_MOTORCYCLE to 0.3, 0 to 0.0)) {
+    fun `a wheelie fills the boost on the server too, as long as the front wheel is up far enough`() {
+        for ((wheelie, fill) in listOf(0.8 to 0.12 * 4.9, 0.2 to 0.0)) {
             val driver = RacerDriver(ObjectId(), CarState(laneX(0), 0.0, 5.0, 0.0), RaceRules())
-            driver.model = model
-            driver.controls = Controls(hasGas = true)
             for (step in 1..50) {
-                val next = CarState(laneX(0), step * 0.6, 6.0, 0.0)
+                val next = CarState(laneX(0), step * 0.6, 6.0, 0.0, wheelie = wheelie)
                 driver.follow(next, step * 100L, emptyList())
                 driver.moveTo(next, step * 100L)
             }
-            assertEquals(fill, driver.boostFill, 0.001, "model $model")
+            assertEquals(fill, driver.boostFill, 0.001, "$wheelie")
         }
+    }
+
+    @Test
+    fun `the others see the wheelie of a motorcycle, a car has none and an impossible one counts as none`() {
+        ride()
+        ben.join()
+        world.pass(200)
+        var (number, place) = 0 to ben.games("snapshot").last().get("drivers").toList().first { it.get("userId").stringValue() == anna.hex }.get("place").doubleValue()
+        fun told(model: Int, wheelie: Double): Double {
+            assertNull(anna.game("""{"t":"car","model":$model,"paint":0}"""))
+            world.pass(100)
+            place += 0.5
+            val x = anna.games("start").single().get("drivers").first().get("x").doubleValue()
+            assertNull(anna.game("""{"t":"drive","number":${++number},"epoch":0,"at":${world.time},"x":$x,"place":$place,"speed":5,"sideways":0,"steer":0,"gas":true,"brake":false,"wheelie":$wheelie}"""))
+            return ben.games("driven").last { it.get("userId").stringValue() == anna.hex }.get("wheelie").doubleValue()
+        }
+        assertEquals(0.7, told(FIRST_MOTORCYCLE, 0.7))
+        assertEquals(0.0, told(FIRST_MOTORCYCLE, 9.0))
+        assertEquals(0.0, told(FIRST_MOTORCYCLE, -0.1))
+        assertEquals(0.0, told(0, 0.7))
     }
 
     @Test
