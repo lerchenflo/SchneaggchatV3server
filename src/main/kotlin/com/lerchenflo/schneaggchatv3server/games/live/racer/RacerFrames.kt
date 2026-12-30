@@ -3,8 +3,8 @@ package com.lerchenflo.schneaggchatv3server.games.live.racer
 /** Payloads of the `game` frames (docs/live-racer-frames.md). Times are server time, only those in a [Vehicle] count from the start. */
 sealed class RacerFrame(val t: String) {
 
-    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest. [chaser]: only for LAST_DRIVER. [drift]: drifting is allowed. */
-    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long, val chaser: RacerChaser?, val drift: Boolean) : RacerFrame("start")
+    /** [road] and [curves] make the same [RacerRoad] on every phone. [endsAt]: at the latest. [chaser]: only for LAST_DRIVER. [drift]: drifting is allowed. [hasTraffic]: false for a race without other vehicles. */
+    data class Start(val startsAt: Long, val mode: RacerMode, val finish: Double?, val lanes: Int, val impact: CrashImpact, val drivers: List<Driver>, val vehicles: List<Vehicle>, val road: Long, val curves: RoadCurves, val endsAt: Long, val chaser: RacerChaser?, val drift: Boolean, val hasTraffic: Boolean) : RacerFrame("start")
 
     data class Traffic(val vehicles: List<Vehicle>) : RacerFrame("traffic")
 
@@ -79,6 +79,7 @@ sealed class RacerFrame(val t: String) {
         val road: Long, val curves: RoadCurves,
         val endsAt: Long, val chaser: RacerChaser?,
         val drift: Boolean,
+        val hasTraffic: Boolean,
     ) : RacerFrame("snapshot")
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RacerFrame("matchEnd")

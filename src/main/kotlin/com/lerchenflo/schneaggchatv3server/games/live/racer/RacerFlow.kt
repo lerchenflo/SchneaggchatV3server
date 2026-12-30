@@ -11,12 +11,16 @@ import kotlin.random.Random
 /**
  * The names are values of a lobby setting. [gap]: meters between two vehicles of a lane at the start, on average.
  * [jamEvery]: meters from one traffic jam to the next, null for none. [mostEmpty]: so long the own side may be empty where vehicles come up.
+ * NONE: a road without other vehicles, only the wreck of a destroyed driver lies on it.
  */
 enum class TrafficDensity(val gap: Double, val jamEvery: Double?, val mostEmpty: Double) {
+    NONE(Double.POSITIVE_INFINITY, null, Double.POSITIVE_INFINITY),
     LIGHT(150.0, null, 200.0),
     NORMAL(90.0, 5_000.0, 110.0),
     DENSE(45.0, 2_500.0, 110.0),
-    RUSH_HOUR(32.0, 1_500.0, 110.0),
+    RUSH_HOUR(32.0, 1_500.0, 110.0);
+
+    val hasTraffic: Boolean get() = this != NONE
 }
 
 /**
@@ -50,7 +54,8 @@ class RacerFlow(
         }
     }
 
-    private val rows = listOf(false, true).flatMap { side -> (0 until lanes).map { Row(side, it) } }
+    /** None without traffic, so nobody ever comes. */
+    private val rows = if (density.hasTraffic) listOf(false, true).flatMap { side -> (0 until lanes).map { Row(side, it) } } else emptyList()
     private val all = LinkedHashMap<Int, Vehicle>()
 
     /** By vehicle and by who flashed. */
@@ -107,6 +112,7 @@ class RacerFlow(
 
     /** The road before the start. */
     fun fill() {
+        if (!density.hasTraffic) return
         for (row in rows) {
             var place = if (row.isOncoming) FIRST_ONCOMING else FIRST_OWN
             while (true) {
@@ -400,6 +406,7 @@ class RacerFlow(
     }
 
     private fun comeAccident(place: Double, millis: Long): List<Vehicle> {
+        if (!density.hasTraffic) return emptyList()
         val accident = accidents.comeUp(place) { isFreeForAccident(place, millis) } ?: return emptyList()
         return accident.cars.map { car ->
             val x = car.x.rounded()

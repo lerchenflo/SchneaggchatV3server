@@ -45,7 +45,7 @@ data class CarState(val x: Double, val place: Double, val speed: Double, val sid
     /** False: beyond the rail, on a shortcut. */
     fun isOnRoad(lanes: Int): Boolean = abs(x) <= railX(lanes)
 
-    /** The boost fills there. */
+    /** With traffic the boost fills there, see [roadFillFor]. */
     fun isOnWrongSide(lanes: Int): Boolean = x < 0 && isOnRoad(lanes)
 
     /**
@@ -89,10 +89,12 @@ class DriveEvents {
 }
 
 /**
- * The same for everybody in a race: the [road] with its [shortcuts], the [lanes] for each direction, how much a crash costs and whether there is a handbrake to
- * drift with. A [RacerCar] drives by them.
+ * The same for everybody in a race: the [road] with its [shortcuts], the [lanes] for each direction, how much a crash costs, whether there is a handbrake to
+ * drift with and whether there is any traffic. A [RacerCar] drives by them.
  */
-data class RaceRules(val lanes: Int = NORMAL_LANES, val impact: CrashImpact = CrashImpact.HARD, val road: RacerRoad = STRAIGHT_ROAD, val hasDrift: Boolean = true) {
+data class RaceRules(
+    val lanes: Int = NORMAL_LANES, val impact: CrashImpact = CrashImpact.HARD, val road: RacerRoad = STRAIGHT_ROAD, val hasDrift: Boolean = true, val hasTraffic: Boolean = true,
+) {
     val shortcuts = RacerShortcuts(road, lanes)
 }
 
@@ -239,7 +241,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         val isForced = isForcedLoose(seconds)
         if (side != 0) startDrift(side) else if (isForced) startDrift(sign(controls.steer).toInt())
         if (state.isDrifting) drift(seconds) else drive(seconds)
-        if (state.isOnWrongSide(rules.lanes) && state.speed >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * seconds)
+        fill(roadFillFor(state.isOnWrongSide(rules.lanes), state.speed, rules.hasTraffic) * seconds)
         goOn(seconds)
     }
 
@@ -252,7 +254,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
         turnAtOnce(seconds)
         val slope = rules.shortcuts.slopeAt(state.place, state.x) * cos(state.turn)
         val forward = forwardAfter(state.forward, seconds, controls.takeUnless { isSpinning(time) } ?: controls.copy(hasGas = false), isBoosting(time), values, power, slope)
-        val isPushed = time < driftPushUntil && forward > 0 && !controls.hasBrake
+        val isPushed = time < driftPushUntil && forward > 0 && controls.hasGas && !controls.hasBrake
         val pushed = if (isPushed) minOf(forward + DRIFT_PUSH_FORCE * seconds, maxOf(forward, values.topSpeed * power)) else forward
         state = state.moving(pushed, asideAfter(state.aside, seconds))
     }
@@ -284,7 +286,7 @@ class RacerCar(start: CarState, private val values: CarValues, startAt: Long = 0
      */
     private fun drift(seconds: Double) {
         val mostSpeed = if (isBoosting(time)) values.boostSpeed else values.topSpeed * power
-        state = state.driftedOn(controls, wheel(), rules.shortcuts.gripAt(state.place, state.x), mostSpeed, seconds)
+        state = state.driftedOn(controls, wheel(), rules.shortcuts.gripAt(state.place, state.x), mostSpeed, values, seconds)
         driftedFor += seconds
         if (state.speed >= DRIFT_FILL_FROM) fill(DRIFT_FILL * seconds)
         if (!state.isDrifting && driftedFor >= DRIFT_PUSH_AFTER) driftPushUntil = time + DRIFT_PUSH_MS

@@ -225,7 +225,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     }
 
     /**
-     * What happened on the way to [next], from what the phone tells: close passes and drifting for the boost, and an oncoming vehicle it drove
+     * What happened on the way to [next], from what the phone tells: close passes, the road and drifting for the boost, and an oncoming vehicle it drove
      * through. Between two reports the car went straight.
      * Keywords: follow, way, report, close pass, drift, boost, fill, head-on
      */
@@ -250,7 +250,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                 if (!isSpared && vehicle.comesTowards(from, at) && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
             }
         }
-        if (next.isOnWrongSide(rules.lanes) && fastest >= CLOSE_PASS_SPEED) fill(WRONG_SIDE_FILL * (millis - stateAt) / 1000.0)
+        fill(roadFillFor(next.isOnWrongSide(rules.lanes), fastest, rules.hasTraffic) * (millis - stateAt) / 1000.0)
         if (next.isDrifting && fastest >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
         return null
     }
