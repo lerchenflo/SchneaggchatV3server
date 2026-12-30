@@ -54,7 +54,6 @@ class RacerMatch(
     /** Model and paint of those whose car was taken away in a free ride: they get it back when they return. */
     private val parked = HashMap<ObjectId, Pair<Int, Int>>()
     private val course by lazy(LazyThreadSafetyMode.NONE) { RacerCourse(rules.road, rules.shortcuts.all) }
-    private val land by lazy(LazyThreadSafetyMode.NONE) { RacerLand(rules.road, rules.shortcuts.all, railX(rules.lanes), rules.hasLot) }
     private val bots = HashMap<ObjectId, RacerBot>()
     private val chaser = if (mode == RacerMode.LAST_DRIVER) RacerChaser.on(rules.road, rules.hasTraffic) else null
     private val hunts = RacerHunts(random, context::isBot, rules.lanes)
@@ -329,7 +328,7 @@ class RacerMatch(
 
     private fun reportObstacle(driver: RacerDriver, kind: HitKind, id: Int, at: Long) {
         val state = driver.stateAt(at)
-        val obstacles = if (driver.isOnLand(state)) treesNear(state, course, land) else rules.shortcuts.at(state.place)?.obstacles.orEmpty()
+        val obstacles = if (driver.isOnLand(state)) treesNear(state, course, rules.land) else rules.shortcuts.at(state.place)?.obstacles.orEmpty()
         // A phone tells a house as a tree
         val obstacle = obstacles.find { it.id == id && (it.kind.name == kind.name || it.kind == ObstacleKind.HOUSE && kind == HitKind.TREE) } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&

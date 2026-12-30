@@ -16,13 +16,13 @@ class RacerSharedFilesTest {
         "RacerCars" to "ce1f5475a9876568a109df44c31353b495f784b2dc998c0174d84131615123f3",
         "RacerTraffic" to "2d148acf5b5bf99bce6dd82419a05b7e41d87553f59752b71d38943ac1ebe518",
         "RacerHits" to "c1bb79a4ff38c681fd288777158526fdddf3ebfc13eeb200026d7273a3d1833b",
-        "RacerCar" to "2b9488885a9b4c68b66f440a4b89570b8006f759b006d8816865b4d772d1b9fc",
+        "RacerCar" to "532f2e732f7f59ae6a0c1a4b0f1833faead3b185ab8bb38a0beaeb4a1ffcdba0",
         "RacerLean" to "5013ec2dc7166fa73d72f1a142e813226302dae58535c1334827f667b72ac093",
-        "RacerRoad" to "4d16af5ba9eecb10fe2f813aa1a86cf88d135a0b6918c502ec4e1eaacafd878d",
+        "RacerRoad" to "d510de1b4521f0f92ff2e3733b493684d76e7dd90087c3bd95deca11625ead09",
         "RacerShortcuts" to "6b909eade9b52cfa56ed50d13ad00775a81bc9dd4e5c3375a1f394a99511629d",
         "RacerChaser" to "9c117c1d8ad25ebd038d301adc29c90c47fc57e636c97ed5acb76ddb9d7995ca",
         "RacerCourse" to "5c837363d9fc801ff4800aadebd3f85c8f2e57979318c2c9d35c52337b33f554",
-        "RacerLand" to "ea08fe83f905120f9e2f716c15b5fbc946fe77e88a383fd3b244212089c01409",
+        "RacerLand" to "bcac8a05b2209913fc3ea92e5a22759faba46d076fc389c88359e20a6098c662",
     )
 
     /** SHA-256 of the lines without the package, which is the only difference between the two sides. */

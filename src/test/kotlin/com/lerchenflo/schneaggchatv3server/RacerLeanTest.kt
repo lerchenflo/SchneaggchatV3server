@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CAR_WIDTH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.CarValues
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.LeaningCar
@@ -134,7 +135,14 @@ class RacerLeanTest {
         assertEquals(0.0, lean(car(3.0, 1.0, 8.0), car(4.5, 0.0, place = estate.length + 0.1)), 1e-9, "not level")
     }
 
-    private class Lean(val seconds: Double, val turns: Int, val moved: Double, val deepest: Double, val hits: Int, val rams: Int)
+    /** As the app does it for the own car, see limited in its PlayerContacts: nobody steers right through a car beside them, that one is to the [side]. */
+    private fun limited(car: CarState, other: CarState, side: Double, controls: Controls, values: CarValues): Controls {
+        if (car.isDrifting || car.isSliding || car.forward <= 0) return controls
+        val most = wheelFor(car, other.sideways + side * 2.0, bend = 0.0, values)
+        return controls.copy(steer = if (side > 0) minOf(controls.steer, most) else maxOf(controls.steer, most))
+    }
+
+    private class Lean(val seconds: Double, val turns: Int, val moved: Double, val deepest: Double, val deepestLater: Double, val hits: Int, val rams: Int)
 
     /**
      * Somebody whose phone does its own part drives beside a computer driver, steers into it with [steer] for some seconds, and tells it like a phone.
@@ -183,6 +191,7 @@ class RacerLeanTest {
         var isTouching = false
         var firstX = 0.0
         var deepest = 0.0
+        var deepestLater = 0.0
         while (time < startsAt + 9_000 && hits == 0) {
             time += 50
             val millis = time - startsAt
@@ -190,6 +199,7 @@ class RacerLeanTest {
             // Somebody silent rolls on alone, and falls back a bit until the server drives
             val isLevel = abs(now.place - car.state.place - car.state.speed * 0.05) < 1.5 && (told != null || !isSilent)
             car.controls = Controls(wheelFor(car.state, sidewaysFor(if (isLevel) side * steer else 0.0, car.state.speed, values), bend = 0.0, values))
+            if (isTouching) car.controls = limited(car.state, now, side, car.controls, values)
             car.advance(millis, emptyList())
             // It wants to be level with the other one
             car.pushed(0.0, now.speed - car.state.speed + (now.place - car.state.place) * 2)
@@ -198,6 +208,8 @@ class RacerLeanTest {
             if (isTouching) {
                 val (own, other) = LeaningCar(car.state, values) to LeaningCar(now, otherValues)
                 car.pushed(leanOnEachOther(listOf(own, other), listOf(own to other), 0.05).getValue(own), 0.0)
+                val closing = side * (car.state.sideways - now.sideways) + 1.0
+                if (gap < -0.6 && closing > 0) car.pushed(-side * closing, 0.0)
             }
             if (millis % 100 == 0L) {
                 val state = car.state
@@ -212,10 +224,12 @@ class RacerLeanTest {
             // The first moment is the ram
             if (firstAt == 0L || time < firstAt + 400) continue
             deepest = maxOf(deepest, inside)
+            // Until then the other one still gives way to the first ram, and stops doing so all at once
+            if (time >= firstAt + 1_000) deepestLater = maxOf(deepestLater, inside)
             told?.takeIf { it.at == time }?.let { sideways += it.sideways }
             if (time >= firstAt + 3_000) break
         }
-        return Lean((time - firstAt) / 1000.0, turnsIn(sideways), abs((told?.x ?: 0.0) - firstX), deepest, hits, rams)
+        return Lean((time - firstAt) / 1000.0, turnsIn(sideways), abs((told?.x ?: 0.0) - firstX), deepest, deepestLater, hits, rams)
     }
 
     /** How often the sideways speed turns around, by more than 0.7 m/s. */
@@ -233,13 +247,17 @@ class RacerLeanTest {
 
     @Test
     fun `a computer driver and a silent one give way evenly to whoever leans on them`() {
+        val wrong = mutableListOf<String>()
         for (isSilent in listOf(false, true)) for (steer in listOf(0.4, 1.0)) {
             val all = (1..60).map { leanOnSomebody(it, steer, isSilent) }.filter { it.seconds in 1.5..4.0 }
             val turns = all.sumOf { it.turns } / all.sumOf { it.seconds - 0.4 }
-            println("RACER leaning ${if (isSilent) "on a silent one" else "on a computer driver"} steer $steer: ${all.size} times, %.2f turns a second, moved %.1f m, deepest %.2f m on average, ${all.sumOf { it.hits }} hits, ${all.sumOf { it.rams }} rams count".format(turns, all.map { it.moved }.average(), all.map { it.deepest }.average()))
+            println("RACER leaning ${if (isSilent) "on a silent one" else "on a computer driver"} steer $steer: ${all.size} times, %.2f turns a second, moved %.1f m, deepest %.2f m on average and %.2f m at most, %.2f m after the first second, ${all.sumOf { it.hits }} hits, ${all.sumOf { it.rams }} rams count".format(turns, all.map { it.moved }.average(), all.map { it.deepest }.average(), all.maxOf { it.deepest }, all.map { it.deepestLater }.average()))
             assertTrue(all.size > 15, "${all.size}")
             // More than 3 when it only got a push now and then. What is left is the computer driver itself, that changes the lane or pushes back
-            assertTrue(turns < 1.2, "silent $isSilent, $steer: $turns turns a second")
+            if (turns >= 1.2) wrong += "silent $isSilent, $steer: $turns turns a second"
+            // The app stops the own car before it is far inside of the other one, and nobody gets through
+            if (all.map { it.deepestLater }.average() >= 0.8 || all.any { it.deepest >= 1.5 }) wrong += "silent $isSilent, $steer: ${all.map { it.deepestLater }.average()} m inside, ${all.maxOf { it.deepest }} m at most"
         }
+        assertTrue(wrong.isEmpty(), "$wrong")
     }
 }

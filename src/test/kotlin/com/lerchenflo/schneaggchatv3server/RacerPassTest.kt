@@ -36,7 +36,7 @@ class RacerPassTest {
     private fun pass(seed: Int, lanes: Int = 3, finish: Double? = FINISH) = RacerRoad(seed * 7_919L, RoadCurves.EXTREME, finish, lanes)
 
     @Test
-    fun `a pass has hairpins, to the right and to the left in turn, and climbs all the way`() {
+    fun `a pass has hairpins, to the right and to the left in turn, and goes up and down`() {
         for (lanes in 1..MOST_LANES) for (finish in listOf(3_000.0, 5_000.0, 8_000.0, null)) for (seed in 1..40) {
             val road = pass(seed, lanes, finish)
             val end = finish ?: 120_000.0
@@ -49,8 +49,13 @@ class RacerPassTest {
             assertEquals(0, road.detours.size)
             for (place in 200..(end.toInt() - 1) step 50) {
                 val isBesideWay = road.passWays.any { place > it.from - 40 && place < it.to + 40 }
-                assertTrue(road.slopeAt(place.toDouble()) in (if (isBesideWay) 0.045 else 0.13) - 1e-9..0.13 + 1e-9, "$place")
+                // On a top and in a valley it goes over from the one to the other, always in a hairpin
+                val isInHairpin = road.hairpins.any { place.toDouble() in it.from..it.to }
+                val steep = abs(road.slopeAt(place.toDouble()))
+                assertTrue(steep <= 0.13 + 1e-9 && (isInHairpin || steep >= (if (isBesideWay) 0.045 else 0.13) - 1e-9), "$place: $steep")
             }
+            val slopes = (200..(end.toInt() - 1) step 50).map { road.slopeAt(it.toDouble()) }
+            if (end >= 5_000) assertTrue(slopes.any { it > 0.04 } && slopes.any { it < -0.04 }, "$lanes lanes to $finish, seed $seed")
         }
     }
 

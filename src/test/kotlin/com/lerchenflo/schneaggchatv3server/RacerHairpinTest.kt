@@ -92,17 +92,18 @@ class RacerHairpinTest {
     }
 
     @Test
-    fun `it climbs steadily, and the slope is that of the height`() {
+    fun `it goes up and down steadily, and the slope is that of the height`() {
         val road = roads(3).first()
         for (place in 0..5_400) {
             assertEquals(road.slopeAt(place + 0.5), road.heightAt(place + 1.0) - road.heightAt(place.toDouble()), 1e-3, "$place")
-            if (place >= 160) assertTrue(road.slopeAt(place.toDouble()) in 0.045 - 1e-9..0.13 + 1e-9)
+            assertTrue(abs(road.slopeAt(place.toDouble())) <= 0.13 + 1e-9)
         }
-        assertTrue(road.heightAt(FINISH) > 400)
+        val top = (0..5_000).maxOf { road.heightAt(it.toDouble()) }
+        assertTrue(top > 100 && road.heightAt(FINISH) < top - 20, "$top, then ${road.heightAt(FINISH)}")
     }
 
     @Test
-    fun `the legs never cross, and wherever one is near another it is clearly above it`() {
+    fun `the legs never cross, and wherever one is near another on the same slope it is clearly above or below it`() {
         for (lanes in 1..MOST_LANES) for (road in roads(lanes).take(12)) {
             val points = middleOf(road, FINISH)
             for ((index, one) in points.withIndex()) for (other in index + 1 until points.size) {
@@ -110,7 +111,9 @@ class RacerHairpinTest {
                 if (upper.place - one.place < 80) continue
                 val apart = hypot(upper.x - one.x, upper.y - one.y)
                 assertTrue(apart > 2 * railX(lanes) + 2, "$lanes lanes: $apart m from ${one.place} to ${upper.place}")
-                if (apart < 60) assertTrue(upper.height - one.height > 3.5, "$lanes lanes: ${upper.height - one.height} m above ${one.place} at ${upper.place}")
+                // Around a top and through a valley both are at about the same height
+                val isOnOneSlope = road.slopeAt(one.place) * road.slopeAt(upper.place) > 0.045 * 0.045
+                if (apart < 60 && isOnOneSlope) assertTrue(abs(upper.height - one.height) > 3.5, "$lanes lanes: ${upper.height - one.height} m above ${one.place} at ${upper.place}")
             }
         }
     }
