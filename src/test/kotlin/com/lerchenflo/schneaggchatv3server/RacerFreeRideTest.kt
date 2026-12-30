@@ -11,6 +11,9 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerDriver
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Trick
+import com.lerchenflo.schneaggchatv3server.games.live.racer.TRICK_FILL
+import com.lerchenflo.schneaggchatv3server.games.live.racer.TRICK_MS
 import kotlin.math.abs
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import org.bson.types.ObjectId
@@ -56,6 +59,49 @@ class RacerFreeRideTest {
             }
             assertEquals(fill, driver.boostFill, 0.001, "$wheelie")
         }
+    }
+
+    @Test
+    fun `a trick fills the boost on the server too, only in the air`() {
+        fun fillAfter(air: Double, trickMillis: Long, every: Long, hasRails: Boolean = false): Double {
+            val driver = RacerDriver(ObjectId(), CarState(laneX(0), 0.0, 5.0, 0.0), RaceRules(hasRails = hasRails)).apply { model = FIRST_MOTORCYCLE }
+            for (millis in every..4_000 step every) {
+                val isFlying = millis <= trickMillis + every
+                val next = CarState(laneX(0), millis * 0.006, 6.0, 0.0, trick = if (millis <= trickMillis) Trick.SPIN_LEFT else Trick.NONE)
+                driver.flyAt(if (isFlying) air else 0.0, millis)
+                driver.follow(next, millis, emptyList())
+                driver.moveTo(next, millis)
+            }
+            return driver.boostFill
+        }
+        val whole = TRICK_FILL * TRICK_MS / 1000
+        // Never less than the phone counts, and hardly more
+        assertTrue(fillAfter(air = 2.0, TRICK_MS, every = 80) in whole..whole + 0.05, "${fillAfter(air = 2.0, TRICK_MS, every = 80)}")
+        assertTrue(fillAfter(air = 2.0, 3 * TRICK_MS, every = 80) in 3 * whole..3 * whole + 0.05, "three in a row")
+        assertEquals(0.0, fillAfter(air = 0.0, TRICK_MS, every = 80), "on the ground")
+        assertEquals(0.0, fillAfter(air = 2.0, TRICK_MS, every = 80, hasRails = true), "with rails")
+        // Two reports 2 s apart, both in the middle of a trick
+        assertEquals(2 * whole, fillAfter(air = 2.0, 2_000, every = 2_000), 1e-9, "a stall")
+    }
+
+    @Test
+    fun `the others see the trick of a motorcycle, a car does none and an unknown one counts as none`() {
+        ride()
+        ben.join()
+        world.pass(200)
+        var (number, place) = 0 to ben.games("snapshot").last().get("drivers").toList().first { it.get("userId").stringValue() == anna.hex }.get("place").doubleValue()
+        fun told(model: Int, trick: String): Int {
+            assertNull(anna.game("""{"t":"car","model":$model,"paint":0}"""))
+            // Only 5 changes of the car count in a second
+            world.pass(250)
+            place += 0.5
+            val x = anna.games("start").single().get("drivers").first().get("x").doubleValue()
+            assertNull(anna.game("""{"t":"drive","number":${++number},"epoch":0,"at":${world.time},"x":$x,"place":$place,"speed":5,"sideways":0,"steer":0,"gas":true,"brake":false,"air":1.5$trick}"""))
+            return ben.games("driven").last { it.get("userId").stringValue() == anna.hex }.get("trick").intValue()
+        }
+        for (trick in Trick.entries) assertEquals(trick.ordinal, told(FIRST_MOTORCYCLE, ""","trick":${trick.ordinal}"""))
+        for (trick in listOf(""","trick":99""", ""","trick":-1""", "")) assertEquals(0, told(FIRST_MOTORCYCLE, trick), trick)
+        assertEquals(0, told(0, ""","trick":1"""))
     }
 
     @Test

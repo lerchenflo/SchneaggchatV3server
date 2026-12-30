@@ -11,6 +11,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.BotSeat
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
+import com.lerchenflo.schneaggchatv3server.games.live.racer.FIRST_MOTORCYCLE
 import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerDriver
@@ -126,6 +127,29 @@ class RacerBackOnRoadTest {
                 assertEquals(emptyList(), race.errors, "$curves $seed $side at step $step: $it.place $it.x")
             }
             assertTrue(farthest > railX(NORMAL_LANES) + 20, "$curves $seed $side got only $farthest m aside")
+        }
+    }
+
+    @Test
+    fun `a rider who falls off after a trick stops at once out of 120 kmh, and is not corrected`() {
+        for (x in listOf(OUTER, LAND)) {
+            val race = Race()
+            race.driver().model = FIRST_MOTORCYCLE
+            race.hold(CarState(x, 1_000.0, 120 / 3.6, 0.0), 1_000, speed = 120 / 3.6)
+            var (number, place) = 0 to race.driver().state.place
+            fun tell(speed: Double, air: Double, trick: Int) {
+                race.time += 80
+                place += speed * 0.08
+                race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":0,"at":${race.time},"x":$x,"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":true,"brake":false,"air":$air,"trick":$trick}"""))
+                race.match.tick(race.time)
+            }
+            repeat(5) { tell(120 / 3.6, air = 2.0, trick = 1) }
+            assertEquals(1, race.drivenToOthers.last().trick, "$x")
+            repeat(20) { tell(0.0, air = 0.0, trick = 0) }
+            assertEquals(listOf(0.0, 0.0), race.drivenToOthers.last().let { listOf(it.speed, it.air) }, "$x")
+            for (step in 1..20) tell(step * 0.8, air = 0.0, trick = 0)
+            assertEquals(emptyList(), race.errors, "$x")
+            assertEquals(emptyList(), race.corrections, "$x")
         }
     }
 

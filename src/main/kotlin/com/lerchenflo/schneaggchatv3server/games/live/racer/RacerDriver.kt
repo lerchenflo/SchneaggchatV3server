@@ -391,7 +391,22 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         if (next.isDrifting && fastest >= DRIFT_FILL_FROM) fill(DRIFT_FILL * (millis - stateAt) / 1000.0)
         // As the phone does while it drives, or the server would refuse the boost of a rider
         if (from.isInWheelie && next.isInWheelie) fill(WHEELIE_FILL * (millis - stateAt) / 1000.0)
+        fillByTrick(next, millis - stateAt)
         return null
+    }
+
+    /** Whether the car was in the air at the last report. */
+    private var wasInAir = false
+
+    /**
+     * The boost for a trick on the way to [next], [millis] after the last report. A trick may begin and end between two reports: in doubt for the driver. After a
+     * stall only as much as one trick is worth. Several in a row look like one long one, so there is no limit for all of them together but the flight itself.
+     * Keywords: trick, boost, fill, air, motorcycle, jump
+     */
+    private fun fillByTrick(next: CarState, millis: Long) {
+        val isInAir = air > 0 || rules.shortcuts.isInAir(next.place, next.x)
+        if (wasInAir && state.trick != Trick.NONE || isInAir && next.trick != Trick.NONE) fill(TRICK_FILL * minOf(millis, TRICK_MS) / 1000.0)
+        wasInAir = isInAir
     }
 
     private var lastOnLandAt: Long? = null

@@ -148,7 +148,7 @@ class RacerMatch(
         val number = fields.int("number")
         val epoch = fields.int("epoch")
         val at = fields.at()
-        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0, fields.drift(), fields.wheelie(driver))
+        val next = CarState(fields.double("x"), fields.double("place"), fields.double("speed"), fields.double("sideways"), fields.doubleOrNull("turn") ?: 0.0, fields.doubleOrNull("turnSpeed") ?: 0.0, fields.drift(), fields.wheelie(driver), fields.trick(driver))
         val controls = Controls(fields.double("steer").coerceIn(-1.0, 1.0), fields.boolean("gas"), fields.boolean("brake"), hasHandbrake = fields.has("handbrake") && fields.boolean("handbrake"))
         if (epoch != driver.epoch) {
             if (driver.toldEpoch != driver.epoch) correct(driver)
@@ -186,6 +186,13 @@ class RacerMatch(
      */
     private fun FrameFields.wheelie(driver: RacerDriver): Double =
         doubleOrNull("wheelie")?.takeIf { driver.values.isMotorcycle && it in 0.0..WHEELIE_FLIPS } ?: 0.0
+
+    /**
+     * What the rider does in the air, none when it is missing, unknown, or no motorcycle.
+     * Keywords: trick, flip, spin, motorcycle, read, field, number
+     */
+    private fun FrameFields.trick(driver: RacerDriver): Trick =
+        (if (driver.values.isMotorcycle && has("trick")) Trick.entries.getOrNull(int("trick")) else null) ?: Trick.NONE
 
     /**
      * Whether a car can have got from its last place to [next] by then: not too fast, not through a rail, in any direction.
@@ -303,7 +310,7 @@ class RacerMatch(
         val isOwnPhoneDriving = driver.car == null
         val driven = RacerFrame.Driven(
             driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
-            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift, state.wheelie, driver.air,
+            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift, state.wheelie, driver.air, state.trick.ordinal,
         )
         context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
     }

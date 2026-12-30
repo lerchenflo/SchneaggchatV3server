@@ -28,6 +28,8 @@ sealed class RacerFrame(val t: String) {
         val wheelie: Double,
         /** Meters above the ground, 0 on it. */
         val air: Double,
+        /** The number of the [Trick] of a motorcycle in the air, 0 for none. */
+        val trick: Int,
     ) : RacerFrame("driven")
 
     data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
