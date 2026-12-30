@@ -139,8 +139,10 @@ class RacerFlow(
         accidentCars.retainAll(all.keys)
         standsUntil.keys.retainAll(all.keys)
         val newJams = jams.comeUp(first + SENT_AHEAD)
-        val crashed = comeAccident(first + SENT_AHEAD, millis)
-        val added = crashed + rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
+        // Only with drivers many kilometers apart, all between them stays
+        val isFull = all.size >= MOST_VEHICLES
+        val crashed = if (isFull) emptyList() else comeAccident(first + SENT_AHEAD, millis)
+        val added = crashed + if (isFull) emptyList() else rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
         val changed = untold
         rollOut(millis).forEach { changed[it.id] = it }
         if (millis >= joinedAt + JOIN_EVERY_MS) {
@@ -224,7 +226,7 @@ class RacerFlow(
             .maxByOrNull { (_, blocker) -> blocker?.let { abs(it.placeAt(millis) - vehicle.placeAt(millis)) } ?: Double.MAX_VALUE } ?: return null
         wishes[vehicle.id] = Wish(flasher, millis + LOOKS_FOR_ROOM_MS)
         val isBlockerBehind = blocker != null && blocker.placeAt(millis) < vehicle.placeAt(millis)
-        val speed = if (isBlockerBehind) vehicle.speed + ROOM_SPEED else maxOf(slowest, vehicle.speed - ROOM_SPEED)
+        val speed = if (isBlockerBehind) vehicle.speed + ROOM_SPEED else maxOf(slowest * paceAt(vehicle.placeAt(millis)), vehicle.speed - ROOM_SPEED)
         return anchored(vehicle, millis, speed, LaneChange(millis + INDICATOR_MS, to, QUICK_LANE_CHANGE_MS))
     }
 
@@ -730,6 +732,9 @@ class RacerFlow(
 
     companion object {
         const val SENT_AHEAD = 900.0
+
+        /** Then no new ones come until some are left behind: every phone has all of them, and every snapshot. */
+        const val MOST_VEHICLES = 1_000
         private val ROLLING = listOf(VehicleKind.SMALL_CAR, VehicleKind.VAN, VehicleKind.TRUCK, VehicleKind.COACH)
         private const val KEPT_BEHIND = 150.0
         private const val GONE_AHEAD = 1_400.0

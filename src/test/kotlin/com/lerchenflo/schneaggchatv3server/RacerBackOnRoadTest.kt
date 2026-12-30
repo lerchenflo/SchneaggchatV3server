@@ -1,5 +1,8 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
+import com.lerchenflo.schneaggchatv3server.games.live.racer.Obstacle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerLand
 import com.lerchenflo.schneaggchatv3server.games.live.racer.ObstacleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
@@ -124,15 +127,84 @@ class RacerBackOnRoadTest {
     }
 
     @Test
-    fun `a house on the land is solid, and a phone tells it as a tree`() {
+    fun `a place from nowhere is refused at once, on the land and right after a snapshot`() {
+        for (hasRails in listOf(false, true)) for (isAfterSnapshot in listOf(false, true)) for (far in listOf(5_000.0, 1e12, 1e300)) {
+            val race = Race(hasRails)
+            val x = if (hasRails) OUTER else LAND
+            race.hold(CarState(x, 1_000.0, 20.0, 0.0), 500, speed = 20.0)
+            if (isAfterSnapshot) race.match.onArrive(race.stuck)
+            race.time += 80
+            val from = System.nanoTime()
+            race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":1,"epoch":${race.driver().epoch},"at":${race.time},"x":$x,"place":$far,"speed":20,"sideways":0,"steer":0,"gas":true,"brake":false}"""))
+            assertEquals(1, race.errors.size, "rails $hasRails, snapshot $isAfterSnapshot, $far: ${race.driver().state}")
+            assertTrue(race.driver().state.place < 1_100)
+            assertTrue(System.nanoTime() - from < 1_000_000_000, "$far took too long")
+        }
+    }
+
+    @Test
+    fun `there is traffic again for whoever comes back from a long way over the land`() {
+        val race = Race(density = TrafficDensity.NORMAL)
+        race.hold(CarState(LAND, 1_000.0, 40.0, 0.0), 75_000, speed = 40.0)
+        val ahead = race.flow.vehicles.count { it.placeAt(race.time - race.startsAt) in 4_000.0..4_850.0 }
+        assertTrue(ahead > 10, "$ahead vehicles")
+    }
+
+    private fun Race.houses(): Sequence<Obstacle> {
+        val land = RacerLand(rules.road, rules.shortcuts.all, railX(NORMAL_LANES))
+        return (-4..4).asSequence().flatMap { east -> (5..40).asSequence().flatMap { north -> land.treesOn(east, north) } }.filter { it.kind == ObstacleKind.HOUSE }
+    }
+
+    @Test
+    fun `a house on the land is solid, a phone tells it as a tree, and it counts again after the protection`() {
         val race = Race()
-        val land = RacerLand(race.rules.road, race.rules.shortcuts.all, railX(NORMAL_LANES))
-        val house = (-4..4).asSequence().flatMap { east -> (5..40).asSequence().flatMap { north -> land.treesOn(east, north) } }.first { it.kind == ObstacleKind.HOUSE }
-        val atTheWall = CarState(house.x, house.place - house.kind.halfLength - 1.5, 20.0, 0.0)
-        race.hold(atTheWall, 500)
-        val health = race.driver().health
-        race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"hit","epoch":${race.driver().epoch},"at":${race.time},"kind":"TREE","id":${house.id}}"""))
-        assertTrue(race.driver().health < health, "${race.driver().health} of $health at $house")
+        val house = race.houses().first()
+        val atTheWall = CarState(house.x, house.place - house.kind.halfLength - 2.3, 20.0, 0.0)
+        var health = race.driver().health
+        fun tell() = race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"hit","epoch":${race.driver().epoch},"at":${race.time},"kind":"TREE","id":${house.id}}"""))
+        repeat(2) { time ->
+            race.hold(atTheWall, 500)
+            tell()
+            assertTrue(race.driver().health < health, "time $time: ${race.driver().health} of $health at ${house.place} ${house.x}")
+            health = race.driver().health
+            tell()
+            assertEquals(health, race.driver().health, "twice at once")
+            race.hold(atTheWall, 4_000)
+        }
+    }
+
+    @Test
+    fun `computer drivers find a way around the houses`() {
+        for (seed in 1L..5L) {
+            val road = RacerRoad(seed * 7_919, RoadCurves.NONE, FINISH)
+            for (house in Race(road = road).houses().take(6)) {
+                val race = Race(road = road)
+                race.bot = race.other
+                val away = if (house.x > 0) 1 else -1
+                race.driver(race.other).moveTo(CarState(house.x + away * 9, house.place - 4, 0.0, 0.0, turn = -away * 1.2), 0)
+                var isBack = false
+                repeat(1_200) {
+                    race.time += 50
+                    race.match.tick(race.time)
+                    isBack = isBack || abs(race.driver(race.other).state.x) <= railX(NORMAL_LANES)
+                }
+                assertTrue(isBack, "$seed, house at ${house.place} ${house.x}: ${race.driver(race.other).state}")
+            }
+        }
+    }
+
+    @Test
+    fun `who jumps off the land over an oncoming car is not hit by it, who drives into it on the road is`() {
+        for (isJump in listOf(true, false)) {
+            val race = Race()
+            val driver = race.driver()
+            val oncoming = Vehicle(1, VehicleKind.TRUCK, isOncoming = true, lane = 0, at = 0, place = 1_020.0, speed = 20.0, change = null, look = 0)
+            val x = oncoming.xAt(0)
+            driver.moveTo(CarState(if (isJump) -LAND else x, 1_000.0, 20.0, 0.0), 100)
+            driver.follow(CarState(x, 1_004.0, 20.0, 0.0), 300, emptyList())
+            driver.moveTo(CarState(x, 1_004.0, 20.0, 0.0), 300)
+            assertEquals(!isJump, driver.follow(CarState(x, 1_010.0, 20.0, 0.0), 600, listOf(oncoming)) != null, "jump $isJump")
+        }
     }
 
     @Test

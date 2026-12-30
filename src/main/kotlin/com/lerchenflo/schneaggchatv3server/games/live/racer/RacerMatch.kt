@@ -122,6 +122,8 @@ class RacerMatch(
         if (hasStarted) {
             if (!driver.dresses.mayGo(millisNow())) return
             driver.changeCar(model, paint, millisNow())
+            // Whoever drives for a silent phone starts anew, with the values of the new car
+            driver.giveWheelBack()
             bots -= driver.id
         } else {
             driver.model = model
@@ -178,20 +180,23 @@ class RacerMatch(
     private fun isPossible(driver: RacerDriver, next: CarState, at: Long): Boolean {
         val seconds = (at - driver.stateAt) / 1000.0
         val own = if (driver.stateAt < driver.boostUntil + AFTER_BOOST_MS) driver.values.boostSpeed else driver.values.topSpeed
-        val top = PUSH_ROOM + if (driver.stateAt < driver.changedCarAt + AFTER_BOOST_MS) maxOf(own, driver.formerTopSpeed) else own
+        val top = PUSH_ROOM + if (driver.stateAt < driver.changedCarAt + AFTER_CAR_CHANGE_MS) maxOf(own, driver.formerTopSpeed) else own
         val from = driver.state
+        // First of all: the map is worked out up to the place that is asked for, and a place from nowhere would take all the memory
+        if (abs(next.place - from.place) > MOST_PLACE_JUMP + top * MOST_GAIN * seconds) return false
         val room = rules.shortcuts.roomAt(next.place, next.x)
         val fastest = maxOf(abs(from.pace), abs(next.pace))
+        val gain = maxOf(rules.shortcuts.gainAt(from.place, from.x), rules.shortcuts.gainAt(next.place, next.x))
+        fun goesOnFromSnapshot() = driver.goesOnFromSnapshot(next.place, at, top * maxOf(1.0, gain))
         val isFine = abs(next.pace) <= top + 0.5 && next.x in room.left..room.right && next.place >= hindmost - 1 &&
             abs(next.turn) <= PI + 0.01 && abs(next.turnSpeed) <= MOST_TURN_SPEED
         if (!isFine) return false
         // Off the road, and where the numbers of a way begin without rails, place and x jump: only the map knows how far it is
         val isOverLand = !rules.hasRails && rules.groundOf(from).let { it != rules.groundOf(next) || it == CarGround.LAND }
-        if (isOverLand) return driver.goesOnFromSnapshot(next.place, at) || driver.spareAhead.use(rules.metresBetween(from, next, course) - fastest * seconds * 1.03, seconds)
+        if (isOverLand) return goesOnFromSnapshot() || driver.spareAhead.use(rules.metresBetween(from, next, course) - fastest * seconds * 1.03, seconds)
         val way = next.place - from.place
-        val gain = maxOf(rules.shortcuts.gainAt(from.place, from.x), rules.shortcuts.gainAt(next.place, next.x))
         return abs(next.x - from.x) <= (fastest + MOST_SIDEWAYS) * seconds + 1 &&
-            (driver.goesOnFromSnapshot(next.place, at) || driver.spareAhead.use((abs(way) - fastest * seconds * 1.03 * gain) / maxOf(1.0, gain), seconds))
+            (goesOnFromSnapshot() || driver.spareAhead.use((abs(way) - fastest * seconds * 1.03 * gain) / maxOf(1.0, gain), seconds))
     }
 
     /**
@@ -311,13 +316,14 @@ class RacerMatch(
         val obstacle = obstacles.find { it.id == id && (it.kind.name == kind.name || it.kind == ObstacleKind.HOUSE && kind == HitKind.TREE) } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
             overlap(state.x - obstacle.x, driver.values.width, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
-        if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), obstacle, driver.values.width))
+        if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), driver.values, obstacle))
     }
 
     /** [id]: of the vehicle, or of the obstacle on a shortcut. */
     private fun hit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long, strength: Double) {
         val isObstacle = kind == HitKind.TREE || kind == HitKind.LOG
-        if (isObstacle && !driver.struck.add(checkNotNull(id))) return
+        // Those of the land stay solid, there only the protection after a hit is the limit
+        if (isObstacle && checkNotNull(id) < FIRST_TREE && !driver.struck.add(id)) return
         val isSpared = at < driver.protectedUntil && (kind != HitKind.HEAD_ON || driver.stateBefore(at).isThrownAround)
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
         if (!isSpared) suffer(driver, damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
@@ -609,8 +615,9 @@ class RacerMatch(
 
     // ── Coming and going in a free ride ──
 
-    /** A free ride can always be joined, how many people fit is up to the lobby. A race never. */
-    override val botSeats: List<BotSeat> get() = if (isFree) listOf(BotSeat { giveCar(it) }) else emptyList()
+    /** A free ride can be joined as long as there is room for a car, a computer driver makes some. A race never. */
+    override val botSeats: List<BotSeat> get() =
+        if (isFree && (drivers.size < MOST_DRIVERS || drivers.any { context.isBot(it.id) })) listOf(BotSeat { giveCar(it) }) else emptyList()
 
     /** The others get a `joined`, only the new one needs everything. */
     override val isStateForAllAfterTakeover = false
@@ -680,7 +687,7 @@ class RacerMatch(
         ramEachOther(millis)
         chase(millis)
         // Computer drivers that are far ahead in a free ride get no traffic of their own
-        val places = drivers.filter { it.isDriving && !(isFree && context.isBot(it.id)) }.map { it.roadPlaceAt(millis) }
+        val places = drivers.filter { it.isDriving && !(isFree && context.isBot(it.id)) }.map { it.progressAt(millis) }
         if (places.isNotEmpty()) {
             val news = flow.advance(millis, places.max(), places.min(), cars(millis))
             news.jams.forEach { context.broadcast(RacerFrame.JamAhead(nowMillis, it.from, it.to, it.isOncoming)) }
@@ -734,13 +741,20 @@ class RacerMatch(
      * Keywords: bot, wait, ahead, slow, free ride, controls
      */
     private fun waitingForPeople(state: CarState, controls: Controls, millis: Long): Controls {
-        val foremost = drivers.filterNot { context.isBot(it.id) }.maxOfOrNull { it.stateAt(millis).place } ?: return controls
-        val ahead = state.place - foremost
+        val ahead = aheadOfPeople(state, millis)
         if (ahead <= BOTS_WAIT_AHEAD) return controls
         val speed = if (ahead <= BOTS_STAND_AHEAD) BOTS_WAIT_SPEED else 0.0
-        // No brake on a car that stands: that would be the reverse gear
-        return controls.copy(hasGas = state.speed < speed, hasBrake = state.speed > if (speed > 0) speed + 1 else ROLLS_ON, hasHandbrake = false)
+        // It still brakes for whoever is in front of it, others wait there too. But no brake on a car that stands: that would be the reverse gear
+        val isTooFast = controls.hasBrake || state.speed > if (speed > 0) speed + 1 else ROLLS_ON
+        return controls.copy(hasGas = controls.hasGas && state.speed < speed, hasBrake = isTooFast && state.speed > ROLLS_ON, hasHandbrake = false)
     }
+
+    /**
+     * So many meters [state] is ahead of the foremost person, 0 without anybody.
+     * Keywords: ahead, foremost, person, distance, bot, free ride
+     */
+    private fun aheadOfPeople(state: CarState, millis: Long): Double =
+        drivers.filterNot { context.isBot(it.id) }.maxOfOrNull { it.stateAt(millis).place }?.let { state.place - it } ?: 0.0
 
     /**
      * What a computer driver has planned with its light horn by now.
@@ -751,14 +765,19 @@ class RacerMatch(
     }
 
     /**
-     * A computer driver that got onto the land turns back to the road, not too fast. Straight to it, around nothing: stuck against a tree it goes backwards
-     * for a moment.
+     * A computer driver that got onto the land turns back to the road, not too fast. Straight to it: stuck against a tree or a house it goes backwards for a
+     * moment and then past it, twice on the one side, then twice on the other.
      * Keywords: bot, land, back, road, steer, controls, stuck, tree
      */
     private fun towardsRoad(driver: RacerDriver, state: CarState, millis: Long): Controls {
-        val aim = -sideOf(state.x, 0.0) * BACK_TO_ROAD_ANGLE
-        val steer = wrapped(aim - state.turn).coerceIn(-1.0, 1.0)
-        if (driver.hardlyMovedFor(millis) >= BOT_STUCK_MS) driver.backsUntil = millis + BOT_BACKS_MS
+        // Only after it has tried to get past, or it would go backwards for good with something behind it too
+        if (driver.hardlyMovedFor(millis) >= BOT_STUCK_MS && millis >= driver.backsUntil + BOT_GOES_PAST_MS) {
+            driver.backsUntil = millis + BOT_BACKS_MS
+            driver.timesBacked++
+        }
+        val isGoingPast = driver.timesBacked > 0 && millis < driver.backsUntil + BOT_GOES_PAST_MS
+        val angle = if (!isGoingPast) BACK_TO_ROAD_ANGLE else if (driver.timesBacked % 4 in 1..2) 0.0 else PI - BACK_TO_ROAD_ANGLE
+        val steer = wrapped(-sideOf(state.x, 0.0) * angle - state.turn).coerceIn(-1.0, 1.0)
         // The brake on a standing car is the reverse gear
         if (millis < driver.backsUntil) return Controls(-steer, hasBrake = true)
         return Controls(steer, hasGas = state.forward < BACK_TO_ROAD_SPEED, hasBrake = state.forward > BACK_TO_ROAD_SPEED + 3)
@@ -780,7 +799,8 @@ class RacerMatch(
             }
         }
         flashHorn(driver, millis)
-        if (car.boost()) {
+        val isWaiting = isFree && context.isBot(driver.id) && aheadOfPeople(car.state, millis) > BOTS_WAIT_AHEAD
+        if (!isWaiting && car.boost()) {
             driver.boostUntil = car.boostUntil
             context.broadcast(RacerFrame.Boost(driver.hex, now(), startsAt + car.boostUntil))
         }
@@ -869,6 +889,7 @@ class RacerMatch(
         const val BACK_TO_ROAD_SPEED = 50 * KMH
         private const val BOT_STUCK_MS = 2_000L
         private const val BOT_BACKS_MS = 1_500L
+        private const val BOT_GOES_PAST_MS = 4_000L
 
         /** Cars on the road at once, computer drivers too. */
         const val MOST_DRIVERS = 8
@@ -891,6 +912,10 @@ class RacerMatch(
         /** In whole meters. */
         private const val FREE_PLACE_WITHIN = 60
 
+        /** In meters: between two legs of a pass the nearest place of the road jumps, but never by more. And at most so many of them pass for a meter that is driven. */
+        private const val MOST_PLACE_JUMP = 1_500.0
+        private const val MOST_GAIN = 10.0
+
         /** By then the [RacerChaser] has caught everybody. */
         const val LONGEST_MS = 10 * 60_000L
         const val FINISH_LEAST_MS = 2 * 60_000L
@@ -904,7 +929,10 @@ class RacerMatch(
         private const val APART = 3.0
         private const val APART_GAP = CAR_WIDTH / 2
 
-        private const val AFTER_BOOST_MS = 5_000L
+        const val AFTER_BOOST_MS = 5_000L
+
+        /** From the boost of the fastest car down to the top speed of the slowest one it takes about 6 s. */
+        const val AFTER_CAR_CHANGE_MS = 8_000L
 
         /** A push from behind makes faster than the gas can, see [RacerCar.pushed]. */
         private const val PUSH_ROOM = BOOST_EXTRA

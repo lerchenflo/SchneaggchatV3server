@@ -14,11 +14,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** Keeps the place that was asked for last, so every driver has an own one. */
     private val course by lazy { RacerCourse(rules.road, rules.shortcuts.all) }
 
-    /** The last place along the road of a car that was not on the land. */
-    private var roadPlace = start.place
-
     /**
-     * How far along the road the driver counts for the ranking, the finish and the chasing line: their place. Only without rails the nearest place of the
+     * How far along the road the driver counts for the ranking, the finish, the chasing line and the traffic: their place. Only without rails the nearest place of the
      * road can jump, to another leg of a hairpin, and then this follows as fast as the car could drive at most.
      */
     var progress = start.place
@@ -58,15 +55,17 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** The top speed of the car before the last change, and when that was. */
     var formerTopSpeed = 0.0
         private set
-    var changedCarAt = 0L
+    var changedCarAt = -RacerMatch.AFTER_CAR_CHANGE_MS
         private set
 
     /**
-     * Another car at [millis], in the middle of the ride. The speed of the old one still counts for a while.
+     * Another car at [millis], in the middle of the ride. The speed of the old one still counts for a while, with its boost, and after several changes the
+     * highest one.
      * Keywords: change, car, model, vehicle, free ride, speed
      */
     fun changeCar(model: Int, paint: Int, millis: Long) {
-        formerTopSpeed = values.topSpeed
+        val own = if (millis < boostUntil + RacerMatch.AFTER_BOOST_MS) values.boostSpeed else values.topSpeed
+        formerTopSpeed = if (millis < changedCarAt + RacerMatch.AFTER_CAR_CHANGE_MS) maxOf(own, formerTopSpeed) else own
         changedCarAt = millis
         this.model = model
         this.paint = paint
@@ -132,7 +131,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     /** Oncoming ones the car has hit already without being out. */
     val grazed = HashSet<Int>()
 
-    /** Trees and logs on shortcuts, each counts once. */
+    /** Trees and logs on shortcuts, each counts once. Not those of the land. */
     val struck = HashSet<Int>()
 
     /** The smallest gap to every vehicle that is level with the car. */
@@ -180,12 +179,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      */
     fun isOnLand(state: CarState): Boolean = rules.groundOf(state) == CarGround.LAND
 
-    /**
-     * Where along the road this driver counts for the traffic: off the road still where the car left it.
-     * Keywords: place, road, last, traffic, land, count
-     */
-    fun roadPlaceAt(millis: Long): Double = stateAt(millis).let { if (isOnLand(it)) roadPlace else it.place }
-
     /** Meters that don't fit the speed, for clocks that don't agree. They come back slowly: many small steps are no shortcut. */
     class Spare {
         private var left = MOST_SPARE
@@ -207,9 +200,13 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         snapshotAt = millis
     }
 
-    /** A snapshot has no time: the phone goes on from its place when it arrives, and the server is farther by then. */
-    fun goesOnFromSnapshot(place: Double, millis: Long): Boolean =
-        snapshotAt?.let { millis - it <= SNAPSHOT_COUNTS_MS } == true && place >= snapshotPlace - 1
+    /**
+     * A snapshot has no time: the phone goes on from its place when it arrives, and the server is farther by then. [fastest]: meters of the road the car can
+     * get ahead in a second, more than that is no way on from there.
+     * Keywords: snapshot, reconnect, place, possible, check, go on
+     */
+    fun goesOnFromSnapshot(place: Double, millis: Long, fastest: Double): Boolean =
+        snapshotAt?.let { millis - it <= SNAPSHOT_COUNTS_MS && place - snapshotPlace in -1.0..MOST_SPARE + fastest * (millis - it).coerceAtLeast(0) / 1000 } == true
 
     private val surelyInside: Double get() = values.width * (rules.impact.deadlyFrom ?: 0.5)
     private val earlier = ArrayDeque<Pair<CarState, Long>>()
@@ -221,6 +218,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     /** A computer driver that is stuck on the land goes backwards until then. */
     var backsUntil = 0L
+    var timesBacked = 0
 
     /**
      * For how long the car has got less than [STUCK_METRES] away, in milliseconds up to [millis].
@@ -242,7 +240,6 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         earlier += next to millis
         state = next
         stateAt = millis
-        if (!isOnLand(next)) roadPlace = next.place
     }
 
     /** An oncoming vehicle that a phone drove through, [strength] as in [hitStrength]. */
@@ -329,8 +326,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         val fastest = maxOf(from.speed, next.speed)
         val steps = ((millis - stateAt) / LOOK_MS).toInt().coerceAtLeast(1)
         // Off the road there is no traffic. And between two legs of a pass the nearest place jumps, the way between would cross the road
-        val isOverLand = isOnLand(from) || isOnLand(next)
-        for (step in 1..if (isOverLand) 0 else steps) {
+        if (isOnLand(from) || isOnLand(next)) lastOnLandAt = millis
+        // Who has jumped off the land may be above the traffic. Only the phone knows, and it tells what it hits
+        val isOverTraffic = lastOnLandAt?.let { millis - it <= LONGEST_JUMP_MS } == true
+        for (step in 1..if (isOverTraffic) 0 else steps) {
             val share = step.toDouble() / steps
             val at = stateAt + ((millis - stateAt) * share).toLong()
             val x = from.x + (next.x - from.x) * share
@@ -350,6 +349,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         fillForWheelie(from, next, (millis - stateAt) / 1000.0)
         return null
     }
+
+    private var lastOnLandAt: Long? = null
 
     /** How long the front wheel of a motorcycle has been up, in seconds. */
     private var wheelieFor = 0.0
@@ -398,6 +399,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private companion object {
         const val SURELY_DEADLY = 0.1
         const val STUCK_METRES = 3.0
+
+        /** From a ramp of the land over the road, downhill too. */
+        const val LONGEST_JUMP_MS = 2_000L
 
         /** In meters, for two clocks that don't agree. */
         const val COUNTS_AT_ONCE = 0.5

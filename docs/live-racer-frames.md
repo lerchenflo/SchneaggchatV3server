@@ -104,12 +104,12 @@ vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, la
 
 With `rails` off (user 2026-12-30) a car drives anywhere up to a fence 150 m beside the road (`RacerLand`, `RacerCourse`: shared files). `place` and `x` stay the only position: off the road `place` is the nearest place of the road and `x` may be far out. On a way of a shortcut `x` begins 1000 m behind the rail.
 
-- A report is checked by the distance on the map when a car is on the land, or gets onto or off a way.
+- A report is checked by the distance on the map when a car is on the land, or gets onto or off a way. A `place` more than 1500 m from the last one is never possible.
 - Ranking, finish and the line of LAST_DRIVER count a progress that follows `place` at most as fast as the car could drive (with a boost), so a jump of the nearest place to another leg of a hairpin neither catches anybody at once nor is a free skip. On the road it is `place`. No frame carries it.
-- A driver on the land is left out of the traffic, the horn, jams and hunts, and counts for the traffic where they left the road. No close passes, head-on hits or wreck there.
+- A driver on the land is left out of the traffic, the horn, jams and hunts. The traffic still comes and goes around their progress, so the road is not empty when they return. No close passes, head-on hits or wreck there.
 - Cars ram, lean on and push each other there too (`RaceRules.seenFrom`). The values of a `ram` are in each car's own directions, as always.
 - Trees are solid: `hit` with `TREE` and the id of the tree (`treesNear`).
-- A silent phone's car rolls out and stands. A computer driver drives back to the road, backing up when a tree holds it.
+- A silent phone's car rolls out and stands. A computer driver drives back to the road, backing up when a tree or a house holds it and then going past it.
 
 ## Traffic on dirt
 
@@ -117,7 +117,9 @@ On a `MIXED` road the traffic drives 70 % of its speed on the dirt stretches (us
 
 ## Houses
 
-Houses stand on the land (app commit `6c27f49bf`). The phone tells a crash into one as `hit` with `kind` `TREE` and the id of the house.
+Houses stand on the land and are solid. The phone tells a crash into one (from 3 m/s into the wall on) as `hit` with `kind` `TREE` and the id of the house. Trees and houses of the land (ids from `FIRST_TREE` on) can be hit again and again, only not while the car is protected. Those on shortcuts count once per driver.
+
+A car that jumps off the land flies over the road too, and over traffic from 1.8 m on. No frame tells the height: for 2 s after the land the server finds no head-on hits by itself, only those the phone tells.
 
 ## Motorcycles
 
@@ -132,7 +134,7 @@ Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are 
 - Nothing costs health: `hit`, `ram` and `fell` come as always, with `health` unchanged, `isOut` false and `wreckId` null. `impact` is still told, a phone takes no damage from it here.
 - A person joins with `joinMatch`: the others get `joined` with the `driver`, the new one a `snapshot`. The car stands beside a person who drives, level or up to 60 m behind, protected; without one at the start. It is model 0 and paint 0 until the phone sends `car`. With 8 cars a computer driver goes (`left`) to make room.
 - Leaving the lobby removes the car at once (`left`). Without a connection the server drives it on as in a race, then `left`. Whoever comes back gets it again with the same model and paint (`joined`, `snapshot`).
-- A computer driver more than 300 m ahead of the foremost person rolls on at about 30 km/h, from 500 m ahead on it stands, until a person is near again. Traffic is only around people.
+- A computer driver more than 300 m ahead of the foremost person rolls on at about 30 km/h, from 500 m ahead on it stands, until a person is near again. Traffic is only around people. With people many kilometers apart no new vehicles come from 1000 on.
 - The race ends when no person drives any more: `matchEnd` with empty `winnerIds` and `standings`.
 
 ## Rules

@@ -1,5 +1,9 @@
 package com.lerchenflo.schneaggchatv3server
 
+import kotlin.random.Random
+import com.lerchenflo.schneaggchatv3server.games.live.racer.carOf
+import com.lerchenflo.schneaggchatv3server.games.live.racer.TrafficDensity
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.FIRST_MOTORCYCLE
@@ -51,6 +55,29 @@ class RacerFreeRideTest {
             }
             assertEquals(fill, driver.boostFill, 0.001, "model $model")
         }
+    }
+
+    @Test
+    fun `after a change of the car the speed of the fastest one before counts, with its boost`() {
+        val driver = RacerDriver(ObjectId(), CarState(laneX(0), 0.0, 5.0, 0.0), RaceRules())
+        val sports = driver.values
+        driver.boostUntil = 20_000
+        driver.changeCar(6, 0, 21_000)
+        assertEquals(sports.boostSpeed, driver.formerTopSpeed)
+        driver.changeCar(5, 0, 22_000)
+        assertEquals(sports.boostSpeed, driver.formerTopSpeed)
+        driver.changeCar(6, 0, 60_000)
+        assertEquals(carOf(5).topSpeed, driver.formerTopSpeed)
+    }
+
+    @Test
+    fun `people many kilometers apart don't pile up traffic without end`() {
+        val flow = RacerFlow(TrafficDensity.RUSH_HOUR, Random(1), isEndless = true).also { it.fill() }
+        for (millis in 50L..400_000L step 50) flow.advance(millis, millis * 0.045, 0.0, emptyList())
+        assertTrue(flow.vehicles.size in 900..RacerFlow.MOST_VEHICLES + 20, "${flow.vehicles.size}")
+        // Together again there is new traffic
+        for (millis in 400_050L..460_000L step 50) flow.advance(millis, millis * 0.045, millis * 0.045, emptyList())
+        assertTrue(flow.vehicles.any { it.placeAt(460_000) > 460_000 * 0.045 + 500 })
     }
 
     @Test
