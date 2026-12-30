@@ -42,8 +42,13 @@ class RacerMatch(
     /** As far behind the start as a car can be, with a parking lot to its far end. */
     private val hindmost = if (rules.hasLot) RacerCar.BEHIND_LOT else RacerCar.BEHIND_START
 
-    private val drivers = driverIds.mapIndexed { index, id ->
-        RacerDriver(id, CarState(laneX(index % rules.lanes), -ROW_LENGTH * (index / rules.lanes), START_SPEED, sideways = 0.0), rules)
+    /** Side by side in a row at the start, seen across the road. The parking lot has room for more than the road. */
+    private val startColumns = (0 until if (rules.hasLot) maxOf(LOT_COLUMNS, rules.lanes) else rules.lanes).map { laneX(it) }
+    private val firstRow = if (rules.hasLot) LOT_START else 0.0
+
+    // On the lot the computer drivers are in front: people may stay there, and those would have to get past them
+    private val drivers = (if (rules.hasLot) driverIds.sortedByDescending { context.isBot(it) } else driverIds).mapIndexed { index, id ->
+        RacerDriver(id, CarState(startColumns[index % startColumns.size], firstRow - ROW_LENGTH * (index / startColumns.size), START_SPEED, sideways = 0.0), rules)
     }.toMutableList()
 
     /** Model and paint of those whose car was taken away in a free ride: they get it back when they return. */
@@ -99,6 +104,8 @@ class RacerMatch(
         if (type == "car") return dress(driver, fields.int("model"), fields.int("paint"))
         // Before the checks that answer with an error: this one is never refused aloud
         if (type == "backOnRoad") return backOnRoad(driver, fields.int("epoch"), fields.at())
+        // The phone drives on until it hears of its finish
+        if (type == "drive" && driver.finishedAt != null) return
         if (!driver.isDriving) return context.sendError(userId, OUT, "Your race is over")
         if (type == "blinker") return blink(driver, fields.enum<Blinker>("side"))
         if (now() < startsAt) return context.sendError(userId, ErrorCode.NOT_RUNNING.name, "The race has not started")
@@ -241,11 +248,12 @@ class RacerMatch(
 
     /**
      * Where [driver] can stand on the road: in the outer lane level with the car, or as far behind that as it takes to have a car's length to everybody else.
-     * In a traffic jam that lane is full, then in the emergency lane.
-     * Keywords: free, room, place, lane, gap, stand, nearest, jam
+     * In a traffic jam that lane is full, then in the emergency lane. On the parking lot in a row as at the start.
+     * Keywords: free, room, place, lane, gap, stand, nearest, jam, lot
      */
     private fun freeSpotFor(driver: RacerDriver, millis: Long): CarState {
-        val lanes = listOf(laneX(rules.lanes - 1), RacerJams.emergencyLaneX(rules.lanes))
+        val isAtLot = rules.hasLot && driver.state.place < 0
+        val lanes = if (isAtLot) startColumns.reversed() else listOf(laneX(rules.lanes - 1), RacerJams.emergencyLaneX(rules.lanes))
         val x = lanes.find { freePlaceIn(it, driver, millis) != null } ?: lanes.first()
         return CarState(x, freePlaceIn(x, driver, millis) ?: driver.state.place, speed = 0.0, sideways = 0.0)
     }
@@ -267,12 +275,14 @@ class RacerMatch(
     private fun go(driver: RacerDriver, next: CarState, at: Long) {
         val counted = driver.progress
         val beforeAt = driver.stateAt
-        val met = driver.follow(next, at, flow.vehicles)
+        val met = driver.follow(next, at, flow.vehicles, isLate = driver.car == null && millisNow() - at > LATE_FROM_MS)
+        if (finish != null) driver.followLine(finish, next, at)
         driver.moveTo(next, at)
         if (met != null && driver.car == null) return hit(driver, HitKind.HEAD_ON, met.vehicle.id, at, met.strength)
-        if (finish == null || driver.progress < finish) return
+        val overLineAt = driver.overLineAt
+        if (finish == null || overLineAt == null && driver.progress < finish) return
         val share = ((finish - counted) / (driver.progress - counted)).coerceIn(0.0, 1.0)
-        val time = beforeAt + ((at - beforeAt) * share).toLong()
+        val time = overLineAt ?: (beforeAt + ((at - beforeAt) * share).toLong())
         driver.finishedAt = time
         context.broadcast(RacerFrame.Finished(driver.hex, startsAt + time, drivers.count { other -> other.finishedAt.let { it != null && it < time } } + 1, endsAt()))
     }
@@ -331,8 +341,10 @@ class RacerMatch(
         // Thrown off a motorcycle: the phone protects the rider until they sit on it again
         if (driver.values.isMotorcycle && strength >= RacerCar.THROWN_OFF_FROM) driver.protectedUntil = maxOf(driver.protectedUntil, at + RacerCar.GETS_BACK_ON_MS + PROTECTED_MS)
         if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
+        // The traffic can't go back in time far enough for a report from a stall
+        val crashAt = at.coerceAtLeast(millisNow() - LATE_FROM_MS)
         val slid = id?.takeUnless { isObstacle || !isFree && isDeadly(kind, strength, rules.impact) }?.let {
-            flow.crash(it, driver.hex, strikerOf(driver.stateBefore(at), driver.values), at) ?: if (kind == HitKind.HEAD_ON) flow.stopAfterCrash(it, at) else null
+            flow.crash(it, driver.hex, strikerOf(driver.stateBefore(at), driver.values), crashAt) ?: if (kind == HitKind.HEAD_ON) flow.stopAfterCrash(it, crashAt) else null
         }
         val protectedUntil = driver.protectedUntil.takeIf { it > at }?.let { startsAt + it }
         val wreckId = leaveWreck(driver)
@@ -444,7 +456,7 @@ class RacerMatch(
     private fun isOnLand(state: CarState): Boolean = rules.groundOf(state) == CarGround.LAND
 
     private fun ramEachOther(millis: Long) {
-        val driving = drivers.filter { it.isDriving && !it.isFalling(millis) }
+        val driving = drivers.filter { it.isDriving && !it.isFalling(millis) && isPlaceKnown(it, millis) }
         for ((index, one) in driving.withIndex()) for (other in driving.drop(index + 1)) {
             if (!one.isDriving || !other.isDriving) continue
             val pair = setOf(one.id, other.id)
@@ -453,7 +465,7 @@ class RacerMatch(
             if (isApart || millis < (ramReadyAt[pair] ?: 0)) continue
             if (pair in joined || !ram(one, other, millis) && !ram(other, one, millis)) separate(one, other, millis)
         }
-        leanOnEachOther(drivers.filter { it.isDriving && !it.isFalling(millis) }, millis)
+        leanOnEachOther(drivers.filter { it.isDriving && !it.isFalling(millis) && isPlaceKnown(it, millis) }, millis)
     }
 
     private fun ram(from: RacerDriver, to: RacerDriver, millis: Long): Boolean {
@@ -606,6 +618,11 @@ class RacerMatch(
     override fun onArrive(userId: ObjectId) {
         if (userId in parked && giveCar(userId)) tellJoined(userId)
         val driver = driverOf(userId)
+        val goneSince = driver?.presence?.goneSince
+        // The phone goes on from the snapshot, so its driver sees the car jump back a bit
+        if (goneSince != null && driver.isDriving && millisNow() > 0) {
+            AppLogger.info("Street race: a phone is connected again after ${now() - goneSince} ms and goes on at ${driver.stateAt(millisNow()).place.toInt()} m", user = userId, tag = "racer_reconnected")
+        }
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
         context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, rules.surface))
@@ -625,7 +642,7 @@ class RacerMatch(
     override fun onSeatTaken(userId: ObjectId) = tellJoined(userId)
 
     /**
-     * A car for somebody who joins or comes back: standing beside a person who drives, or at the start without one. In a full field a computer driver
+     * A car for somebody who joins or comes back: standing beside a person who drives, or in the first row of the start without one. In a full field a computer driver
      * makes room. False: there is no room.
      * Keywords: join, add, driver, seat, free ride, spot, bot
      */
@@ -634,7 +651,7 @@ class RacerMatch(
         if (drivers.size >= MOST_DRIVERS) takeAway(drivers.find { context.isBot(it.id) } ?: return false)
         val millis = millisNow().coerceAtLeast(0)
         val beside = drivers.find { !context.isBot(it.id) }?.stateAt(millis)
-        val driver = RacerDriver(userId, CarState(laneX(rules.lanes - 1), beside?.place ?: 0.0, speed = 0.0, sideways = 0.0), rules)
+        val driver = RacerDriver(userId, CarState(laneX(rules.lanes - 1), beside?.place ?: firstRow, speed = 0.0, sideways = 0.0), rules)
         parked.remove(userId)?.let { (model, paint) ->
             driver.model = model
             driver.paint = paint
@@ -703,14 +720,28 @@ class RacerMatch(
      */
     private fun chase(millis: Long) {
         val line = chaser?.placeAt(millis) ?: return
-        drivers.filter { it.isDriving && it.progressAt(millis) < line }.forEach {
+        drivers.filter { it.isDriving && isPlaceKnown(it, millis) && it.progressAt(millis) < line }.forEach {
             it.putOut(millis)
             context.broadcast(RacerFrame.Caught(it.hex, startsAt + millis))
         }
     }
 
-    private fun isDrivenByServer(driver: RacerDriver, time: Long): Boolean =
-        context.isBot(driver.id) || time - startsAt - driver.stateAt > SILENT_MS || !driver.presence.isAwaited(time)
+    /**
+     * Whether the server drives this car: a computer driver, or somebody whose phone has said nothing for too long. Once it has the wheel, until the phone
+     * drives again. Without a connection sooner: the phone goes on from a snapshot then anyway.
+     * Keywords: server, drives, silent, stall, take over, wheel, bot
+     */
+    private fun isDrivenByServer(driver: RacerDriver, time: Long): Boolean {
+        val longestSilence = if (driver.presence.goneSince == null) SILENT_MS else GONE_MS
+        return context.isBot(driver.id) || driver.car != null || time - startsAt - driver.stateAt > longestSilence || !driver.presence.isAwaited(time)
+    }
+
+    /**
+     * False while a phone is silent and still has the wheel: its place is only a guess then, its reports may all come at once in a moment. Nobody is rammed
+     * or caught by a guess.
+     * Keywords: known, place, guess, silent, stall, network, ram, chase
+     */
+    private fun isPlaceKnown(driver: RacerDriver, millis: Long): Boolean = driver.car != null || millis - driver.stateAt <= LATE_FROM_MS
 
     /**
      * The server's own hand: a computer driver, or straight on for somebody whose phone is silent. Neither drifts, so a drift that the phone began gets no gas
@@ -857,7 +888,7 @@ class RacerMatch(
         context.finish(matchEnd, matchEnd.winnerIds)
     }
 
-    private fun metresOf(driver: RacerDriver): Double = driver.progress.coerceAtMost(finish ?: Double.MAX_VALUE)
+    private fun metresOf(driver: RacerDriver): Double = if (finish != null && driver.finishedAt != null) finish else driver.progress.coerceAtMost(finish ?: Double.MAX_VALUE)
 
     private fun order(): Comparator<RacerDriver> {
         if (mode == RacerMode.LAST_DRIVER) {
@@ -897,11 +928,20 @@ class RacerMatch(
         /** Not longer: a phone that stays silent on purpose would never be out. */
         const val LAST_HEALTH_KEPT_MS = 30_000L
         const val ROW_LENGTH = 9.0
-        const val DRIVEN_EVERY_MS = 100L
-        const val MAX_AGE_MS = 500L
 
-        /** Without a word for so long, the server drives on. */
-        const val SILENT_MS = 1_000L
+        /** So many in a row on the parking lot at least, so that eight cars need only two rows with a single lane too. */
+        private const val LOT_COLUMNS = 4
+        const val DRIVEN_EVERY_MS = 100L
+
+        /** Reports so old still count: after a stall of the network they all come at once (user 2026-12-30). */
+        const val MAX_AGE_MS = 2_000L
+
+        /** From this age on a report is one from a stall. */
+        const val LATE_FROM_MS = 600L
+
+        /** Without a word for so long the server drives on: as long as reports count, or a stall would cost the phone its wheel. [GONE_MS]: without a connection. */
+        const val SILENT_MS = MAX_AGE_MS
+        const val GONE_MS = 1_000L
 
         const val AFTER_FIRST_MS = 60_000L
 

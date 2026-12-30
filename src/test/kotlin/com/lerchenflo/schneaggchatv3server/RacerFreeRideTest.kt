@@ -8,7 +8,10 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Controls
 import com.lerchenflo.schneaggchatv3server.games.live.racer.FIRST_MOTORCYCLE
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerCar
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerDriver
+import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
+import kotlin.math.abs
 import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import org.bson.types.ObjectId
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
@@ -143,7 +146,7 @@ class RacerFreeRideTest {
         assertNull(anna.game("""{"t":"car","model":3,"paint":4}"""))
         assertEquals(3, anna.games("car").last().get("model").intValue())
         // Without a word the server takes the wheel. A drive with an old epoch is answered with the new one
-        world.pass(1_500)
+        world.pass(2_500)
         anna.game("""{"t":"drive","number":1,"epoch":-1,"at":${world.time},"x":0,"place":0,"speed":0,"sideways":0,"steer":0,"gas":false,"brake":false}""")
         val epoch = anna.games("corrected").last().get("epoch").intValue()
         repeat(30) {
@@ -169,5 +172,33 @@ class RacerFreeRideTest {
         world.pass(200)
         assertEquals(1, anna.games("left").size)
         assertEquals(8, ben.games("snapshot").last().get("drivers").size())
+    }
+
+    @Test
+    fun `everybody starts at the far end of the parking lot, and computer drivers get from there onto the road`() {
+        for (rails in listOf(true, false)) for (lanes in listOf(1, 3)) {
+            val world = LiveWorld(game).also { game.now = { it.time } }
+            val anna = world.player("anna")
+            val ben = world.player("ben")
+            val lobbyId = world.lobby("RACER_LIVE", anna)
+            assertNull(anna.send("""{"type":"setSettings","settings":{"mode":"FREE","botCount":"7","lanes":"$lanes","rails":$rails}}"""))
+            ben.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
+            world.start(anna)
+            val spots = anna.games("start").single().get("drivers").toList().map { it.get("x").doubleValue() to it.get("place").doubleValue() }
+            assertEquals(8, spots.toSet().size)
+            assertTrue(spots.all { (_, place) -> place in RacerCar.BEHIND_LOT + 3..-150.0 }, "$spots")
+            world.pass(4_500)
+            // Whoever joins stands beside anna on the lot
+            assertNull(ben.join())
+            world.pass(200)
+            val joined = anna.games("joined").single().get("driver")
+            assertTrue(joined.get("place").doubleValue() < -50, "$joined")
+            world.pass(40_000)
+            for (bot in (1..7).map { BotIds.of(it).toHexString() }) {
+                val last = anna.games("driven").last { it.get("userId").stringValue() == bot }
+                val isGone = anna.games("left").any { it.get("userId").stringValue() == bot }
+                assertTrue(isGone || last.get("place").doubleValue() > 0 && abs(last.get("x").doubleValue()) <= railX(lanes), "rails $rails, $lanes lanes: $last")
+            }
+        }
     }
 }

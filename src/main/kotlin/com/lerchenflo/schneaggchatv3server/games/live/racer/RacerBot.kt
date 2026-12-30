@@ -217,10 +217,14 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
      */
     private fun isAtRail(car: CarState, room: RoomAcross): Boolean = minOf(car.x - room.left, room.right - car.x) < values.length / 2 + 0.3
 
-    /** Takes none by itself, but may get the wheel of somebody who is on one: in the middle and slowly, whatever is in the way. */
+    /**
+     * Takes none by itself, but may get the wheel of somebody who is on one: in the middle and slowly, whatever is in the way. On the parking lot beside the
+     * road it goes to the nearest own lane.
+     * Keywords: shortcut, way, middle, slow, steer, lot, lane
+     */
     private fun alongShortcut(car: CarState): Controls {
         val shortcut = rules.shortcuts.at(car.place)
-        val middle = if (shortcut == null || shortcut.isOnWay(car.place, car.x)) rules.shortcuts.roomAt(car.place, car.x).let { (it.left + it.right) / 2 }
+        val middle = if (rules.isOnLot(car)) laneX(if (car.x > 0) lanes - 1 else 0) else if (shortcut == null || shortcut.isOnWay(car.place, car.x)) rules.shortcuts.roomAt(car.place, car.x).let { (it.left + it.right) / 2 }
         else shortcut.side * (shortcut.outerEdgeAt(car.place) - ENTRY_WIDTH / 2)
         val steer = ((middle - car.x) / STEER_ROOM).coerceIn(-1.0, 1.0)
         val speed = if (shortcut?.kind?.isOnPass == true) PASS_WAY_SPEED else SHORTCUT_SPEED

@@ -131,7 +131,9 @@ class RacerFlow(
 
     /** [first] and [last]: places of the drivers. */
     fun advance(millis: Long, first: Double, last: Double, cars: List<CarOnRoad>): News {
-        all.values.removeAll { it.placeAt(millis) !in last - KEPT_BEHIND..first + GONE_AHEAD }
+        // The parking lot has no traffic: there the oncoming one is gone at the start
+        val from = if (rules.hasLot) maxOf(0.0, last - KEPT_BEHIND) else last - KEPT_BEHIND
+        all.values.removeAll { it.placeAt(millis) !in from..first + GONE_AHEAD }
         wantedSpeeds.keys.retainAll(all.keys)
         moods.keys.retainAll { (id, _) -> id in all }
         wishes.keys.retainAll(all.keys)

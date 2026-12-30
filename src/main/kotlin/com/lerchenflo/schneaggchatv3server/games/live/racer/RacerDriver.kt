@@ -141,18 +141,20 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
      * Where the car is at this moment, guessed from its last report and never beyond the rails.
      * Keywords: guess, extrapolate, place, state, now, millis
      */
-    fun stateAt(millis: Long): CarState = guess(state, (millis - stateAt).coerceIn(0, LONGEST_GUESS_MS)).let {
+    fun stateAt(millis: Long): CarState = guess(state, (millis - stateAt).coerceIn(0, RacerMatch.SILENT_MS)).let {
         val room = rules.shortcuts.roomAt(it.place, it.x)
         it.copy(x = it.x.coerceIn(room.left, room.right))
     }
 
     /**
-     * Straight on, and the nose turns on as it did.
-     * Keywords: guess, extrapolate, straight, turn, state, millis
+     * Straight on, and the nose turns on as it did. After [LONGEST_GUESS_MS] that would be into the rail in every bend: then along the road, and on the land
+     * it stays.
+     * Keywords: guess, extrapolate, straight, turn, state, millis, road, stall
      */
     private fun guess(from: CarState, millis: Long): CarState =
         generateSequence(millis) { it - GUESS_STEP_MS }.takeWhile { it > 0 }.fold(from) { before, left ->
             val seconds = minOf(left, GUESS_STEP_MS) / 1000.0
+            if (millis - left >= LONGEST_GUESS_MS) return@fold if (isOnLand(before)) before else before.copy(sideways = 0.0).straightOn(seconds, rules.shortcuts).copy(turn = before.turn)
             val next = if (isOnLand(before)) before.straightOnMap(seconds, course, rules.shortcuts) else before.straightOn(seconds, rules.shortcuts)
             next.let { it.copy(turn = wrapped(it.turn + it.turnSpeed * seconds)) }
         }
@@ -165,10 +167,33 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     private fun countedAt(next: CarState, millis: Long): Double {
         if (rules.hasRails) return next.place
+        val most = mostDrivenTo(next, millis)
+        return progress + (next.place - progress).coerceIn(-most, most)
+    }
+
+    /**
+     * So many meters of the road the car can have driven at most from its last place to [next] at [millis].
+     * Keywords: most, meters, driven, limit, step, jump, gain
+     */
+    private fun mostDrivenTo(next: CarState, millis: Long): Double {
         // On a way more than a meter of the road passes in a meter
         val gain = maxOf(1.0, rules.shortcuts.gainAt(state.place, state.x), rules.shortcuts.gainAt(next.place, next.x))
-        val most = values.boostSpeed * gain * (millis - stateAt).coerceAtLeast(0) / 1000.0 + COUNTS_AT_ONCE
-        return progress + (next.place - progress).coerceIn(-most, most)
+        return values.boostSpeed * gain * (millis - stateAt).coerceAtLeast(0) / 1000.0 + COUNTS_AT_ONCE
+    }
+
+    /** When the car drove over the finish, null before that and once it is behind the line again. */
+    var overLineAt: Long? = null
+        private set
+
+    /**
+     * Whether the step to [next] at [millis] is a drive over the [line], call it before [moveTo]. However far [progress] lags behind after a way over the
+     * land. A jump of the nearest place over the line is none.
+     * Keywords: finish, line, cross, drive, over, step, moment
+     */
+    fun followLine(line: Double, next: CarState, millis: Long) {
+        val step = next.place - state.place
+        if (next.place < line) overLineAt = null
+        else if (state.place < line && step <= mostDrivenTo(next, millis)) overLineAt = stateAt + ((millis - stateAt) * (line - state.place) / step).toLong()
     }
 
     fun carAt(millis: Long) = CarOnRoad(stateAt(millis), values.length)
@@ -316,10 +341,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
     /**
      * What happened on the way to [next], from what the phone tells: close passes, the road and drifting for the boost, and an oncoming vehicle it drove
-     * through. Between two reports the car went straight.
-     * Keywords: follow, way, report, close pass, drift, boost, fill, head-on
+     * through. Between two reports the car went straight. [isLate]: the traffic may have changed since then, so only the phone knows what it met.
+     * Keywords: follow, way, report, close pass, drift, boost, fill, head-on, late
      */
-    fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>): DrivenInto? {
+    fun follow(next: CarState, millis: Long, vehicles: Collection<Vehicle>, isLate: Boolean = false): DrivenInto? {
         val from = state
         val isSpared = from.isThrownAround && millis < protectedUntil
         // Gas and brake change the speed a lot between two reports, and the phone counts in smaller steps: in doubt for the driver
@@ -341,7 +366,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
                 }
                 val gap = gapTo(x, vehicle, at, values.width)
                 passing[vehicle.id] = minOf(gap, passing[vehicle.id] ?: gap)
-                if (!isSpared && vehicle.comesTowards(from, at) && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
+                if (!isLate && !isSpared && vehicle.comesTowards(from, at) && -gap > surelyInside && vehicle.id !in grazed) return DrivenInto(vehicle, sureStrength(from.copy(x = x, place = place), vehicle, at))
             }
         }
         fill(roadFillFor(next.isOnWrongSide(rules.lanes), fastest, rules.hasTraffic) * (millis - stateAt) / 1000.0)

@@ -13,6 +13,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.CARS
 import com.lerchenflo.schneaggchatv3server.games.live.racer.CarState
 import com.lerchenflo.schneaggchatv3server.games.live.racer.NORMAL_LANES
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RaceRules
+import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerDriver
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFlow
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerFrame
 import com.lerchenflo.schneaggchatv3server.games.live.racer.RacerMatch
@@ -51,6 +52,7 @@ class RacerBackOnRoadTest {
         val errors = mutableListOf<String>()
         var bot: ObjectId? = null
         val rams = mutableListOf<RacerFrame.Ram>()
+        val finishes = mutableListOf<RacerFrame.Finished>()
         var time = 1_000_000L
         val startsAt = time + RacerMatch.LEAD_MS
         val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails, hasLot = hasLot)
@@ -86,6 +88,7 @@ class RacerBackOnRoadTest {
 
         override fun broadcast(payload: Any) {
             if (payload is RacerFrame.Ram) rams += payload
+            if (payload is RacerFrame.Finished) finishes += payload
         }
         override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
             if (payload is RacerFrame.Driven && payload.userId == stuck.toHexString() && isFor(other)) drivenToOthers += payload
@@ -233,6 +236,109 @@ class RacerBackOnRoadTest {
         assertTrue(race.driver().progress - before < 100, "${race.driver().progress}")
         repeat(30) { race.time += 1_000; race.driver().moveTo(onLand.copy(place = 1_600.0), race.time - race.startsAt) }
         assertEquals(1_600.0, race.driver().progress)
+    }
+
+    private fun Race.drive(number: Int, x: Double, place: Double, speed: Double = 20.0) =
+        match.onInput(stuck, Json.mapper.readTree("""{"t":"drive","number":$number,"epoch":${driver().epoch},"at":$time,"x":$x,"place":$place,"speed":$speed,"sideways":0,"steer":0,"gas":true,"brake":false}"""))
+
+    @Test
+    fun `who drives over the line has finished at that moment, however far the counted progress is behind`() {
+        for (x in listOf(LAND, OUTER)) {
+            val race = Race()
+            race.hold(CarState(x, 4_000.0, 0.0, 0.0), 1_000)
+            race.time += 50
+            // The nearest place has jumped, so the progress lags behind
+            race.driver().moveTo(CarState(x, FINISH - 1, 20.0, 0.0), race.time - race.startsAt)
+            assertTrue(race.driver().progress < 4_100)
+            val before = race.time
+            race.time += 100
+            race.drive(1, x, FINISH + 1)
+            val finished = race.finishes.single()
+            assertEquals(before + 50, finished.at, "half of the step")
+            race.time += 80
+            race.drive(2, x, FINISH + 2.6)
+            assertEquals(emptyList(), race.errors, "it drives on until it hears of it")
+            assertEquals(1, race.finishes.size)
+            assertEquals(FINISH + 1, race.driver().state.place)
+        }
+    }
+
+    @Test
+    fun `a jump of the nearest place over the line is no finish, the counted progress still gets there`() {
+        val driver = RacerDriver(ObjectId(), CarState(LAND, 4_500.0, 20.0, 0.0), Race().rules)
+        fun goTo(place: Double, millis: Long): Long? {
+            val next = CarState(LAND, place, 20.0, 0.0)
+            driver.followLine(FINISH, next, millis)
+            driver.moveTo(next, millis)
+            return driver.overLineAt
+        }
+        assertEquals(null, goTo(5_100.0, 100))
+        assertEquals(null, goTo(5_102.0, 200))
+        assertEquals(null, goTo(4_999.0, 10_000))
+        assertEquals(10_050, goTo(5_001.0, 10_100))
+        assertEquals(10_050, goTo(5_003.0, 10_200))
+        assertEquals(null, goTo(4_998.0, 10_300), "behind the line again")
+    }
+
+    /** So many [millis] nothing gets through, then every report of that time at once. The car goes from [place] on with 40 m/s and brakes to a stop at [stopsAt]. */
+    private fun Race.stall(millis: Int, place: Double, stopsAt: Double = Double.MAX_VALUE) {
+        val from = time
+        repeat(millis / 50) {
+            time += 50
+            match.tick(time)
+        }
+        for (step in 1..millis / 80) {
+            val next = minOf(place + 40 * step * 0.08, stopsAt)
+            val report = """{"t":"drive","number":$step,"epoch":0,"at":${from + step * 80},"x":$OUTER,"place":$next,"speed":${if (next < stopsAt) 40 else 0},"sideways":0,"steer":0,"gas":true,"brake":false}"""
+            match.onInput(stuck, Json.mapper.readTree(report))
+        }
+    }
+
+    @Test
+    fun `after a short stall of the network all reports count, after a long one the server has driven on`() {
+        for ((millis, isPutBack) in listOf(600 to false, 1_200 to false, 1_900 to false, 2_600 to true)) {
+            val race = Race()
+            race.hold(CarState(OUTER, 1_000.0, 40.0, 0.0), 1_000, speed = 40.0)
+            val place = race.driver().state.place
+            race.stall(millis, place)
+            assertEquals(isPutBack, race.corrections.isNotEmpty(), "$millis ms")
+            assertEquals(emptyList(), race.errors, "$millis ms")
+            if (!isPutBack) assertEquals(place + 40 * (millis / 80) * 0.08, race.driver().state.place, 0.01)
+        }
+    }
+
+    @Test
+    fun `nobody is rammed by the guess of where a silent car is`() {
+        val race = Race()
+        race.putOther(CarState(OUTER, 1_080.0, 0.0, 0.0))
+        race.driver(race.other).moveTo(CarState(OUTER, 1_080.0, 0.0, 0.0), 0)
+        race.hold(CarState(OUTER, 1_000.0, 40.0, 0.0), 1_000, speed = 40.0)
+        race.driver(race.other).moveTo(CarState(OUTER, 1_080.0, 0.0, 0.0), race.time - race.startsAt + 1_900)
+        race.stall(1_900, race.driver().state.place, stopsAt = 1_070.0)
+        assertEquals(1_070.0, race.driver().state.place)
+        assertEquals(0, race.rams.size)
+    }
+
+    @Test
+    fun `once the server has the wheel of a silent phone it drives and tells it all the time`() {
+        val race = Race()
+        race.hold(CarState(OUTER, 1_000.0, 30.0, 0.0), 1_000, speed = 30.0)
+        val told = race.drivenToOthers.size
+        repeat(100) { race.time += 50; race.match.tick(race.time) }
+        assertTrue(race.drivenToOthers.size - told > 25, "${race.drivenToOthers.size - told} in 3 s")
+    }
+
+    @Test
+    fun `the parking lot has no traffic`() {
+        val race = Race(hasLot = true, density = TrafficDensity.RUSH_HOUR)
+        var most = 0
+        repeat(120) {
+            race.hold(CarState(OUTER, -200.0, 0.0, 0.0), 500)
+            val places = race.flow.vehicles.map { it.placeAt(race.time - race.startsAt) }
+            assertTrue(places.none { it < -5 }, "${places.min()}")
+            most = maxOf(most, places.count { it in 0.0..300.0 })
+        }
+        assertTrue(most > 3, "$most")
     }
 
     @Test

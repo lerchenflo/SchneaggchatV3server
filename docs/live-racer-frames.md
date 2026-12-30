@@ -31,7 +31,7 @@ All reset ready, except `joinRunning`. Nobody can join a running race, only a fr
 
 ## Client -> server (`game.payload`)
 
-Every `at` is the server time in ms at which it happened on the phone, at most 500 ms ago.
+Every `at` is the server time in ms at which it happened on the phone, at most 2 s ago (user 2026-12-30): after a stall of the network all reports come at once and still count, in order.
 
 | t | fields | |
 |---|---|---|
@@ -106,6 +106,7 @@ With `rails` off (user 2026-12-30) a car drives anywhere up to a fence 150 m bes
 
 - A report is checked by the distance on the map when a car is on the land, or gets onto or off a way. A `place` more than 1500 m from the last one is never possible.
 - Ranking, finish and the line of LAST_DRIVER count a progress that follows `place` at most as fast as the car could drive (with a boost), so a jump of the nearest place to another leg of a hairpin neither catches anybody at once nor is a free skip. On the road it is `place`. No frame carries it.
+- **Over the line** (user 2026-12-30): a car that drives over the finish has finished at that moment, however far that progress is behind. Driving means: the place before is in front of the line, the new one is not, and the step is no longer than the car could drive in that time (with a boost, times the gain of a way, 0.5 m to spare). A jump of the nearest place over the line is none, then the progress decides.
 - A driver on the land is left out of the traffic, the horn, jams and hunts. The traffic still comes and goes around their progress, so the road is not empty when they return. No close passes, head-on hits or wreck there.
 - Cars ram, lean on and push each other there too (`RaceRules.seenFrom`). The values of a `ram` are in each car's own directions, as always.
 - Trees are solid: `hit` with `TREE` and the id of the tree (`treesNear`).
@@ -129,10 +130,10 @@ Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are 
 
 `mode` FREE (user 2026-12-30): driving for fun, without an end.
 
-- A parking lot lies behind the start (`RaceRules.hasLot`, `isOnLot`): `place` -240 to 0, `x` -50 to 50.
+- A parking lot lies behind the start (`RaceRules.hasLot`, `isOnLot`): `place` -240 to 0, `x` -50 to 50. Everybody starts at its far end (user 2026-12-30): the first row at `LOT_START`, four cars in a row with any number of lanes. It has no traffic: a vehicle with a `place` below 0 is gone, no frame tells that.
 - `finish`, `chaser` and `endsAt` are `null`, `kilometers` is ignored. Choosing FREE sets `traffic` to NONE, leaving it sets it back to NORMAL; the host can change it either way.
 - Nothing costs health: `hit`, `ram` and `fell` come as always, with `health` unchanged, `isOut` false and `wreckId` null. `impact` is still told, a phone takes no damage from it here.
-- A person joins with `joinMatch`: the others get `joined` with the `driver`, the new one a `snapshot`. The car stands beside a person who drives, level or up to 60 m behind, protected; without one at the start. It is model 0 and paint 0 until the phone sends `car`. With 8 cars a computer driver goes (`left`) to make room.
+- A person joins with `joinMatch`: the others get `joined` with the `driver`, the new one a `snapshot`. The car stands beside a person who drives, level or up to 60 m behind, protected; without one in the first row of the start. It is model 0 and paint 0 until the phone sends `car`. With 8 cars a computer driver goes (`left`) to make room.
 - Leaving the lobby removes the car at once (`left`). Without a connection the server drives it on as in a race, then `left`. Whoever comes back gets it again with the same model and paint (`joined`, `snapshot`).
 - A computer driver more than 300 m ahead of the foremost person rolls on at about 30 km/h, from 500 m ahead on it stands, until a person is near again. Traffic is only around people. With people many kilometers apart no new vehicles come from 1000 on.
 - The race ends when no person drives any more: `matchEnd` with empty `winnerIds` and `standings`.
@@ -184,8 +185,8 @@ Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are 
 
   Wanted for `MEDIUM`: NORMAL 15 to 20 %, DENSE and RUSH_HOUR 25 to 45 %, LAST_DRIVER 4 to 5 minutes. RUSH_HOUR stays below it: looking away longer in slow traffic brought 21 %, but NORMAL 35 %. The values are in `RacerSkill.random` and `RacerBotLevel` (`RacerBot.kt`, only on the server), `RacerBalanceTest` checks them.
 - **Alone** (1 driver without computer drivers): until the finish, or until out.
-- **Connection lost:** after 1 s without a `drive` the car rolls out along the road, driven by the server; after 10 s a computer driver takes it over, after 30 s it is out.
+- **Connection lost:** after 2 s without a `drive`, 1 s when the connection is gone, the car rolls out along the road, driven by the server; after 10 s a computer driver takes it over, after 30 s it is out. Back in time, the phone goes on from the `snapshot`, so its car may jump back a bit (log line `racer_reconnected`).
 
 ## Error codes (`error.code`)
 
-`BAD_DRIVE` (a `corrected` comes too), `NOT_READY` (boost not full). Others: `NOT_PLAYER`, `NOT_RUNNING`, `OUT`, `BAD_MESSAGE`.
+`BAD_DRIVE` (a `corrected` comes too), `NOT_READY` (boost not full). Others: `NOT_PLAYER`, `NOT_RUNNING`, `OUT`, `BAD_MESSAGE`. A `drive` of a car that has finished is ignored without an answer: the phone sends it until it hears of `finished`.
