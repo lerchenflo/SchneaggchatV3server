@@ -26,6 +26,8 @@ sealed class RacerFrame(val t: String) {
         val turnSpeed: Double,
         val drift: Int,
         val wheelie: Double,
+        /** Meters above the ground, 0 on it. */
+        val air: Double,
     ) : RacerFrame("driven")
 
     data class Hit(val userId: String, val at: Long, val kind: HitKind, val id: Int?, val protectedUntil: Long?, val strength: Double, val health: Int, val isOut: Boolean, val wreckId: Int?) : RacerFrame("hit")
@@ -113,6 +115,8 @@ sealed class RacerFrame(val t: String) {
         val turnSpeed: Double,
         val drift: Int,
         val wheelie: Double,
+        /** Meters above the ground, 0 on it. */
+        val air: Double,
     )
 
     data class Standing(

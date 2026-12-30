@@ -352,6 +352,28 @@ class RacerBackOnRoadTest {
     }
 
     @Test
+    fun `a car in the air above another one does not touch it, but nobody flies for good`() {
+        for (air in listOf(0.0, 1.0, 3.0)) {
+            val race = Race()
+            race.putOther(CarState(LAND + 0.5, 1_000.0, 0.0, 0.0))
+            for (step in 1..60) {
+                race.driver(race.other).moveTo(CarState(LAND + 0.5, 1_000.0, 0.0, 0.0), race.time - race.startsAt + 50)
+                race.driver().flyAt(air, race.time - race.startsAt)
+                race.hold(CarState(LAND - 0.5, 1_000.0, 0.0, 0.0), 50)
+            }
+            assertEquals(air < 1.8, race.rams.isNotEmpty(), "$air m")
+            assertEquals(air, race.driver().air)
+        }
+        val driver = Race().driver()
+        for (millis in 0L..6_000L step 100) driver.flyAt(50.0, millis)
+        assertEquals(0.0, driver.air, "too long")
+        driver.flyAt(0.0, 6_100)
+        driver.flyAt(50.0, 6_200)
+        assertEquals(30.0, driver.air, "a new jump")
+        assertEquals(0.0, Race(hasRails = true).driver().also { it.flyAt(3.0, 100) }.air, "with rails")
+    }
+
+    @Test
     fun `back on the parking lot and about on it, with rails and without`() {
         for (hasRails in listOf(true, false)) {
             val race = Race(hasRails = hasRails, hasLot = true)

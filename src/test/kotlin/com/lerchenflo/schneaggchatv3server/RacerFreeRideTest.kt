@@ -204,6 +204,7 @@ class RacerFreeRideTest {
             world.start(anna)
             val spots = anna.games("start").single().get("drivers").toList().map { it.get("x").doubleValue() to it.get("place").doubleValue() }
             assertEquals(8, spots.toSet().size)
+            assertTrue(anna.games("start").single().get("drivers").toList().all { it.get("speed").doubleValue() == 0.0 }, "standing")
             assertTrue(spots.all { (_, place) -> place in RacerCar.BEHIND_LOT + 3..-150.0 }, "$spots")
             world.pass(4_500)
             // Whoever joins stands beside anna on the lot

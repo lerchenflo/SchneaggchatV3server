@@ -48,7 +48,7 @@ class RacerMatch(
 
     // On the lot the computer drivers are in front: people may stay there, and those would have to get past them
     private val drivers = (if (rules.hasLot) driverIds.sortedByDescending { context.isBot(it) } else driverIds).mapIndexed { index, id ->
-        RacerDriver(id, CarState(startColumns[index % startColumns.size], firstRow - ROW_LENGTH * (index / startColumns.size), START_SPEED, sideways = 0.0), rules)
+        RacerDriver(id, CarState(startColumns[index % startColumns.size], firstRow - ROW_LENGTH * (index / startColumns.size), if (rules.hasLot) 0.0 else START_SPEED, sideways = 0.0), rules)
     }.toMutableList()
 
     /** Model and paint of those whose car was taken away in a free ride: they get it back when they return. */
@@ -166,6 +166,7 @@ class RacerMatch(
         driver.lastNumber = number
         driver.phoneDroveAt = at
         driver.controls = controls
+        driver.flyAt(fields.doubleOrNull("air") ?: 0.0, at)
         go(driver, next, at)
         tellDriven(driver)
     }
@@ -303,7 +304,7 @@ class RacerMatch(
         val isOwnPhoneDriving = driver.car == null
         val driven = RacerFrame.Driven(
             driver.hex, startsAt + driver.stateAt, state.x, state.place, state.speed, state.sideways, driver.controls.steer, driver.controls.hasGas, driver.controls.hasBrake,
-            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift, state.wheelie,
+            driver.controls.hasHandbrake, state.turn, state.turnSpeed, state.drift, state.wheelie, driver.air,
         )
         context.broadcastTo(driven) { it != driver.id || !isOwnPhoneDriving }
     }
@@ -552,7 +553,12 @@ class RacerMatch(
         to.car?.pushed(push.pushedSideways, push.pushedForward, turning)
     }
 
+    /**
+     * Whether two cars don't touch: beside or behind each other with some room, or one flies above the other.
+     * Keywords: apart, gap, touch, above, air, cars
+     */
     private fun isApart(one: RacerDriver, other: RacerDriver, millis: Long): Boolean {
+        if (abs(one.air - other.air) > FLIES_ABOVE) return true
         val a = one.stateAt(millis)
         val b = seen(a, other.stateAt(millis))
         return -sidewaysOverlap(one, a, other, b) >= APART_GAP || -alongOverlap(one, a, other, b) >= APART_GAP
@@ -975,6 +981,9 @@ class RacerMatch(
         private const val REAL_RAM = 2.5
         private const val APART = 3.0
         private const val APART_GAP = CAR_WIDTH / 2
+
+        /** In meters: with more than this between their heights one car is above the other (user 2026-12-30). */
+        private const val FLIES_ABOVE = 1.8
 
         const val AFTER_BOOST_MS = 5_000L
 

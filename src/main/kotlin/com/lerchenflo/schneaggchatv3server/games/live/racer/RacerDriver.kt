@@ -267,6 +267,23 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         stateAt = millis
     }
 
+    private var toldAir = 0.0
+    private var fliesSince: Long? = null
+
+    /** Meters above the ground under the car: what the phone told last, or of the car that the server drives. */
+    val air: Double get() = car?.airHeight ?: toldAir
+
+    /**
+     * The phone says how high its car is at [millis]. Never with rails, there is nothing to jump from. Nobody flies longer than [LONGEST_FLIGHT_MS]: after that it
+     * counts as on the ground until it has landed, or a changed app could never be rammed.
+     * Keywords: air, height, jump, flight, report, limit, land
+     */
+    fun flyAt(height: Double, millis: Long) {
+        val possible = if (rules.hasRails || height.isNaN()) 0.0 else height.coerceIn(0.0, HIGHEST)
+        fliesSince = if (possible == 0.0) null else fliesSince ?: millis
+        toldAir = if (fliesSince?.let { millis - it <= LONGEST_FLIGHT_MS } == true) possible else 0.0
+    }
+
     /** An oncoming vehicle that a phone drove through, [strength] as in [hitStrength]. */
     class DrivenInto(val vehicle: Vehicle, val strength: Double)
 
@@ -328,6 +345,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     fun standAgainAt(next: CarState, millis: Long) {
         protectedUntil = millis + protectedMillis(strength = 1.0)
         car?.putTo(next, millis, protectedUntil = protectedUntil)
+        flyAt(0.0, millis)
         passing.clear()
         moveTo(next, millis)
         stayedSince = millis
@@ -405,7 +423,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
             boostUntil = boostUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             protectedUntil = protectedUntil.takeIf { it > millis }?.let { until -> startsAt + until },
             health = health, outAt = outAt?.let { at -> startsAt + at }, finishedAt = finishedAt?.let { at -> startsAt + at }, lastNumber = lastNumber,
-            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = it.drift, wheelie = it.wheelie,
+            blinker = if (isDriving) blinker else Blinker.OFF, turn = it.turn, turnSpeed = it.turnSpeed, drift = it.drift, wheelie = it.wheelie, air = air,
         )
     }
 
@@ -415,6 +433,10 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
 
         /** From a ramp of the land over the road, downhill too. */
         const val LONGEST_JUMP_MS = 2_000L
+
+        /** Off a hill of the land, in milliseconds and in meters. */
+        const val LONGEST_FLIGHT_MS = 5_000L
+        const val HIGHEST = 30.0
 
         /** In meters, for two clocks that don't agree. */
         const val COUNTS_AT_ONCE = 0.5

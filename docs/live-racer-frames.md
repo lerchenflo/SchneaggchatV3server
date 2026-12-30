@@ -35,7 +35,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 2
 
 | t | fields | |
 |---|---|---|
-| `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake`, `turn`?, `turnSpeed`?, `handbrake`?, `drift`?, `wheelie`? | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1. `speed`, `turn` and `turnSpeed` as below, missing = 0. `handbrake`: the e-brake, missing = `false`. `wheelie`: how far the front wheel of a motorcycle is up, in radians (0 to 1.35), missing, impossible or not a motorcycle = 0. `drift`: 1 = the car drifts to the right, -1 = to the left, 0 or missing = no drift, anything else is a `BAD_MESSAGE`. With the setting off it counts as 0 |
+| `drive` | `number`, `epoch`, `at`, `x`, `place`, `speed`, `sideways`, `steer`, `gas`, `brake`, `turn`?, `turnSpeed`?, `handbrake`?, `drift`?, `wheelie`?, `air`? | about 12 times a second. `number` counts up from 1, `steer` from -1 to 1. `speed`, `turn` and `turnSpeed` as below, missing = 0. `handbrake`: the e-brake, missing = `false`. `wheelie`: how far the front wheel of a motorcycle is up, in radians (0 to 1.35), missing, impossible or not a motorcycle = 0. `air`: meters above the ground, missing = 0, see "Houses". `drift`: 1 = the car drifts to the right, -1 = to the left, 0 or missing = no drift, anything else is a `BAD_MESSAGE`. With the setting off it counts as 0 |
 | `hit` | `epoch`, `at`, `kind`, `id`? | `HEAD_ON`, `REAR`, `SCRAPE` with the id of the vehicle, `TREE`, `LOG` with that of the obstacle on a shortcut, `RAIL` without |
 | `fell` | `epoch`, `at` | the own car has fallen (`RacerShortcuts.isFallen`): its middle is past the edge of a bridge, or it was too slow for a jump. The phone sends no `drive` until it stands on the road again |
 | `backOnRoad` | `epoch`, `at` | stuck off the road (user 2026-12-30): please put my car back. The app offers it to whoever has hardly moved there for 3 s. Never answered with an error, see `corrected` |
@@ -50,7 +50,7 @@ Every `at` is the server time in ms at which it happened on the phone, at most 2
 start       { t, startsAt, mode, finish, lanes, impact, drivers: [driver], vehicles: [vehicle], road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface }
 traffic     { t, vehicles: [vehicle] }                         new ones ahead
 changed     { t, vehicles: [vehicle] }                         known ones, anchored again (lane change, speed), at most every 200 ms; answers to the light horn at once
-driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake, handbrake, turn, turnSpeed, drift, wheelie }
+driven      { t, userId, at, x, place, speed, sideways, steer, gas, brake, handbrake, turn, turnSpeed, drift, wheelie, air }
 hit         { t, userId, at, kind, id, protectedUntil, strength, health, isOut, wreckId }
 ram         { t, fromId, toId, at, sideways, forward, ownSideways, ownForward, counts, fromHealth, toHealth, isOut, wreckId, turning }
 horn        { t, userId, at, isOn }                            computer drivers let go after 250 ms, 3 of 10 flash twice
@@ -66,7 +66,7 @@ joined      { t, driver }                                      FREE: somebody ha
 left        { t, userId }                                      FREE: that car is gone
 snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface }
 matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
-driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift, wheelie }
+driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift, wheelie, air }
 vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, lasts }, look, grumpy, hasHazards, driverId, aside: { at, from, to }, slide: { at, fromX, toX, fromTurns, toTurns, lasts } }
 ```
 
@@ -120,7 +120,7 @@ On a `MIXED` road the traffic drives 70 % of its speed on the dirt stretches (us
 
 Houses stand on the land and are solid. The phone tells a crash into one (from 3 m/s into the wall on) as `hit` with `kind` `TREE` and the id of the house. Trees and houses of the land (ids from `FIRST_TREE` on) can be hit again and again, only not while the car is protected. Those on shortcuts count once per driver.
 
-A car that jumps off the land flies over the road too, and over traffic from 1.8 m on. No frame tells the height: for 2 s after the land the server finds no head-on hits by itself, only those the phone tells.
+A car that jumps off the land flies over the road too, and over traffic from 1.8 m on. For 2 s after the land the server finds no head-on hits by itself, only those the phone tells. `air` in `drive` tells the height, and `driven` and `driver` pass it on (user 2026-12-30): two cars with more than 1.8 m between their heights don't ram or lean on each other. It is 0 with rails, 30 m at most, and after 5 s without landing it counts as 0.
 
 ## Motorcycles
 
@@ -132,7 +132,7 @@ Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are 
 
 `mode` FREE (user 2026-12-30): driving for fun, without an end.
 
-- A parking lot lies behind the start (`RaceRules.hasLot`, `isOnLot`): `place` -240 to 0, `x` -50 to 50. Everybody starts at its far end (user 2026-12-30): the first row at `LOT_START`, four cars in a row with any number of lanes. It has no traffic: a vehicle with a `place` below 0 is gone, no frame tells that.
+- A parking lot lies behind the start (`RaceRules.hasLot`, `isOnLot`): `place` -240 to 0, `x` -50 to 50. Everybody starts at its far end (user 2026-12-30): the first row at `LOT_START`, four cars in a row with any number of lanes, all standing. It has no traffic: a vehicle with a `place` below 0 is gone, no frame tells that.
 - `finish`, `chaser` and `endsAt` are `null`, `kilometers` is ignored. Choosing FREE sets `traffic` to NONE, leaving it sets it back to NORMAL; the host can change it either way.
 - Nothing costs health: `hit`, `ram` and `fell` come as always, with `health` unchanged, `isOut` false and `wreckId` null. `impact` is still told, a phone takes no damage from it here.
 - A person joins with `joinMatch`: the others get `joined` with the `driver`, the new one a `snapshot`. The car stands beside a person who drives, level or up to 60 m behind, protected; without one in the first row of the start. It is model 0 and paint 0 until the phone sends `car`. With 8 cars a computer driver goes (`left`) to make room.
