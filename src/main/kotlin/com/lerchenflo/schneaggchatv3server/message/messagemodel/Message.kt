@@ -58,6 +58,8 @@ data class Message(
     val content: String,
     val poll: PollMessage? = null,
     val systemEvent: SystemEvent? = null,
+    /** FILE only, stays when the stored file has expired. */
+    val file: MessageFile? = null,
 
     val sendDate: Instant,
     val lastChanged: Instant,
@@ -92,6 +94,18 @@ data class Message(
      * the sender themselves (see [toMessageResponse]) - every other viewer gets `null`.
      */
     val clientMessageId: String? = null,
+)
+
+/**
+ * What a FILE [Message] says about its file. The bytes are kept by
+ * [com.lerchenflo.schneaggchatv3server.util.FileManager] under the message id, which also cleans both texts.
+ */
+data class MessageFile(
+    val name: String,
+    /** In bytes, measured by the server. */
+    val size: Long,
+    /** What the sender claims, never checked against the content. */
+    val mimeType: String,
 )
 
 data class Reader(

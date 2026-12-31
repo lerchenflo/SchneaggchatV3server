@@ -12,6 +12,8 @@ data class MessageResponse(
     val content: String,
     val pollResponse: PollResponse?,
     val systemEventResponse: SystemEventResponse?,
+    /** FILE only: also set when the file has expired, null for a deleted message. */
+    val file: MessageFileResponse?,
     val answerId: String?,
 
     val sendDate: Long,
@@ -34,6 +36,14 @@ data class MessageResponse(
     val clientMessageId: String? = null,
 )
 
+
+/** Name, size and type of the file of a FILE message; the bytes come from `/messages/files/{id}`. */
+data class MessageFileResponse(
+    val name: String,
+    /** In bytes. */
+    val size: Long,
+    val mimeType: String,
+)
 
 data class ReaderResponse(
     val userId: String,
