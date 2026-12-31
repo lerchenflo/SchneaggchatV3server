@@ -7,16 +7,16 @@ Release order: the server ships before app 3.1.3.
 ## Handover 2026-12-22 (delete once done)
 Steps 8a to 8e and the daily pins of everyone (S29) are compiled and tested (2026-12-22: unit tests, e2e and API test green).
 
-Open: start the debug server with the real Mapillary token and read the pool log line ("Schneaggguess photo pools finished / incomplete / FAILED: ..."): which regions stay below 50 photos and so are not listed (Mäder and the small towns most likely).
+The collection `games_schneaggguess_photos` was dropped and filled again on the test server and on production (user, 2026-12-31). Open: read from the pool log line ("Schneaggguess photo pools finished / incomplete / FAILED: ...") which regions stay below 50 photos and so are not listed (Mäder and the small towns most likely).
 
-Test server, once at the update: drop the collection `games_schneaggguess_photos`. The startup only fills empty pools, else the old forest photos stay until Monday 03:30. No user data in it. The old index `user_day_idx` of `games_schneaggguess_daily_attempts` can go too.
+The old index `user_day_idx` of `games_schneaggguess_daily_attempts` can go.
 
 ### Big areas (S31): seed built 2026-12-22
 Built with `python3 scripts/schneaggguess_regions.py --cache DIR --osm-files DIR` (Python >= 3.10, usage in the script). Checked: the old regions and the settlements of `AT-8` are unchanged, all outlines valid, test cities in the right country and continent. The outlines are 926 KB of JSON (all regions), the region list compressed about 300 KB.
 
 Every continent has a pool of 1,000 photos (`SchneaggguessPoolService.targetPoolSize`), so expect several thousand more searches at the first start.
 
-Open: send the client session the final list once the pools are filled: the new regions and their levels (no new level besides `TOWN`), the real size of the region list, cuts of S31. The GeoNames credit was sent 2026-12-22.
+Open: send the client session the final list, the pools are filled: the new regions and their levels (no new level besides `TOWN`), the real size of the region list, cuts of S31. The GeoNames credit was sent 2026-12-22.
 
 The client session has the contract for `/daily/guesses` (confirmed) and for the level `TOWN` (S30); it already knows that the big areas are coming and waits for the final list (see above).
 

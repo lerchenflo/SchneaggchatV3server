@@ -85,7 +85,6 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] `JassRulesTest` "no level looks at hidden cards ..." can fail on a busy computer: hard players try out their last cards only until a time limit (`LastCards.kt`), so the same hand can end in another card. Not a look at hidden cards. Give the test a fixed number of tries.
 - [ ] Stadt-Land-Fluss (`CATEGORIES_LIVE`) has no part in the live test (`scripts/docker-test/live_test.py`) yet, only unit tests.
 - [ ] `TarockRulesTest` "computer players don't look at hidden cards ..." fails on a busy computer, for the same reason as the Jass one: the last cards are tried out for 100 ms of real time (`LastCards.kt`). It should count steps or use a clock of its own (found 2026-12-27).
-- [ ] Snail Rush: who joins late gets the metres since the start of the match. Asked the app side whether that is wanted.
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
 - [ ] Street race, tiny: with 120 instead of 36 races `RacerBalanceTest` finds one empty stretch of 310 m in LIGHT traffic, its limit is 300 (2026-12-27, `RACER_RACES=40`).
@@ -97,7 +96,6 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 **At the release** (user)
 
-- [ ] Before the app beta, not only in January (user, 2026-12-22; the recap answers are unchanged, app 3.1.2 shows it as before). First on the debug server with the real `MAPILLARY_TOKEN`: collection `games_schneaggguess_photos` dropped, log line "Schneaggguess photo pools finished / incomplete / FAILED" checked (which regions stay below 50 photos). Then production.
 - [x] `MAPILLARY_TOKEN` is set in the `.env` of the production server (user, 2026-12-24).
 - [x] Online games: the proxy lets the WebSocket `/gamews` through, and game invites arrive (user, 2026-12-24).
 - [ ] **From 2027-01-07** (user, 2026-12-24): switch the MongoDB data format to 9.0 on both servers, `setFeatureCompatibilityVersion: "9.0"` (README, "MongoDB version", step 5). Only where 9.0 has run about two weeks without problems; moved later: count from that day. Backup first, afterwards there is no easy way back to 8.3.
@@ -114,7 +112,8 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 Built and tested on the server (`docs/schneaggguess-plan.md`, app plan `SchneaggchatV3/docs/geoguesser-plan.md`). The server ships before app 3.1.3.
 
-- [ ] Once the photo pools are filled ("At the release" above): send the app session the final region list with the levels and its real size.
+- [ ] `game-121` (app's `todo/games.md`; user, 2026-12-31, for 3.1.3): Schneaggguess shows too many photos of pure nature, there should be fewer. Server work, meant for the session on the user's other PC. Measure first, the idea is in the app's item.
+- [ ] The photo pools are filled again on both servers (user, 2026-12-31). Read from the log line "Schneaggguess photo pools finished / incomplete / FAILED" which regions stayed below 50 photos, then send the app session the final region list with the levels and its real size.
 
 ---
 
