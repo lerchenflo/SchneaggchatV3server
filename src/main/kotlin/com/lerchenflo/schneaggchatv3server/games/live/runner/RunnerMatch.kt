@@ -344,13 +344,22 @@ class RunnerMatch(
         get() {
             if (mode != RunnerMode.POINTS) return emptyList()
             val seats = context.botSeats(runners.filter { it.isRunning }.sortedByDescending { it.points }.map { it.id })
+                .map { seat -> BotSeat { userId -> seat.give(userId); runnerOf(context.seatOf(userId))?.let(::countMetresFromNow) } }
             return if (seats.isNotEmpty() || runners.size >= MAX_RUNNERS) seats else listOf(BotSeat(give = ::giveFreeSeat))
         }
 
     /** Whoever was away for too long comes back as the runner they were. */
     private fun giveFreeSeat(userId: ObjectId) {
         val known = runnerOf(userId)
-        if (known != null) known.outAt = null else runners += Runner(userId, startLanes.first(), pace, lanes)
+        if (known != null) known.outAt = null else runners += Runner(userId, startLanes.first(), pace, lanes).also(::countMetresFromNow)
+    }
+
+    /**
+     * Whoever joins late gets no points for the meters before that (user 2026-12-31).
+     * Keywords: join, late, meters, points, count, seat
+     */
+    private fun countMetresFromNow(runner: Runner) {
+        runner.metresFrom = metresOf(runner)
     }
 
     override fun onSeatTaken(userId: ObjectId) {
@@ -444,10 +453,17 @@ class RunnerMatch(
         context.finish(matchEnd, matchEnd.winnerIds)
     }
 
+    /**
+     * How far a runner has come since the start of the match, until they were out or the time was up.
+     * Keywords: meters, distance, way, runner, since start
+     */
     private fun metresOf(runner: Runner): Int = runner.body.distanceAt((runner.outAt ?: minOf(now(), endsAt)) - startsAt).toInt().coerceAtLeast(0)
 
-    /** With POINTS every meter is one too. The phones add them up by themselves on the way. */
-    private fun totalOf(runner: Runner): Int = runner.points + if (mode == RunnerMode.POINTS) metresOf(runner) else 0
+    /**
+     * What decides in the end: with POINTS every meter since they joined is a point too. The phones add them up by themselves on the way.
+     * Keywords: total, points, meters, sum, ranking, result
+     */
+    private fun totalOf(runner: Runner): Int = runner.points + if (mode == RunnerMode.POINTS) (metresOf(runner) - runner.metresFrom).coerceAtLeast(0) else 0
 
     private fun order(): Comparator<Runner> {
         if (mode == RunnerMode.POINTS) return compareByDescending(::totalOf)

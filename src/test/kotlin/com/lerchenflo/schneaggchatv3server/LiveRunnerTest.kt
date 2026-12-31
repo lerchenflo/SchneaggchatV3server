@@ -916,6 +916,50 @@ class LiveRunnerTest {
         assertNull(watcher.move(1, lane = 3, epoch = 1))
     }
 
+    /** As the last snapshot has them. */
+    private fun runner(player: LivePlayer): JsonNode = watcher.games("snapshot").last().get("runners").toList().single { it.text("userId") == player.hex }
+
+    @Test
+    fun `whoever joins late gets points only for the meters after that, also in the seat of a computer player`() {
+        for (bots in listOf(0, 1)) {
+            // Nobody collects, crashes or pushes, so apart from what the computer player had the points are the meters
+            startMatch(anna, ben, settings = """{"mode":"POINTS","pushing":false,"botCount":"$bots"}""")
+            world.pass(30_000)
+            val startsAt = watcher.games("start").last().get("startsAt").longValue()
+            val pack = RunnerPace(RunnerSpeed.NORMAL).distanceAt(world.time - startsAt).toInt()
+            assertNull(watcher.send("""{"type":"joinMatch","join":true}"""))
+            world.pass(200)
+            val joined = runner(watcher)
+            assertTrue(pack > 200 && joined.number("metresFrom") in (if (bots == 0) pack else pack / 2)..pack, "$bots: $joined, the pack at $pack")
+            assertEquals(listOf(0, 0), listOf(anna, ben).map { runner(it).number("metresFrom") })
+            val ended = watcher.games("matchEnd").size
+            repeat(400) { if (watcher.games("matchEnd").size == ended) world.pass(1_000) }
+            val standings = watcher.games("matchEnd").last().get("standings").toList().associateBy { it.text("userId") }
+            val late = standings.getValue(watcher.hex)
+            assertEquals(joined.number("points") + late.number("metres") - joined.number("metresFrom"), late.number("points"), "$bots: $late")
+            for (player in listOf(anna, ben)) standings.getValue(player.hex).let { assertEquals(it.number("metres"), it.number("points"), "$bots: $it") }
+            if (bots == 0) assertEquals(3, late.number("place"))
+            listOf(watcher, ben, anna).forEach { it.send("""{"type":"leaveLobby"}""") }
+        }
+    }
+
+    @Test
+    fun `whoever joined late, was away too long and comes back still has the meters of the first time`() {
+        startMatch(anna, ben, settings = """{"mode":"POINTS","joinRunning":"EVERYONE"}""")
+        world.pass(20_000)
+        assertNull(watcher.send("""{"type":"joinMatch","join":true}"""))
+        world.pass(200)
+        val first = runner(watcher).number("metresFrom")
+        watcher.disconnect()
+        world.pass(35_000)
+        watcher.connect()
+        watcher.send("""{"type":"joinLobby","lobbyId":"$lobbyId","asSpectator":true}""")
+        assertNull(watcher.send("""{"type":"joinMatch","join":true}"""))
+        world.pass(200)
+        assertTrue(runner(watcher).get("outAt").isNull && first > 0)
+        assertEquals(first, runner(watcher).number("metresFrom"))
+    }
+
     @Test
     fun `a magnet pulls coins from the other lanes, but not down from the sky`() {
         fun picksUp(height: Double, lane: Int, isUpThere: Boolean = false): Boolean {

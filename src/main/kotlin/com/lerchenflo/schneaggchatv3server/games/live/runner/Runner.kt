@@ -15,6 +15,9 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace, lanes: Int) {
     var coins = 0
     var pushes = 0
     var outAt: Long? = null
+
+    /** The meters the pack had come when somebody joined late in this seat: with POINTS only those after it count. */
+    var metresFrom = 0
     val isRunning: Boolean get() = outAt == null
 
     var protectedUntil = 0L
@@ -66,7 +69,7 @@ class Runner(val id: ObjectId, lane: Int, pace: RunnerPace, lanes: Int) {
 
     /** Times of the match in server time: [startsAt] plus those of the body. */
     fun toFrame(startsAt: Long, now: Long) = RunnerFrame.Runner(
-        userId = hex, lane = body.lane, lives = lives, points = points, coins = coins,
+        userId = hex, lane = body.lane, lives = lives, points = points, coins = coins, metresFrom = metresFrom,
         stumbles = body.stumbles.map { startsAt + it }.filter { now - it < CATCH_UP_MS },
         protectedUntil = protectedUntil.takeIf { it > now },
         pushSafeUntil = pushSafeUntil.takeIf { it > now },

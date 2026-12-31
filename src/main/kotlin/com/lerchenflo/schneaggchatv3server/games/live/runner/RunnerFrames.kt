@@ -74,12 +74,14 @@ sealed class RunnerFrame(val t: String) {
 
     data class MatchEnd(val winnerIds: List<String>, val standings: List<Standing>) : RunnerFrame("matchEnd")
 
+    /** [metresFrom]: with POINTS only the meters after these count, for whoever joined late. */
     data class Runner(
         val userId: String,
         val lane: Int,
         val lives: Int,
         val points: Int,
         val coins: Int,
+        val metresFrom: Int,
         val stumbles: List<Long>,
         val protectedUntil: Long?,
         val pushSafeUntil: Long?,
@@ -95,7 +97,7 @@ sealed class RunnerFrame(val t: String) {
 
     data class LastMove(val number: Int, val at: Long, val kind: MoveKind, val lane: Int)
 
-    /** [points]: with POINTS also one per meter, which no other frame counts. */
+    /** [points]: with POINTS also one per meter since they joined, which no other frame counts. [metres]: the whole way. */
     data class Standing(val userId: String, val place: Int, val points: Int, val coins: Int, val pushes: Int, val metres: Int, val lives: Int)
 }
 
