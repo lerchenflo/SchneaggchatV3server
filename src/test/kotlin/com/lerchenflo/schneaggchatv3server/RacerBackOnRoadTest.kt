@@ -29,6 +29,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.racer.laneX
 import com.lerchenflo.schneaggchatv3server.games.live.racer.railX
 import com.lerchenflo.schneaggchatv3server.games.model.ServerScore
 import com.lerchenflo.schneaggchatv3server.util.Json
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -542,6 +543,35 @@ class RacerBackOnRoadTest {
         ignored("an old epoch", epoch = -1) { hold(onLand, 3_000) }
         ignored("out") { hold(onLand, 3_000); driver().putOut(time - startsAt) }
         ignored("before the start") { driver().moveTo(onLand, -5_000); time = startsAt - 1_000 }
+    }
+
+    @Test
+    fun `a phone drives over the ends of the shortcuts and beside them, both ways, and the server believes it`() {
+        val roads = (1L..60L).map { RacerRoad(it * 7_919, RoadCurves.EXTREME, FINISH) }.filter { RaceRules(road = it, hasRails = false).shortcuts.all.isNotEmpty() }.take(12)
+        var crossings = 0
+        for (road in roads) for (way in RaceRules(road = road, hasRails = false).shortcuts.all.take(2)) for (isAtEnd in listOf(false, true)) for (isBack in listOf(false, true)) for (aside in listOf(-4, 0, 3, 7, 12, 20)) {
+            val end = if (isAtEnd) way.joins else way.leaves
+            val from = CarState(way.side * (railX(NORMAL_LANES) + aside), end + if (isBack) 30 else -30, if (isBack) -15.0 else 15.0, 0.0, turn = if (isBack) PI else 0.0)
+            val race = Race(road = road)
+            race.driver().moveTo(from, 0)
+            val phone = RacerCar(from, race.driver().values, 0, race.rules)
+            var wasOnWay = race.rules.shortcuts.holds(from.place, from.x)
+            for (step in 1..60) {
+                race.time += 80
+                phone.controls = Controls(hasGas = phone.state.pace < 20)
+                // Only the phone knows of a fall, and tells nothing more then
+                if (phone.advance(race.time - race.startsAt, emptyList()).fellAt != null) break
+                val it = phone.state
+                race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":$step,"epoch":0,"at":${race.time},"x":${it.x},"place":${it.place},"speed":${it.speed},"sideways":${it.sideways},"steer":0,"gas":true,"brake":false,"turn":${it.turn},"turnSpeed":${it.turnSpeed}}"""))
+                race.match.tick(race.time)
+                val isOnWay = race.rules.shortcuts.holds(it.place, it.x)
+                if (isOnWay != wasOnWay) crossings++
+                wasOnWay = isOnWay
+                assertEquals(0 to emptyList<String>(), race.driver().epoch to race.errors, "seed ${road.seed} ${way.kind} end $isAtEnd back $isBack aside $aside step $step: ${it.place} ${it.x}")
+            }
+        }
+        println("RACER ends of shortcuts: $crossings times onto a way or off it")
+        assertTrue(crossings > 100, "$crossings")
     }
 
     @Test
