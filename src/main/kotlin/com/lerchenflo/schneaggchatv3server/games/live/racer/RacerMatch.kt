@@ -65,6 +65,10 @@ class RacerMatch(
 
     /** Have touched and are not apart yet: until then no new ram counts. */
     private val joined = HashSet<Set<ObjectId>>()
+
+    /** The hay that is gone: the land only tells it for a single id, and a snapshot needs all. */
+    private val burst = LinkedHashSet<Int>()
+
     private var startsAt = 0L
     private var drivenSentAt = 0L
 
@@ -371,7 +375,10 @@ class RacerMatch(
         // Those of the land stay solid, there only the protection after a hit is the limit
         if (isObstacle && checkNotNull(id) < FIRST_TREE && !driver.struck.add(id)) return
         // Gone for everybody: a second hit on it finds nothing
-        if (kind == HitKind.HAY) rules.land.burst(checkNotNull(id))
+        if (kind == HitKind.HAY) {
+            rules.land.burst(checkNotNull(id))
+            burst += id
+        }
         val isSpared = at < driver.protectedUntil && (kind != HitKind.HEAD_ON || driver.stateBefore(at).isThrownAround)
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
         if (!isSpared) suffer(driver, damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
@@ -668,7 +675,7 @@ class RacerMatch(
         }
         driver?.presence?.back()
         driver?.toldInSnapshot(millisNow())
-        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, rules.surface))
+        context.send(userId, RacerFrame.Snapshot(startsAt, mode, finish, rules.lanes, rules.impact, frames(), flow.vehicles.toList(), driver?.epoch ?: 0, rules.road.seed, rules.road.curves, endsAt().takeUnless { isFree }, chaser, rules.hasDrift, rules.hasTraffic, rules.hasRails, rules.surface, burst.toList()))
     }
 
     override fun isOut(userId: ObjectId): Boolean = driverOf(userId)?.isDriving == false

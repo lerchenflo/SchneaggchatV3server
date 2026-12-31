@@ -57,6 +57,7 @@ class RacerBackOnRoadTest {
         val rams = mutableListOf<RacerFrame.Ram>()
         val finishes = mutableListOf<RacerFrame.Finished>()
         val hits = mutableListOf<RacerFrame.Hit>()
+        val snapshots = mutableListOf<RacerFrame.Snapshot>()
         var time = 1_000_000L
         val startsAt = time + RacerMatch.LEAD_MS
         val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails, hasLot = hasLot)
@@ -98,7 +99,10 @@ class RacerBackOnRoadTest {
         override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
             if (payload is RacerFrame.Driven && payload.userId == stuck.toHexString() && isFor(other)) drivenToOthers += payload
         }
-        override fun send(userId: ObjectId, payload: Any) { if (payload is RacerFrame.Corrected && userId == stuck) corrections += payload }
+        override fun send(userId: ObjectId, payload: Any) {
+            if (payload is RacerFrame.Corrected && userId == stuck) corrections += payload
+            if (payload is RacerFrame.Snapshot) snapshots += payload
+        }
         override fun sendError(userId: ObjectId, code: String, message: String) { errors += code }
         override fun botSeats(bestFirst: List<ObjectId>): List<BotSeat> = emptyList()
         override fun seatOf(userId: ObjectId) = userId
@@ -195,6 +199,11 @@ class RacerBackOnRoadTest {
     fun `a bale of hay bursts once for everybody and costs no health, also for a protected car`() {
         val race = Race()
         val bale = (-4..4).asSequence().flatMap { east -> (5..40).asSequence().flatMap { north -> race.rules.land.treesOn(east, north) } }.first { it.kind == ObstacleKind.HAY }
+        fun burstInSnapshot(): List<Int> {
+            race.match.onArrive(race.other)
+            return Json.mapper.readTree(Json.mapper.writeValueAsString(race.snapshots.last())).get("burst").toList().map { it.intValue() }
+        }
+        assertEquals(emptyList(), burstInSnapshot())
         race.hold(CarState(bale.x, bale.place - 2.0, 30.0, 0.0), 500)
         race.driver().protectedUntil = race.time - race.startsAt + 5_000
         val before = race.driver().health to race.driver().protectedUntil
@@ -204,6 +213,7 @@ class RacerBackOnRoadTest {
         assertTrue(race.rules.land.hasBurst(bale.id))
         race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"hit","epoch":${race.driver().epoch},"at":${race.time},"kind":"TREE","id":${bale.id}}"""))
         assertEquals(1, race.hits.size)
+        assertEquals(listOf(bale.id), burstInSnapshot(), "who comes later knows that it is gone")
     }
 
     @Test

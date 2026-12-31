@@ -74,7 +74,7 @@ sealed class RacerFrame(val t: String) {
 
     data class Car(val userId: String, val model: Int, val paint: Int) : RacerFrame("car")
 
-    /** [epoch] is the receiver's own. */
+    /** [epoch] is the receiver's own. [burst]: the ids of all hay that is gone already, the land of a phone starts with all of it. */
     data class Snapshot(
         val startsAt: Long,
         val mode: RacerMode,
@@ -88,6 +88,7 @@ sealed class RacerFrame(val t: String) {
         val hasTraffic: Boolean,
         val hasRails: Boolean,
         val surface: RoadSurface,
+        val burst: List<Int>,
     ) : RacerFrame("snapshot")
 
     /** In a free ride: somebody has got a car and drives along from now on. */

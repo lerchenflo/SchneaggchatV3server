@@ -64,7 +64,7 @@ chaser      { place, speed, gain }
 car         { t, userId, model, paint }
 joined      { t, driver }                                      FREE: somebody has a car from now on
 left        { t, userId }                                      FREE: that car is gone
-snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface }
+snapshot    { t, startsAt, mode, finish, lanes, impact, drivers, vehicles, epoch, road, curves, endsAt, chaser, drift, hasTraffic, hasRails, surface, burst }
 matchEnd    { t, winnerIds, standings: [{ userId, place, metres, millis, rams, closePasses, isOut }] }
 driver      { userId, x, place, speed, sideways, model, paint, boostUntil, protectedUntil, health, outAt, finishedAt, lastNumber, blinker, turn, turnSpeed, drift, wheelie, air }
 vehicle     { id, kind, isOncoming, lane, at, place, speed, change: { at, to, lasts }, look, grumpy, hasHazards, driverId, aside: { at, from, to }, slide: { at, fromX, toX, fromTurns, toTurns, lasts } }
@@ -128,7 +128,7 @@ Models 7 and 8 (user 2026-12-30). The server counts as the phone does: they are 
 
 **Wheelie (user 2026-12-30):** gas right after the brake lifts the front wheel, and it stays up until the rider brings it down: gas tips the motorcycle back, the brake forward. Too far back (`WHEELIE_FLIPS`) the rider falls off, which only that phone knows: its next `drive` has speed 0, there is no damage and no frame. The speed hardly changes meanwhile. The boost fills by 12 % a second between two reports that both have the wheel up far enough (`CarState.isInWheelie`). A car the server drives never begins one, a running one comes down by itself.
 
-**Hay, hay carts and tractors (user 2026-12-31):** only on the land, like trees and houses (`ObstacleKind`). A tractor is solid and told as `TREE`. A bale or a hay cart is told as `HAY`: it costs speed like a LOG, but no health, protects nobody, throws nobody off a motorcycle, and counts for a protected car too. The first accepted one is told to everybody as `hit`, and the bale is gone for that race (`RacerLand.burst`): a second report of it is ignored without a word. `start` and `snapshot` don't say which ones are gone.
+**Hay, hay carts and tractors (user 2026-12-31):** only on the land, like trees and houses (`ObstacleKind`). A tractor is solid and told as `TREE`. A bale or a hay cart is told as `HAY`: it costs speed like a LOG, but no health, protects nobody, throws nobody off a motorcycle, and counts for a protected car too. The first accepted one is told to everybody as `hit`, and the bale is gone for that race (`RacerLand.burst`): a second report of it is ignored without a word. `burst` in `snapshot` has the ids of all bales and carts that are gone, for those who join late or reconnect; empty when there are none, never missing. `start` has no such field.
 
 **Tricks (user 2026-12-30), only in the air:** `trick` is the number of the enum `Trick`: 0 none, 1 backflip, 2 front flip, 3 spin to the right, 4 spin to the left. New ones only come at the end. Only `drive` and `driven` have it, always as a number; one takes `TRICK_MS` (650 ms). The boost fills by 30 % a second (`TRICK_FILL`) while a report has a trick and the motorcycle is in the air (`air` above 0, or over the gap of a shortcut), between two reports for 650 ms at most. Whoever lands in the middle of one falls off, which only that phone knows: its next `drive` has speed 0 and `trick` 0, there is no damage and no frame. Computer drivers do none.
 
