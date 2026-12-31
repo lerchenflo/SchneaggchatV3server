@@ -19,9 +19,9 @@ enum class RacerCharacter {
 
 /** How good the computer drivers are. [pace]: of what the character drives. [reaction], [mistakes]: times that of [MEDIUM]. [brakesLate]: seconds later. */
 enum class RacerBotLevel(val pace: Double, val reaction: Double, val mistakes: Double, val brakesLate: Double) {
-    EASY(pace = 0.9, reaction = 1.4, mistakes = 1.6, brakesLate = 0.1),
+    EASY(pace = 0.9, reaction = 1.4, mistakes = 2.0, brakesLate = 0.2),
     MEDIUM(pace = 1.0, reaction = 1.0, mistakes = 1.0, brakesLate = 0.0),
-    HARD(pace = 1.0, reaction = 0.7, mistakes = 0.35, brakesLate = -0.2),
+    HARD(pace = 1.0, reaction = 0.6, mistakes = 0.25, brakesLate = -0.35),
 }
 
 /**
@@ -72,6 +72,7 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
     private val isPass = rules.road.hairpins.isNotEmpty()
     private val slowJam = RacerJams.fastestInJam(isPass)
     private val bendStep = if (isPass) HAIRPIN_STEP else BEND_STEP
+    private val bendSteer = if (isPass) BEND_STEER_ON_PASS else BEND_STEER
 
     /** Slower than this it does not get past anybody. */
     private val slow = if (isPass) SLOW_ON_PASS else SLOW
@@ -160,17 +161,22 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         val farthest = (car.speed * car.speed / (2 * brake)).toInt()
         val isTooFast = (0..farthest step bendStep).any { metres ->
             val speed = sqrt((car.speed * car.speed - 2 * brake * metres).coerceAtLeast(0.0))
-            abs(rules.road.bendAt(car.place + metres)) * speed > turnRateFor(BEND_STEER, speed, values)
+            abs(rules.road.bendAt(car.place + metres)) * speed > turnRateFor(bendSteer, speed, values)
         }
         return if (isTooFast) controls.copy(hasGas = false, hasBrake = true) else controls
     }
 
     /**
-     * What it steers to across the road becomes a turn of the wheel, with what the bend needs.
-     * Keywords: steer, wheel, bend, lane, sideways
+     * What it steers to across the road becomes a turn of the wheel, with what the bend needs. In a tight bend it changes lanes more slowly: the
+     * tires have little left for that, and it would slide past its lane into the oncoming traffic. Brakes only to a standstill, after that the
+     * brake would be the reverse gear.
+     * Keywords: steer, wheel, bend, lane, sideways, brake, standstill
      */
-    private fun withBend(car: CarState, controls: Controls): Controls =
-        controls.copy(steer = wheelFor(car, calmSideways(controls.steer, abs(car.speed)), rules.shortcuts.bendAt(car.place, car.x), values))
+    private fun withBend(car: CarState, controls: Controls): Controls {
+        val bend = rules.shortcuts.bendAt(car.place, car.x)
+        val sideways = calmSideways(controls.steer, abs(car.speed)) * if (abs(bend) > TIGHT_BEND) CALM_IN_BEND else 1.0
+        return controls.copy(steer = wheelFor(car, sideways, bend, values), hasBrake = controls.hasBrake && car.forward > 0)
+    }
 
     /**
      * The speed to the side, in meters per second, that a computer driver wants for [steer] from -1 to 1. Less than the tires could do, see [sidewaysFor]:
@@ -458,6 +464,9 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
 
         /** Of the wheel at most for a bend, the rest is for the lanes. */
         const val BEND_STEER = 0.7
+
+        /** Whoever enters a hairpin at an angle needs the rest to stay on the own side. */
+        const val BEND_STEER_ON_PASS = 0.58
         const val SHORTCUT_SPEED = 90 * KMH
 
         /** Its bends are tight, and it is enough for every jump. */
@@ -491,6 +500,10 @@ class RacerBot(private val skill: RacerSkill, private val random: Random, privat
         /** See [calmSideways]: at [START_SPEED] and at the top speed. */
         const val CALM_SLOW = 6.0
         const val CALM_FAST = 9.5
+
+        /** Turned per meter, in radians: a radius of less than 65 m. */
+        const val TIGHT_BEND = 0.015
+        const val CALM_IN_BEND = 0.5
         const val TOUCHES_LANE = 0.3
         const val MORE_ROOM = 0.2
         const val MORE_ROOM_ON_PASS = 1.2
