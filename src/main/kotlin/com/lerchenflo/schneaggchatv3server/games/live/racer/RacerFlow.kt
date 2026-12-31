@@ -163,15 +163,16 @@ class RacerFlow(
         for (vehicle in all.values.toList()) if (vehicle.isDriven) follow(vehicle, inFront[vehicle.id].orEmpty(), millis, cars)?.let { changed[it.id] = it }
         for (id in wishes.keys.toList()) lookForRoom(all.getValue(id), millis, cars)?.let { changed[it.id] = it }
         followedAt = millis
+        // Before the slow changes of lane: whoever falls back afterwards could close the way that was just found free
+        if (millis - wallsSoughtAt >= WALLS_EVERY_MS) {
+            wallsSoughtAt = millis
+            openWalls(millis).forEach { changed[it.id] = it }
+        }
         val seconds = (millis - movedAt) / 1000.0
         movedAt = millis
         for (vehicle in all.values.toList()) {
             if (vehicle.isOncoming || vehicle.isQueued || !vehicle.isDriven || vehicle.id in changed || vehicle.id in wishes || !random.chance(CHANGES_PER_SECOND * seconds)) continue
             moveOver(vehicle, millis, CALM_CHANGE, cars) { leavesAWay(vehicle, it, millis) }?.let { changed[it.id] = it }
-        }
-        if (millis - wallsSoughtAt >= WALLS_EVERY_MS) {
-            wallsSoughtAt = millis
-            openWalls(millis).forEach { changed[it.id] = it }
         }
         return News(added, tellChanges(millis, added), newJams)
     }
