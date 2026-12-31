@@ -180,8 +180,7 @@ class RacerBalanceTest {
             racesOf(TrafficDensity.NORMAL, RacerMode.FINISH, level).flatMap { it.standings }.let { all -> all.count { it.isOut }.toDouble() / all.size }
         }
         println("RACER out in normal traffic: easy ${(easy * 100).toInt()} %, hard ${(hard * 100).toInt()} %")
-        // Over 72 races each it is 21 % and 12 %, so a few races can come closer than that
-        assertTrue(easy > hard + 0.05, "easy $easy, hard $hard")
+        assertTrue(easy > hard + 0.1, "easy $easy, hard $hard")
     }
 
     @Test
