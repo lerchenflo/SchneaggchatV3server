@@ -16,7 +16,7 @@ class RacerSharedFilesTest {
         "RacerCars" to "ce1f5475a9876568a109df44c31353b495f784b2dc998c0174d84131615123f3",
         "RacerTraffic" to "5367a2c079f1f146b0db3076f8f58c4979193a43240199113b489a0f2d6ff364",
         "RacerHits" to "64e1e86162815e28d2b162d96680df5aed8ebb18908c353d2915bcd169bc229b",
-        "RacerCar" to "359b88e535de68fc168e8189bf1ebf8accd0f0029f908cf1af434e8759abe247",
+        "RacerCar" to "aa5537d5b4adb00cc6f1452fa514045b6a94e45f4cef47ad5518b73d53c8e8e9",
         "RacerLean" to "5013ec2dc7166fa73d72f1a142e813226302dae58535c1334827f667b72ac093",
         "RacerRoad" to "ae49bb9b044d89ee8fa2c1c60c4a439a98cd2edb59f8ba5792a0cdab78dea70b",
         "RacerShortcuts" to "9be4c9eb5e1a11e602e998b1406646729efc6b04a0b91893f5a05ab1b6058b53",
