@@ -226,17 +226,21 @@ class LiveUndercoverTest {
         assertEquals((undercovers + mrWhites).map { it.hex }.toSet(), matchEnd!!.get("winnerIds").toList().map { it.stringValue() }.toSet())
     }
 
+    /** With many words, because "Fußball" is "FUSSBALL" in capitals. */
     @Test
-    fun `Mr White guesses right and wins alone`() = match(4, """"undercovers":"0","mrWhites":"1"""") {
-        readWords()
-        val white = mrWhites.single()
-        voteOut(white)
-        assertEquals(listOf("MR_WHITE_GUESS", white.hex), listOf(phase, current!!.hex))
-        assertEquals("NOT_YOUR_TURN", civilians.first().guess("word"))
-        assertEquals("BAD_CLUE", white.guess(" "))
-        assertNull(white.guess("  ${civilians.first().word!!.uppercase()} "))
-        assertEquals("MR_WHITE", matchEnd!!.text("winner"))
-        assertEquals(listOf(white.hex), matchEnd!!.get("winnerIds").toList().map { it.stringValue() })
+    fun `Mr White guesses right and wins alone`() = repeat(60) {
+        match(4, """"undercovers":"0","mrWhites":"1"""") {
+            readWords()
+            val white = mrWhites.single()
+            voteOut(white)
+            assertEquals(listOf("MR_WHITE_GUESS", white.hex), listOf(phase, current!!.hex))
+            assertEquals("NOT_YOUR_TURN", civilians.first().guess("word"))
+            assertEquals("BAD_CLUE", white.guess(" "))
+            val word = civilians.first().word!!
+            assertNull(white.guess("  ${word.uppercase()} "))
+            assertEquals("MR_WHITE", matchEnd!!.text("winner"), word)
+            assertEquals(listOf(white.hex), matchEnd!!.get("winnerIds").toList().map { it.stringValue() })
+        }
     }
 
     @Test
