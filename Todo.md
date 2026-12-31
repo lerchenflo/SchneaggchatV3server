@@ -112,8 +112,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 Built and tested on the server (`docs/schneaggguess-plan.md`, app plan `SchneaggchatV3/docs/geoguesser-plan.md`). The server ships before app 3.1.3.
 
-- [ ] `game-121` (app's `todo/games.md`; user, 2026-12-31, for 3.1.3): Schneaggguess shows too many photos of pure nature, there should be fewer. Server work, meant for the session on the user's other PC. Measure first, the idea is in the app's item.
-- [ ] The photo pools are filled again on both servers (user, 2026-12-31). Read from the log line "Schneaggguess photo pools finished / incomplete / FAILED" which regions stayed below 50 photos, then send the app session the final region list with the levels and its real size.
+- [ ] Empty and fill the Schneaggguess photo pools (user; test server first, then production, each after the deploy with `game-121`, built 2026-12-31): 1. `db.games_schneaggguess_photos.deleteMany({})` in the server's database (indexes stay, scores and the daily are not touched). 2. Restart the server container, that fills empty pools (my estimate: 1 to 2 hours for all regions; a region is missing in the app until it has 50 photos). 3. Wait for the log line "Schneaggguess photo pools finished / incomplete / FAILED"; it names the regions below 50 photos. Interrupted: restart again, only empty pools are filled. Then send the app session the final region list with the levels and its real size.
 
 ---
 
