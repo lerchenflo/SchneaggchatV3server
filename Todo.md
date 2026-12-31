@@ -63,7 +63,6 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 **Open on the server**
 
-- [ ] `event-6` (app's `todo/events.md`; `docs/open-end-event-plan.md`): an event without an end date stays until 8 hours after its start. Built on the server. Open in the app: its own rule, the text for the new 400, no Join after a passed sign-up deadline for someone who left.
 - [ ] `chat-35` (app's `todo/chat.md`; user, 2026-12-20): send documents. New message type for files, plan and interview first, contract with the app session before building.
 - [ ] `chat-29` (app's `todo/chat.md`; user, 2026-12-20): view-once messages and media, the server deletes the content once seen. Interview first, contract with the app session before building.
 - [ ] **Database names: short and movable** (user, 2026-12-21; later, plan and interview first). Two parts:
@@ -74,8 +73,12 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 **Street race and online games: open points** (2026-12-26, for whoever goes on)
 
 - [ ] Street race with one lane: only tested by the computer. Play it once with people. 16 to 18 of 20 computer drivers get through 5 km.
-- [ ] Street race, mountain pass with one lane and rush hour: only 14 of 36 computer drivers get through 5 km without a head-on crash, 10 of them crash at the first hairpin (2026-12-28). There is no oncoming traffic at the start, so they overtake the whole queue at 170 km/h and find no gap when the first one comes. Idea: overtake only as far as the next gap when a hairpin is ahead.
-- [ ] Street race, balance of the cars: in 96 races of computer drivers the big van won 31 %, the pickup 18 %, the tractor 3 %. The values are in the shared file `RacerCars.kt`, so change them only together with the app.
+- [ ] `game-119` (app's `todo/games.md`): tune the computer drivers of the street race for the new driving (user, 2026-12-30: only once the driving is accepted). Done when these 3 tests are green again, they are the only red ones of 182 race tests (`./gradlew test --tests '*Racer*'`, 2026-12-31, `b3c3d402`):
+  - `RacerBalanceTest` "computer drivers get up a pass": in the rush hour 55 % go out, the limit is 45 %. Most drive into the car in front (31 of 46), then head-on (11). LIGHT 8 %, NORMAL 25 %, DENSE 44 %.
+  - `LiveRacerTest` "the traffic of a pass is as slow as its hairpins ...": with one lane in the rush hour only 10 of 36 get through 5 km, 12 are needed. Many end after 300 to 350 m, at the first hairpin: there is no oncoming traffic at the start, so they overtake the whole queue and find no gap when the first one comes. Idea: overtake only as far as the next gap when a hairpin is ahead.
+  - `RacerLeanTest` "a computer driver and a silent one give way evenly ...": whoever is leaned on turns 1.4 (wheel at 0.4) and 1.9 (wheel at 1.0) times a second, the limit is 1.2.
+  - Not red: hard computer drivers go out only 9 points less often than easy ones (12 % and 21 %, 72 races each).
+- [ ] Street race, balance of the cars (part of `game-119`): in 96 races of computer drivers the sports car won 36 %, estate 23 %, hatch 17 %, offroad 9 %, enduro 6 %, supermoto 5 %, tractor 3 %, pickup and van none (2026-12-31). The values are in the shared file `RacerCars.kt`, so change them only together with the app.
 - [ ] Street race: a boost the server refused after a lost connection is allowed now (2026-12-28, `RacerDriver.missedReports`): it adds what may have been missed, once, for 30 s. After a gap of less than a second `NOT_READY` can still come, the app then ends the boost softly. Try it in the app.
 - [ ] Street race: once a simulated phone got `BAD_DRIVE` half a second after it had come back, cause not found (did not happen again in 1200 races). Because of these two `LiveRacerTest` "an honest phone with delay ..." fails now and then.
 - [ ] `LiveUndercoverTest` "Mr White guesses right and wins alone" fails by chance, 1 of 13 runs (expected MR_WHITE, was CIVILIANS).
