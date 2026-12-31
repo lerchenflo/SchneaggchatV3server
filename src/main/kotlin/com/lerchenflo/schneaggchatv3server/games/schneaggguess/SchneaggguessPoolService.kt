@@ -2,6 +2,7 @@ package com.lerchenflo.schneaggchatv3server.games.schneaggguess
 
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.MapillaryImage
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.DAILY_REGION_ID
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.PhotoContent
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.RegionLevel
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessRegion
@@ -22,10 +23,10 @@ import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
- * Keeps a pool of Mapillary photos per region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27, S32):
+ * Keeps a pool of Mapillary photos per region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27, S32, S33):
  * games pick from the pool, so a start needs no search. Photos come from towns and villages, spread
- * evenly over the region. Panoramas come first, normal photos only fill up what is missing; at most
- * [MAX_PHOTOS_PER_CELL] photos per ~200 m, so a street doesn't come back again and again.
+ * evenly over the region. Photos with buildings come first, pure nature is only taken so that a region doesn't
+ * disappear; of each kind panoramas come before normal photos. At most [MAX_PHOTOS_PER_CELL] photos per ~200 m, so a street doesn't come back again and again.
  */
 @Service
 class SchneaggguessPoolService(
@@ -121,11 +122,11 @@ class SchneaggguessPoolService(
         // A new seed file can move the outlines
         val [usable, unwanted] = published.partition { ground.accepts(it.position()) && it.photographer !in HIDDEN_PHOTOGRAPHERS }
         val search = searchNewImages(ground, usable, target)
-        val change = planWithoutSkiSlopes(usable, search.found.shuffled(random), target, ground.areaMeters)
+        val [change, contents] = planWithRecognition(usable, search.found.shuffled(random), target, ground.areaMeters)
 
         val removed = unwanted + change.removed
         if (removed.isNotEmpty()) photoRepository.deleteAll(removed)
-        if (change.added.isNotEmpty()) photoRepository.saveAll(newPhotos(change.added, region.id, now))
+        if (change.added.isNotEmpty()) photoRepository.saveAll(newPhotos(change.added, contents, region.id, now))
 
         return PoolRefresh(
             regionId = region.id,
@@ -138,16 +139,41 @@ class SchneaggguessPoolService(
     }
 
     /**
-     * [planPool] without ski slopes. Asking what a photo shows is slow, so only the chosen ones are asked;
-     * others take the place of the dropped ones and are asked in turn.
+     * [planPool] with what Mapillary recognised in the photos, and without ski slopes. Asking is slow, so only the chosen photos are
+     * asked, as if they had buildings. Others take the place of those without and are asked in turn, until every chosen one is known
+     * or [RECOGNISED_PER_PHOTO] times the [target] were asked. When Mapillary doesn't answer, the photos not asked yet stay unknown.
+     *
+     * @return the change, and what is known about the found photos by their id
+     * Keywords: plan, pool, recognition, building, nature, ski slope, budget
      */
-    private fun planWithoutSkiSlopes(stored: List<SchneaggguessPhoto>, found: List<MapillaryImage>, target: Int, areaMeters: Double): PoolChange {
-        val asked = HashSet<String>()
+    private fun planWithRecognition(
+        stored: List<SchneaggguessPhoto>,
+        found: List<MapillaryImage>,
+        target: Int,
+        areaMeters: Double,
+    ): Pair<PoolChange, Map<String, PhotoContent>> {
+        val contents = HashMap<String, PhotoContent>()
         var candidates = found
         while (true) {
-            val change = planPool(stored, candidates, target, areaMeters)
-            val slopes = mapillaryClient.skiSlopes(change.added.map { it.imageId }.filter(asked::add))
-            if (slopes.isEmpty()) return change
+            val change = planPool(stored, candidates, target, areaMeters) { contents[it.imageId] ?: PhotoContent.BUILDINGS }
+            val unasked = change.added.map { it.imageId }.filter { it !in contents }
+            if (unasked.isEmpty()) return change to contents
+
+            val budget = target * RECOGNISED_PER_PHOTO - contents.size
+            if (budget <= 0) {
+                candidates = candidates.filter { it.imageId in contents }
+                continue
+            }
+            val slopes = HashSet<String>()
+            for (batch in unasked.take(budget).chunked(MapillaryClient.MAX_IDS_PER_RECOGNITION_CALL)) {
+                val recognised = mapillaryClient.recognise(batch)
+                if (recognised == null) {
+                    candidates.forEach { contents.putIfAbsent(it.imageId, PhotoContent.UNKNOWN) }
+                    break
+                }
+                batch.associateWithTo(contents) { recognised[it]?.content ?: PhotoContent.UNKNOWN }
+                recognised.filterValues { it.isSkiSlope }.keys.let(slopes::addAll)
+            }
             candidates = candidates.filter { it.imageId !in slopes }
         }
     }
@@ -162,9 +188,9 @@ class SchneaggguessPoolService(
     }
 
     /** A photo Mapillary gives no URL for right now gets one at its first game. */
-    private fun newPhotos(images: List<MapillaryImage>, regionId: String, now: Instant): List<SchneaggguessPhoto> {
+    private fun newPhotos(images: List<MapillaryImage>, contents: Map<String, PhotoContent>, regionId: String, now: Instant): List<SchneaggguessPhoto> {
         val urls = mapillaryClient.photoUrls(images.map { it.imageId }, retry = true).orEmpty()
-        return images.map { it.toPhoto(regionId, now, urls[it.imageId]) }
+        return images.map { it.toPhoto(contents.getValue(it.imageId), regionId, now, urls[it.imageId]) }
     }
 
     private class SearchArea(val cell: GridCell, val spots: ArrayDeque<LatLong>) {
@@ -172,8 +198,8 @@ class SchneaggguessPoolService(
     }
 
     /**
-     * Searches every area of the region once, then goes on with the emptiest ones until the region holds
-     * [target] panoramas, or until it is full and searches that found photos stopped bringing new
+     * Searches every area of the region once, then goes on with the emptiest ones until the region holds [FOUND_PER_PHOTO] times
+     * [target] panoramas, because many of them turn out to show nature; or until it has as many photos and searches that found photos stopped bringing new
      * panoramas, or until every spot was searched or the run's budget is used up. A photo is usable while
      * its ~200 m cell is not full.
      */
@@ -196,8 +222,9 @@ class SchneaggguessPoolService(
         var searches = 0
         var failedInARow = 0
         var searchesWithoutPanorama = 0
-        fun enough() = panoramas.usable >= target ||
-            (photos.usable >= target && searchesWithoutPanorama >= MAX_SEARCHES_WITHOUT_PANORAMA)
+        val wanted = target * FOUND_PER_PHOTO
+        fun enough() = panoramas.usable >= wanted ||
+            (photos.usable >= wanted && searchesWithoutPanorama >= MAX_SEARCHES_WITHOUT_PANORAMA)
 
         while (searches < SEARCHES_PER_RUN && failedInARow < MAX_FAILED_SEARCHES_IN_A_ROW) {
             val area = areas.filter { it.spots.isNotEmpty() }
@@ -239,7 +266,7 @@ class SchneaggguessPoolService(
         }
     }
 
-    private fun MapillaryImage.toPhoto(regionId: String, now: Instant, url: MapillaryClient.PhotoUrl?) = SchneaggguessPhoto(
+    private fun MapillaryImage.toPhoto(content: PhotoContent, regionId: String, now: Instant, url: MapillaryClient.PhotoUrl?) = SchneaggguessPhoto(
         regionId = regionId,
         imageId = imageId,
         lat = position.lat,
@@ -247,6 +274,7 @@ class SchneaggguessPoolService(
         photographer = photographer,
         panorama = panorama,
         compassAngle = compassAngle,
+        content = content,
         addedAt = now,
         lastCheckedAt = now,
         url = url?.url,
@@ -269,6 +297,10 @@ class SchneaggguessPoolService(
         // Enough for every area of the World (about 400) and some second tries
         const val SEARCHES_PER_RUN = 500
         const val MAX_SEARCHES_WITHOUT_PANORAMA = 10
+
+        // A third of the photos of the World and 45 % of Austria's show buildings (2026-12-31)
+        const val FOUND_PER_PHOTO = 3
+        const val RECOGNISED_PER_PHOTO = 4
         const val MAX_FAILED_SEARCHES_IN_A_ROW = 3
         const val PARALLEL_REGIONS = 4
         const val SEARCH_LIMIT = 1000
@@ -300,20 +332,30 @@ internal fun poolSummary(results: List<SchneaggguessPoolService.PoolRefresh>, fa
 internal class PoolChange(val removed: List<SchneaggguessPhoto>, val added: List<MapillaryImage>)
 
 /**
- * The pool after a search, [target] photos in total: panoramas before normal photos, and of each kind
- * one per area, then a second one per area and so on, stored photos before found ones. At most
- * [SchneaggguessPoolService.MAX_PHOTOS_PER_CELL] per ~200 m. Stored photos make room for a new
- * panorama and for areas with fewer photos.
+ * The pool after a search, [target] photos in total: by [PhotoContent], of each kind panoramas before normal photos, and of those
+ * one per area, then a second one per area and so on, stored photos before found ones. Nature only fills up to
+ * [SchneaggguessService.MIN_LISTED_POOL_SIZE], so that a region is still listed (S33). At most
+ * [SchneaggguessPoolService.MAX_PHOTOS_PER_CELL] per ~200 m. Stored photos make room for better ones and for areas with fewer photos.
+ *
+ * @param contentOf what a found photo shows
+ * Keywords: plan, pool, choose, photos, building, nature, panorama, area, spread
  */
-internal fun planPool(stored: List<SchneaggguessPhoto>, found: List<MapillaryImage>, target: Int, areaMeters: Double): PoolChange {
-    class Candidate(val position: LatLong, val panorama: Boolean, val stored: SchneaggguessPhoto?, val found: MapillaryImage?)
+internal fun planPool(
+    stored: List<SchneaggguessPhoto>,
+    found: List<MapillaryImage>,
+    target: Int,
+    areaMeters: Double,
+    contentOf: (MapillaryImage) -> PhotoContent,
+): PoolChange {
+    class Candidate(val position: LatLong, val content: PhotoContent, val panorama: Boolean, val stored: SchneaggguessPhoto?, val found: MapillaryImage?)
 
-    val candidates = stored.map { Candidate(it.position(), it.panorama, it, null) } +
-        found.map { Candidate(it.position, it.panorama, null, it) }
+    val bestKindFirst = compareBy<Candidate> { it.content }.thenByDescending { it.panorama }
+    val candidates = stored.map { Candidate(it.position(), it.content, it.panorama, it, null) } +
+        found.map { Candidate(it.position, contentOf(it), it.panorama, null, it) }
     val photosPerCell = HashMap<GridCell, Int>()
     val photosPerArea = HashMap<GridCell, Int>()
-    val chosen = candidates
-        .sortedWith(compareByDescending<Candidate> { it.panorama }.thenBy { it.stored == null })
+    val [nature, others] = candidates
+        .sortedWith(bestKindFirst.thenBy { it.stored == null })
         .filter { candidate ->
             val cell = gridCellOf(candidate.position, SchneaggguessPoolService.CELL_METERS)
             val fits = (photosPerCell[cell] ?: 0) < SchneaggguessPoolService.MAX_PHOTOS_PER_CELL
@@ -326,9 +368,10 @@ internal fun planPool(stored: List<SchneaggguessPhoto>, found: List<MapillaryIma
             photosPerArea[area] = placeInArea + 1
             candidate to placeInArea
         }
-        .sortedWith(compareByDescending<Pair<Candidate, Int>> { it.first.panorama }.thenBy { it.second })
+        .sortedWith(compareBy(bestKindFirst) { candidate: Pair<Candidate, Int> -> candidate.first }.thenBy { it.second })
         .map { it.first }
-        .take(target)
+        .partition { it.content == PhotoContent.NATURE }
+    val chosen = others.take(target).let { it + nature.take((minOf(target, SchneaggguessService.MIN_LISTED_POOL_SIZE) - it.size).coerceAtLeast(0)) }
 
     val keptIds = chosen.mapNotNullTo(HashSet()) { it.stored?.id }
     return PoolChange(removed = stored.filter { it.id !in keptIds }, added = chosen.mapNotNull { it.found })

@@ -11,9 +11,10 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 /**
- * Picks the photos of one game, for region games and the daily (S3, S15, S16, S23, S28): photos not used
- * lately first, panoramas before normal ones, each kind in random order; then the ones used longest ago.
- * The photos lie as far apart as the region allows, but never at the price of a panorama or a repeat.
+ * Picks the photos of one game, for region games and the daily (S3, S15, S16, S23, S28, S33): photos not
+ * used lately first, those with buildings before the others and pure nature last, panoramas before normal ones, each kind in
+ * random order; then the ones used longest ago. The photos lie as far apart as the region allows, but never at the price of a
+ * worse kind of photo or a repeat.
  */
 @Component
 class SchneaggguessPhotoPicker(
@@ -39,12 +40,13 @@ class SchneaggguessPhotoPicker(
         count: Int = ROUNDS,
     ): List<PickedPhoto>? {
         val [usedLately, unused] = pool.shuffled(random).partition { photo -> lastUsed(photo)?.let { it > usedLatelyBefore } ?: false }
-        val fresh = unused.sortedByDescending { it.panorama }
+        val fresh = unused.sortedWith(BEST_KIND_FIRST)
         val urls = UrlLookup(now)
 
-        val mostPanoramas = spread(fresh, MIN_DISTANCE_METERS).take(count).count { it.panorama }
+        fun kindsAt(distance: Double) = spread(fresh, distance).take(count).map { it.content to it.panorama }.toList()
+        val bestKinds = kindsAt(MIN_DISTANCE_METERS)
         return distances(pool)
-            .filter { distance -> spread(fresh, distance).take(count).count { it.panorama } == mostPanoramas }
+            .filter { distance -> kindsAt(distance) == bestKinds }
             .firstNotNullOfOrNull { distance -> gameOf(spread(fresh, distance), urls, count) }
             ?: gameOf(spread(fresh + usedLately.sortedBy(lastUsed), MIN_DISTANCE_METERS), urls, count)
     }
@@ -118,6 +120,8 @@ class SchneaggguessPhotoPicker(
     companion object {
         const val ROUNDS = 5
         const val MIN_DISTANCE_METERS = 200.0
+
+        private val BEST_KIND_FIRST = compareBy<SchneaggguessPhoto> { it.content }.thenByDescending { it.panorama }
 
         // A game is played within minutes, but may be resumed later the same day
         val MIN_URL_VALIDITY = 1.days

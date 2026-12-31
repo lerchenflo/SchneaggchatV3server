@@ -1,6 +1,8 @@
 package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.Recognition
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.PhotoContent
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.GeoBounds
 import com.sun.net.httpserver.HttpServer
@@ -204,11 +206,11 @@ class MapillaryClientTest {
     }
 
     @Test
-    fun `a ski slope check Mapillary refused for a moment is tried once more`() {
+    fun `a recognition call Mapillary refused for a moment is tried once more`() {
         published = mapOf("1" to """{"id":"1","detections":{"data":[{"value":"nature--snow","id":"9"}]}}""")
         unavailable.set(1)
 
-        assertEquals(setOf("1"), client.skiSlopes(listOf("1")))
+        assertEquals(setOf("1"), client.recognise(listOf("1"))?.keys)
         assertEquals(2, received.size)
     }
 
@@ -223,28 +225,56 @@ class MapillaryClientTest {
         assertEquals(1, received.size)
     }
 
-    @Test
-    fun `snow without a road is a ski slope`() {
-        fun image(id: String, vararg seen: String) =
-            """{"id":"$id","detections":{"data":[${seen.joinToString(",") { """{"value":"$it","id":"9"}""" }}]}}"""
-        published = mapOf(
-            "1" to image("1", "nature--snow", "nature--sky"),
-            "2" to image("2", "nature--snow", "construction--flat--road"),
-            "3" to image("3", "nature--sky"),
-            "4" to """{"id":"4"}""",
-        )
-
-        assertEquals(setOf("1"), client.skiSlopes(listOf("1", "2", "3", "4", "5")))
-        assertEquals(listOf("/images?image_ids=1,2,3,4,5&fields=id,detections.value"), received.map { it.pathAndQuery })
+    private fun imageWith(id: String, vararg detections: Pair<String, String?>): String {
+        val data = detections.joinToString(",") { (value, geometry) -> """{"value":"$value","geometry":${geometry?.let { "\"$it\"" }},"id":"9"}""" }
+        return """{"id":"$id","detections":{"data":[$data]}}"""
     }
 
     @Test
-    fun `photos are asked for ski slopes 50 at a time, a failed call hides none`() {
+    fun `snow without a road is a ski slope`() {
+        published = mapOf(
+            "1" to imageWith("1", "nature--snow" to null, "nature--sky" to null),
+            "2" to imageWith("2", "nature--snow" to null, "construction--flat--road" to null),
+            "3" to imageWith("3", "nature--sky" to null),
+            "4" to """{"id":"4"}""",
+        )
+
+        val recognised = client.recognise(listOf("1", "2", "3", "4", "5"))!!
+
+        assertEquals(setOf("1"), recognised.filterValues { it.isSkiSlope }.keys)
+        assertEquals(setOf("1", "2", "3", "4"), recognised.keys)
+        assertEquals(listOf("/images?image_ids=1,2,3,4,5&fields=id,detections.value,detections.geometry"), received.map { it.pathAndQuery })
+    }
+
+    @Test
+    fun `buildings count from 1 percent of the picture, without them the landscape decides`() {
+        val building = "construction--structure--building"
+        val half = rectangleGeometry(0.1, 0.06)
+        published = mapOf(
+            "1" to imageWith("1", building to rectangleGeometry(0.3, 0.2), "nature--sky" to null),
+            // Two of 0.6 % each
+            "2" to imageWith("2", building to half, building to half, "nature--vegetation" to null),
+            "3" to imageWith("3", building to half, "nature--vegetation" to rectangleGeometry(0.5, 0.5)),
+            "4" to imageWith("4", "construction--flat--road" to null),
+            "5" to imageWith("5", "object--traffic-sign--front" to rectangleGeometry(0.2, 0.2)),
+            "6" to """{"id":"6"}""",
+        )
+
+        assertEquals(
+            mapOf(
+                "1" to PhotoContent.BUILDINGS, "2" to PhotoContent.BUILDINGS, "3" to PhotoContent.NATURE,
+                "4" to PhotoContent.NATURE, "5" to PhotoContent.UNKNOWN, "6" to PhotoContent.UNKNOWN,
+            ).mapValues { Recognition(it.value, isSkiSlope = false) },
+            client.recognise((1..6).map { "$it" }),
+        )
+    }
+
+    @Test
+    fun `a failed recognition call is null and takes at most 50 photos`() {
         published = null
 
-        assertEquals(emptySet(), client.skiSlopes((1..120).map { "$it" }))
-        // Each of the 3 calls is tried twice
-        assertEquals(6, received.size)
+        assertNull(client.recognise(listOf("1")))
+        assertFailsWith<IllegalArgumentException> { client.recognise((1..51).map { "$it" }) }
     }
 
     @Test

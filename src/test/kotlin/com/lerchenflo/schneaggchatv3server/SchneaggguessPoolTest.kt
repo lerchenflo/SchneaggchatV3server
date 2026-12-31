@@ -3,11 +3,14 @@ package com.lerchenflo.schneaggchatv3server
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.MapillaryImage
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.PhotoUrl
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.Recognition
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.PoolOutcome
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoGround
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPoolService
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.PhotoContent
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.gridCellOf
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.outcomeOf
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.planPool
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.poolSummary
@@ -30,7 +33,7 @@ import kotlin.time.Instant
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27, S32) with a fake Mapillary and database. */
+/** The photo pool of a region (docs/schneaggguess-plan.md, S1, S2, S7, S23, S26, S27, S32, S33) with a fake Mapillary and database. */
 class SchneaggguessPoolTest {
 
     private val regionService = schneaggguessTestRegions
@@ -65,6 +68,12 @@ class SchneaggguessPoolTest {
         .filter(groundOf("AT-8-801")::accepts)
         .take(100)
 
+    /** 300 spots all over the district, about 220 m apart: with 3 photos each enough for a run to stop. */
+    private val districtSpots = (0 until 200)
+        .flatMap { row -> (0 until 220).map { column -> LatLong(lat = 46.95 + row * 0.002, long = 9.65 + column * 0.003) } }
+        .filter(groundOf("AT-8-801")::accepts)
+        .take(300)
+
     private fun groundOf(regionId: String): SchneaggguessPhotoGround {
         val region = regionService.find(regionId)!!
         return SchneaggguessPhotoGround(region, regionService.settlementsOf(region))
@@ -80,13 +89,21 @@ class SchneaggguessPoolTest {
         panorama = panorama, compassAngle = null, addedAt = longAgo, lastCheckedAt = longAgo,
     )
 
+    /** What Mapillary recognises from now on, by the id of the photo. */
+    private fun photosShow(content: (String) -> PhotoContent) {
+        every { mapillary.recognise(any()) } answers { firstArg<Collection<String>>().associateWith { Recognition(content(it), isSkiSlope = false) } }
+    }
+
+    private fun planned(stored: List<SchneaggguessPhoto>, found: List<MapillaryImage>, target: Int, areaMeters: Double, contentOf: (MapillaryImage) -> PhotoContent = { PhotoContent.UNKNOWN }) =
+        planPool(stored, found, target, areaMeters, contentOf)
+
     private fun urlOf(imageId: String) = PhotoUrl("https://cdn.example/$imageId.jpg", now + 30.days)
 
     @BeforeEach
     fun fakes() {
         every { mapillary.isConfigured } returns true
         every { mapillary.photoUrls(any(), retry = true) } answers { firstArg<List<String>>().associateWith(::urlOf) }
-        every { mapillary.skiSlopes(any()) } returns emptySet()
+        photosShow { PhotoContent.BUILDINGS }
         val savedPhotos = slot<Iterable<SchneaggguessPhoto>>()
         every { repository.saveAll(capture(savedPhotos)) } answers { savedPhotos.captured.toList().also { saved += it } }
         val deletedPhotos = slot<Iterable<SchneaggguessPhoto>>()
@@ -98,6 +115,7 @@ class SchneaggguessPoolTest {
         assertTrue((0..1_800 step 100).all { groundOf(mader.id).accepts(inMader(it)) })
         assertFalse(groundOf(mader.id).accepts(fieldInMader))
         assertEquals(100, bludenzSpots.size)
+        assertEquals(300, districtSpots.map { gridCellOf(it, SchneaggguessPoolService.CELL_METERS) }.toSet().size)
     }
 
     @Test
@@ -141,7 +159,7 @@ class SchneaggguessPoolTest {
         val foundPanoramas = listOf(image("3", inMader(400), true), image("4", inMader(600), true))
         val foundFlat = image("5", inMader(800), false)
 
-        val change = planPool(listOf(storedFlat, storedPanorama), foundPanoramas + foundFlat, target = 3, areaMeters = 200.0)
+        val change = planned(listOf(storedFlat, storedPanorama), foundPanoramas + foundFlat, target = 3, areaMeters = 200.0)
 
         assertEquals(listOf(storedFlat), change.removed)
         assertEquals(listOf("3", "4"), change.added.map { it.imageId })
@@ -153,7 +171,7 @@ class SchneaggguessPoolTest {
         val storedPanorama = stored("1", sameSpot, panorama = true)
         val found = (2..5).map { image("$it", sameSpot, panorama = true) } + image("6", inMader(1_400), false)
 
-        val change = planPool(listOf(storedPanorama), found, target = 10, areaMeters = 200.0)
+        val change = planned(listOf(storedPanorama), found, target = 10, areaMeters = 200.0)
 
         assertEquals(emptyList(), change.removed)
         assertEquals(listOf("2", "3", "6"), change.added.map { it.imageId })
@@ -163,14 +181,14 @@ class SchneaggguessPoolTest {
     fun `normal photos fill up when there are too few panoramas`() {
         val found = listOf(image("1", inMader(0), true)) + (1..4).map { image("f$it", inMader(it * 200), false) }
 
-        assertEquals(listOf("1", "f1", "f2"), planPool(emptyList(), found, target = 3, areaMeters = 200.0).added.map { it.imageId })
+        assertEquals(listOf("1", "f1", "f2"), planned(emptyList(), found, target = 3, areaMeters = 200.0).added.map { it.imageId })
     }
 
     @Test
     fun `every area gets a photo before one gets a second, also when the pool was full of one area`() {
         val crowded = (0..3).map { stored("$it", inMader(it * 200), panorama = true) }
 
-        val change = planPool(crowded, listOf(image("vienna", vienna, true)), target = 3, areaMeters = 100_000.0)
+        val change = planned(crowded, listOf(image("vienna", vienna, true)), target = 3, areaMeters = 100_000.0)
 
         assertEquals(listOf("vienna"), change.added.map { it.imageId })
         assertEquals(crowded.drop(2), change.removed)
@@ -181,7 +199,7 @@ class SchneaggguessPoolTest {
         val panorama = image("1", inMader(0), true)
         val normal = listOf(image("f1", inMader(200), false), image("f2", vienna, false))
 
-        val change = planPool(emptyList(), listOf(panorama) + normal, target = 2, areaMeters = 100_000.0)
+        val change = planned(emptyList(), listOf(panorama) + normal, target = 2, areaMeters = 100_000.0)
 
         assertEquals(listOf("1", "f2"), change.added.map { it.imageId })
     }
@@ -226,8 +244,9 @@ class SchneaggguessPoolTest {
         every { mapillary.searchImages(any(), any()) } returns
             bludenzSpots.flatMapIndexed { spot, position -> (0..3).map { image("$spot-$it", position, true) } }
         val asked = mutableListOf<String>()
-        every { mapillary.skiSlopes(any()) } answers {
-            firstArg<Collection<String>>().also { asked += it }.filterTo(HashSet()) { it.length == 3 && !it.endsWith("-3") }
+        every { mapillary.recognise(any()) } answers {
+            firstArg<Collection<String>>().also { asked += it }
+                .associateWith { Recognition(PhotoContent.BUILDINGS, isSkiSlope = it.length == 3 && !it.endsWith("-3")) }
         }
 
         pool.refreshRegion(bludenzDistrict, onlyEmpty = true)
@@ -240,17 +259,105 @@ class SchneaggguessPoolTest {
     }
 
     @Test
+    fun `buildings come before unknown photos and nature, each with panoramas first`() {
+        val found = listOf("nature-pano", "unknown-flat", "unknown-pano", "building-flat", "building-pano", "nature-flat")
+            .mapIndexed { index, id -> image(id, inMader(index * 200), panorama = id.endsWith("pano")) }
+
+        fun best(target: Int) = planned(emptyList(), found, target, areaMeters = 200.0) { image ->
+            when (image.imageId.substringBefore("-")) {
+                "building" -> PhotoContent.BUILDINGS
+                "unknown" -> PhotoContent.UNKNOWN
+                else -> PhotoContent.NATURE
+            }
+        }.added.map { it.imageId }
+
+        assertEquals(listOf("building-pano", "building-flat", "unknown-pano", "unknown-flat", "nature-pano"), best(5))
+    }
+
+    @Test
+    fun `nature fills a pool only up to the 50 photos a region needs`() {
+        val towns = districtSpots.take(30).mapIndexed { index, spot -> image("town$index", spot, panorama = false) }
+        val nature = districtSpots.drop(30).mapIndexed { index, spot -> image("nature$index", spot, panorama = true) }
+        fun naturePhotos(towns: List<MapillaryImage>) = planned(emptyList(), towns + nature, target = 300, areaMeters = 200.0) {
+            if (it.imageId.startsWith("town")) PhotoContent.BUILDINGS else PhotoContent.NATURE
+        }.added.count { it.imageId.startsWith("nature") }
+
+        assertEquals(20, naturePhotos(towns))
+        assertEquals(50, naturePhotos(emptyList()))
+        assertEquals(0, naturePhotos(towns + districtSpots.drop(100).take(30).mapIndexed { index, spot -> image("townB$index", spot, false) }))
+    }
+
+    @Test
+    fun `stored nature makes room for a new photo with a building`() {
+        val nature = stored("1", inMader(0), panorama = true).copy(content = PhotoContent.NATURE)
+        every { repository.findByRegionId(mader.id) } returns listOf(nature) + (2..60).map { stored("$it", inMader(it * 200 % 1_800), panorama = true) }.take(20)
+        every { mapillary.searchImages(any(), any()) } returns (0..9).flatMap { cell -> (0..2).map { image("9$cell$it", inMader(cell * 200), panorama = false) } }
+
+        pool.refreshRegion(mader, onlyEmpty = false)
+
+        assertTrue(saved.isNotEmpty() && saved.all { it.content == PhotoContent.BUILDINGS }, "$saved")
+        assertTrue(nature in deleted)
+    }
+
+    @Test
+    fun `other photos take the place of nature, and what a photo shows is stored`() {
+        every { repository.findByRegionId(bludenzDistrict.id) } returns emptyList()
+        every { mapillary.searchImages(any(), any()) } returns
+            districtSpots.flatMapIndexed { spot, position -> listOf(image("$spot-0", position, true), image("$spot-1", position, false)) }
+        // Every panorama shows nature, every normal photo a building
+        photosShow { if (it.endsWith("-0")) PhotoContent.NATURE else PhotoContent.BUILDINGS }
+
+        pool.refreshRegion(bludenzDistrict, onlyEmpty = true)
+
+        assertEquals(300, saved.size)
+        assertTrue(saved.none { it.panorama } && saved.all { it.content == PhotoContent.BUILDINGS })
+    }
+
+    @Test
+    fun `a run asks about 4 times the pool at most, in calls of 50`() {
+        every { repository.findByRegionId(bludenzDistrict.id) } returns emptyList()
+        var call = 0
+        every { mapillary.searchImages(any(), any()) } answers {
+            call++
+            districtSpots.mapIndexed { index, spot -> image("$call-$index", spot, true) }
+        }
+        val asked = mutableListOf<Collection<String>>()
+        every { mapillary.recognise(any()) } answers {
+            asked += firstArg<Collection<String>>()
+            asked.last().associateWith { Recognition(PhotoContent.NATURE, isSkiSlope = false) }
+        }
+
+        pool.refreshRegion(bludenzDistrict, onlyEmpty = true)
+
+        assertEquals(1_200, asked.sumOf { it.size })
+        assertTrue(asked.all { it.size <= 50 })
+        assertEquals(50, saved.size)
+    }
+
+    @Test
+    fun `when Mapillary stops telling what photos show, the pool is filled without`() {
+        every { repository.findByRegionId(mader.id) } returns emptyList()
+        every { mapillary.searchImages(any(), any()) } returns (0..9).map { image("$it", inMader(it * 200), true) }
+        every { mapillary.recognise(any()) } returns null
+
+        pool.refreshRegion(mader, onlyEmpty = true)
+
+        verify(exactly = 1) { mapillary.recognise(any()) }
+        assertTrue(saved.size >= 9 && saved.all { it.content == PhotoContent.UNKNOWN })
+    }
+
+    @Test
     fun `every area is searched once, then searching stops when the region holds enough panoramas`() {
         every { repository.findByRegionId(bludenzDistrict.id) } returns emptyList()
         var call = 0
         every { mapillary.searchImages(any(), any()) } answers {
             call++
-            bludenzSpots.mapIndexed { index, spot -> image("$call-$index", spot, true) }
+            districtSpots.mapIndexed { index, spot -> image("$call-$index", spot, true) }
         }
 
         pool.refreshRegion(bludenzDistrict, onlyEmpty = false)
 
-        // 100 cells x 3 panoramas are enough after 3 searches, but the other areas get their turn too
+        // 300 cells x 3 panoramas are enough after 3 searches, but the other areas get their turn too
         val areas = groundOf(bludenzDistrict.id).searchSpots().size
         assertTrue(areas < spotCount(bludenzDistrict.id))
         verify(exactly = areas) { mapillary.searchImages(any(), any()) }
@@ -278,8 +385,8 @@ class SchneaggguessPoolTest {
         every { mapillary.searchImages(any(), any()) } answers {
             call++
             // Panoramas only in the first search, in 10 spots; normal photos everywhere fill the pool
-            val panoramas = if (call == 1) bludenzSpots.take(10).mapIndexed { i, spot -> image("p$i", spot, true) } else emptyList()
-            panoramas + bludenzSpots.mapIndexed { i, spot -> image("$call-$i", spot, false) }
+            val panoramas = if (call == 1) districtSpots.take(10).mapIndexed { i, spot -> image("p$i", spot, true) } else emptyList()
+            panoramas + districtSpots.mapIndexed { i, spot -> image("$call-$i", spot, false) }
         }
 
         pool.refreshRegion(bludenzDistrict, onlyEmpty = false)
@@ -297,8 +404,8 @@ class SchneaggguessPoolTest {
         every { mapillary.searchImages(any(), any()) } answers {
             call++
             when (call) {
-                in 1..3 -> bludenzSpots.mapIndexed { i, spot -> image("$call-$i", spot, false) }
-                spots -> bludenzSpots.take(10).mapIndexed { i, spot -> image("p$i", spot, true) }
+                in 1..3 -> districtSpots.mapIndexed { i, spot -> image("$call-$i", spot, false) }
+                spots -> districtSpots.take(10).mapIndexed { i, spot -> image("p$i", spot, true) }
                 else -> emptyList()
             }
         }
