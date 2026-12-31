@@ -21,8 +21,8 @@ class RacerDriftTest {
     /** Less than that is a wider circle, which ends at the rail (user 2026-12-30: less sideways). */
     private val hold = Controls(steer = 1.0, hasGas = true)
 
-    private fun car(kmh: Double = 60.0, hasDrift: Boolean = true) =
-        RacerCar(CarState(0.0, 100.0, kmh * KMH, 0.0), estate, rules = RaceRules(lanes = MOST_LANES, hasDrift = hasDrift))
+    private fun car(kmh: Double = 60.0, hasDrift: Boolean = true, x: Double = 0.0) =
+        RacerCar(CarState(x, 100.0, kmh * KMH, 0.0), estate, rules = RaceRules(lanes = MOST_LANES, hasDrift = hasDrift))
 
     /** Drives on for so many [millis], and what the car was like after every step of 50. */
     private fun RacerCar.drive(controls: Controls, millis: Int): List<CarState> {
@@ -49,7 +49,8 @@ class RacerDriftTest {
 
     @Test
     fun `gas holds a drift, without it the drift ends and the car does not spin`() {
-        val car = car(kmh = 40.0)
+        // The circle is about 13 m wide, from the middle of the road it would touch the rail, and that turns the car faster
+        val car = car(kmh = 40.0, x = -6.0)
         car.drive(pull, 300)
         val held = car.drive(hold, 5_000)
         assertTrue(held.all { it.isDrifting && !it.isSliding }, "in circles for as long as somebody likes")
