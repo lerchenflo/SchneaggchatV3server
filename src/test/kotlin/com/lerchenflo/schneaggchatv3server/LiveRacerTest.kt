@@ -113,13 +113,13 @@ class LiveRacerTest {
             }
             val own = near.filter { !it.isOncoming && it.aside == null && it.placeAt(millis) - car.place in 0.0..150.0 }
             for (first in own.filter { it.lane == 0 }) {
-                fun isBeside(lane: Int) = own.any { it.lane == lane && it.change == null && abs(it.placeAt(millis) - first.placeAt(millis)) < 8 + (it.kind.length + first.kind.length) / 2 }
+                fun isBeside(lane: Int) = own.any { it.lane == lane && it.kind != VehicleKind.RAMP_TRUCK && it.change == null && abs(it.placeAt(millis) - first.placeAt(millis)) < 8 + (it.kind.length + first.kind.length) / 2 }
                 if (first.change == null && isBeside(1) && isBeside(2)) closed.getOrPut(seed to first.id) { mutableListOf() } += millis
             }
         }
         println("RACER closed for a moment in 60 dense races: ${closed.values.map { it.size * 50 }} ms")
         // Now and then somebody has to brake behind three beside each other, that is wanted
-        assertTrue(closed.values.count { it.size * 50 >= 1_000 } <= 6, "${closed.mapValues { it.value.size * 50 }}")
+        assertTrue(closed.filterValues { it.size * 50 >= 1_000 }.keys.map { (seed, _) -> seed }.toSet().size <= 3, "${closed.mapValues { it.value.size * 50 }}")
     }
 
     @Test
@@ -130,6 +130,7 @@ class LiveRacerTest {
             for (vehicle in own) {
                 val change = vehicle.change ?: continue
                 if (vehicle.at != millis || !seen.add(seed * 100_000 + vehicle.id to change.at) || change.at < millis) continue
+                if (own.any { it.kind == VehicleKind.RAMP_TRUCK && it.lane == vehicle.lane && it.place > vehicle.placeAt(millis) } && change.lasts == QUICK_LANE_CHANGE_MS) continue
                 assertEquals(LANE_CHANGE_MS, change.lasts)
                 val third = own.filter { other -> other.lanesFrom(millis).none { it == vehicle.lane || it == change.to } }
                 if (change.at == millis + INDICATOR_MS) assertTrue(third.none { abs(it.placeAt(change.at) - vehicle.placeAt(change.at)) < 18 }, "seed $seed: $vehicle")
@@ -214,7 +215,7 @@ class LiveRacerTest {
             own.controls = driver.decide(millis, own.state, vehicles.values)
             val events = own.advance(millis, vehicles.values)
             val state = own.state
-            tell("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${startsAt + own.time},"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${own.controls.steer},"gas":${own.controls.hasGas},"brake":${own.controls.hasBrake},"turn":${state.turn},"turnSpeed":${state.turnSpeed}}""")
+            tell("""{"t":"drive","number":${++number},"epoch":$epoch,"at":${startsAt + own.time},"x":${state.x},"place":${state.place},"speed":${state.speed},"sideways":${state.sideways},"steer":${own.controls.steer},"gas":${own.controls.hasGas},"brake":${own.controls.hasBrake},"turn":${state.turn},"turnSpeed":${state.turnSpeed},"air":${own.heightAboveRoad}}""")
             events.hits.forEach { tell("""{"t":"hit","epoch":$epoch,"at":${startsAt + it.at},"kind":"${it.kind}","id":${it.vehicle?.id}}""") }
             if (own.boost()) tell("""{"t":"boost","at":${world.time}}""")
             // As the app does it: such a hit is the end at once, whatever the server makes of it
@@ -693,7 +694,8 @@ class LiveRacerTest {
                     if (room < 40) cameUp++
                     if (room > -(vehicle.kind.length + carOf(ESTATE).length)) closest = minOf(closest, room)
                     if (room <= 0) {
-                        runOver += "$lanes lanes $density seed $seed crash $crashAt at $millis: $vehicle"
+                        // Whoever is far ahead has overtaken in another lane and pulled in
+                        if (room > -(vehicle.kind.length + carOf(ESTATE).length)) runOver += "$lanes lanes $density seed $seed crash $crashAt at $millis: $vehicle"
                         behind = behind - vehicle.id
                     }
                 }
@@ -1221,22 +1223,27 @@ class LiveRacerTest {
     }
 
     @Test
-    fun `a road without traffic stays empty, and a wreck still lies on it`() {
+    fun `a road without traffic has only the ramp trucks, and a wreck still lies on it`() {
         for (lanes in 1..MOST_LANES) for (curves in RoadCurves.entries) for (isEndless in listOf(false, true)) {
             val rules = RaceRules(lanes = lanes, road = RacerRoad(lanes * 7_919L, curves, finish = 12_000.0, lanes), hasTraffic = false)
             val flow = RacerFlow(TrafficDensity.NONE, Random(lanes), isEndless, lanes, rules).also { it.fill() }
             var wreck: Vehicle? = null
+            var trucks = 0
             for (millis in 50L..200_000L step 50) {
                 val place = 60.0 * millis / 1000
                 val car = CarState(laneX(0), place, 60.0, 0.0)
-                if (millis == 100_000L) wreck = flow.leaveWreck("someone", car.copy(place = place + 300), millis)
+                if (millis >= 100_000L && wreck == null) wreck = flow.leaveWreck("someone", car.copy(place = place + 300), millis)
                 if (millis % 5_000 == 0L) assertEquals(emptyList(), flow.horn("driver", car, millis, emptyList()))
                 val news = flow.advance(millis, place, place, listOf(CarOnRoad(car, carOf(ESTATE).length)))
-                assertTrue(news.added.isEmpty() && news.jams.isEmpty(), "$lanes $curves at $millis")
-                assertTrue(flow.vehicles.all { it.id == wreck?.id }, "$lanes $curves at $millis")
-                if (millis in 100_000L..104_000L) assertEquals(1, flow.vehicles.size)
+                assertTrue(news.added.all { it.kind == VehicleKind.RAMP_TRUCK } && news.jams.isEmpty(), "$lanes $curves at $millis")
+                trucks += news.added.size
+                val others = flow.vehicles.filter { it.kind != VehicleKind.RAMP_TRUCK }
+                assertTrue(others.all { it.id == wreck?.id }, "$lanes $curves at $millis")
+                // At a ramp truck there is no room for one, so it may come a bit later
+                if (millis in 104_000L..106_000L) assertEquals(1, others.size, "$lanes $curves")
             }
-            assertTrue(flow.vehicles.isEmpty(), "the wreck is forgotten behind the last one")
+            assertTrue(trucks > 0, "ramp trucks are there without traffic too")
+            assertTrue(flow.vehicles.none { it.kind == VehicleKind.WRECK }, "the wreck is forgotten behind the last one")
         }
     }
 
@@ -1255,7 +1262,7 @@ class LiveRacerTest {
             listOf(phone).driveToTheEnd(world)
             val name = "$lanes lanes $curves $mode"
             println("RACER whole empty $name: ${world.time / 1000} s, ${anna.games("boost").size} boosts, ${phone.corrections} corrections, ${anna.games("matchEnd").single().get("standings")}")
-            assertTrue(anna.games("traffic").flatMap { it.get("vehicles").toList() }.all { it.get("kind").stringValue() == "WRECK" }, name)
+            assertTrue(anna.games("traffic").flatMap { it.get("vehicles").toList() }.all { it.get("kind").stringValue() in listOf("WRECK", "RAMP_TRUCK") }, name)
             assertEquals(emptyList(), anna.games("jam"), name)
             assertEquals(emptyList(), phone.refusals.take(3), name)
             assertEquals(0, phone.corrections, name)

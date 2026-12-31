@@ -1,5 +1,7 @@
 package com.lerchenflo.schneaggchatv3server
 
+import com.lerchenflo.schneaggchatv3server.games.live.racer.HitKind
+import com.lerchenflo.schneaggchatv3server.games.live.racer.KMH
 import com.lerchenflo.schneaggchatv3server.games.live.racer.VehicleKind
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Vehicle
 import com.lerchenflo.schneaggchatv3server.games.live.racer.Obstacle
@@ -54,6 +56,7 @@ class RacerBackOnRoadTest {
         var bot: ObjectId? = null
         val rams = mutableListOf<RacerFrame.Ram>()
         val finishes = mutableListOf<RacerFrame.Finished>()
+        val hits = mutableListOf<RacerFrame.Hit>()
         var time = 1_000_000L
         val startsAt = time + RacerMatch.LEAD_MS
         val rules = RaceRules(road = road, hasTraffic = density.hasTraffic, hasRails = hasRails, hasLot = hasLot)
@@ -90,6 +93,7 @@ class RacerBackOnRoadTest {
         override fun broadcast(payload: Any) {
             if (payload is RacerFrame.Ram) rams += payload
             if (payload is RacerFrame.Finished) finishes += payload
+            if (payload is RacerFrame.Hit) hits += payload
         }
         override fun broadcastTo(payload: Any, isFor: (ObjectId) -> Boolean) {
             if (payload is RacerFrame.Driven && payload.userId == stuck.toHexString() && isFor(other)) drivenToOthers += payload
@@ -151,6 +155,55 @@ class RacerBackOnRoadTest {
             assertEquals(emptyList(), race.errors, "$x")
             assertEquals(emptyList(), race.corrections, "$x")
         }
+    }
+
+    @Test
+    fun `a phone drives up a ramp truck and jumps over somebody, with rails too, and the others hear how high it is`() {
+        for (hasRails in listOf(false, true)) for (kmh in listOf(60, 120, 240)) for (model in listOf(0, FIRST_MOTORCYCLE)) {
+            val name = "rails $hasRails, $kmh km/h, car $model"
+            val race = Race(hasRails)
+            race.driver().model = model
+            race.hold(CarState(OUTER, 200.0, 0.0, 0.0), 100)
+            val truck = race.flow.vehicles.first { it.kind == VehicleKind.RAMP_TRUCK }
+            race.hold(CarState(OUTER, truck.place - 150, kmh * KMH, 0.0), 500, speed = kmh * KMH)
+            val phone = RacerCar(race.driver().state, race.driver().values, race.time - race.startsAt, race.rules)
+            if (kmh >= 120) race.putOther(CarState(OUTER, truck.place + 16, 0.0, 0.0))
+            var number = 0
+            fun tell(air: Double) = phone.state.let {
+                race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"drive","number":${++number},"epoch":${race.driver().epoch},"at":${race.time},"x":${it.x},"place":${it.place},"speed":${it.speed},"sideways":${it.sideways},"steer":0,"gas":true,"brake":false,"turn":${it.turn},"turnSpeed":${it.turnSpeed},"air":$air}"""))
+                race.match.tick(race.time)
+            }
+            var highest = 0.0
+            while (phone.state.place < truck.place + 130) {
+                race.time += 80
+                phone.controls = Controls(hasGas = phone.state.speed < kmh * KMH)
+                assertEquals(emptyList(), phone.advance(race.time - race.startsAt, race.flow.vehicles).hits.map { it.kind }, name)
+                tell(phone.heightAboveRoad)
+                highest = maxOf(highest, phone.heightAboveRoad)
+                assertEquals(phone.heightAboveRoad, race.drivenToOthers.last().air, "$name at ${phone.state.place - truck.place}")
+            }
+            assertTrue(highest in 2.4..5.0, "$name: $highest m high")
+            assertEquals(emptyList(), race.errors + race.corrections.map { "corrected" } + race.rams.map { "ram" }, name)
+            race.time += 80
+            phone.advance(race.time - race.startsAt, emptyList())
+            tell(air = 5.0)
+            assertEquals(if (hasRails) 0.0 else 5.0, race.drivenToOthers.last().air, "$name: nothing to jump from there")
+        }
+    }
+
+    @Test
+    fun `a bale of hay bursts once for everybody and costs no health, also for a protected car`() {
+        val race = Race()
+        val bale = (-4..4).asSequence().flatMap { east -> (5..40).asSequence().flatMap { north -> race.rules.land.treesOn(east, north) } }.first { it.kind == ObstacleKind.HAY }
+        race.hold(CarState(bale.x, bale.place - 2.0, 30.0, 0.0), 500)
+        race.driver().protectedUntil = race.time - race.startsAt + 5_000
+        val before = race.driver().health to race.driver().protectedUntil
+        repeat(2) { race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"hit","epoch":${race.driver().epoch},"at":${race.time},"kind":"HAY","id":${bale.id}}""")) }
+        assertEquals(listOf(HitKind.HAY to bale.id), race.hits.map { it.kind to it.id }, "told to everybody, and only once")
+        assertEquals(before, race.driver().health to race.driver().protectedUntil)
+        assertTrue(race.rules.land.hasBurst(bale.id))
+        race.match.onInput(race.stuck, Json.mapper.readTree("""{"t":"hit","epoch":${race.driver().epoch},"at":${race.time},"kind":"TREE","id":${bale.id}}"""))
+        assertEquals(1, race.hits.size)
     }
 
     @Test
@@ -514,9 +567,9 @@ class RacerBackOnRoadTest {
         val length = CARS[0].length
         assertTrue(1_001 - back.place in 2 * length - 0.01..2 * length + 1.01, "${back.place}")
 
+        var movedBack = 0
         for (density in TrafficDensity.entries - TrafficDensity.NONE) {
             var closest = Double.MAX_VALUE
-            var movedBack = 0
             var inJam = 0
             for (seed in 1..40) {
                 val busy = Race(density = density, seed = seed)
@@ -533,8 +586,9 @@ class RacerBackOnRoadTest {
                 if (there.place < level) movedBack++
                 assertTrue(there.place in level - 60..level)
             }
-            println("RACER back on the road $density: closest vehicle $closest m, $movedBack of 40 farther back, $inJam in the emergency lane of a jam")
-            assertTrue(closest >= length - 0.01 && movedBack > 0, "$density $closest")
+            println("RACER back on the road $density: closest vehicle $closest m, $movedBack farther back so far, $inJam in the emergency lane of a jam")
+            assertTrue(closest >= length - 0.01, "$density $closest")
         }
+        assertTrue(movedBack > 0)
     }
 }

@@ -68,6 +68,7 @@ class RacerFlow(
     private val jams = RacerJams(density.jamEvery.takeIf { rules.road.curves != RoadCurves.EXTREME }, random)
     private val stretches = RacerStretches(random)
     private val accidents = RacerAccidents(lanes, random)
+    private val rampTrucks = RacerRampTrucks(lanes, density.hasTraffic, rules)
     private val isPass = rules.road.curves == RoadCurves.EXTREME
 
     /** Oncoming ones that drive close to the edge of the road, so that it is no safe place. */
@@ -133,18 +134,20 @@ class RacerFlow(
     fun advance(millis: Long, first: Double, last: Double, cars: List<CarOnRoad>): News {
         // The parking lot has no traffic: there the oncoming one is gone at the start
         val from = if (rules.hasLot) maxOf(0.0, last - KEPT_BEHIND) else last - KEPT_BEHIND
-        all.values.removeAll { it.placeAt(millis) !in from..first + GONE_AHEAD }
+        // A ramp truck waits also when the foremost driver has left: no other one would come there
+        all.values.removeAll { it.placeAt(millis) !in from..if (it.isRampTruck) Double.POSITIVE_INFINITY else first + GONE_AHEAD }
         wantedSpeeds.keys.retainAll(all.keys)
         moods.keys.retainAll { (id, _) -> id in all }
         wishes.keys.retainAll(all.keys)
         edgeDrivers.retainAll(all.keys)
         accidentCars.retainAll(all.keys)
         standsUntil.keys.retainAll(all.keys)
-        val newJams = jams.comeUp(first + SENT_AHEAD)
+        val horizon = first + SENT_AHEAD
+        val newJams = jams.comeUp(horizon, isHeld = all.values.any { it.isRampTruck && horizon in it.place - JAM_ENDS_BEFORE_RAMP..it.place + FREE_AFTER_RAMP })
         // Only with drivers many kilometers apart, all between them stays
         val isFull = all.size >= MOST_VEHICLES
-        val crashed = if (isFull) emptyList() else comeAccident(first + SENT_AHEAD, millis)
-        val added = crashed + if (isFull) emptyList() else rows.mapNotNull { row -> comeNext(row, first + SENT_AHEAD, millis) }
+        val standing = if (isFull) emptyList() else comeAccident(horizon, millis) + listOfNotNull(comeRampTruck(horizon, millis))
+        val added = standing + if (isFull) emptyList() else rows.mapNotNull { row -> comeNext(row, horizon, millis) }
         val changed = untold
         rollOut(millis).forEach { changed[it.id] = it }
         if (millis >= joinedAt + JOIN_EVERY_MS) {
@@ -291,11 +294,13 @@ class RacerFlow(
 
     /**
      * The destroyed car of a driver rolls out for a moment and stays as an obstacle: mostly in its lane, on the shoulder when there would
-     * be no way through any more. Null: in a jam there is no room for one, and on a shortcut it would block the way.
+     * be no way through any more. Null: in a jam or at a ramp truck there is no room for one, and on a shortcut it would block the way.
+     * Keywords: wreck, destroyed, driver, obstacle, roll out, shoulder
      */
     fun leaveWreck(driverId: String, car: CarState, millis: Long): Vehicle? {
         val isNearJam = all.values.any { it.isQueued && abs(it.placeAt(millis) - car.place) < NO_WRECK_NEAR_JAM }
-        if (isNearJam || !car.isOnRoad(lanes)) return null
+        val isNearRamp = car.x > 0 && all.values.any { it.isRampTruck && car.place - it.place in -NEXT_WRECK..LANDS_WITHIN }
+        if (isNearJam || isNearRamp || !car.isOnRoad(lanes)) return null
         val slidesBack = car.x < 0 && random.chance(SLIDES_BACK)
         val isOncoming = car.x < 0 && !slidesBack
         val lane = if (slidesBack) 0 else floor(abs(car.x) / LANE_WIDTH).toInt().coerceAtMost(lanes - 1)
@@ -328,26 +333,36 @@ class RacerFlow(
 
     private val Vehicle.isOnShoulder: Boolean get() = kind == VehicleKind.WRECK && (aside?.to ?: 0.0) >= SHOULDER_ASIDE
 
-    /** Everybody who comes up to a wreck in their lane looks for another lane, also on the other side of the road. */
+    /**
+     * Everybody who comes up to a wreck or a ramp truck in their lane looks for another lane, also on the other side of the road.
+     * Keywords: around, wreck, ramp, truck, obstacle, lane, change, traffic
+     */
     private fun goAroundWrecks(millis: Long, cars: List<CarOnRoad>): List<Vehicle> {
         val wrecks = all.values.filter { !it.isDriven && !it.isOnShoulder }
         if (wrecks.isEmpty()) return emptyList()
-        return all.values.filter { vehicle ->
+        return all.values.filter { it.isDriven && !it.isQueued && it.id !in wishes }.mapNotNull { vehicle ->
             val direction = if (vehicle.isOncoming) -1 else 1
-            vehicle.isDriven && !vehicle.isQueued && vehicle.id !in wishes && wrecks.any {
-                it.blocks(vehicle.isOncoming, vehicle.laneAt(millis), millis) && (it.placeAt(millis) - vehicle.placeAt(millis)) * direction in 0.0..SEES_WRECK
+            val inTheWay = wrecks.filter {
+                it.blocks(vehicle.isOncoming, vehicle.laneAt(millis), millis) && (it.placeAt(millis) - vehicle.placeAt(millis)) * direction in 0.0..if (it.isRampTruck) SEES_RAMP else SEES_WRECK
             }
-        }.mapNotNull { moveOver(it, millis, AROUND_WRECK, cars) }
+            if (inTheWay.isEmpty()) null else moveOver(vehicle, millis, if (inTheWay.all { it.isRampTruck }) AROUND_RAMP else AROUND_WRECK, cars)
+        }
     }
 
     // ── Out of control ──
 
-    /** Wrecks and whoever slid have no driver any more. */
-    private val Vehicle.isDriven: Boolean get() = kind != VehicleKind.WRECK && slide == null
+    /** Wrecks, ramp trucks and whoever slid have no driver. */
+    private val Vehicle.isDriven: Boolean get() = kind != VehicleKind.WRECK && !isRampTruck && slide == null
 
-    /** [striker] with the name [by] ran into the vehicle. Null: its driver keeps control, or the two are still at the same crash. */
+    /** Parked, nothing moves it. */
+    private val Vehicle.isRampTruck: Boolean get() = kind == VehicleKind.RAMP_TRUCK
+
+    /**
+     * [striker] with the name [by] ran into the vehicle. Null: its driver keeps control, or the two are still at the same crash.
+     * Keywords: crash, hit, slide, control, vehicle, striker
+     */
     fun crash(id: Int, by: String, striker: Striker, millis: Long): Vehicle? {
-        val vehicle = all[id] ?: return null
+        val vehicle = all[id]?.takeUnless { it.isRampTruck } ?: return null
         if (millis < (crashedUntil[by to id] ?: 0) || millis < vehicle.at && vehicle.slide != null) return null
         crashedUntil[by to id] = millis + SAME_CRASH_MS
         return slideAfter(vehicle, striker, millis, lanes)?.let(::slides)
@@ -419,11 +434,31 @@ class RacerFlow(
         }.onEach { accidentCars += it.id }
     }
 
-    /** Not where a shortcut leaves the road on that side or a hairpin is, and not into a jam or somebody. */
+    /**
+     * A ramp truck that comes into sight, if one does. It stands on the road before the traffic comes that far, so its lane is empty and all others see it early.
+     * Keywords: ramp, truck, spawn, parked, jump, horizon
+     */
+    private fun comeRampTruck(horizon: Double, millis: Long): Vehicle? {
+        val place = rampTrucks.comeUp(horizon + RAMP_SENT_AHEAD) { isFreeForRamp(it, millis) } ?: return null
+        return show(Vehicle(++lastId, VehicleKind.RAMP_TRUCK, isOncoming = false, lanes - 1, millis, place.rounded(), speed = 0.0, change = null, look = place.toInt() % LOOKS, hasHazards = true))
+    }
+
+    /**
+     * Not in front of a jam, which would come up to it, not beside an accident or a wreck, and nobody is in the way there.
+     * Keywords: free, ramp, truck, jam, accident, wreck, room
+     */
+    private fun isFreeForRamp(place: Double, millis: Long): Boolean =
+        place - jams.lastEnd > JAM_ENDS_BEFORE_RAMP && all.values.none { abs(it.placeAt(millis) - place) < if (it.isDriven) LONGEST_VEHICLE + KEPT_GAP else FREE_FOR_RAMP }
+
+    /**
+     * Not where a shortcut leaves the road on that side or a hairpin is, and not into a jam, somebody or next to a ramp truck.
+     * Keywords: free, accident, shortcut, jam, hairpin, ramp, room
+     */
     private fun isFreeForAccident(place: Double, millis: Long): Boolean {
         val isAtShortcut = rules.shortcuts.all.any { it.side < 0 && place in it.from - FREE_FOR_ACCIDENT..it.to + FREE_FOR_ACCIDENT }
         val isTaken = all.values.any { it.isOncoming && place - it.placeAt(millis) < if (it.isQueued) ACCIDENT_BEHIND_JAM else FREE_FOR_ACCIDENT }
-        return !isAtShortcut && !isTaken && jams.at(isOncoming = true, place) == null && !isAtHairpin(place, place)
+        val isAtRamp = all.values.any { it.isRampTruck && abs(it.place - place) < FREE_FOR_RAMP }
+        return !isAtShortcut && !isTaken && !isAtRamp && jams.at(isOncoming = true, place) == null && !isAtHairpin(place, place)
     }
 
     private fun isAtHairpin(from: Double, to: Double): Boolean =
@@ -552,12 +587,15 @@ class RacerFlow(
 
     private fun Vehicle.isChanging(millis: Long): Boolean = id !in wishes && change?.let { millis < it.endsAt } == true
 
-    /** Around the emergency lane of a jam there are no walls. When all three lanes are closed at the same place with [vehicle] in [lane], within the next [seconds]. Null: never. */
+    /**
+     * Around the emergency lane of a jam there are no walls, and a ramp truck is none: it is a way itself. When all three lanes are closed at the same place with [vehicle] in [lane], within the next [seconds]. Null: never.
+     * Keywords: wall, closed, lanes, beside, way, through, block
+     */
     private fun wallAt(vehicle: Vehicle, lane: Int, millis: Long, seconds: Int): Long? {
         if (vehicle.isQueued || lanes == 1) return null
         val place = vehicle.placeAt(millis)
         val reach = WALL_GAP + LONGEST_VEHICLE + MOST_FASTER * seconds
-        val near = all.values.filter { (!it.isOncoming || it.slide != null) && !it.isQueued && it.id != vehicle.id && abs(it.placeAt(millis) - place) < reach }
+        val near = all.values.filter { (!it.isOncoming || it.slide != null) && !it.isQueued && !it.isRampTruck && it.id != vehicle.id && abs(it.placeAt(millis) - place) < reach }
         val isInTwoLanes = lane != vehicle.lane && vehicle.isChanging(millis)
         val others = (0 until lanes).filter { it != lane && !(isInTwoLanes && it == vehicle.lane) }.map { other -> near.filter { it.blocks(false, other, millis) } }
         if (others.any { it.isEmpty() }) return null
@@ -568,7 +606,7 @@ class RacerFlow(
 
     /** Whoever brakes on the way can close the road later: then the last of the three falls back in time. */
     private fun openWalls(millis: Long): List<Vehicle> {
-        val own = all.values.filter { !it.isOncoming && !it.isQueued && !it.isOnShoulder }
+        val own = all.values.filter { !it.isOncoming && !it.isQueued && !it.isOnShoulder && !it.isRampTruck }
         val last = own.mapNotNull { vehicle ->
             val at = wallAt(vehicle, vehicle.laneAt(millis), millis, WALL_SOON_SECONDS) ?: return@mapNotNull null
             (own.filter { it.isBesideAt(at, vehicle) && it.isDriven }.minByOrNull { it.placeAt(at) } ?: return@mapNotNull null) to at
@@ -619,7 +657,9 @@ class RacerFlow(
         // In steps, so that not every moment of braking is a message
         val slowestVehicle = ahead.filter { it.speed < vehicle.speed && vehicle.speed > it.most + if (it.room > 0) BRAKE_STEP else 0.0 }.minOfOrNull { maxOf(it.speed, it.most - BRAKE_STEP, it.least) }
         val most = listOfNotNull(slowestVehicle, slowedByDirt(vehicle, millis)).minOrNull() ?: return speedUp(vehicle, millis, ahead)
-        return if (vehicle.speed <= most + 0.1) null else anchored(vehicle, millis, speed = most)
+        // Closer than it should be not even a bit faster: in a long jam that would add up to a crash
+        val isTooClose = ahead.any { it.room < 0 && it.speed < vehicle.speed }
+        return if (vehicle.speed <= most + if (isTooClose) 0.0 else 0.1) null else anchored(vehicle, millis, speed = most)
     }
 
     /** [least]: slower than this it cannot be yet. */
@@ -706,6 +746,8 @@ class RacerFlow(
         val end = millis + haste.delay + haste.lasts
         // In a hairpin everybody needs the lane that is free now
         if (haste !== AROUND_WRECK && isAtHairpin(vehicle.placeAt(millis), vehicle.placeAt(end))) return false
+        // Or it would have to get out of there again at once
+        if (!vehicle.isOncoming && inLane(false, lane, millis).any { it.isRampTruck && it.place - vehicle.placeAt(millis) in 0.0..if (haste === AROUND_WRECK) PAST_WRECK else SEES_RAMP }) return false
         val isFree = inLane(vehicle.isOncoming, lane, millis).all { other ->
             val room = (other.kind.length + vehicle.kind.length) / 2 + haste.gap
             val before = other.placeAt(millis) - vehicle.placeAt(millis)
@@ -851,7 +893,25 @@ class RacerFlow(
         private const val ROLL_OUT_MS = 2_000L
         private const val ROLL_STEP_MS = 200L
         private const val SEES_WRECK = 250.0
+
+        /** Of ramp trucks, in meters. They are seen from far away, so that no queue stands on the way to the jump. */
+        private const val SEES_RAMP = 1_000.0
+
+        /** So far before a ramp truck its lane still helps to get around something else. */
+        private const val PAST_WRECK = 100.0
+        private const val RAMP_SENT_AHEAD = 400.0
+        private const val FREE_FOR_RAMP = 150.0
+
+        /** Behind a ramp truck, the slow ones land after a few meters. */
+        private const val LANDS_WITHIN = 100.0
+
+        /** A jam rolls on, so it has to end far before one, or begin behind it. */
+        private const val JAM_ENDS_BEFORE_RAMP = 400.0
+        private const val FREE_AFTER_RAMP = 250.0
         private val AROUND_WRECK = Haste(500, QUICK_LANE_CHANGE_MS, QUICK_GAP, QUICK_WALL_SECONDS)
+
+        /** It is seen early enough to wait for the end of a hairpin. */
+        private val AROUND_RAMP = Haste(500, QUICK_LANE_CHANGE_MS, QUICK_GAP, QUICK_WALL_SECONDS)
         private val CALM_CHANGE = Haste(INDICATOR_MS, LANE_CHANGE_MS, KEPT_GAP, WALL_SOON_SECONDS)
         private const val LOOKS = 12
 

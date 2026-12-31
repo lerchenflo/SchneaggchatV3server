@@ -270,16 +270,17 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
     private var toldAir = 0.0
     private var fliesSince: Long? = null
 
-    /** Meters above the ground under the car: what the phone told last, or of the car that the server drives. */
-    val air: Double get() = car?.airHeight ?: toldAir
+    /** Meters above the ground or the road under the car, also on a ramp truck: what the phone told last, or of the car that the server drives. */
+    val air: Double get() = car?.heightAboveRoad ?: toldAir
 
     /**
-     * The phone says how high its car is at [millis]. Never with rails, there is nothing to jump from. Nobody flies longer than [LONGEST_FLIGHT_MS]: after that it
+     * The phone says how high its car is at [millis], from the land, or with [isAtRamp] from a ramp truck. With rails there is nothing else to jump from. Nobody flies longer than [LONGEST_FLIGHT_MS]: after that it
      * counts as on the ground until it has landed, or a changed app could never be rammed.
      * Keywords: air, height, jump, flight, report, limit, land
      */
-    fun flyAt(height: Double, millis: Long) {
-        val possible = if (rules.hasRails || height.isNaN()) 0.0 else height.coerceIn(0.0, HIGHEST)
+    fun flyAt(height: Double, millis: Long, isAtRamp: Boolean = false) {
+        val highest = if (!rules.hasRails) HIGHEST else if (isAtRamp) HIGHEST_OFF_RAMP else 0.0
+        val possible = if (height.isNaN()) 0.0 else height.coerceIn(0.0, highest)
         fliesSince = if (possible == 0.0) null else fliesSince ?: millis
         toldAir = if (fliesSince?.let { millis - it <= LONGEST_FLIGHT_MS } == true) possible else 0.0
     }
@@ -369,9 +370,9 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         val fastest = maxOf(from.speed, next.speed)
         val steps = ((millis - stateAt) / LOOK_MS).toInt().coerceAtLeast(1)
         // Off the road there is no traffic. And between two legs of a pass the nearest place jumps, the way between would cross the road
-        if (isOnLand(from) || isOnLand(next)) lastOnLandAt = millis
-        // Who has jumped off the land may be above the traffic. Only the phone knows, and it tells what it hits
-        val isOverTraffic = lastOnLandAt?.let { millis - it <= LONGEST_JUMP_MS } == true
+        if (isOnLand(from) || isOnLand(next) || air > 0) mayFlyAt = millis
+        // Who has jumped off the land or a ramp truck may be above the traffic. Only the phone knows, and it tells what it hits
+        val isOverTraffic = mayFlyAt?.let { millis - it <= LONGEST_JUMP_MS } == true
         for (step in 1..if (isOverTraffic) 0 else steps) {
             val share = step.toDouble() / steps
             val at = stateAt + ((millis - stateAt) * share).toLong()
@@ -409,7 +410,8 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         wasInAir = isInAir
     }
 
-    private var lastOnLandAt: Long? = null
+    /** On the land or in the air at last. */
+    private var mayFlyAt: Long? = null
 
     /** The phone knows better how fast and how far aside it was, so a hit that is only just deadly is not. */
     private fun sureStrength(state: CarState, vehicle: Vehicle, millis: Long): Double {
@@ -452,6 +454,7 @@ class RacerDriver(val id: ObjectId, start: CarState, private val rules: RaceRule
         /** Off a hill of the land, in milliseconds and in meters. */
         const val LONGEST_FLIGHT_MS = 5_000L
         const val HIGHEST = 30.0
+        const val HIGHEST_OFF_RAMP = 6.0
 
         /** In meters, for two clocks that don't agree. */
         const val COUNTS_AT_ONCE = 0.5

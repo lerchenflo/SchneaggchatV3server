@@ -242,8 +242,9 @@ class RacerBalanceTest {
 
     /** No x at which a car fits through beside [first] within the length of a lane change. */
     private fun isClosedAt(first: Vehicle, own: List<Vehicle>, millis: Long): Boolean {
-        val beside = own.filter { abs(it.placeAt(millis) - first.placeAt(millis)) < 6 + (it.kind.length + first.kind.length) / 2 }
-        if (beside.size < 3 || first.kind == VehicleKind.WRECK) return false
+        // Over a ramp truck there is a way too
+        val beside = own.filter { it.kind != VehicleKind.RAMP_TRUCK && abs(it.placeAt(millis) - first.placeAt(millis)) < 6 + (it.kind.length + first.kind.length) / 2 }
+        if (beside.size < 3 || first.kind == VehicleKind.WRECK || first.kind == VehicleKind.RAMP_TRUCK) return false
         return generateSequence(CAR_WIDTH / 2 + 0.1) { it + 0.1 }.takeWhile { it < 11.9 - CAR_WIDTH / 2 }.none { x -> beside.all { gapTo(x, it, millis) > 0.15 } }
     }
 }

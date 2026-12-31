@@ -18,6 +18,7 @@ private fun hardDamageOf(kind: HitKind, strength: Double): Int = when (kind) {
     HitKind.SCRAPE -> between(1, 5, strength)
     HitKind.TREE -> between(8, 40, strength)
     HitKind.LOG -> between(3, 12, strength)
+    HitKind.HAY -> 0
 }
 
 /**

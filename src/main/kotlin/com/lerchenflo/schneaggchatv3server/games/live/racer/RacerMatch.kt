@@ -165,10 +165,17 @@ class RacerMatch(
         driver.lastNumber = number
         driver.phoneDroveAt = at
         driver.controls = controls
-        driver.flyAt(fields.doubleOrNull("air") ?: 0.0, at)
+        driver.flyAt(fields.doubleOrNull("air") ?: 0.0, at, isAtRamp(next, at))
         go(driver, next, at)
         tellDriven(driver)
     }
+
+    /**
+     * Whether a car at [state] can be on a ramp truck, or in the air because of one.
+     * Keywords: ramp, truck, near, behind, jump, air
+     */
+    private fun isAtRamp(state: CarState, millis: Long): Boolean =
+        flow.vehicles.any { it.kind == VehicleKind.RAMP_TRUCK && state.place - it.placeAt(millis) in -it.kind.length..RAMP_JUMP }
 
     /**
      * 1 for a drift to the right, -1 to the left, 0 for none, when it is missing, or when the lobby has switched drifting off.
@@ -262,12 +269,12 @@ class RacerMatch(
 
     /**
      * Where [driver] can stand on the road: in the outer lane level with the car, or as far behind that as it takes to have a car's length to everybody else.
-     * In a traffic jam that lane is full, then in the emergency lane. On the parking lot in a row as at the start.
+     * In a traffic jam that lane is full, then in the emergency lane, or in any other one: before a ramp truck some may wait. On the parking lot in a row as at the start.
      * Keywords: free, room, place, lane, gap, stand, nearest, jam, lot
      */
     private fun freeSpotFor(driver: RacerDriver, millis: Long): CarState {
         val isAtLot = rules.hasLot && driver.state.place < 0
-        val lanes = if (isAtLot) startColumns.reversed() else listOf(laneX(rules.lanes - 1), RacerJams.emergencyLaneX(rules.lanes))
+        val lanes = if (isAtLot) startColumns.reversed() else listOf(laneX(rules.lanes - 1), RacerJams.emergencyLaneX(rules.lanes)) + (rules.lanes - 2 downTo 0).map { laneX(it) }
         val x = lanes.find { freePlaceIn(it, driver, millis) != null } ?: lanes.first()
         return CarState(x, freePlaceIn(x, driver, millis) ?: driver.state.place, speed = 0.0, sideways = 0.0)
     }
@@ -325,7 +332,7 @@ class RacerMatch(
             driver.railHitAgainAt = at + RacerCar.RAIL_PAUSE_MS
             return hit(driver, kind, id = null, at, railStrength(driver.stateBefore(at), driver.values, rules.shortcuts))
         }
-        if (kind == HitKind.TREE || kind == HitKind.LOG) return reportObstacle(driver, kind, id ?: return, at)
+        if (kind.isObstacle) return reportObstacle(driver, kind, id ?: return, at)
         val vehicle = id?.let(flow::find) ?: return
         val state = driver.stateAt(at)
         val isNear = overlap(state.place - vehicle.placeAt(at), driver.values.length, vehicle.lengthAt(at)) > -NEAR_ALONG && gapTo(state.x, vehicle, at) < NEAR_BESIDE
@@ -333,27 +340,44 @@ class RacerMatch(
         hit(driver, kind, vehicle.id, at, hitStrength(kind, driver.stateBefore(at), vehicle, at, driver.values.width))
     }
 
+    /** Something on a shortcut or on the land, not a vehicle. */
+    private val HitKind.isObstacle: Boolean get() = this == HitKind.TREE || this == HitKind.LOG || this == HitKind.HAY
+
+    /** What a phone calls it: all that is solid is a tree. Null for mud, which is no hit. */
+    private val ObstacleKind.reportedAs: HitKind? get() = when (this) {
+        ObstacleKind.TREE, ObstacleKind.HOUSE, ObstacleKind.TRACTOR -> HitKind.TREE
+        ObstacleKind.LOG -> HitKind.LOG
+        ObstacleKind.HAY, ObstacleKind.HAY_CART -> HitKind.HAY
+        ObstacleKind.MUD -> null
+    }
+
+    /**
+     * A phone says that its car hit the obstacle with this [id]. Ignored when there is none, or it is too far away.
+     * Keywords: report, hit, obstacle, tree, log, hay, house, check
+     */
     private fun reportObstacle(driver: RacerDriver, kind: HitKind, id: Int, at: Long) {
         val state = driver.stateAt(at)
         val obstacles = if (driver.isOnLand(state)) treesNear(state, course, rules.land) else rules.shortcuts.at(state.place)?.obstacles.orEmpty()
-        // A phone tells a house as a tree
-        val obstacle = obstacles.find { it.id == id && (it.kind.name == kind.name || it.kind == ObstacleKind.HOUSE && kind == HitKind.TREE) } ?: return
+        val obstacle = obstacles.find { it.id == id && it.kind.reportedAs == kind } ?: return
         val isNear = overlap((state.place - obstacle.place) / wayGainAt(state), driver.values.length, 2 * obstacle.kind.halfLength) > -NEAR_ALONG &&
             overlap(state.x - obstacle.x, driver.values.width, 2 * obstacle.kind.halfWidth) > -NEAR_BESIDE
-        if (isNear && at >= driver.protectedUntil && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), driver.values, obstacle))
+        // Hay costs no health, so it counts for a protected car too
+        if (isNear && (kind == HitKind.HAY || at >= driver.protectedUntil) && id !in driver.struck) hit(driver, kind, id, at, obstacleStrength(driver.stateBefore(at), driver.values, obstacle))
     }
 
     /** [id]: of the vehicle, or of the obstacle on a shortcut. */
     private fun hit(driver: RacerDriver, kind: HitKind, id: Int?, at: Long, strength: Double) {
-        val isObstacle = kind == HitKind.TREE || kind == HitKind.LOG
+        val isObstacle = kind.isObstacle
         // Those of the land stay solid, there only the protection after a hit is the limit
         if (isObstacle && checkNotNull(id) < FIRST_TREE && !driver.struck.add(id)) return
+        // Gone for everybody: a second hit on it finds nothing
+        if (kind == HitKind.HAY) rules.land.burst(checkNotNull(id))
         val isSpared = at < driver.protectedUntil && (kind != HitKind.HEAD_ON || driver.stateBefore(at).isThrownAround)
         if (kind == HitKind.HEAD_ON && !driver.grazed.add(checkNotNull(id))) return
         if (!isSpared) suffer(driver, damageOf(driver, kind, at, strength), at, if (isDeadly(kind, strength, rules.impact)) 0 else leastHealth(driver, at))
         if (kind == HitKind.REAR || kind == HitKind.TREE) driver.protectedUntil = at + protectedMillis(strength)
         // Thrown off a motorcycle: the phone protects the rider until they sit on it again
-        if (driver.values.isMotorcycle && strength >= RacerCar.THROWN_OFF_FROM) driver.protectedUntil = maxOf(driver.protectedUntil, at + RacerCar.GETS_BACK_ON_MS + PROTECTED_MS)
+        if (kind != HitKind.HAY && driver.values.isMotorcycle && strength >= RacerCar.THROWN_OFF_FROM) driver.protectedUntil = maxOf(driver.protectedUntil, at + RacerCar.GETS_BACK_ON_MS + PROTECTED_MS)
         if (kind == HitKind.REAR) flow.pushWreck(checkNotNull(id), driver.stateBefore(at).speed, millisNow())
         // The traffic can't go back in time far enough for a report from a stall
         val crashAt = at.coerceAtLeast(millisNow() - LATE_FROM_MS)
@@ -990,6 +1014,9 @@ class RacerMatch(
 
         /** In meters: with more than this between their heights one car is above the other (user 2026-12-30). */
         private const val FLIES_ABOVE = 1.8
+
+        /** In meters: so far behind a ramp truck a car may still be in the air. */
+        const val RAMP_JUMP = 120.0
 
         const val AFTER_BOOST_MS = 5_000L
 

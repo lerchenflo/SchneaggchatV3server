@@ -15,17 +15,26 @@ class RacerJams(private val every: Double?, private val random: Random) {
     private val nextFrom = HashMap<Boolean, Double>()
     private val newest = HashMap<Boolean, Jam>()
 
-    /** The ones that begin between the last [horizon] and this one. */
-    fun comeUp(horizon: Double): List<Jam> {
+    /**
+     * The ones that begin between the last [horizon] and this one. [isHeld]: none on the own side for now, it comes later instead.
+     * Keywords: jam, next, begin, horizon, held, delay
+     */
+    fun comeUp(horizon: Double, isHeld: Boolean = false): List<Jam> {
         if (every == null) return emptyList()
         return listOf(false, true).mapNotNull { isOncoming ->
             val from = nextFrom.getOrPut(isOncoming) { FIRST_AT + distance(isOncoming) * random.nextDouble(0.0, 0.7) }
-            if (horizon < from) return@mapNotNull null
-            nextFrom[isOncoming] = from + distance(isOncoming) * random.nextDouble(0.75, 1.25)
+            if (horizon < from || isHeld && !isOncoming) return@mapNotNull null
+            nextFrom[isOncoming] = (if (horizon - from > HELD_FROM) horizon else from) + distance(isOncoming) * random.nextDouble(0.75, 1.25)
             Jam(isOncoming, horizon, horizon + random.nextDouble(SHORTEST, LONGEST), random.nextDouble(SLOWEST_KMH, FASTEST_KMH) * KMH)
                 .also { newest[isOncoming] = it }
         }
     }
+
+    /**
+     * Where the newest jam of the own side ended when it came into sight. It has only gone on from there.
+     * Keywords: jam, end, newest, own side, place
+     */
+    val lastEnd: Double get() = newest[false]?.to ?: Double.NEGATIVE_INFINITY
 
     fun at(isOncoming: Boolean, place: Double): Jam? = newest[isOncoming]?.takeIf { place in it.from..it.to }
 
@@ -34,6 +43,8 @@ class RacerJams(private val every: Double?, private val random: Random) {
     companion object {
         /** Not before everybody has got going. */
         private const val FIRST_AT = 1_300.0
+        /** Behind its time by more than this, a jam was held, and the next one keeps its distance to it. */
+        private const val HELD_FROM = 50.0
         private const val SHORTEST = 200.0
         private const val LONGEST = 450.0
         /** Above the lowest speed of the drivers, so that one can stay behind it. */
