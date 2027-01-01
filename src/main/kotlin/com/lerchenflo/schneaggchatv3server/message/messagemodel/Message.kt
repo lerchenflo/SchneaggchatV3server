@@ -69,7 +69,7 @@ data class Message(
     val edited: Boolean = false,
 
     /**
-     * IMAGE / AUDIO only: the file was removed by [com.lerchenflo.schneaggchatv3server.message.MediaRetentionService]
+     * IMAGE / AUDIO / FILE only: the file was removed by [com.lerchenflo.schneaggchatv3server.message.MediaRetentionService]
      * after the retention time. The message itself (caption, reactions, replies) stays. Stored
      * messages without the field read as false.
      */
@@ -124,5 +124,7 @@ enum class MessageType {
     IMAGE,
     POLL,
     AUDIO,
-    SYSTEM
+    SYSTEM,
+    /** Any file, described by [Message.file]. Apps up to 3.1.2 cannot read it, their sync stops. */
+    FILE,
 }

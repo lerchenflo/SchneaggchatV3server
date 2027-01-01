@@ -53,6 +53,7 @@ class MessageEditTest {
         userLookupService = mockk(relaxed = true),
         imageManager = mockk(relaxed = true),
         audioManager = mockk(relaxed = true),
+        fileManager = mockk(relaxed = true),
         notificationService = notifications,
         loggingService = mockk(relaxed = true),
         versionCounterService = versions,
@@ -152,6 +153,20 @@ class MessageEditTest {
         assertEquals("new text", writtenFields()["content"])
         assertEquals(true, writtenFields()["edited"])
         verify(exactly = 1) { notifications.notifyMessageUpdate(message, false, false, sender) }
+    }
+
+    @Test
+    fun `the caption of a file can be edited, a voice message has none`() {
+        val file = message(type = MessageType.FILE)
+        val voice = message(type = MessageType.AUDIO)
+        every { lookup.findById(file.id) } returns file
+        every { lookup.findById(voice.id) } returns voice
+        writeReturns(file)
+
+        service.editMessage(file.id, sender, "new caption")
+
+        assertEquals("new caption", writtenFields()["content"])
+        assertFailsWith<IllegalArgumentException> { service.editMessage(voice.id, sender, "new caption") }
     }
 
     @Test
