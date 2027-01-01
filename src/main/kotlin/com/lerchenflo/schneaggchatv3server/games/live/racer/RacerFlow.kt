@@ -481,7 +481,11 @@ class RacerFlow(
         return show(Vehicle(++lastId, kind, row.isOncoming, row.lane, millis, horizon.rounded(), jam.speed.rounded(), change = null, random.nextInt(LOOKS), hasHazards = hasHazards, aside = aside))
     }
 
-    /** Whoever comes up behind a jam opens the emergency lane before the queue closes, and switches the hazard lights on. */
+    /**
+     * Whoever comes up behind a jam opens the emergency lane before the queue closes, and switches the hazard lights on. So does one right ahead
+     * of it that never gets faster than the jam: it would stay in the emergency lane all the way.
+     * Keywords: jam, queue, join, emergency lane, hazard lights, aside, slow
+     */
     private fun joinJams(millis: Long): List<Vehicle> = listOf(false, true).flatMap { isOncoming ->
         val direction = if (isOncoming) -1 else 1
         val (queued, coming) = all.values.filter { it.isOncoming == isOncoming }.filter { it.isDriven }.partition { it.isQueued }
@@ -491,7 +495,8 @@ class RacerFlow(
             val ahead = places.map { (it - vehicle.placeAt(millis)) * direction }
             // Between two parts of a jam it would block the emergency lane until it has come up to the next one
             val isInGap = ahead.any { it in -LONGEST_GAP_IN_JAM..0.0 } && ahead.any { it in 0.0..LONGEST_GAP_IN_JAM }
-            isInGap || ahead.any { it in 0.0..JOINS_AHEAD }
+            val staysWithJam = (wantedSpeeds[vehicle.id] ?: 0.0) <= jamSpeed && ahead.any { it in -JOINS_AHEAD..0.0 }
+            isInGap || staysWithJam || ahead.any { it in 0.0..JOINS_AHEAD }
         }.map { vehicle ->
             wishes -= vehicle.id
             edgeDrivers -= vehicle.id
