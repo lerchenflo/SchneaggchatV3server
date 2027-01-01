@@ -131,9 +131,9 @@ class LiveRacerTest {
                 val change = vehicle.change ?: continue
                 if (vehicle.at != millis || !seen.add(seed * 100_000 + vehicle.id to change.at) || change.at < millis) continue
                 if (own.any { it.kind == VehicleKind.RAMP_TRUCK && it.lane == vehicle.lane && it.place > vehicle.placeAt(millis) } && change.lasts == QUICK_LANE_CHANGE_MS) continue
-                assertEquals(LANE_CHANGE_MS, change.lasts)
+                assertEquals(LANE_CHANGE_MS, change.lasts, "seed $seed at $millis: $vehicle, ramp trucks ${own.filter { it.kind == VehicleKind.RAMP_TRUCK }}")
                 val third = own.filter { other -> other.lanesFrom(millis).none { it == vehicle.lane || it == change.to } }
-                if (change.at == millis + INDICATOR_MS) assertTrue(third.none { abs(it.placeAt(change.at) - vehicle.placeAt(change.at)) < 18 }, "seed $seed: $vehicle")
+                if (change.at == millis + INDICATOR_MS) assertTrue(third.none { abs(it.placeAt(change.at) - vehicle.placeAt(change.at)) < 18 }, "seed $seed at $millis: $vehicle, beside ${third.filter { abs(it.placeAt(change.at) - vehicle.placeAt(change.at)) < 18 }}")
             }
         }
         assertTrue(seen.size > 100, "${seen.size}")
