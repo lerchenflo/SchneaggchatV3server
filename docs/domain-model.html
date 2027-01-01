@@ -244,7 +244,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "createdAt: Instant",
     "updatedAt: Instant"
    ],
-   "note": "Collection friendships. userId1 is always the smaller id, userId2 the bigger one; unique compound index on (userId1, userId2). Status PENDING / ACCEPTED / DECLINED / BLOCKED.",
+   "note": "Collection users_friendships. userId1 is always the smaller id, userId2 the bigger one; unique compound index on (userId1, userId2). Status PENDING / ACCEPTED / DECLINED / BLOCKED.",
    "x": 1520,
    "y": 1040
   },
@@ -267,7 +267,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "createdAt: Instant",
     "updatedAt: Instant"
    ],
-   "note": "Collection friendship_settings. One row per user per friendship; unique on (friendshipId, userId).",
+   "note": "Collection users_friendship_settings. One row per user per friendship; unique on (friendshipId, userId).",
    "x": 1520,
    "y": 1350
   },
@@ -311,7 +311,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "color: Int?",
     "muted: Boolean"
    ],
-   "note": "Collection chatmembers (the old groupmembers, renamed in place). Unique on (chatId, userId). joinedAtVersion = message counter at the join; in a SINCE_JOIN chat the member sees only messages with a higher createdVersion (migrated rows: 0, so today's members keep everything). A DIRECT chat always has two rows.",
+   "note": "Collection chats_members (the old groupmembers, renamed in place). Unique on (chatId, userId). joinedAtVersion = message counter at the join; in a SINCE_JOIN chat the member sees only messages with a higher createdVersion (migrated rows: 0, so today's members keep everything). A DIRECT chat always has two rows.",
    "x": 1260,
    "y": 40
   },
@@ -415,7 +415,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "revertOfVersionId: ObjectId?",
     "revertNote: String?"
    ],
-   "note": "Collection map_entry_versions. Edit history per map entry, used for reverts.",
+   "note": "Collection map_entries_versions. Edit history per map entry, used for reverts.",
    "x": 1250,
    "y": 1940
   },
@@ -437,7 +437,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "distanceTraveled24hMeters: Double",
     "expiresAt: Instant"
    ],
-   "note": "Collection userlocations. Expires after the snail trail window (cleaned up by DatabaseCleanupTask).",
+   "note": "Collection users_locations. Expires after the snail trail window (cleaned up by DatabaseCleanupTask).",
    "x": 1900,
    "y": 1600
   },
@@ -460,7 +460,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "pushProvider: PushProvider?",
     "pushToken: String?"
    ],
-   "note": "Collection refreshTokens. One row per device, rotated in place; previousHashedToken + rawToken allow replay recovery when a client lost a refresh response. pushProvider and pushToken are this device's push target, unique through the partial index push_token_unique.",
+   "note": "Collection users_refresh_tokens. One row per device, rotated in place; previousHashedToken + rawToken allow replay recovery when a client lost a refresh response. pushProvider and pushToken are this device's push target, unique through the partial index push_token_unique.",
    "x": 420,
    "y": 1540
   },
@@ -504,7 +504,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "endTime: Instant",
     "duration: Duration"
    ],
-   "note": "Collection socketconnections. WebSocket session durations.",
+   "note": "Collection users_connections. WebSocket session durations.",
    "x": 1060,
    "y": 1570
   },
@@ -522,7 +522,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "timeMillis: Long",
     "createdAt: Instant"
    ],
-   "note": "Collection gamescores.",
+   "note": "Collection games_scores.",
    "x": 1960,
    "y": 1090
   },
@@ -541,7 +541,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "updatedAt: Instant",
     "deleted: Boolean"
    ],
-   "note": "Collection donations.",
+   "note": "Collection website_donations.",
    "x": 2020,
    "y": 40
   },
@@ -562,7 +562,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "updatedAt: Instant",
     "deleted: Boolean"
    ],
-   "note": "Collection faqentries.",
+   "note": "Collection website_faq.",
    "x": 2020,
    "y": 260
   },
@@ -575,7 +575,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "id: String",
     "seq: Long"
    ],
-   "note": "Collection counters. One document per SyncCollection; atomic $inc hands out sync versions (VersionCounterService).",
+   "note": "Collection server_counters. One document per SyncCollection; atomic $inc hands out sync versions (VersionCounterService).",
    "x": 2380,
    "y": 40
   },
@@ -591,7 +591,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
     "message: String?",
     "timestamp: Instant"
    ],
-   "note": "Collection logs. Audit log; also the backbone of the email rate limits.",
+   "note": "Collection server_user_logs. Audit log; also the backbone of the email rate limits.",
    "x": 2300,
    "y": 1090
   },
@@ -1034,7 +1034,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 560,
    "y": 2020,
-   "note": "Collection chat_extensions (group_extensions until 2026-12-05, renamed by ChatExtensionMigration, ownerType + ownerId became chatId). One extension instance of a chat, DIRECT or GROUP (a split, a quote collection, ...). A chat can have any number, also several of one type. chatId is indexed for the sync over all chats of a user. Items are embedded, so every item write bumps updatedAt, the IdTimeStamp sync key (like /map/sync). Soft delete. Every write is load-modify-save inside withOptimisticRetry on version."
+   "note": "Collection chats_extensions (group_extensions until 2026-12-05, renamed by ChatExtensionMigration, ownerType + ownerId became chatId). One extension instance of a chat, DIRECT or GROUP (a split, a quote collection, ...). A chat can have any number, also several of one type. chatId is indexed for the sync over all chats of a user. Items are embedded, so every item write bumps updatedAt, the IdTimeStamp sync key (like /map/sync). Soft delete. Every write is load-modify-save inside withOptimisticRetry on version."
   },
   {
    "id": "gextitem",
@@ -1474,7 +1474,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 2380,
    "y": 200,
-   "note": "Collection request_counts. Requests per hour, endpoint and status."
+   "note": "Collection server_request_counts. Requests per hour, endpoint and status."
   },
   {
    "id": "applog",
@@ -1501,7 +1501,7 @@ ol.qs li.done input[type=text] { text-decoration: line-through; color: var(--mut
    ],
    "x": 2200,
    "y": 2110,
-   "note": "Collection app_logs. Structured server log for the admin page."
+   "note": "Collection server_logs. Structured server log for the admin page."
   },
   {
    "id": "applogkind",

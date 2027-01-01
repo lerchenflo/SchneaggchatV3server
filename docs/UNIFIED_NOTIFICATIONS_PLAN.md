@@ -19,7 +19,7 @@ The service finds every device of the user and gets the update to each one: over
 | D1 | Desktop is open. Does the phone without a socket get a push? | **Always push.** Decided per device, whatever the other devices do. No delay and no quiet mode. |
 | D2 | Do the acting user's other devices get live updates of their own actions? | **Yes, socket only.** Every device of the actor except the acting one. The actor never gets a push for their own action. |
 | D3 | Ack only for new messages, or for everything that has a push? | **Generic ack.** Everything that can fall back to a push is acked per device. |
-| D4 | What is a device? | **The `refreshTokens` row.** Its id goes into the access token as `sid`, and the push token moves onto the row. Ending a session then removes its push target without extra code. |
+| D4 | What is a device? | **The `users_refresh_tokens` row.** Its id goes into the access token as `sid`, and the push token moves onto the row. Ending a session then removes its push target without extra code. |
 | D5 | Support for older app versions? | **None, on every release** (user, 2026-11-05). Play forces the update on Android, a popup on iOS blocks the app before anything starts. The deploy order below still matters, because store review means server and client can never go out at the same moment. |
 | D6 | Read on one device, clear the notification on the others? | **Last phase**, after core delivery works. |
 | D7 | Delivery guarantee? | **At least once per device, while the server is up.** The client drops duplicates by `deliveryId`. A crash between the database write and the send can lose a notification, not the data: the next sync brings it. No outbox. |
@@ -67,7 +67,7 @@ Smaller bugs: the 1:1 `MessageChange` is always built for the receiver, so the s
 - `AppJson` sets `ignoreUnknownKeys = true`, so an unknown top-level key is harmless. An unknown `_class` is caught and dropped.
 - v3.0.18 sends `X-Socket-Acks` and `messageack`. v3.0.17 does neither.
 - It registers its push token on every start of the chat list.
-- Device names carry a stable id (`androidId`, `vendorId`, `installId`, `macAddress`), so login reuses the same `refreshTokens` row and its id stays stable.
+- Device names carry a stable id (`androidId`, `vendorId`, `installId`, `macAddress`), so login reuses the same `users_refresh_tokens` row and its id stays stable.
 
 ---
 

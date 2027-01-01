@@ -67,7 +67,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 - [ ] `chat-35` files: the server is built and on `beta` (2027-01-01), the app part is in work (app's `docs/files-and-view-once-plan.md`, steps 4 to 9). Left here: try it on the test server with the app.
 - [ ] `chat-29` view once: planned, not built. Server part is step 10 of the same plan (flag, open call, deletion after 1 hour or 5 days, no content in pushes, API test).
-- [ ] **Database names** (user, 2026-12-21 and 2027-01-01): in work, `docs/database-names-plan.md`. 15 collections get a name that starts with their feature, the server renames them by itself at its first start. Not breaking for the app.
+- [ ] **Database names** (user, 2026-12-21 and 2027-01-01): built and on `beta`, open: look at the first start on the test server. `docs/database-names-plan.md`. 15 collections get a name that starts with their feature, the server renames them by itself at its first start. Not breaking for the app.
 
 **Street race and online games: open points** (2026-12-26, for whoever goes on)
 

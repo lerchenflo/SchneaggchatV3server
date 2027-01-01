@@ -1,5 +1,5 @@
 # Database names - Plan
-Status: in progress (approved 2027-01-01) · Date: 2027-01-01 · Release: 3.1.3
+Status: built 2027-01-01, on `beta` since 2027-01-01; open: check the first start on the test server, then production with 3.1.3 (approved 2027-01-01) · Date: 2027-01-01 · Release: 3.1.3
 
 ## Goal
 Every collection name starts with the feature it is needed for, so the sorted list (mongo-express, drop-downs) groups them. No full class name is stored in the database, and no collection name is typed out in the code a second time. Source: user, 2026-12-21 and 2027-01-01 (`Todo.md`, "Database names").
@@ -82,6 +82,8 @@ An error stops the start of the server: running on with empty collections would 
 No new route, no new rights. The log holds only names and counts, no content of users.
 
 ## Steps
+All done 2027-01-01.
+
 Never deployed in between: between steps 3 and 6 the code compiles, but only step 7 runs the Docker tests again.
 
 1. Typed-out names come from the class - `RecapService.kt`, `GamesService.kt`, `UserLocationService.kt`, `MessageService.kt`, `GamesSchneaggguessScoreTest.kt` - affected unit tests - risk: none, same names
