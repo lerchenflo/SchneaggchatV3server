@@ -24,6 +24,7 @@ import org.bson.Document
 import org.bson.types.ObjectId
 import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
@@ -43,8 +44,6 @@ class MonitoringService(
     private val userLookupService: UserLookupService,
 ) {
     private companion object {
-        const val LOGS = "app_logs"
-        const val METRICS = "server_metrics"
         const val MAX_ERROR_TYPES = 300
         const val MAX_ENDPOINTS = 15
 
@@ -76,6 +75,10 @@ class MonitoringService(
         return TimeAxis(start = start, bucketMs = range.bucketMs, buckets = buckets)
     }
 
+    /**
+     * The start page of the dashboard: log lines per level over time, status codes, failing endpoints.
+     * Keywords: monitoring, dashboard, overview, errors, requests, status, statistics
+     */
     fun overview(range: MonitoringRange): MonitoringOverview {
         val axis = axisOf(range)
         val previousStart = axis.start - range.durationMs
@@ -85,8 +88,7 @@ class MonitoringService(
         val clientErrorSeries = LongArray(axis.buckets)
         val serverErrorSeries = LongArray(axis.buckets)
 
-        aggregate(
-            LOGS,
+        aggregate<AppLog>(
             match(previousStart, Document("level", Document("\$in", listOf("WARN", "ERROR")))),
             Document(
                 "\$group", Document(
@@ -106,8 +108,8 @@ class MonitoringService(
         }
 
         val requestMatch = match(axis.start, Document("kind", "REQUEST"))
-        val statusCodes = aggregate(
-            LOGS, requestMatch,
+        val statusCodes = aggregate<AppLog>(
+            requestMatch,
             Document("\$group", Document("_id", "\$status").append("count", Document("\$sum", WEIGHT))),
             Document("\$sort", Document("count", -1)),
         ).mapNotNull { row ->
@@ -116,8 +118,8 @@ class MonitoringService(
         }
 
         // One row per method + endpoint + status
-        val endpointStatusRows = aggregate(
-            LOGS, requestMatch,
+        val endpointStatusRows = aggregate<AppLog>(
+            requestMatch,
             Document(
                 "\$group", Document("_id", Document("method", "\$method").append("endpoint", "\$endpoint").append("status", "\$status"))
                     .append("count", Document("\$sum", WEIGHT))
@@ -174,14 +176,14 @@ class MonitoringService(
     /**
      * Every distinct tag of WARN/ERROR log lines in the range, with its own column series.
      * [levels] narrows to errors or warnings only.
+     * Keywords: monitoring, errors, warnings, tags, types, series, range
      */
     fun errorTypes(range: MonitoringRange, levels: List<AppLogLevel>): ErrorTypesResponse {
         val axis = axisOf(range)
         val filter = Document("kind", "LOG").append("level", Document("\$in", levels.map { it.name }))
         val tagExpr = Document("\$ifNull", listOf("\$tag", "(ohne Tag)"))
 
-        val summaries = aggregate(
-            LOGS,
+        val summaries = aggregate<AppLog>(
             match(axis.start, filter),
             Document("\$sort", Document(EPOCH, 1)),
             Document(
@@ -198,8 +200,7 @@ class MonitoringService(
         )
 
         val series = mutableMapOf<String, LongArray>()
-        aggregate(
-            LOGS,
+        aggregate<AppLog>(
             match(axis.start, filter),
             Document(
                 "\$group", Document("_id", Document("tag", tagExpr).append("bucket", bucketExpr(axis)))
@@ -229,6 +230,10 @@ class MonitoringService(
         return ErrorTypesResponse(axis = axis, types = types)
     }
 
+    /**
+     * The server metrics of [range] as series over time, one value per column of the chart.
+     * Keywords: monitoring, metrics, series, chart, memory, server, range
+     */
     fun metricsSeries(range: MonitoringRange): MetricsSeriesResponse {
         val axis = axisOf(range)
         val group = Document("_id", bucketExpr(axis))
@@ -240,8 +245,7 @@ class MonitoringService(
         val counters = COUNTERS.associateWith { arrayOfNulls<Long>(axis.buckets) }
         val devices = mutableMapOf<String, Array<Long?>>()
 
-        aggregate(
-            METRICS,
+        aggregate<ServerMetricsSnapshot>(
             match(axis.start, Document()),
             Document("\$sort", Document(EPOCH, 1)),
             Document("\$group", group),
@@ -313,13 +317,15 @@ class MonitoringService(
     fun trace(requestId: String) =
         appLogService.toResponses(appLogRepository.findByRequestIdOrderByTimestampAsc(requestId))
 
-    /** WARN/ERROR line counts plus failed requests in `[from, to)`. */
+    /**
+     * WARN/ERROR line counts plus failed requests in `[from, to)`.
+     * Keywords: monitoring, levels, count, errors, warnings, requests, users
+     */
     private fun levelCounts(from: Long, to: Long?): LevelCounts {
         val timestamp = Document("\$gte", from / 1000)
         if (to != null) timestamp.append("\$lt", to / 1000)
 
-        val facet = aggregate(
-            LOGS,
+        val facet = aggregate<AppLog>(
             Document("\$match", Document(EPOCH, timestamp).append("level", Document("\$in", listOf("WARN", "ERROR")))),
             Document(
                 "\$facet", Document(
@@ -364,8 +370,12 @@ class MonitoringService(
         )
     )
 
-    private fun aggregate(collection: String, vararg stages: Document): List<Document> =
-        mongoTemplate.getCollection(collection).aggregate(stages.toList()).allowDiskUse(true).into(mutableListOf())
+    /**
+     * Runs [stages] on the collection of [T] and gives the raw rows.
+     * Keywords: aggregate, query, pipeline, database, rows, statistics
+     */
+    private inline fun <reified T : Any> aggregate(vararg stages: Document): List<Document> =
+        mongoTemplate.getCollection(mongoTemplate.getCollectionName<T>()).aggregate(stages.toList()).allowDiskUse(true).into(mutableListOf())
 
     private fun ServerMetricsSnapshot.toResponse() = ServerMetricsSnapshotResponse(
         timestamp = timestamp.toEpochMilliseconds(),

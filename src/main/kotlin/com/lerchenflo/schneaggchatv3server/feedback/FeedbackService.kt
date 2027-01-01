@@ -18,7 +18,9 @@ import com.lerchenflo.schneaggchatv3server.util.withOptimisticRetry
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.FindAndModifyOptions
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.aggregate
 import org.springframework.data.mongodb.core.aggregation.Aggregation
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.data.mongodb.core.query.Update
@@ -486,12 +488,16 @@ class FeedbackService(
 
     private data class EntryCommentCount(val id: ObjectId, val count: Int)
 
+    /**
+     * Number of comments per feedback entry. Entries without a comment are missing in the result.
+     * Keywords: feedback, comments, count, number, entries
+     */
     private fun countCommentsByEntry(entryIds: List<ObjectId>): Map<ObjectId, Int> {
         val aggregation = Aggregation.newAggregation(
             Aggregation.match(Criteria.where("entryId").`in`(entryIds)),
             Aggregation.group("entryId").count().`as`("count"),
         )
-        return mongoTemplate.aggregate(aggregation, "feedback_comments", EntryCommentCount::class.java)
+        return mongoTemplate.aggregate<EntryCommentCount>(aggregation, mongoTemplate.getCollectionName<FeedbackComment>())
             .mappedResults
             .associate { it.id to it.count }
     }

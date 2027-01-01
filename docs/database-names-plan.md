@@ -52,7 +52,7 @@ Every collection name starts with the feature it is needed for, so the sorted li
 - **Spring creates the new, empty collections with their indexes at startup** (`auto-index-creation=true`). Renaming onto an existing collection fails (`NamespaceExists`), so an empty target is dropped right before.
 - A missing source is an error too (`NamespaceNotFound`), so only existing ones are renamed. That also makes later starts do nothing.
 
-- Typed-out collection names in the code, found by search: `RecapService.kt` (3), `GamesService.kt` (2), `MonitoringService.kt` (2), `UserLocationService.kt`, `MessageService.kt`, `TagLookupService.kt`, `RequestCountService.kt`. A missed one would not crash but find nothing.
+- Typed-out collection names in the code, found by search: `RecapService.kt` (3), `GamesService.kt` (2), `MonitoringService.kt` (2), `UserLocationService.kt`, `MessageService.kt`, `TagLookupService.kt`, `RequestCountService.kt`, `FeedbackService.kt`. A missed one would not crash but find nothing.
 - The same way of renaming ran on both servers once already, for `groups` to `chats` in 3.1.0 (`docs/E2E_ROADMAP_SERVER_PLAN.md`, section on the rename pre-step).
 
 ## Reuse
@@ -84,7 +84,7 @@ No new route, no new rights. The log holds only names and counts, no content of 
 Never deployed in between: between steps 3 and 6 the code compiles, but only step 7 runs the Docker tests again.
 
 1. Typed-out names come from the class - `RecapService.kt`, `GamesService.kt`, `UserLocationService.kt`, `MessageService.kt`, `GamesSchneaggguessScoreTest.kt` - affected unit tests - risk: none, same names
-2. The same for `TagLookupService.kt`, `RequestCountService.kt` and `MonitoringService.kt`
+2. The same for `TagLookupService.kt`, `RequestCountService.kt`, `MonitoringService.kt` and `FeedbackService.kt`
 3. New names for users - `RefreshToken.kt`, `Friendship.kt`, `FriendshipSetting.kt`, `UserLocation.kt`, `ConnectionLogEntry.kt`
 4. New names for server - `AppLog.kt`, `LoggingService.kt`, `RequestCount.kt`, `VersionCounter.kt`
 5. New names for the rest - `ChatMember.kt`, `ChatExtension.kt`, `GameScore.kt`, `MapEntryVersion.kt`, `FaqEntry.kt`

@@ -12,6 +12,7 @@ import jakarta.annotation.PreDestroy
 import org.bson.Document
 import org.springframework.data.mongodb.core.BulkOperations
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.data.mongodb.core.query.Update
@@ -50,7 +51,6 @@ class RequestCountService(
 
         private val KNOWN_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 
-        private const val COLLECTION = "request_counts"
         private const val MAX_KEYS = 5_000
         private const val HOUR_SECONDS = 3_600L
     }
@@ -104,16 +104,23 @@ class RequestCountService(
     @PreDestroy
     fun flushOnShutdown() = flush()
 
+    /**
+     * Deletes the counts older than the retention time.
+     * Keywords: requests, counts, delete, old, expired, cleanup
+     */
     fun deleteExpired() {
         val before = (Clock.System.now() - RETENTION).epochSeconds
-        mongoTemplate.remove(Query(Criteria.where("hour.epochSeconds").lt(before)), COLLECTION)
+        mongoTemplate.remove(Query(Criteria.where("hour.epochSeconds").lt(before)), mongoTemplate.getCollectionName<RequestCount>())
     }
 
-    /** Every endpoint called in [range], most called first. Counts are per hour, so the range starts at a full hour. */
+    /**
+     * Every endpoint called in [range], most called first. Counts are per hour, so the range starts at a full hour.
+     * Keywords: endpoints, usage, requests, counts, statistics, range
+     */
     fun usage(range: MonitoringRange): EndpointUsageResponse {
         val since = (Clock.System.now().toEpochMilliseconds() - range.durationMs) / 1000 / HOUR_SECONDS * HOUR_SECONDS
 
-        val rows = mongoTemplate.getCollection(COLLECTION).aggregate(
+        val rows = mongoTemplate.getCollection(mongoTemplate.getCollectionName<RequestCount>()).aggregate(
             listOf(
                 Document("\$match", Document("hour.epochSeconds", Document("\$gte", since))),
                 Document(

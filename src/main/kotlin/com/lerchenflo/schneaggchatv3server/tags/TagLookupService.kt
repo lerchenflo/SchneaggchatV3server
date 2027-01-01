@@ -6,6 +6,7 @@ import org.bson.Document
 import org.bson.types.ObjectId
 import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
@@ -17,11 +18,14 @@ class TagLookupService(
     private val mongoTemplate: MongoTemplate,
 ) {
 
-    /** Id -> deleted flag of every entry, tombstones included (a deleted seed must not come back). */
+    /**
+     * Id -> deleted flag of every entry, tombstones included (a deleted seed must not come back).
+     * Keywords: tags, ids, deleted, tombstones, seed, all
+     */
     fun findAllIdsWithDeleted(): Map<String, Boolean> {
         // Raw documents: a projection can not be read into Tag, its required fields would be missing
         val query = Query().apply { fields().include("_id", "deleted") }
-        return mongoTemplate.find(query, Document::class.java, COLLECTION)
+        return mongoTemplate.find(query, Document::class.java, mongoTemplate.getCollectionName<Tag>())
             .associate { it.getString("_id") to (it.getBoolean("deleted") ?: false) }
     }
 
@@ -49,11 +53,12 @@ class TagLookupService(
      * Tags [userId] created in the app since [sinceEpochSeconds], deleted ones included (for the daily create
      * limit). Only those have an ObjectId as id: the slug entries of the seed (stored under the first admin or
      * the testaccount) and of the admin page do not count.
+     * Keywords: tags, count, created, user, daily, limit
      */
     fun countCreatedInApp(userId: ObjectId, sinceEpochSeconds: Long): Int {
         val query = Query(Criteria.where("createdBy").`is`(userId).and("createdAt.epochSeconds").gte(sinceEpochSeconds))
             .apply { fields().include("_id") }
-        return mongoTemplate.find(query, Document::class.java, COLLECTION).count { ObjectId.isValid(it.getString("_id")) }
+        return mongoTemplate.find(query, Document::class.java, mongoTemplate.getCollectionName<Tag>()).count { ObjectId.isValid(it.getString("_id")) }
     }
 
     /**
@@ -68,9 +73,5 @@ class TagLookupService(
             .with(Sort.by(Sort.Direction.ASC, "version"))
             .limit(limit)
         return mongoTemplate.find(query, Tag::class.java)
-    }
-
-    private companion object {
-        const val COLLECTION = "tags"
     }
 }
