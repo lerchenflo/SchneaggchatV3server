@@ -29,7 +29,7 @@ import kotlin.time.Instant
  * programmatically in `MainController.ensureRefreshTokenIndexes` (not via annotations).
  */
 @TypeAlias("refreshtoken")
-@Document("refreshTokens")
+@Document("users_refresh_tokens")
 data class RefreshToken(
     @Id val id: ObjectId = ObjectId.get(),
     val userId: ObjectId,

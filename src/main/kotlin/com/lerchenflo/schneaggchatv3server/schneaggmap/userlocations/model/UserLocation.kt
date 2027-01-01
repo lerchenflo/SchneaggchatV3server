@@ -9,8 +9,11 @@ import org.springframework.data.mongodb.core.index.Indexed
 import org.springframework.data.mongodb.core.mapping.Document
 import kotlin.time.Instant
 
+/**
+ * One point where a user was, sent by their app. Deleted after its `expiresAt`.
+ */
 @TypeAlias("userlocation")
-@Document("userlocations")
+@Document("users_locations")
 @CompoundIndex(name = "userId_locationTime_idx", def = "{'userId': 1, 'locationTime': -1}")
 class UserLocation(
 

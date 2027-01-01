@@ -14,8 +14,12 @@ import kotlin.time.Instant
 
 enum class FriendshipStatus { PENDING, ACCEPTED, DECLINED, BLOCKED }
 
+/**
+ * One friendship, request or block between two users, one row per pair. What each of them set for the other one is
+ * in [FriendshipSetting].
+ */
 @TypeAlias("friendship")
-@Document("friendships")
+@Document("users_friendships")
 @CompoundIndex(name = "userId1_userId2_unique_idx", def = "{'userId1': 1, 'userId2': 1}", unique = true)
 data class Friendship(
     //Each friendship has an ID as PK

@@ -8,8 +8,11 @@ import org.springframework.data.mongodb.core.mapping.Document
 import kotlin.time.Duration
 import kotlin.time.Instant
 
+/**
+ * One finished socket connection of a user: from when to when the app was online.
+ */
 @TypeAlias("connectionentry")
-@Document("socketconnections")
+@Document("users_connections")
 data class ConnectionLogEntry(
     @Id val id: ObjectId = ObjectId.get(),
 

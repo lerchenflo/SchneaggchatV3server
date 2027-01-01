@@ -12,8 +12,11 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/**
+ * What one user set for the other one of a [Friendship], one row per friendship and user.
+ */
 @TypeAlias("friendshipsetting")
-@Document("friendship_settings")
+@Document("users_friendship_settings")
 @CompoundIndex(name = "friendshipId_userId_unique_idx", def = "{'friendshipId': 1, 'userId': 1}", unique = true)
 data class FriendshipSetting(
     @Id val id: ObjectId = ObjectId.get(),
