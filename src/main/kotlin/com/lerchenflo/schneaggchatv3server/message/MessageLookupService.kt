@@ -6,6 +6,7 @@ import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
 import com.lerchenflo.schneaggchatv3server.repository.MessageRepository
 import com.lerchenflo.schneaggchatv3server.util.AudioManager
+import com.lerchenflo.schneaggchatv3server.util.FileManager
 import com.lerchenflo.schneaggchatv3server.util.ImageManager
 import org.bson.Document
 import org.bson.types.ObjectId
@@ -24,7 +25,13 @@ class MessageLookupService(
     private val chatLookupService: ChatLookupService,
     private val imageManager: ImageManager,
     private val audioManager: AudioManager,
+    private val fileManager: FileManager,
 ) {
+    companion object {
+        /** The types with a file on the disk, see [deleteMedia]. */
+        val MEDIA_TYPES = setOf(MessageType.IMAGE, MessageType.AUDIO, MessageType.FILE)
+    }
+
     fun saveMessage(message: Message) : Message {
         return messageRepository.save(message)
     }
@@ -127,37 +134,45 @@ class MessageLookupService(
             Message::class.java,
         )
 
-    fun deleteMedia(message: Message) {
-        when (message.msgType) {
-            MessageType.IMAGE -> imageManager.deleteMessageImage(message.id)
-            MessageType.AUDIO -> audioManager.deleteMessageAudio(message.id)
-            else -> {}
+    /**
+     * Deletes the picture, voice recording or file of [message] from the disk. Nothing happens for other types.
+     * Keywords: delete, remove, media, image, audio, file, disk, message
+     */
+    fun deleteMedia(message: Message) = deleteMedia(message.id, message.msgType)
+
+    /**
+     * Like the other one, for a message that is not loaded.
+     * Keywords: delete, remove, media, image, audio, file, disk, type
+     */
+    fun deleteMedia(messageId: ObjectId, type: MessageType) {
+        when (type) {
+            MessageType.IMAGE -> imageManager.deleteMessageImage(messageId)
+            MessageType.AUDIO -> audioManager.deleteMessageAudio(messageId)
+            MessageType.FILE -> fileManager.deleteMessageFile(messageId)
+            MessageType.TEXT, MessageType.POLL, MessageType.SYSTEM -> {}
         }
     }
 
     /**
      * Hard-deletes every message of a chat (its system messages too) together with their
-     * image/audio files. Only for a chat that is gone: no member is left to sync tombstones, and
+     * media files. Only for a chat that is gone: no member is left to sync tombstones, and
      * clients wipe the chat locally on the delete. Readers, reactions and poll votes live inside
      * the message document and go with it.
      * @return the number of deleted messages
+     * Keywords: delete, remove, all, messages, chat, media, files
      */
     fun deleteAllChatMessages(chatId: ObjectId): Long {
         // Only the media messages need their file deleted, so only their id is loaded - a big chat
         // must not pull its whole history into memory. Raw documents, because a projected Message
         // can't be constructed.
         val mediaQuery = Query(
-            Criteria.where("chatId").`is`(chatId).and("msgType").`in`(MessageType.IMAGE.name, MessageType.AUDIO.name)
+            Criteria.where("chatId").`is`(chatId).and("msgType").`in`(MEDIA_TYPES.map { it.name })
         )
         mediaQuery.fields().include("_id", "msgType")
 
         mongoTemplate.find(mediaQuery, Document::class.java, mongoTemplate.getCollectionName(Message::class.java))
             .forEach { document ->
-                val messageId = document.getObjectId("_id")
-                when (document.getString("msgType")) {
-                    MessageType.IMAGE.name -> imageManager.deleteMessageImage(messageId)
-                    MessageType.AUDIO.name -> audioManager.deleteMessageAudio(messageId)
-                }
+                deleteMedia(document.getObjectId("_id"), MessageType.valueOf(document.getString("msgType")))
             }
 
         return mongoTemplate.remove(Query(Criteria.where("chatId").`is`(chatId)), Message::class.java).deletedCount

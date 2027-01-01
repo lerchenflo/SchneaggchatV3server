@@ -105,6 +105,7 @@ services:
       - app-images:/app/images
       - app-images-messages:/app/images_messages
       - app-audio-messages:/app/audio_messages
+      - app-files-messages:/app/files_messages
       - ./schneaggchatv3-firebase-admin.json:/app/schneaggchatv3-firebase-admin.json:ro
       - ./ApnsAuthKey.p8:/app/ApnsAuthKey.p8:ro
 
@@ -116,4 +117,5 @@ volumes:
   app-images:
   app-images-messages:
   app-audio-messages:
+  app-files-messages:
   redis-data:
