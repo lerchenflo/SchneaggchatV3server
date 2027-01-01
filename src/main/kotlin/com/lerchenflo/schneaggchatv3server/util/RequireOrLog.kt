@@ -1,6 +1,6 @@
 package com.lerchenflo.schneaggchatv3server.util
 
-import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.web.server.ResponseStatusException
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.contract
@@ -18,7 +18,7 @@ interface UserMistake {
 open class UserMistakeException(override val text: String) : IllegalArgumentException(text), UserMistake
 
 /** Answers [status]. */
-class UserMistakeStatusException(status: HttpStatus, override val text: String) : ResponseStatusException(status, text), UserMistake
+class UserMistakeStatusException(status: HttpStatusCode, override val text: String) : ResponseStatusException(status, text), UserMistake
 
 /** Like [require], for a [UserMistake]. */
 @OptIn(ExperimentalContracts::class)
@@ -27,8 +27,11 @@ inline fun requireAllowed(value: Boolean, lazyText: () -> String) {
     if (!value) throw UserMistakeException(lazyText())
 }
 
-/** Refuses with a [UserMistake] and its own [status]. */
-fun refuse(status: HttpStatus, text: String): Nothing = throw UserMistakeStatusException(status, text)
+/**
+ * Refuses with a [UserMistake] and its own [status].
+ * Keywords: refuse, reject, status, error, user, mistake
+ */
+fun refuse(status: HttpStatusCode, text: String): Nothing = throw UserMistakeStatusException(status, text)
 
 /**
  * Thrown by [requireOrLog]. A [UserMistake] with status 400, but the failure was

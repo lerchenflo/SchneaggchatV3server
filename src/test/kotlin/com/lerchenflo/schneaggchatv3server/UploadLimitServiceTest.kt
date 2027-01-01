@@ -46,7 +46,7 @@ class UploadLimitServiceTest {
         upload(25 * mb, total = 250 * mb)
         verify(exactly = 0) { mongoTemplate.remove(any<Query>(), Upload::class.java) }
 
-        assertEquals(429 to "UPLOAD_DAILY_LIMIT", refusalOf { upload(1, total = 250 * mb + 1) })
+        assertEquals(509 to "UPLOAD_DAILY_LIMIT", refusalOf { upload(1, total = 250 * mb + 1) })
         // The refused one does not count
         verify(exactly = 1) { mongoTemplate.remove(any<Query>(), Upload::class.java) }
     }

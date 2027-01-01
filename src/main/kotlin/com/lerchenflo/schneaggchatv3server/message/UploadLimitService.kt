@@ -13,6 +13,7 @@ import org.springframework.data.mongodb.core.mapping.Document
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import kotlin.time.Clock
@@ -33,7 +34,7 @@ data class Upload(
 /**
  * Keeps uploads from filling the disk: at most [MAX_BYTES_PER_DAY] per account for pictures, voice and files
  * together, and none at all when the disk is nearly full. [MessageService] asks it before it stores one.
- * The refusals are codes the app matches on, so never rename them.
+ * The app tells the refusals apart by their status alone, the texts are for the log.
  */
 @Service
 class UploadLimitService(
@@ -41,6 +42,10 @@ class UploadLimitService(
 ) {
     companion object {
         const val MAX_BYTES_PER_DAY = 250L * 1024 * 1024
+        /** Not an official code, and its constant in Spring is deprecated. 429 is the rate limit: the app tells them apart by the code. */
+        const val DAILY_LIMIT_STATUS = 509
+        /** The refusals above 500 that are no error of the server. */
+        val REFUSAL_STATUSES = setOf(HttpStatus.INSUFFICIENT_STORAGE.value(), DAILY_LIMIT_STATUS)
         const val DAILY_LIMIT = "UPLOAD_DAILY_LIMIT"
         const val STORAGE_FULL = "UPLOAD_STORAGE_FULL"
         /** The last warning mail of [DiskSpaceMonitor] goes out at the same value. */
@@ -49,7 +54,7 @@ class UploadLimitService(
     }
 
     /**
-     * Counts an upload of [bytes] for [userId], or refuses it: 507 [STORAGE_FULL], 429 [DAILY_LIMIT]. Deleting
+     * Counts an upload of [bytes] for [userId], or refuses it: 507 [STORAGE_FULL], 509 [DAILY_LIMIT]. Deleting
      * the message later does not give the bytes back (user 2027-01-01). Call [release] when it is not stored after all.
      * Keywords: upload, limit, quota, daily, disk, full, reserve, bytes
      */
@@ -60,7 +65,7 @@ class UploadLimitService(
         mongoTemplate.insert(Upload(id = messageId, userId = userId, bytes = bytes, sentAt = Clock.System.now()))
         if (bytesOfLastDay(userId) > MAX_BYTES_PER_DAY) {
             release(messageId)
-            refuse(HttpStatus.TOO_MANY_REQUESTS, DAILY_LIMIT)
+            refuse(HttpStatusCode.valueOf(DAILY_LIMIT_STATUS), DAILY_LIMIT)
         }
     }
 

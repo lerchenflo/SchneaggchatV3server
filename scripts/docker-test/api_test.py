@@ -156,7 +156,8 @@ def call(method, route, token=None, ok=None, vars=None, **kw):
     code, text = request(method, path, token, **kw)
     called.add((method, norm(route)))
     expected = ok if isinstance(ok, (list, tuple, set)) else ((ok,) if ok is not None else None)
-    bad = code >= 500 or code == 0 or (expected is not None and code not in expected)
+    # 509 is the daily upload limit: an answer to the user, only right where the call expects it
+    bad = (code >= 500 and not (code == 509 and 509 in (expected or ()))) or code == 0 or (expected is not None and code not in expected)
     label = f'{method} {path}'[:110]
     if bad:
         failures.append(f'{label} -> {code} {text[:200]}')
@@ -5901,12 +5902,15 @@ call('DELETE', '/messages/delete', tm, params={'messageid': kept_file}, ok=200)
 check(uploads_of(um) == '1 1000', f'daily limit: a deleted file still counts: {uploads_of(um)}')
 mongo(f"db.messages_uploads.insertOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}'), sentAt: {{epochSeconds: NumberLong('{int(time.time()) - 23 * 3600}'), nanosecondsOfSecond: 0}}}})")
 send_file(tm, MN, b'x' * 2000)
-rejected_for(send_file(tm, MN, b'x', ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: one byte over 250 MB')
-rejected_for(image_to(tm, MN, ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: pictures count too')
-rejected_for(audio_to(tm, MN, ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: voice messages count too')
+rejected_for(send_file(tm, MN, b'x', ok=509), 'UPLOAD_DAILY_LIMIT', 'daily limit: one byte over 250 MB')
+rejected_for(image_to(tm, MN, ok=509), 'UPLOAD_DAILY_LIMIT', 'daily limit: pictures count too')
+rejected_for(audio_to(tm, MN, ok=509), 'UPLOAD_DAILY_LIMIT', 'daily limit: voice messages count too')
 call('POST', '/messages/send/text', tm, body=text_body(MN, 'Text geht immer'), ok=200)
 check((send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId') == kept_file, 'daily limit: a repeated send of a stored file is answered, not refused')
 send_file(tn, MN, b'x')
+time.sleep(3)  # the request log is written once per second
+levels = mongo("print(JSON.stringify(db.app_logs.distinct('level', {status: 509})))").strip()
+check(levels == '["WARN"]', f'daily limit: a refused upload is no server error in the request log: {levels}')
 check(uploads_of(um) == f'3 {LIMIT}', f'daily limit: refused uploads are not counted: {uploads_of(um)}')
 mongo(f"db.messages_uploads.updateOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}')}}, {{$set: {{'sentAt.epochSeconds': NumberLong('{int(time.time()) - 24 * 3600 - 5}')}}}})")
 send_file(tm, MN, b'x')
