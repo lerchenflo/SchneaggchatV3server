@@ -96,8 +96,14 @@ check('A access token carries sid of its session row', pc.get('sid') in rows and
 c,b=http('POST','/users/setnotificationtoken',ph['accessToken'],{'token':'fcm-phone-1','isAndroid':True})
 row=mongo(f"var r=db.refreshTokens.findOne({{_id:ObjectId('{pc['sid']}')}}); print(r.pushToken+'|'+r.pushProvider)")
 check('B token sits on the device row',c==200 and row=='fcm-phone-1|FCM',(c,row))
-wd=WS(de['accessToken']); time.sleep(.6); n0=len(wd.msgs)
-wp=WS(ph['accessToken']); time.sleep(.8)
+def wait_snapshot(ws):
+    # Right after its start the server is slow, and what belongs to this connection must not count as caused by the next one
+    for _ in range(100):
+        if ws.of('friendonlinestatussnapshot'): break
+        time.sleep(.1)
+    time.sleep(.6)
+wd=WS(de['accessToken']); wait_snapshot(wd); n0=len(wd.msgs)
+wp=WS(ph['accessToken']); wait_snapshot(wp)
 check('C sockets connect',' 101 ' in wd.status and ' 101 ' in wp.status,(wd.status,wp.status))
 check('D connect snapshot only reaches new session',len(wp.of('friendonlinestatussnapshot'))==1 and len(wd.of('friendonlinestatussnapshot'))==1 and len(wd.msgs)==n0,(n0,len(wd.msgs)))
 a0=fcm_attempts()

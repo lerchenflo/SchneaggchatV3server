@@ -75,7 +75,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 - [ ] Street race with one lane: only tested by the computer. Play it once with people. 16 to 18 of 20 computer drivers get through 5 km.
 - [ ] Street race: a boost the server refused after a lost connection is allowed now (2026-12-28, `RacerDriver.missedReports`): it adds what may have been missed, once, for 30 s. After a gap of less than a second `NOT_READY` can still come, the app then ends the boost softly. Try it in the app.
 - [ ] Street race: once a simulated phone got `BAD_DRIVE` half a second after it had come back, cause not found (did not happen again in 1200 races). Because of these two `LiveRacerTest` "an honest phone with delay ..." fails now and then.
-- [ ] Live test, Blockfall "rows were sent" and "and rose" fail by chance: once the two simulated players cleared 31 rows each without a single attack (2027-01-01, 1 of 5 runs, Blockfall unchanged). The test should play until somebody has attacked.
+- [ ] Live test, Blockfall "rows were sent" and "and rose" fail by chance: once the two simulated players cleared 31 rows each without a single attack (2027-01-01, 1 of 8 runs, Blockfall unchanged). The test should play until somebody has attacked.
 - [ ] Stadt-Land-Fluss (`CATEGORIES_LIVE`) has no part in the live test (`scripts/docker-test/live_test.py`) yet, only unit tests.
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
