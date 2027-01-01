@@ -66,12 +66,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 - [ ] `chat-35` files: the server is built and on `beta` (2027-01-01), the app part is in work (app's `docs/files-and-view-once-plan.md`, steps 4 to 9). Left here: try it on the test server with the app.
 - [ ] `chat-29` view once: planned, not built. Server part is step 10 of the same plan (flag, open call, deletion after 1 hour or 5 days, no content in pushes, API test).
-- [ ] **Database names: short and movable** (user, 2026-12-21 and 2027-01-01; next after file sending is finished, plan and interview first). Two parts:
-  - Every stored type gets a short name, never the full class name, so classes can move to other packages without breaking stored data. Already done for all 30 `@Document` classes (each has `@TypeAlias`, checked 2027-01-01). Still to check: rows stored before an alias existed and nested sub-documents, whose `_class` may hold the full name (read-only `distinct("_class")` per collection on production, only the summary leaves it); give them aliases and rewrite the stored values once at the release.
-  - Collections renamed to short names with a feature prefix (what they are needed for), so a sorted list or drop-down groups them. User's example (2027-01-01): `messages` stays, the upload limit is `messages_uploads`; also `games_scores`, `games_schneaggguess_photos`. This replaces the earlier idea `chat_messages`. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
-  - All existing collections and rows are migrated, no full class name stays in the database or in code (user, 2027-01-01). Look for collection names written as text too, e.g. `"messages"` in `MessageService.setMessagesRead`, and in `scripts/docker-test/` and `server_docker/`.
-  - Already named that way: `messages_uploads`, `server_warnings` (2027-01-01).
-  - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
+- [ ] **Database names** (user, 2026-12-21 and 2027-01-01): in work, `docs/database-names-plan.md`. 15 collections get a name that starts with their feature, the server renames them by itself at its first start. Not breaking for the app.
 
 **Street race and online games: open points** (2026-12-26, for whoever goes on)
 
