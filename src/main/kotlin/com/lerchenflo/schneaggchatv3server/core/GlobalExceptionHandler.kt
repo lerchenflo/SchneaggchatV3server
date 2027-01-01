@@ -103,7 +103,8 @@ class GlobalExceptionHandler(
     @ExceptionHandler(ResponseStatusException::class)
     fun handleResponseStatusException(e: ResponseStatusException, request: HttpServletRequest): ResponseEntity<String> {
         val ip = clientIpResolver.resolve(request)
-        val serverError = e.statusCode.value() >= 500
+        // A full disk (507) is told to the user and the admin gets a mail: no stack trace for every try
+        val serverError = e.statusCode.value() >= 500 && e !is UserMistake
         // 500s with full stack trace
         logRequestError(
             if (serverError) "Server error (${e.statusCode.value()}): ${e.message}" else "ResponseStatus Error happened: ${e.message}",

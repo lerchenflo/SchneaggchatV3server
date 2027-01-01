@@ -54,6 +54,7 @@ class MessageEditTest {
         imageManager = mockk(relaxed = true),
         audioManager = mockk(relaxed = true),
         fileManager = mockk(relaxed = true),
+        uploadLimitService = mockk(relaxed = true),
         notificationService = notifications,
         loggingService = mockk(relaxed = true),
         versionCounterService = versions,

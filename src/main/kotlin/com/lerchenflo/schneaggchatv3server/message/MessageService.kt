@@ -40,6 +40,7 @@ class MessageService(
     private val imageManager: ImageManager,
     private val audioManager: AudioManager,
     private val fileManager: FileManager,
+    private val uploadLimitService: UploadLimitService,
     private val notificationService: NotificationService,
     private val loggingService: LoggingService,
     private val versionCounterService: VersionCounterService,
@@ -195,7 +196,55 @@ class MessageService(
 
 
         val savedObjectId = ObjectId()
+        val upload = uploadOf(content)
+        if (upload != null) uploadLimitService.reserve(sender, savedObjectId, upload.size)
 
+        val [message, deduped] = try {
+            store(savedObjectId, sender, chatId, messageType, content, answerId, clientMessageId)
+        } catch (e: Exception) {
+            if (upload != null) uploadLimitService.release(savedObjectId)
+            throw e
+        }
+
+        // A dedup hit is not a new message: no version was allocated for it, so re-notifying
+        // would fire a socket/push frame with no corresponding sync-cursor advance.
+        if (!deduped) {
+            notificationService.notifyMessageUpdate(
+                message = message,
+                newMessage = true,
+                deleted = false,
+                changingUserId = sender
+            )
+        }
+
+        return message
+    }
+
+    /**
+     * The uploaded part of a message, null for text and polls.
+     * Keywords: upload, media, image, audio, file, content
+     */
+    private fun uploadOf(content: MessageContent): MultipartFile? = when (content) {
+        is Image -> content.image
+        is MessageContent.Audio -> content.audio
+        is MessageContent.File -> content.file
+        is Text, is MessageContent.Poll -> null
+    }
+
+    /**
+     * Writes the media of a checked message to the disk and the message to the database. When the same one
+     * was sent twice at once, the slower call gets the message of the faster one and true.
+     * Keywords: store, save, send, message, media, duplicate
+     */
+    private fun store(
+        savedObjectId: ObjectId,
+        sender: ObjectId,
+        chatId: ObjectId,
+        messageType: MessageType,
+        content: MessageContent,
+        answerId: ObjectId?,
+        clientMessageId: String,
+    ): Pair<Message, Boolean> {
         val storedContent = when(content) {
             is Image -> {
                 //Save image to file
@@ -236,7 +285,7 @@ class MessageService(
         // Two retries of the same send can both pass the pre-check above concurrently; the
         // unique index is the actual race guard, this just resolves the loser back to the
         // winner's document instead of surfacing a 500.
-        val (message, deduped) = try {
+        return try {
             versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
                 messageLookupService.saveMessage(Message(
                     id = savedObjectId,
@@ -268,22 +317,10 @@ class MessageService(
                 is MessageContent.File -> fileManager.deleteMessageFile(savedObjectId)
                 else -> {}
             }
+            uploadLimitService.release(savedObjectId)
             val existing = messageLookupService.findByClientMessageId(sender, clientMessageId) ?: throw e
             existing to true
         }
-
-        // A dedup hit is not a new message: no version was allocated for it, so re-notifying
-        // would fire a socket/push frame with no corresponding sync-cursor advance.
-        if (!deduped) {
-            notificationService.notifyMessageUpdate(
-                message = message,
-                newMessage = true,
-                deleted = false,
-                changingUserId = sender
-            )
-        }
-
-        return message
     }
 
     /**
@@ -773,8 +810,8 @@ class MessageService(
 
 
     /**
-     * Turns the message into a tombstone (user 2026-12-04): `deleted`, content, poll and reactions
-     * cleared, a new version; the media file goes after the row. A repeated delete (lost answer)
+     * Turns the message into a tombstone (user 2026-12-04): `deleted`, content, poll, file name and
+     * reactions cleared, a new version; the media file goes after the row. A repeated delete (lost answer)
      * answers the same tombstone.
      */
     fun deleteMessage(messageId: ObjectId, deletingUserId: ObjectId): MessageResponse {
@@ -812,6 +849,7 @@ class MessageService(
         .set("deleted", true)
         .set("content", "")
         .set("poll", null)
+        .set("file", null)
         .set("reactions", emptyList<Reaction>())
 
 
