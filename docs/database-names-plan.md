@@ -50,13 +50,14 @@ Every collection name starts with the feature it is needed for, so the sorted li
 - All 30 `@Document` classes have a `@TypeAlias`, and so have the stored sub-types (`LocationData`, `ExtensionItemData`, `ExtensionSettings`). `AttributeValue` has its own short names in `MongoConfig.kt`.
 - Mongo 9.0 in a throwaway container: the rights of the app's database user (`readWrite`) are enough to rename, 200,000 rows take no measurable time, indexes and their names move along.
 - **Spring creates the new, empty collections with their indexes at startup** (`auto-index-creation=true`). Renaming onto an existing collection fails (`NamespaceExists`), so an empty target is dropped right before.
+- **The server itself writes before the migration would run** (found in the trial of step 6): `LoggingService` stores `SERVER_START` while it is created, so `server_user_logs` was filled already and the rename failed. So the migration hangs on the creation of the `MongoTemplate`, before any other bean gets it.
 - A missing source is an error too (`NamespaceNotFound`), so only existing ones are renamed. That also makes later starts do nothing.
 
 - Typed-out collection names in the code, found by search: `RecapService.kt` (3), `GamesService.kt` (2), `MonitoringService.kt` (2), `UserLocationService.kt`, `MessageService.kt`, `TagLookupService.kt`, `RequestCountService.kt`, `FeedbackService.kt`. A missed one would not crash but find nothing.
 - The same way of renaming ran on both servers once already, for `groups` to `chats` in 3.1.0 (`docs/E2E_ROADMAP_SERVER_PLAN.md`, section on the rename pre-step).
 
 ## Reuse
-- `core/migration/OldMessageFieldsCleanup.kt`: same pattern (`InitializingBean`, before the first request, no marker). The new class stands next to it.
+- `core/migration/OldMessageFieldsCleanup.kt`: same pattern (while the server starts, no marker), but earlier, see above. The new class stands next to it.
 - `mongoTemplate.getCollectionName<Message>()`, used already in `MediaRetentionService.kt` and `UserLookupService.kt`: replaces the typed-out names.
 - `scripts/docker-test/run.sh` already fills the database with old data before the server starts (tags, a message with old fields, counters). The old collection names go in there too.
 - New and reusable: the guard test.
@@ -66,7 +67,7 @@ Every collection name starts with the feature it is needed for, so the sorted li
 
 1. Nothing of the list exists under its old name: done, nothing else runs.
 2. In all collections: rows whose `_class` starts with `com.lerchenflo.` get the alias of the collection's type. Then every row is read once, and full class names deeper inside are logged as a warning: collection, field, class name and count, never content.
-3. Rename one after the other: drop the new collection if it is empty, then rename. This comes after step 2, so that an interrupted start repeats everything that is missing.
+3. Rename one after the other: drop the new collection if it is empty, rename, then create the indexes of the class again (one that is new in this version was only on the dropped collection). This comes after step 2, so that an interrupted start repeats everything that is missing.
 4. Log what was renamed, and every collection no class belongs to, with its row count.
 
 An error stops the start of the server: running on with empty collections would log everybody out and hide friends and scores.
