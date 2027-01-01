@@ -16,7 +16,9 @@ import com.lerchenflo.schneaggchatv3server.util.GeoUtils
 import com.lerchenflo.schneaggchatv3server.util.ValidationUtils
 import org.bson.types.ObjectId
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.aggregate
 import org.springframework.data.mongodb.core.aggregation.Aggregation
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
@@ -227,13 +229,16 @@ class UserLocationService(
 
     private data class DistanceSum(val total: Double?)
 
-    /** Sums `distanceFromPreviousMeters` across every stored point for [userId] since [since]. */
+    /**
+     * Sums `distanceFromPreviousMeters` across every stored point for [userId] since [since], in meters.
+     * Keywords: location, distance, sum, meters, travelled, user
+     */
     private fun sumDistanceSince(userId: ObjectId, since: Instant): Double {
         val aggregation = Aggregation.newAggregation(
             Aggregation.match(Criteria.where("userId").`is`(userId).and("locationTime").gte(since)),
             Aggregation.group().sum("distanceFromPreviousMeters").`as`("total"),
         )
-        val result = mongoTemplate.aggregate(aggregation, "userlocations", DistanceSum::class.java)
+        val result = mongoTemplate.aggregate<DistanceSum>(aggregation, mongoTemplate.getCollectionName<UserLocation>())
         return result.uniqueMappedResult?.total ?: 0.0
     }
 

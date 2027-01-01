@@ -24,7 +24,9 @@ import com.lerchenflo.schneaggchatv3server.util.refuse
 import org.bson.types.ObjectId
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.aggregate
 import org.springframework.data.mongodb.core.aggregation.Aggregation
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -240,6 +242,7 @@ class GamesService(
     /**
      * One user's best result (or total wins, see [Game.sumsWins]) per (game, difficulty) board, best first;
      * only the scores of one SCHNEAGGGUESS region or daily when [regionId] or [dailyDay] is given.
+     * Keywords: games, scores, best, ranking, highscore, board, user
      */
     private fun rankedBests(
         game: Game,
@@ -276,7 +279,7 @@ class GamesService(
                     .first("createdAt").`as`("achievedAt"),
             )
         }
-        return mongoTemplate.aggregate(aggregation, "gamescores", UserBestScore::class.java)
+        return mongoTemplate.aggregate<UserBestScore>(aggregation, mongoTemplate.getCollectionName<GameScore>())
             .mappedResults
             .sortedWith(game.leaderboardComparator())
     }
@@ -324,7 +327,10 @@ class GamesService(
         val achievedAt: Instant,
     )
 
-    /** Per region of [regionIds]: the requester's best SCHNEAGGGUESS result and place and the leader (a daily counts for Vorarlberg). */
+    /**
+     * Per region of [regionIds]: the requester's best SCHNEAGGGUESS result and place and the leader (a daily counts for Vorarlberg).
+     * Keywords: schneaggguess, regions, overview, best, score, place, leader
+     */
     fun getSchneaggguessOverview(requesterId: ObjectId, regionIds: List<String>): List<SchneaggguessRegionOverviewResponse> {
         val game = Game.SCHNEAGGGUESS
         val aggregation = Aggregation.newAggregation(
@@ -337,7 +343,7 @@ class GamesService(
                 .first("timeMillis").`as`("timeMillis")
                 .first("createdAt").`as`("achievedAt"),
         )
-        val bestsByRegion = mongoTemplate.aggregate(aggregation, "gamescores", RegionBestScore::class.java)
+        val bestsByRegion = mongoTemplate.aggregate<RegionBestScore>(aggregation, mongoTemplate.getCollectionName<GameScore>())
             .mappedResults
             .groupBy({ it.regionId }, { UserBestScore(it.userId, it.score, it.timeMillis, it.achievedAt) })
 

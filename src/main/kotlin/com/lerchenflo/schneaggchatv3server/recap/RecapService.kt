@@ -50,12 +50,14 @@ import com.lerchenflo.schneaggchatv3server.user.UserLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.FriendsLookupService
 import com.lerchenflo.schneaggchatv3server.user.friends.friendshipmodel.FriendshipStatus
 import com.lerchenflo.schneaggchatv3server.user.usermodel.User
+import com.lerchenflo.schneaggchatv3server.schneaggmap.model.MapEntryVersion
 import com.lerchenflo.schneaggchatv3server.util.Log
 import com.lerchenflo.schneaggchatv3server.util.LogType
 import org.bson.types.ObjectId
 import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.aggregation.Aggregation
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
 import org.springframework.stereotype.Service
@@ -68,6 +70,7 @@ import kotlinx.datetime.number
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
+import org.springframework.data.mongodb.core.aggregate
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -490,8 +493,11 @@ class RecapService(
 
     private data class SenderCount(val senderId: ObjectId, val count: Long)
 
-    // Global, app-wide "top chatters" leaderboard for the recap's year, mirroring the top-N + own-true-rank
-    // pattern used by GamesService.getHighscores.
+    /**
+     * Global, app-wide "top chatters" leaderboard for the recap's year, mirroring the top-N + own-true-rank
+     * pattern used by GamesService.getHighscores. The times are epoch seconds, [yearEnd] exclusive.
+     * Keywords: recap, leaderboard, ranking, messages, chatters, count, year
+     */
     private fun buildLeaderboard(requesterId: ObjectId, yearStart: Long, yearEnd: Long): LeaderboardRecap {
         val aggregation = Aggregation.newAggregation(
             Aggregation.match(
@@ -504,16 +510,16 @@ class RecapService(
                 .first("senderId").`as`("senderId"),
             Aggregation.sort(Sort.Direction.DESC, "count"),
         )
-        val ranked = mongoTemplate.aggregate(aggregation, "messages", SenderCount::class.java).mappedResults
+        val ranked = mongoTemplate.aggregate<SenderCount>(aggregation, mongoTemplate.getCollectionName<Message>()).mappedResults
 
         val top = ranked.take(LEADERBOARD_SIZE)
         val usernames = userLookupService.findAllById(top.map { it.senderId }).associate { it.id to it.username }
-        val topRows = top.mapIndexed { index, entry ->
+        val topRows = top.mapIndexed { index, (val senderId, val count) ->
             LeaderboardRow(
                 rank = index + 1,
-                userId = entry.senderId.toHexString(),
-                username = usernames[entry.senderId] ?: "Unknown",
-                messageCount = entry.count,
+                userId = senderId.toHexString(),
+                username = usernames[senderId] ?: "Unknown",
+                messageCount = count,
             )
         }
 
@@ -562,9 +568,12 @@ class RecapService(
 
     private data class ContributorCount(val editedBy: ObjectId, val count: Long)
 
-    // Global "top map contributors" for the recap's year: one point per CREATE or UPDATE version.
-    // Deletions are left out so removing entries never climbs the ranking. Same top-N + own-true-rank
-    // pattern as buildLeaderboard.
+    /**
+     * Global "top map contributors" for the recap's year: one point per CREATE or UPDATE version.
+     * Deletions are left out so removing entries never climbs the ranking. Same top-N + own-true-rank
+     * pattern as [buildLeaderboard].
+     * Keywords: recap, leaderboard, ranking, map, contributors, edits, year
+     */
     private fun buildMapLeaderboard(requesterId: ObjectId, yearStart: Long, yearEnd: Long): MapLeaderboardRecap {
         val aggregation = Aggregation.newAggregation(
             Aggregation.match(
@@ -576,16 +585,16 @@ class RecapService(
                 .first("editedBy").`as`("editedBy"),
             Aggregation.sort(Sort.Direction.DESC, "count"),
         )
-        val ranked = mongoTemplate.aggregate(aggregation, "map_entry_versions", ContributorCount::class.java).mappedResults
+        val ranked = mongoTemplate.aggregate<ContributorCount>(aggregation, mongoTemplate.getCollectionName<MapEntryVersion>()).mappedResults
 
         val top = ranked.take(LEADERBOARD_SIZE)
         val usernames = userLookupService.findAllById(top.map { it.editedBy }).associate { it.id to it.username }
-        val topRows = top.mapIndexed { index, entry ->
+        val topRows = top.mapIndexed { index, (val editedBy, val count) ->
             MapLeaderboardRow(
                 rank = index + 1,
-                userId = entry.editedBy.toHexString(),
-                username = usernames[entry.editedBy] ?: "Unknown",
-                contributionCount = entry.count,
+                userId = editedBy.toHexString(),
+                username = usernames[editedBy] ?: "Unknown",
+                contributionCount = count,
             )
         }
 
@@ -625,9 +634,12 @@ class RecapService(
 
     private data class UserExceptionCount(val userId: ObjectId, val count: Long)
 
-    // Ranking of exceptions thrown per user over all years up to the recap window's end (not year-scoped,
-    // but frozen on the recap day like the other rankings) - the "betatester" stat.
-    // The population that ever hit an exception is small, so the full list ships, not just a top-N.
+    /**
+     * Ranking of exceptions thrown per user over all years up to the recap window's end (not year-scoped,
+     * but frozen on the recap day like the other rankings) - the "betatester" stat.
+     * The population that ever hit an exception is small, so the full list ships, not just a top-N.
+     * Keywords: recap, ranking, exceptions, errors, bugs, betatester, user
+     */
     private fun buildBetaTesterRecap(requesterId: ObjectId, yearStart: Long, yearEnd: Long): BetaTesterRecap {
         val aggregation = Aggregation.newAggregation(
             Aggregation.match(
@@ -639,15 +651,15 @@ class RecapService(
                 .first("userId").`as`("userId"),
             Aggregation.sort(Sort.Direction.DESC, "count"),
         )
-        val ranked = mongoTemplate.aggregate(aggregation, "logs", UserExceptionCount::class.java).mappedResults
+        val ranked = mongoTemplate.aggregate<UserExceptionCount>(aggregation, mongoTemplate.getCollectionName<Log>()).mappedResults
 
         val usernames = userLookupService.findAllById(ranked.map { it.userId }).associate { it.id to it.username }
-        val rows = ranked.mapIndexed { index, entry ->
+        val rows = ranked.mapIndexed { index, (val userId, val count) ->
             BetaTesterRow(
                 rank = index + 1,
-                userId = entry.userId.toHexString(),
-                username = usernames[entry.userId] ?: "Unknown",
-                exceptionCount = entry.count,
+                userId = userId.toHexString(),
+                username = usernames[userId] ?: "Unknown",
+                exceptionCount = count,
             )
         }
 

@@ -83,8 +83,8 @@ No new route, no new rights. The log holds only names and counts, no content of 
 ## Steps
 Never deployed in between: between steps 3 and 6 the code compiles, but only step 7 runs the Docker tests again.
 
-1. Typed-out names come from the class - `RecapService.kt`, `GamesService.kt`, `UserLocationService.kt`, `MessageService.kt`, `TagLookupService.kt` - affected unit tests - risk: none, same names
-2. The same for `RequestCountService.kt` and `MonitoringService.kt`
+1. Typed-out names come from the class - `RecapService.kt`, `GamesService.kt`, `UserLocationService.kt`, `MessageService.kt`, `GamesSchneaggguessScoreTest.kt` - affected unit tests - risk: none, same names
+2. The same for `TagLookupService.kt`, `RequestCountService.kt` and `MonitoringService.kt`
 3. New names for users - `RefreshToken.kt`, `Friendship.kt`, `FriendshipSetting.kt`, `UserLocation.kt`, `ConnectionLogEntry.kt`
 4. New names for server - `AppLog.kt`, `LoggingService.kt`, `RequestCount.kt`, `VersionCounter.kt`
 5. New names for the rest - `ChatMember.kt`, `ChatExtension.kt`, `GameScore.kt`, `MapEntryVersion.kt`, `FaqEntry.kt`

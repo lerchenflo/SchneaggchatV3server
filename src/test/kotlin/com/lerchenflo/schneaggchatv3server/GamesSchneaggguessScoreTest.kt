@@ -18,8 +18,10 @@ import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.data.mongodb.core.MongoTemplate
+import org.springframework.data.mongodb.core.aggregate
 import org.springframework.data.mongodb.core.aggregation.Aggregation
 import org.springframework.data.mongodb.core.aggregation.AggregationResults
+import org.springframework.data.mongodb.core.getCollectionName
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import kotlin.test.assertEquals
@@ -128,8 +130,9 @@ class GamesSchneaggguessScoreTest {
         val anna = ObjectId()
         val ben = ObjectId()
         val pipeline = slot<Aggregation>()
+        every { mongoTemplate.getCollectionName<GameScore>() } returns "scores"
         every {
-            mongoTemplate.aggregate(capture(pipeline), "gamescores", GamesService.UserBestScore::class.java)
+            mongoTemplate.aggregate<GamesService.UserBestScore>(capture(pipeline), "scores")
         } returns AggregationResults(
             listOf(
                 GamesService.UserBestScore(ben, 12_000, 80_000, Instant.fromEpochSeconds(2)),

@@ -858,6 +858,7 @@ class MessageService(
      * changed rows go out as `messageschange` frames to every member's devices, the reader's own
      * included (F12, F16). Membership is enough, also in a read-only DIRECT chat after unfriend or
      * block, so unread messages from before can always be cleared (user 2026-12-04).
+     * Keywords: messages, read, unread, mark, receipt, chat
      */
     fun setMessagesRead(readingUser: ObjectId, chatId: ObjectId, timeStamp: Long) {
         val access = chatLookupService.requireMember(readingUser, chatId)
@@ -878,7 +879,7 @@ class MessageService(
             .and("readers.userId").ne(readingUser)
         access.visibleAfter?.let { criteria.and("createdVersion").gt(it) }
 
-        val unread = mongoTemplate.find<Message>(Query(criteria), "messages")
+        val unread = mongoTemplate.find<Message>(Query(criteria))
         if (unread.isEmpty()) return
 
         val readerDoc = mapOf(
