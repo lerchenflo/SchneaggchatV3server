@@ -317,6 +317,8 @@ const oldExtra = {
 Object.entries(oldAliases).forEach(([name, alias]) => db[name].insertOne({oldName: name, _class: alias, ...oldExtra[name]}));
 db.friendships.createIndex({oldName: 1}, {name: "old_test_idx"});
 db.old_test_leftover.insertOne({a: 1});
+db.migrations.insertMany([{_id: "old_test_v1"}, {_id: "old_test_v2"}]);
+db.createCollection("map_subtypes");
 '
 
 run_api_test() {

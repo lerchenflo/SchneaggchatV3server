@@ -68,7 +68,8 @@ Every collection name starts with the feature it is needed for, so the sorted li
 1. Nothing of the list exists under its old name: done, nothing else runs.
 2. In all collections: rows whose `_class` starts with `com.lerchenflo.` get the alias of the collection's type. Then every row is read once, and full class names deeper inside are logged as a warning: collection, field, class name and count, never content.
 3. Rename one after the other: drop the new collection if it is empty, rename, then create the indexes of the class again (one that is new in this version was only on the dropped collection). This comes after step 2, so that an interrupted start repeats everything that is missing.
-4. Log what was renamed, and every collection no class belongs to, with its row count.
+4. Delete what earlier versions left over (user, 2027-01-01, seen at the first start on the test server): `migrations`, the markers of removed startup migrations, and `map_subtypes`, only when empty. Runs at every start, also when nothing is renamed, and only after the renames: until then server 3.1.2 can come back and needs the markers.
+5. Log what was renamed, and every collection no class belongs to, with its row count.
 
 An error stops the start of the server: running on with empty collections would log everybody out and hide friends and scores.
 

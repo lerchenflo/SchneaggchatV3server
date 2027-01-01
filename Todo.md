@@ -88,7 +88,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 **At the release** (user)
 
 - [ ] Files (`chat-35`), on both servers before the update: `client_max_body_size 30m` in Nginx, and copy the new `docker-compose.yml`, `Dockerfile` and `backup.sh` from `server_docker/`. Without the new volume every update deletes all files.
-- [ ] Database names: read the log of the first start (tag `collection_renames`): 15 lines "is now", full class names deeper in rows, collections used by no code (decide which to delete). Then check login, friends, chats and scores at once: the backup is the only way back, and everything written since is lost with it. The first start takes longer, it reads every row once.
+- [ ] Database names: read the log of the first start (tag `collection_renames`): 15 lines "is now", full class names deeper in rows, collections used by no code (decide which to delete; `migrations` and an empty `map_subtypes` it deletes itself). Then check login, friends, chats and scores at once: the backup is the only way back, and everything written since is lost with it. The first start takes longer, it reads every row once.
 - [ ] Test server: `APNS_DEBUG=true` has to be set, that is what turns its mails off. The first admin needs a confirmed email on production, else no disk warning arrives.
 - [ ] **From 2027-01-07** (user, 2026-12-24): switch the MongoDB data format to 9.0 on both servers, `setFeatureCompatibilityVersion: "9.0"` (README, "MongoDB version", step 5). Only where 9.0 has run about two weeks without problems; moved later: count from that day. Backup first, afterwards there is no easy way back to 8.3.
 - [ ] **From 2027-01-23** (JWT secret changed on both servers 2026-12-24): empty `JWT_SECRET_OLD` in the `.env` of both servers, then `docker compose up -d schneaggchatv3server`. Until then the old secret still keeps people logged in; refresh tokens signed with it have run out after 30 days.
@@ -121,7 +121,7 @@ Source: client session 2026-11-12, plan written on the user's request.
 Source: user 2026-11-16. One-shot migrations run in `MainController.onStartup` (no separate migration runner, see E2E plan F24). Each new one goes on this list.
 
 - [ ] `OldMessageFieldsCleanup` (3.1.3, user 2026-12-20): removes `receiverId`, `groupMessage` and `legacySenderId` from the messages. Remove after 3.1.3 ran on production.
-- [ ] `CollectionRenames` (3.1.3, user 2027-01-01): gives 15 collections their new names, `docs/database-names-plan.md`. Remove after 3.1.3 ran on production.
+- [ ] `CollectionRenames` (3.1.3, user 2027-01-01): gives 15 collections their new names and deletes `migrations` and an empty `map_subtypes`, `docs/database-names-plan.md`. Remove after 3.1.3 ran on production.
 
 The older ones all ran on production and on the test server and were removed for 3.1.3 (user, 2026-12-20).
 

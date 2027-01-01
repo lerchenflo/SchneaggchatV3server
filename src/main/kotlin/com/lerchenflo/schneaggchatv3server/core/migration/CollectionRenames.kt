@@ -30,12 +30,14 @@ import org.bson.Document as BsonDocument
 
 /**
  * Gives the collections their names that start with their feature (`docs/database-names-plan.md`, 3.1.3). Needs no marker:
- * without a collection under an old name there is nothing to do. An error stops the start, because a server with
+ * without a collection under an old name there is nothing to rename. An error stops the start, because a server with
  * empty collections would log everybody out.
  *
  * Runs as soon as the [MongoTemplate] exists, before any other bean can get it. Later is too late:
  * [com.lerchenflo.schneaggchatv3server.util.LoggingService] stores a row while it is created, and a rename onto a
  * collection with rows fails.
+ *
+ * Also deletes the two collections left over from earlier versions that no code uses ([deleteLeftovers]).
  *
  * Remove this class once it ran on production (Todo.md, one-shot startup migrations).
  */
@@ -54,22 +56,56 @@ class CollectionRenames : BeanPostProcessor {
     }
 
     /**
-     * Class names first, then the renames, then the report. Does nothing when no old name exists.
-     * Keywords: migration, rename, collections, start, database
+     * Renames the collections that still have an old name, then deletes the leftovers. In this order, because
+     * server 3.1.2 needs the markers in `migrations`, and it can only come back as long as nothing was renamed.
+     * Keywords: migration, rename, delete, collections, start, database
      */
     private fun migrate() {
         val existing = db.listCollectionNames().toSet()
         val toRename = OLD_NAMES.filterKeys { it in existing }
-        if (toRename.isEmpty()) return
+        if (toRename.isNotEmpty()) renameAll(toRename, existing)
+        deleteLeftovers()
+        if (toRename.isNotEmpty()) reportUnknown()
+    }
 
+    /**
+     * Class names first, then the renames.
+     * Keywords: migration, rename, collections, class, alias
+     */
+    private fun renameAll(toRename: Map<String, KClass<*>>, existing: Set<String>) {
         // The renames come last: an interrupted start finds the old names again and repeats everything before them
-        val entities = mongoTemplate.converter.mappingContext.persistentEntities
-            .filterIsInstance<MongoPersistentEntity<*>>()
-            .filter { it.isAnnotationPresent(Document::class.java) }
-        entities.forEach { shortenClassNames(it, existing) }
+        storedEntities().forEach { shortenClassNames(it, existing) }
         existing.forEach(::reportNestedClassNames)
         toRename.forEach { [oldName, type] -> rename(oldName, type) }
-        reportUnknown(entities.map { it.collection }.toSet())
+    }
+
+    /**
+     * What Spring knows about every class with a collection of its own.
+     * Keywords: entities, classes, collections, mapping, list
+     */
+    private fun storedEntities(): List<MongoPersistentEntity<*>> = mongoTemplate.converter.mappingContext.persistentEntities
+        .filterIsInstance<MongoPersistentEntity<*>>()
+        .filter { it.isAnnotationPresent(Document::class.java) }
+
+    /**
+     * Deletes the markers of startup migrations that are no longer in the code, and the map subtypes of an early
+     * version, those only when empty: what production has in there nobody has looked at.
+     * Keywords: delete, drop, unused, leftover, collection, migration
+     */
+    private fun deleteLeftovers() {
+        val existing = db.listCollectionNames().toSet()
+        if ("migrations" in existing) delete("migrations")
+        if ("map_subtypes" in existing && db.getCollection("map_subtypes").find().first() == null) delete("map_subtypes")
+    }
+
+    /**
+     * Deletes a collection with all its rows.
+     * Keywords: delete, drop, collection, rows, log
+     */
+    private fun delete(name: String) {
+        val rows = db.getCollection(name).countDocuments()
+        db.getCollection(name).drop()
+        AppLogger.success("Collection $name ($rows rows) deleted, no code uses it", tag = TAG)
     }
 
     /**
@@ -131,7 +167,8 @@ class CollectionRenames : BeanPostProcessor {
      * Logs the collections no class belongs to, left over from earlier versions. Deletes nothing.
      * Keywords: collection, unknown, unused, leftover, report
      */
-    private fun reportUnknown(known: Set<String>) {
+    private fun reportUnknown() {
+        val known = storedEntities().map { it.collection }.toSet()
         db.listCollectionNames().filter { it !in known && !it.startsWith("system.") }.forEach {
             AppLogger.warn("Collection $it (${db.getCollection(it).estimatedDocumentCount()} rows) is used by no code", tag = TAG)
         }

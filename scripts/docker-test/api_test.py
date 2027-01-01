@@ -462,6 +462,8 @@ start_log = open(LOG, errors='replace').read()
 check('full class name deeper in a row, 1 times at part: com.lerchenflo.schneaggchatv3server.old.Part' in start_log, 'startup logs a full class name deeper in a row')
 check('Collection old_test_leftover (1 rows) is used by no code' in start_log and mongo('print(db.old_test_leftover.countDocuments())').strip() == '1',
       'startup logs a collection no class belongs to and keeps it')
+unused = [x for x in json.loads(mongo('print(JSON.stringify(db.getCollectionNames()))')) if x in ('migrations', 'map_subtypes')]
+check(unused == [] and 'Collection migrations (2 rows) deleted' in start_log, f'startup deletes the two collections left over from earlier versions: {unused}')
 mongo('db.getCollectionNames().forEach(name => db[name].deleteMany({oldName: {$exists: true}})); db.old_test_leftover.drop(); db.users_friendships.dropIndex("old_test_idx")')
 
 # Public pages and endpoints
