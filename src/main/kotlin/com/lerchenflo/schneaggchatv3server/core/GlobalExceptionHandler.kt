@@ -34,7 +34,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException
 /**
  * Turns exceptions into answers. A client only gets a text for a [UserMistake]; everything else answers
  * with the status code and an empty body, because the reasons would explain the API to everybody
- * (docs/error-answers-plan.md). The full reason always goes to the log.
+ * (docs/done/error-answers-plan.md). The full reason always goes to the log.
  */
 @RestControllerAdvice
 class GlobalExceptionHandler(

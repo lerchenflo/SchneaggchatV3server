@@ -83,7 +83,7 @@ class TagService(
     fun createTag(creatorId: ObjectId, request: TagCreateRequest): TagResponse {
         val names = cleanNames(TagNames(request.nameEn, request.nameDe, request.nameIt, request.nameDeAt))
 
-        // Directly below a profile group users may add to, or below a branch of one (docs/TAG_BRANCHES_PLAN.md); never below a leaf
+        // Directly below a profile group users may add to, or below a branch of one (docs/done/TAG_BRANCHES_PLAN.md); never below a leaf
         val catalog = tagLookupService.loadCatalog()
         val parent = catalog[request.parentId]
         val rules = parent?.let { catalog.groupOf(it.id)?.group }
@@ -127,7 +127,7 @@ class TagService(
 
     /**
      * Replaces [userId]'s tags with [requested] (the client sends its full list, in its order), checked
-     * against the rules of each tag's group (see `docs/TAGS_SERVER_PLAN.md` section 2). A note over
+     * against the rules of each tag's group (see `docs/done/TAGS_SERVER_PLAN.md` section 2). A note over
      * [MAX_NOTE_LENGTH] passes only when it is unchanged from the stored one (a note an admin merge joined).
      * LOOKING_FOR entries get [UserTag.expiresAt] from the server clock: new (tagId not stored, an expired
      * stored entry counts as stored) or renewed = now + [LOOKING_FOR_DAYS] days, otherwise the stored one,

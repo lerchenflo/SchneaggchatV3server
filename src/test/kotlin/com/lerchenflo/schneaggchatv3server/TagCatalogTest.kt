@@ -17,7 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
-/** Depth rule of the catalog (docs/TAG_BRANCHES_PLAN.md: group -> branch -> tag) and the seed layout. */
+/** Depth rule of the catalog (docs/done/TAG_BRANCHES_PLAN.md: group -> branch -> tag) and the seed layout. */
 class TagCatalogTest {
 
     private val now = Clock.System.now()

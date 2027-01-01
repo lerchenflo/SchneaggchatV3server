@@ -1,5 +1,5 @@
 # Recap window - Plan
-Status: in progress, step 1 built 2026-12-10 (uncommitted, waiting for review) · Date: 2026-12-10
+Status: done, live since December 2026 · Date: 2026-12-10
 **Deadline: released before 15 Dec 2026** (the app shows the Recap from 15 Dec, `RecapAvailability.kt` in the client).
 
 ## Goal

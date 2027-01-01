@@ -1,8 +1,8 @@
 # Schneaggo online: frames
 
-Built 2026-12-24 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/schneaggo/`. Decisions: [schneaggo-plan.md](schneaggo-plan.md).
+Built 2026-12-24 on `/gamews`, on top of the lobby layer ([LIVE_GAMES_SERVER_PLAN.md](LIVE_GAMES_SERVER_PLAN.md), sections 3 to 5). Code: `games/live/schneaggo/`. Decisions: [schneaggo-plan.md](done/schneaggo-plan.md).
 
-Game id `SCHNEAGGO_LIVE`, 2 to 50 seats, one person is enough with computer players. No teams, no highscores. Taking over a computer player: [join-running-game-plan.md](join-running-game-plan.md), at any time. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
+Game id `SCHNEAGGO_LIVE`, 2 to 50 seats, one person is enough with computer players. No teams, no highscores. Taking over a computer player: [join-running-game-plan.md](done/join-running-game-plan.md), at any time. Rematch as in every live game ([live-turn-games-frames.md](live-turn-games-frames.md), last section).
 
 ## Lobby
 

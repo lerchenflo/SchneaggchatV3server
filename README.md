@@ -163,7 +163,7 @@ A change of a user row (those with an **Answer** below) answers with the changed
 ## Tags ("Über mich")
 
 One profile system: hobbies, languages, work, relationship, "looking for" and gender are all **tags** in one
-shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/TAGS_SERVER_PLAN.md).
+shared catalog. Full contract and decisions: [`docs/done/TAGS_SERVER_PLAN.md`](docs/done/TAGS_SERVER_PLAN.md).
 
 | Method | Endpoint | Description | Parameters |
 | :--- | :--- | :--- | :--- |
@@ -199,7 +199,7 @@ shared catalog. Full contract and decisions: [`docs/TAGS_SERVER_PLAN.md`](docs/T
 ### Location-based notifications
 
 - `settings.notificationAreas`: up to 10 shapes the user drew (3-100 points, a name, on/off, features `RADAR`
-  / `EVENTS`). The live position is never used. Plan: `docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md`.
+  / `EVENTS`). The live position is never used. Plan: `docs/done/LOCATION_NOTIFICATIONS_SERVER_PLAN.md`.
 - Per feature: no area ticked for it = from everywhere; ticked areas all off = nothing; else only places inside
   an enabled ticked area. Rule: `user/notificationareas/NotificationAreaService.kt` (`NotificationAreaRules`).
 - Radar / police pushes (`mapSightingPush`) and the public event push (`publicEventPush` `OFF` / `HOBBIES` /

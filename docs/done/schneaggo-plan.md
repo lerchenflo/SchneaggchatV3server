@@ -53,7 +53,7 @@ New package `schneaggo`:
 - `SchneaggoFrames.kt`, `SchneaggoLiveDefinition.kt` (`@Order(19)`).
 
 ### Contract
-As built: [live-schneaggo-frames.md](live-schneaggo-frames.md).
+As built: [live-schneaggo-frames.md](../live-schneaggo-frames.md).
 
 - Settings: `rounds` "1"/"3"/"5" ("3"), `moveSeconds` "10"/"15"/"30" ("15"), `stacking` (true), `throwIn` (false), `schneaggCards` (true), `penaltyCards` "0" to "10" ("2"), `botCount` "0" to "49" ("0"), `joinRunning`. All but the last reset ready.
 - Card: `id` (Int, unique within a round), `color`?, `kind`, `number`?; values as in the app plan.

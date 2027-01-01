@@ -1,5 +1,5 @@
 # "Already seen" follows the account - Plan
-Status: built, open: two-device test with the new app · Date: 2026-12-19 · Release: 3.1.2
+Status: done, seen working in the app (user, 2027-01-01) · Date: 2026-12-19 · Release: 3.1.2
 
 ## Goal
 A new device does not show the tour, the privacy card, the changelog, the contribute popup and announcements again, and the feedback badge only counts what is really new. The server stores per account what was already seen and tells the app when a feedback entry was done.

@@ -5,7 +5,7 @@ import org.bson.types.ObjectId
 
 /**
  * A shape the user drew on the map: pushes of the ticked [features] only come for places inside
- * an enabled area (docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md). Stored in
+ * an enabled area (docs/done/LOCATION_NOTIFICATIONS_SERVER_PLAN.md). Stored in
  * [PersonalUserSettings.notificationAreas], synced to the own devices only, never logged.
  * Same type in the settings request and the own user's settings.
  */

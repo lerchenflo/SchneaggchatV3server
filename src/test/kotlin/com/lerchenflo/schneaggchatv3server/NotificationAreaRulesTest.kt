@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The "near a place" rule (docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md section 2) and the area checks. */
+/** The "near a place" rule (docs/done/LOCATION_NOTIFICATIONS_SERVER_PLAN.md section 2) and the area checks. */
 class NotificationAreaRulesTest {
 
     /** Points as (long, lat), like x/y on the map. */

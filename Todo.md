@@ -1,6 +1,6 @@
 # Todo
 
-Collected follow-ups and checks for the server, so no thought gets lost. Each item names where it came from. Delete an item once it is done or rejected.
+Collected follow-ups and checks for the server, so no thought gets lost. Each item names where it came from. Delete an item once it is done or rejected. Plans that are completely done are in `docs/done/`.
 
 ---
 
@@ -8,22 +8,21 @@ Collected follow-ups and checks for the server, so no thought gets lost. Each it
 
 Source: user 2026-12-06: never two tasks at once. Order: user 2026-12-07.
 
-**This session (trained computer players)**
+**Trained computer players**
 
-- [x] Jass (`docs/jass-bot-rules-plan.md`): the bigger net from the night to 2026-12-25 plays hard: +3.5 points a round against the one before, +24 against the old simulating bot. Left: test matches against good players.
+- [ ] Jass (`docs/jass-bot-rules-plan.md`): built, left are test matches against good players.
 - [ ] Tarock (`docs/tarock-agent-plan.md`; user, 2026-12-24): the trained net plays on the server with three levels like Jass (`botLevel`), hard beats the old `TarockBrain` by 22 points a round (two and two). The app shows the setting already. The old player is out of the server and the full test run was green (2026-12-26); how to train: `docs/card-ai-training.md`. Left: the test matches. The night to 2026-12-26 brought 2 to 4 more points alone against three, so longer training of this net brings less and less. Weak spot is Solorufer. Goal: professional players shall be astonished by it. Beating the old bot says little about that: let them play test matches and collect the rounds where the bot did something they find wrong.
-- [x] Tarock branch of another agent, server side (`848340df`, reviewed 2026-12-28): no errors found, code unchanged, tests added. New: `doubling` and `contract_<name>` settings, `bids` in the state, the talon lies open for 8 s, four times as long to move, 40 instead of 20 settings in one frame for all games. Server first or together with the app, never the app alone: a server without it refuses the new settings.
-- [x] Schneaggo (user, 2026-12-25): a trained net plays on the server with three levels (`botLevel`, the app shows it already). With half of the players each, hard wins 60 % instead of 40 % against the old rules with 2 players, 28.7 % instead of 21.3 % with 4, and is better up to 50 players. Medium is about as strong as the old rules, easy clearly weaker. 40 minutes of training with trust 1.0 were enough; from 3 players on it is hardly better than after 12 minutes.
-
-**The other session**
-
-- [ ] Draw and guess: the server is built (`docs/live-draw-guess-frames.md`), the app is missing (`todo/games.md` there, `game-54`).
-- [ ] Schneagg Rodeo online: the server is built (`docs/live-rodeo-frames.md`), the app is missing.
-- [ ] Runner online: the server is built (`docs/live-runner-frames.md`), the app is missing. `RunnerPhysics.kt`, `RunnerObjects.kt`, `RunnerBody.kt`, `RunnerTrack.kt` and `RunnerPatterns.kt` have to stay the same in both.
-- [ ] Party of 5 random games online (`docs/LIVE_GAMES_SERVER_PLAN.md`, 5.9; user, 2026-12-25): the server part is in work on `run/w-server-party`, the app is missing. Jass and Tarock are never drawn, a match of them takes too long.
-- [x] Schneaggman, are the computer ghosts too weak (`game-56`)? Measured on 2026-12-25 with simulated players, 300 rounds of 90 s each, and left as they are: against 4 computer ghosts a weak player wins 7 %, a middling one 40 %, a careful one 70 %; against 3 of them and a person who stands still 21 %, 51 % and 85 %. Ghosts that aim ahead of the runner or go astray less often change almost nothing, ghosts with 180 instead of 200 ms per tile leave the middling player 18 % and 35 %.
-
 ---
+
+## Website: against AI slop
+
+- [ ] **Say on the website that Schneaggchat is the place without AI content** (user, 2027-01-01; small, agree on the texts with the user first). Instagram and TikTok are full of AI-generated content. Schneaggchat wants none of that: no AI content, no AI chats, nothing with AI in the app.
+  - The code itself is written with the help of AI (user: "just the coding here"). So the text must not claim "made without AI"; decide whether the page says this openly.
+  - **Rule for users** (user, 2027-01-01): whoever shares too much AI content can be blocked and their content deleted. It has to be written down in the privacy policy "or somewhere". A rule of conduct belongs in terms of use, the privacy policy only says which data is processed for it, so decide the place first. Also open: what counts as "too much", who decides, whether there is a warning first, whether it covers private chats or only public things (events, map, profile pictures), and how a user can object.
+  - Needed for the rule (checked 2027-01-01): the website has no terms of use page yet, and I found no way for an admin to block an account, only users blocking each other (`FriendsService.blockUser`) and deleting an account. So the rule needs an admin block and deleting a user's content as well.
+  - Check before writing: Jass, Tarock and Schneaggo have trained computer players (`docs/card-ai-training.md`), so "no AI at all" would be open to attack. And nothing stops users from sending AI pictures, so promise only what Schneaggchat itself does.
+  - Keep the tone of the other app texts: an alternative with many features, never "the best".
+  - New texts only in `strings-de.xml` and `strings-en.xml`, `<lastmod>` of the changed page in `sitemap.xml`.
 
 ## Releases: one section per version
 
@@ -38,7 +37,7 @@ Every change that breaks a released app goes into the list in the same commit.
 
 ### Release 3.1.3 (in work)
 
-**Breaking: NO** (checked 2026-12-22 against the code of app 3.1.2). The server can be updated without the app.
+**Breaking: YES, once somebody sends a file** (`chat-35`; accepted by the user in the app's `docs/files-and-view-once-plan.md`). From then on app 3.1.2 and older get no new messages at all until they update. The server alone can still be updated before the app: nothing breaks as long as no new app sends a file. So warn users and testers before the first file. Everything else is not breaking (checked 2026-12-22 against the code of app 3.1.2).
 
 App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
@@ -58,16 +57,20 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 | New chat extension `GIFT_LIST` (settings `gift_list`, items `gift` and `gift_vote`) | No | Skips an extension of a type it does not know |
 | Error answers: only user mistakes keep their text, all others have an empty body | No | Shows its own text when the body is empty |
 | `WhatsApp` comparison gone from the website, 300 instead of 200 requests per minute per IP | No | Nothing changes for the app |
-| `chat-35` send documents | Not built, open | Find out in the plan what 3.1.2 does with an unknown message type |
+| `chat-35` files in chats | **Yes**, once somebody sends one | Stops its message sync at the unknown type `FILE` until it is updated |
+| Uploads: 250 MB per account in 24 hours (509), none below 5 GB of free disk (507) | No | Takes both for a server error and tries again later |
+| Push of a new poll carries its title in `content` | Not checked | Should only change the text of the notification |
 | `chat-29` view-once messages | Not built, open | Decided so far: old apps show them as normal messages |
 
 **Open on the server**
 
-- [ ] `chat-35` (app's `todo/chat.md`; user, 2026-12-20): send documents. New message type for files, plan and interview first, contract with the app session before building.
-- [ ] `chat-29` (app's `todo/chat.md`; user, 2026-12-20): view-once messages and media, the server deletes the content once seen. Interview first, contract with the app session before building.
-- [ ] **Database names: short and movable** (user, 2026-12-21; later, plan and interview first). Two parts:
-  - Every stored type gets a short name, never the full class name, so classes can move to other packages without breaking stored data. Already done for all 26 top-level `@Document` classes (each has `@TypeAlias`, checked 2026-12-21). Still to check: rows stored before an alias existed and nested sub-documents, whose `_class` may hold the full name (read-only `distinct("_class")` per collection on production, only the summary leaves it); give them aliases and rewrite the stored values once at the release.
-  - Collections renamed to short names with a feature prefix (e.g. `games_scores`, `games_schneaggguess_photos`, `chat_messages`), so mongo-express groups them. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
+- [ ] `chat-35` files: the server is built and on `beta` (2027-01-01), the app part is in work (app's `docs/files-and-view-once-plan.md`, steps 4 to 9). Left here: try it on the test server with the app.
+- [ ] `chat-29` view once: planned, not built. Server part is step 10 of the same plan (flag, open call, deletion after 1 hour or 5 days, no content in pushes, API test).
+- [ ] **Database names: short and movable** (user, 2026-12-21 and 2027-01-01; next after file sending is finished, plan and interview first). Two parts:
+  - Every stored type gets a short name, never the full class name, so classes can move to other packages without breaking stored data. Already done for all 30 `@Document` classes (each has `@TypeAlias`, checked 2027-01-01). Still to check: rows stored before an alias existed and nested sub-documents, whose `_class` may hold the full name (read-only `distinct("_class")` per collection on production, only the summary leaves it); give them aliases and rewrite the stored values once at the release.
+  - Collections renamed to short names with a feature prefix (what they are needed for), so a sorted list or drop-down groups them. User's example (2027-01-01): `messages` stays, the upload limit is `messages_uploads`; also `games_scores`, `games_schneaggguess_photos`. This replaces the earlier idea `chat_messages`. Existing collections need a one-time `renameCollection` on production at the release (backup first, server stopped); the Schneaggguess collections only exist on beta and can get their name before.
+  - All existing collections and rows are migrated, no full class name stays in the database or in code (user, 2027-01-01). Look for collection names written as text too, e.g. `"messages"` in `MessageService.setMessagesRead`, and in `scripts/docker-test/` and `server_docker/`.
+  - Already named that way: `messages_uploads`, `server_warnings` (2027-01-01).
   - Not breaking for the app (server-internal); deploy order and the rename go into "At the release".
 
 **Street race and online games: open points** (2026-12-26, for whoever goes on)
@@ -96,8 +99,8 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 **At the release** (user)
 
-- [x] `MAPILLARY_TOKEN` is set in the `.env` of the production server (user, 2026-12-24).
-- [x] Online games: the proxy lets the WebSocket `/gamews` through, and game invites arrive (user, 2026-12-24).
+- [ ] Files (`chat-35`), on both servers before the update: `client_max_body_size 30m` in Nginx, and copy the new `docker-compose.yml`, `Dockerfile` and `backup.sh` from `server_docker/`. Without the new volume every update deletes all files.
+- [ ] Test server: `APNS_DEBUG=true` has to be set, that is what turns its mails off. The first admin needs a confirmed email on production, else no disk warning arrives.
 - [ ] **From 2027-01-07** (user, 2026-12-24): switch the MongoDB data format to 9.0 on both servers, `setFeatureCompatibilityVersion: "9.0"` (README, "MongoDB version", step 5). Only where 9.0 has run about two weeks without problems; moved later: count from that day. Backup first, afterwards there is no easy way back to 8.3.
 - [ ] **From 2027-01-23** (JWT secret changed on both servers 2026-12-24): empty `JWT_SECRET_OLD` in the `.env` of both servers, then `docker compose up -d schneaggchatv3server`. Until then the old secret still keeps people logged in; refresh tokens signed with it have run out after 30 days.
 - [ ] `backup.sh` by hand, merge `beta` into `main`, update production. Before that look at "Breaking" above.
@@ -236,6 +239,15 @@ Source: firebase-admin update check (2026-10-30). firebase-admin 9.10.0 deprecat
 ## Feedback: push to voters when their wish is done
 
 - [ ] **Push when a feature is implemented or a bug is fixed** (user, 2026-12-04, from the client session). When an admin sets a feature entry to `IMPLEMENTED` or a bug entry to `FIXED` (`FeedbackService.setStatus`), every user who voted thumbs up / "me too" (`FeedbackVote.UP`) on it, plus the entry's creator, gets a push right away. Text says it is done and comes with the next update, e.g. "Your wish „<title>“ is implemented – comes with the next update" / bugs "„<title>“ is fixed – comes with the next update". Rules: only when the status really changes to that value (setting the same status again, or the seed `FeedbackSeedService` creating implemented entries, sends nothing); never to the admin who set it; respect a per-user opt-out (new synced setting, name to agree with the client). The push needs a new `_class`; the client must handle it (decode, texts in en/de/it/Austrian on iOS too, tap opens the entry), so propose the contract (push `_class`, fields: entry id, title, entry type, new status; setting field name) and send it to the client before building. Older clients must not show an empty push. *(client session 2026-12-04)*
+
+## Warning mails to the first admin
+
+The helper is built (`AdminWarningService.warn`, 2027-01-01) and used for the disk: one mail each at 20, 15, 10 and 5 GB free (`DiskSpaceMonitor`). It goes to the admin who registered first.
+
+- [ ] **Use it for outside APIs too** (user, 2027-01-01, from the client session; small).
+  - An outside API changed or stopped working, so that we hear of it before the users do. Today Mapillary (Schneaggguess photos), Firebase and Apple pushes, GitHub; later Spotify's playlist page for the music game (`game-129` in the app's `todo/games.md`), which can change any day. Mail when an answer has another shape than expected (field missing, page not readable), when access is refused (key expired or blocked), or when calls keep failing for a longer time. Not for one failed call.
+  - Missing for it: one mail when it works again (`settle` sends nothing today) and the same problem at most once a day. Surviving a restart, a mail that fails and an admin without a confirmed email are handled already.
+  - Content: what is wrong, since when, which part of the app is affected, the last error. No tokens or keys, no messages or data of users.
 
 ## Tags: one tag in several categories
 

@@ -26,7 +26,7 @@ data class CardSwap(val wished: JassCard, val giver: Int)
 data class PartnerCall(val card: JassCard, val seatOrder: List<Int>, val round: JassRound)
 
 /**
- * The bidding of Steigern (docs/LIVE_JASS_PLAN.md): who promises the most points wins it. With three
+ * The bidding of Steigern (docs/done/LIVE_JASS_PLAN.md): who promises the most points wins it. With three
  * players they change cards with the middle and play alone; with five they swap one card and call a
  * partner. Never changes: every move makes a new one, null when the rules don't allow it.
  */

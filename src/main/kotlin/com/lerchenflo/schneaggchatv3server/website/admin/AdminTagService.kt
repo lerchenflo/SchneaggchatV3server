@@ -321,7 +321,7 @@ class AdminTagService(
     }
 
     private companion object {
-        /** Group -> branch -> tag (TagCatalog.MAX_TAG_DEPTH), docs/TAG_BRANCHES_PLAN.md. */
+        /** Group -> branch -> tag (TagCatalog.MAX_TAG_DEPTH), docs/done/TAG_BRANCHES_PLAN.md. */
         const val TOO_DEEP = "Too deep: one sub-level at most"
     }
 }

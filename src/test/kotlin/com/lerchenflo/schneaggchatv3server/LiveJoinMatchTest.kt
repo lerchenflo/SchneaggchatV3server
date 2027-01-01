@@ -42,7 +42,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
-/** A viewer takes over a computer player of a running match, or plays the next one (docs/join-running-game-plan.md). */
+/** A viewer takes over a computer player of a running match, or plays the next one (docs/done/join-running-game-plan.md). */
 class LiveJoinMatchTest {
 
     private object Photos : GuessPhotos {

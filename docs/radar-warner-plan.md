@@ -9,7 +9,7 @@ Kept small on purpose: police/radar is a small part of the map, so only the poli
 ## Scope / non-goals
 - In scope: police and mobile radar parts of map entries.
 - Not in scope: fixed radars (no last seen), other map types, a push when a sighting ends, showing voter names.
-- Recap on kotlinx-datetime: moved to `docs/recap-window-plan.md` (built before this plan).
+- Recap on kotlinx-datetime: moved to `docs/done/recap-window-plan.md` (built before this plan).
 - Last step (user, 2026-12-10): read sightings and votes from a friend's radar warner database every 5-10 min (step 6). Read only: nothing of ours is sent there.
 - No support for old app versions (hard cut, see Compatibility).
 
@@ -27,7 +27,7 @@ Kept small on purpose: police/radar is a small part of the map, so only the poli
 | 9 | When 2 "gone" reports count | 2 in a row: only "gone" votes newer than the newest "still there" count | Newest info wins; one mistaken "gone" can't add up with a later one | 2026-12-10 |
 | 10 | Change log | Only real changes: "still there" (last seen = now) and the end by "gone" reports are logged; a vote that changes nothing else is not | Admins can undo a troll end; the log stays readable | 2026-12-10 |
 | 11 | Entry with police and radar | Votes per part: the vote request names the type (`POLICE` / `RADAR`) | Fits `locationData`; each part has its own sighting | 2026-12-10 |
-| 12 | Vienna date | Not needed any more for the map (fixed durations). kotlinx-datetime comes with the Recap change (`docs/recap-window-plan.md`) | Project CLAUDE.md forbids `java.time` | 2026-12-10 |
+| 12 | Vienna date | Not needed any more for the map (fixed durations). kotlinx-datetime comes with the Recap change (`docs/done/recap-window-plan.md`) | Project CLAUDE.md forbids `java.time` | 2026-12-10 |
 | 13 | "Still there" without an active sighting | Starts a new sighting: votes cleared, voter is first, push | Fits the planned quick "seen now" button | 2026-12-10 |
 | 14 | "Gone" without an active sighting | The app hides the "gone" button; the server refuses a stale request with 409 | User: "remove the button then" | 2026-12-10 |
 | 15 | Last seen after the end | New field `<type>LastSeenBeforeGone` keeps the last seen when "gone" reports end the sighting; votes are cleared | The app shows "last seen here 2 weeks ago" from last seen, else from this field | 2026-12-10 |
@@ -155,7 +155,7 @@ data class SightingVoteRequest(
 - App shows: count = still-there votes of the part; own vote from `userId`; "last seen X ago" = last seen, else `<type>LastSeenBeforeGone`.
 
 ### Concurrency
-Two saves at the same moment could overwrite each other. Now that votes live inside `locationData`, an edit could also drop a vote made at the same moment. `docs/map-version-sync-plan.md` is built first and solves this: every write goes through `MapEntryLookupService.saveIfUnchanged`, which only saves when the spot's `version` is still the one that was read, else `withOptimisticRetry` reloads and tries again. The vote uses the same function.
+Two saves at the same moment could overwrite each other. Now that votes live inside `locationData`, an edit could also drop a vote made at the same moment. `docs/done/map-version-sync-plan.md` is built first and solves this: every write goes through `MapEntryLookupService.saveIfUnchanged`, which only saves when the spot's `version` is still the one that was read, else `withOptimisticRetry` reloads and tries again. The vote uses the same function.
 
 ## Compatibility + migration
 - No support for old app versions (hard cut). Server and app are released together.
@@ -177,7 +177,7 @@ Two saves at the same moment could overwrite each other. Now that votes live ins
 2. Rules - `schneaggmap/MapSighting.kt` (active 5 h / 2 days, new push rule, vote rules, server-owned fields on upsert, diff without votes, `withoutStaleLastSeen` extended), `src/test/.../MapSightingTest.kt` (5 h / 2 days edges, push only inactive to active, 2 in a row, replace own vote, new sighting clears votes, end fills "before gone", client values ignored on upsert, radar switched to fixed) - check: `run.sh unit` - risk: low - rollback: revert.
 3. Endpoint - `SchneaggmapController.kt` (route + request), `SchneaggmapService.kt` (vote, upsert with server-owned fields, saved through `MapEntryLookupService.saveIfUnchanged`), `MapEntryVersionService.kt` (diff without votes) - check: compile + `run.sh unit` - risk: upsert path changes - rollback: revert.
 4. Tests + docs - `scripts/docker-test/api_test.py` (radar push section `:2364-2391` moves from upsert last seen to create / vote; still there by 2 users; gone by 2 users ends it; refusal matrix: 400 invalid id, 400 unknown type, 404 missing/deleted, 400 no such part, 409 gone without sighting), `docs/domain-model.html` (Police/Radar fields, police/radar note `:974`) - check: `run.sh api` and `run.sh e2e` - risk: low.
-5. Recap on kotlinx-datetime - moved to its own plan `docs/recap-window-plan.md` (built first, deadline 15 Dec 2026). Nothing left here.
+5. Recap on kotlinx-datetime - moved to its own plan `docs/done/recap-window-plan.md` (built first, deadline 15 Dec 2026). Nothing left here.
 6. Friend's radar warner sync (last step, after the user imported their spots) - new `schneaggmap/RadarWarnerSyncService.kt` (`@Scheduled`, fetch, compare, write `ext:` votes and last seen through the same vote rules + save/notify function as step 3), `application.properties` (key, URL, interval), tests with a fake API, docs - check: `run.sh` with a fake API answering fixed JSON - risk: their API down or changed (log a warning, keep our data, retry next run) - details wait for the open points.
 
 ## Done criteria + verification

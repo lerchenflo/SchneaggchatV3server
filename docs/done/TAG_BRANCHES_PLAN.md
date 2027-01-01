@@ -2,7 +2,7 @@
 
 Status: built on beta 2026-12-06 (steps 1-3), contract confirmed by the client 2026-12-06. Decisions 2026-12-06 (user).
 Beyond the plan: an admin merge is refused with the same "Too deep" message when the source's sub-tags would end up too deep.
-Context: `docs/TAGS_SERVER_PLAN.md` (catalog, groups, rules). The catalog is not on production yet (ships with 3.1.0).
+Context: `docs/done/TAGS_SERVER_PLAN.md` (catalog, groups, rules). The catalog is not on production yet (ships with 3.1.0).
 
 ## 1. Decisions (user, 2026-12-06)
 

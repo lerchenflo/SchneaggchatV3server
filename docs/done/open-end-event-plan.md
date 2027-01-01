@@ -1,5 +1,5 @@
 # Events without an end date stay for 8 hours - Plan
-Status: done, device check open · Date: 2026-12-20 · Release: 3.1.3 · App item: `event-6` (app's `todo/events.md`)
+Status: done, seen working in the app (user, 2027-01-01) · Date: 2026-12-20 · Release: 3.1.3 · App item: `event-6` (app's `todo/events.md`)
 
 ## Goal
 An event without an end date counted as over the moment it started: it vanished from the list and the map while

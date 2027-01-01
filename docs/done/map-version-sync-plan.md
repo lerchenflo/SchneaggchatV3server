@@ -1,5 +1,5 @@
 # Map version sync - Plan
-Status: built 2026-12-18, on `beta`, API test passed. Open: the check by hand with app 3.1.2 (see "Done criteria")
+Status: done, seen working in the app (user, 2027-01-01)
 
 ## Goal
 The app downloads only the spots that changed. Today it uploads its whole list of spots with every

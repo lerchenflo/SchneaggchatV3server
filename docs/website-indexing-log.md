@@ -2,7 +2,7 @@
 
 Every attempt to get https://schneaggchat.lerchenflo.eu/ into Google, with the result. Add a dated line for
 every new attempt and every Search Console reading, so the next try starts from what is already known.
-Current work: `docs/website-seo-plan.md`.
+Current work: `docs/done/website-seo-plan.md`.
 
 ## Setup
 - Site: `schneaggchat.lerchenflo.eu` (this server; Nginx forces HTTPS: 301 + HSTS preload; direct IP, no

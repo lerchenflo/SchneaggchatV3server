@@ -22,7 +22,7 @@ enum class ScoreReason { TRICK, STOECK, WEIS, MATSCH, WEIS_LOST, LAID_AWAY }
 data class JassScore(val team: Int, val points: Int, val reason: ScoreReason)
 
 /**
- * One round of Jass as played in Vorarlberg (docs/LIVE_JASS_PLAN.md), from the deal to the last
+ * One round of Jass as played in Vorarlberg (docs/done/LIVE_JASS_PLAN.md), from the deal to the last
  * trick, for Kreuzjass and Steigern. Never changes: every move makes a new one, null when the rules
  * don't allow it. The seats sit clockwise.
  */

@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service
 data class AreaMatch(val userId: ObjectId, val areaName: String?)
 
 /**
- * Who gets a push for a place, by the users' notification areas (docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md).
+ * Who gets a push for a place, by the users' notification areas (docs/done/LOCATION_NOTIFICATIONS_SERVER_PLAN.md).
  * The live position is never used. The rule itself is [NotificationAreaRules].
  */
 @Service

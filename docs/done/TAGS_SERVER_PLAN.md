@@ -2,7 +2,7 @@
 
 Status: built on beta 2026-12-03 (steps 1-8, review cleanup with `TagCatalog`), docker test green (unit, e2e 17/17, API 0 problems, 136 routes). Plan approved by the user 2026-12-03 (search entry-level, gender PUBLIC, expired looking-for hidden + renewable), contract agreed by the client and the user (seed names reviewed).
 Live with 3.1.0. Changed 2026-12-08 (user): gender and looking-for default to FRIENDS_AND_GROUPS; `TagSeedService.limitDefaultVisibility` changes the stored groups once, and users who already had such tags without an own choice get PUBLIC as their own choice.
-Builds on the hobbies feature (`docs/HOBBIES_SERVER_PLAN.md`, on beta, never released).
+Builds on the hobbies feature (`docs/done/HOBBIES_SERVER_PLAN.md`, on beta, never released).
 Flow: user reviews this plan + DTOs → contract proposal to the client → client "agreed" → build in steps.
 
 Hard cut: nothing is released, old clients are force-updated. Collection `hobbies` becomes `tags`
@@ -60,7 +60,7 @@ enum class TagSelection { ONE, MANY }
 
 Fixed by kind (seed + admin enforce it): RELATIONSHIP, LOOKING_FOR and GENDER are `selection` as below,
 `levels` false, `userCreatable` false, `forEvents` false, entries only directly below the group (no depth).
-Normal groups nest at most one level: group → branch → tag (2026-12-06, `docs/TAG_BRANCHES_PLAN.md`).
+Normal groups nest at most one level: group → branch → tag (2026-12-06, `docs/done/TAG_BRANCHES_PLAN.md`).
 
 | Group (id) | kind | selection | levels | userCreatable | defaultVisibility | forProfile | forEvents |
 |---|---|---|---|---|---|---|---|
@@ -107,8 +107,8 @@ data class DeletedTagResponse(val id: String, val mergedIntoId: String?)
   `band-members` Band members/Bandmitglieder/Membri per una band, `gaming-buddies` Gaming buddies/Mitspieler/Compagni di gioco
 - `partner` Partner/Partner*in/Partner and `date` Date/Date/Date in `looking-for` (user 2026-12-06, via the client session; first as an own group `love` with FRIENDS default on 2026-12-05, dropped again: the entries share the looking-for visibility. `TagSeedService` moves them and tombstones a stored `love` group at startup, and removes `settings.tagVisibility.love`)
 - `gender` Gender / Geschlecht / Genere: `male` Male/Männlich/Maschile, `female` Female/Weiblich/Femminile, `non-binary` Non-binary/Divers/Non binario (2026-12-07)
-- `sport` gets 5 branches (2026-12-06, `docs/TAG_BRANCHES_PLAN.md`): `ball-sports`, `winter-sports` (the former group),
-  `water-sports`, `mountain-sports`, `fitness-endurance`; `outdoor` keeps the nature tags. Seed: 19 groups, 140 tags, 159 entries (reworked 2026-12-07, see `docs/TAG_BRANCHES_PLAN.md`).
+- `sport` gets 5 branches (2026-12-06, `docs/done/TAG_BRANCHES_PLAN.md`): `ball-sports`, `winter-sports` (the former group),
+  `water-sports`, `mountain-sports`, `fitness-endurance`; `outdoor` keeps the nature tags. Seed: 19 groups, 140 tags, 159 entries (reworked 2026-12-07, see `docs/done/TAG_BRANCHES_PLAN.md`).
 
 ## 2. User tags
 

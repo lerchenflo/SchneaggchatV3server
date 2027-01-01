@@ -29,7 +29,7 @@ class TagCatalog(val entries: Collection<Tag>) {
 
     /**
      * Levels below the group: 0 for a group, 1 for an entry directly below one (a branch when it has
-     * entries below it, docs/TAG_BRANCHES_PLAN.md), 2 below that. Null when unknown or the chain is broken.
+     * entries below it, docs/done/TAG_BRANCHES_PLAN.md), 2 below that. Null when unknown or the chain is broken.
      */
     fun depthOf(id: String): Int? {
         var entry = byId[id] ?: return null

@@ -45,13 +45,13 @@ End: at the target, also in the middle of a round. Points count trick by trick; 
 - One pure rules class on the server with unit tests for every rule above, above all: undertrumping, Buur, Weis comparison, Stöck, Matsch, end in the middle of a round, sum 157 / 257 over random games.
 
 ## 3b. Steigern for three (user, 2026-12-23)
-Rules: https://jassa.at/dreier-steigern/ (read again 2026-12-23). Frames and course: [live-jass-frames.md](live-jass-frames.md), "Steigern".
+Rules: https://jassa.at/dreier-steigern/ (read again 2026-12-23). Frames and course: [live-jass-frames.md](../live-jass-frames.md), "Steigern".
 - "Hübsch" is a normal pass: whoever said it can't bid any more in this deal. The page leaves that open. All three: new cards from the same dealer.
 - The dealer of round 1 is drawn. Not built: the variants of the page (Bock in round 1, middle stays secret, calling instead of the middle), playing for money.
 - Computer players bid what a hand brought at the median over 6000 measured matches (5 points per value of the hand + 44% of the others' goal - 185) plus 100, and 100 more after every deal nobody wanted. Between computer players the solo player wins about a third of the matches.
 
 ## 3c. Steigern for five (user, 2026-12-23)
-Rules: https://jassa.at/fuenfer-steigern/ (read 2026-12-23). Frames: [live-jass-frames.md](live-jass-frames.md), "Steigern for five".
+Rules: https://jassa.at/fuenfer-steigern/ (read 2026-12-23). Frames: [live-jass-frames.md](../live-jass-frames.md), "Steigern for five".
 - Swap and partner are never skipped, and neither may be a card the highest bidder holds. The holder of the called card is known at once, since the seats may have to change.
 - Partners side by side: the partner changes places with the opponent on their other side.
 - Computer players: 8 points per value of the hand + 59% of the others' goal - 230, measured like for three. Between computer players the two win a bit less than half of the matches.

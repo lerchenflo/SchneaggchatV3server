@@ -92,7 +92,7 @@ bodies, socket_frames = [], []
 NAME_KEYS = {'memberName', 'actorName', 'userName', 'invitedUserNames', 'creatorName', 'authorName', 'updatedByName', 'requestingUserName'}
 
 
-# The only texts a refusal may answer with (docs/error-answers-plan.md); every other reason is only in the server log
+# The only texts a refusal may answer with (docs/done/error-answers-plan.md); every other reason is only in the server log
 USER_MISTAKES = re.compile('|'.join((
     r'CHAT_[A-Z_]+', r'UPLOAD_(DAILY_LIMIT|STORAGE_FULL)', r'Invalid credentials', r'Too many failed login attempts for this account\. Please try again later\.', r'This entry was changed at the same time\. Please try again\.',
     # chats, extensions, events
@@ -667,7 +667,7 @@ call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=200)
 check(row_status(d, e) is None, 'remove friend: the row is gone for both')
 call('POST', '/users/removefriend/{id}', te, vars={'id': d}, ok=404)
 
-# Notification areas (docs/LOCATION_NOTIFICATIONS_SERVER_PLAN.md): shapes as (lat, long) points
+# Notification areas (docs/done/LOCATION_NOTIFICATIONS_SERVER_PLAN.md): shapes as (lat, long) points
 def area(aid, poly, name=None, enabled=True, features=('RADAR', 'EVENTS')):
     return {'id': aid, 'name': name, 'polygon': [{'lat': la, 'long': lo} for la, lo in poly], 'enabled': enabled, 'features': list(features)}
 
@@ -2314,7 +2314,7 @@ check(jon_row is None or not ({'nickName', 'nickname', 'location', 'lastOnline',
 
 # Unfriend: the DIRECT chat stays with both members, read-only; untouched; the same chat on re-accept (plan 1.2, 1.3)
 last_ij = (send_to(tj, IJ, 'Vor dem Entfreunden') or {}).get('messageId', NO_CHAT)
-# Chat extensions in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md): both partners write, only the creators delete (no admins)
+# Chat extensions in a DIRECT chat (docs/done/CHAT_EXTENSIONS_PLAN.md): both partners write, only the creators delete (no admins)
 code, dx = call('POST', '/chatextensions/upsert', ti, body={'extensionId': None, 'chatId': IJ, 'type': 'QUOTES', 'title': 'Zitate zu zweit',
                                                             'settings': {'_class': 'none'}}, ok=200)
 dx = dx if isinstance(dx, dict) else {}
@@ -2653,7 +2653,7 @@ call('POST', '/users/settings', ta, body={'mapSightingPush': True}, ok=200)
 
 
 
-# ─── Map sync by version (docs/map-version-sync-plan.md) ────────────────────────────────────
+# ─── Map sync by version (docs/done/map-version-sync-plan.md) ────────────────────────────────────
 def version_sync(route, tok, since=0, page_size=400):
     """Every entry of a version sync from `since`, following moreEntries: (updated, deleted, newVersion, pages)."""
     updated, deleted, version, pages = [], [], since, 0
@@ -4475,7 +4475,7 @@ rejected_for(call('POST', '/events/join', te, body={'eventId': ev_fr}, ok=400)[1
 for eid, tok in ((ev_s, ta), (solo.get('id'), ta), (ev_fr, td)):
     call('DELETE', '/events/delete', tok, params={'eventid': eid, 'deletegroup': 'true', 'deleteevent': 'true'}, ok=200)
 
-# ─── Events without an end date: over 8 hours after the start (docs/open-end-event-plan.md) ──
+# ─── Events without an end date: over 8 hours after the start (docs/done/open-end-event-plan.md) ──
 print('\n== Events without an end date')
 TIMER_OVER = "The group's delete timer is already over"
 u_olga, t_olga = make_user('olga')
@@ -5433,7 +5433,7 @@ for settings_ in ({'birthdayUserId': 'nope', 'currency': 'EUR'}, {'birthdayUserI
     deny('Invalid settings', 'POST', '/chatextensions/upsert', tm, f'extension: gift list {settings_}', body=ext_body(type='GIFT_LIST', settings={'_class': 'gift_list', **settings_}))
 call('POST', '/chatextensions/upsert', tm, body=ext_body(type='NOPE'), ok=400)
 check((call('POST', '/chatextensions/upsert', tm, body=ext_body(chatId=MN), ok=200)[1] or {}).get('chatId') == MN,
-      'extension in a DIRECT chat (docs/CHAT_EXTENSIONS_PLAN.md)')
+      'extension in a DIRECT chat (docs/done/CHAT_EXTENSIONS_PLAN.md)')
 refused('CHAT_NOT_FOUND', 'POST', '/chatextensions/upsert', tm, 'extension of a random chat id', body=ext_body(chatId='0' * 24))
 xs = call('POST', '/chatextensions/upsert', tm, body=ext_body(), ok=200)[1] or {}
 xid = xs.get('id', NO_CHAT)

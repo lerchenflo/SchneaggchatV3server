@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 
-/** Which refusals explain themselves to the client (docs/error-answers-plan.md). */
+/** Which refusals explain themselves to the client (docs/done/error-answers-plan.md). */
 class ErrorAnswersTest {
 
     private val handler = GlobalExceptionHandler(mockk(relaxed = true), mockk(relaxed = true))

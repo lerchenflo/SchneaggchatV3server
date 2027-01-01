@@ -1,9 +1,9 @@
 # Full and closed events only for people going - Plan
-Status: done, device check open (approved 2026-12-19) · Date: 2026-12-19 · Release: 3.1.2
+Status: done, seen working in the app (user, 2027-01-01) · Date: 2026-12-19 · Release: 3.1.2
 
 ## Goal
 Nobody who can't join an event any more sees its place, date and participants, so nobody shows up without
-a place. After the sign-up deadline this already works (`docs/event-signup-deadline-plan.md`), with three gaps.
+a place. After the sign-up deadline this already works (`docs/done/event-signup-deadline-plan.md`), with three gaps.
 A full event (max users reached) is still handed out to everyone.
 
 ## How it was before
