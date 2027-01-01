@@ -299,9 +299,29 @@ db.messages.insertOne({_id: ObjectId("0000000000000000000000c1"), _class: "messa
     receiverId: new ObjectId(), groupMessage: false, legacySenderId: new ObjectId()});
 '
 
+# One row under each collection name from before 3.1.3: the startup must rename the collections and keep rows and
+# indexes (checked in api_test.py, which then removes the rows). "friendships" has the full class name of old rows,
+# "gamescores" one deeper in the row. The FAQ row is complete, because the server reads it while it starts.
+OLD_NAMES_JS='
+const oldAliases = {refreshTokens: "refreshtoken", friendships: "com.lerchenflo.schneaggchatv3server.old.Friendship",
+    friendship_settings: "friendshipsetting", userlocations: "userlocation", socketconnections: "connectionentry",
+    app_logs: "appLog", logs: "log", request_counts: "requestCount", counters: "counter", chatmembers: "chatmember",
+    chat_extensions: "chatextension", gamescores: "gamescore", map_entry_versions: "mapentryversion",
+    faqentries: "faqentry", donations: "donation"};
+const oldTime = {epochSeconds: NumberLong(1000), nanosecondsOfSecond: NumberInt(0)};
+const oldExtra = {
+    counters: {_id: "old_test", seq: NumberLong(1)},
+    gamescores: {part: {_class: "com.lerchenflo.schneaggchatv3server.old.Part"}},
+    faqentries: {category: "GENERAL", sortOrder: NumberInt(1), german: {question: "alt", answer: "alt"}, createdAt: oldTime, updatedAt: oldTime, deleted: true},
+};
+Object.entries(oldAliases).forEach(([name, alias]) => db[name].insertOne({oldName: name, _class: alias, ...oldExtra[name]}));
+db.friendships.createIndex({oldName: 1}, {name: "old_test_idx"});
+db.old_test_leftover.insertOne({a: 1});
+'
+
 run_api_test() {
     echo "== API test"
-    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MESSAGES_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
+    COV_NAME=api BEFORE_START_JS="$OLD_TAGS_JS$OLD_MESSAGES_JS$OLD_NAMES_JS" start_server -e RATE_LIMIT_ENABLED=false -e MEDIA_RETENTION_CRON='*/2 * * * * *'
     local status=0
     python3 -I "$HERE/api_test.py" "$SERVER_LOG" "$MONGO_CONTAINER" "$SERVER_PORT" "$DEFAULTACCOUNT_PASSWORD" "$ROOT" "$SERVER_CONTAINER" || status=$?
     finish_test "$status"

@@ -441,6 +441,29 @@ else:
     sys.exit('server not up')
 print('server up')
 
+# Stored before this start under the names from before 3.1.3 (OLD_NAMES_JS in run.sh), one marked row each.
+# The marked rows are removed again right after the check, so they change no count further down.
+RENAMED = {
+    'refreshTokens': 'users_refresh_tokens', 'friendships': 'users_friendships', 'friendship_settings': 'users_friendship_settings',
+    'userlocations': 'users_locations', 'socketconnections': 'users_connections', 'app_logs': 'server_logs',
+    'logs': 'server_user_logs', 'request_counts': 'server_request_counts', 'counters': 'server_counters',
+    'chatmembers': 'chats_members', 'chat_extensions': 'chats_extensions', 'gamescores': 'games_scores',
+    'map_entry_versions': 'map_entries_versions', 'faqentries': 'website_faq', 'donations': 'website_donations',
+}
+moved = json.loads(mongo("""print(JSON.stringify(db.getCollectionNames().flatMap(name =>
+    db[name].find({oldName: {$exists: true}}).toArray().map(row => [row.oldName, name, row._class]))))"""))
+check({old: new for old, new, _ in moved} == RENAMED and len(moved) == len(RENAMED), f'startup renames the collections and keeps the rows: {moved}')
+check(not [x for x in moved if '.' in x[2]], f'startup gives rows with a full class name the alias: {moved}')
+left_names = [x for x in json.loads(mongo('print(JSON.stringify(db.getCollectionNames()))')) if x in RENAMED]
+check(left_names == [], f'startup leaves no collection under an old name: {left_names}')
+indexes = json.loads(mongo('print(JSON.stringify(db.users_friendships.getIndexes().map(i => [i.name, !!i.unique])))'))
+check(['old_test_idx', False] in indexes and ['userId1_userId2_unique_idx', True] in indexes, f'a renamed collection has its old indexes and those of the class: {indexes}')
+start_log = open(LOG, errors='replace').read()
+check('full class name deeper in a row, 1 times at part: com.lerchenflo.schneaggchatv3server.old.Part' in start_log, 'startup logs a full class name deeper in a row')
+check('Collection old_test_leftover (1 rows) is used by no code' in start_log and mongo('print(db.old_test_leftover.countDocuments())').strip() == '1',
+      'startup logs a collection no class belongs to and keeps it')
+mongo('db.getCollectionNames().forEach(name => db[name].deleteMany({oldName: {$exists: true}})); db.old_test_leftover.drop(); db.users_friendships.dropIndex("old_test_idx")')
+
 # Public pages and endpoints
 call('GET', '/public/test', ok=200)
 code, server_version = call('GET', '/public/version', ok=200)
@@ -615,7 +638,7 @@ call('POST', '/users/denyfriend/{id}', td, vars={'id': c}, ok=200)
 # Friend requests: every edge (dave and erin have no row; the pair is back to no row afterwards)
 def friendship_row(x, y):
     lo_, hi_ = sorted([x, y])
-    return mongo(f"print(JSON.stringify(db.friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}}, {{status: 1, requesterId: 1, _id: 0}})))")
+    return mongo(f"print(JSON.stringify(db.users_friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}}, {{status: 1, requesterId: 1, _id: 0}})))")
 
 
 def both_set_wake(tok_x, x, tok_y, y):
@@ -623,13 +646,13 @@ def both_set_wake(tok_x, x, tok_y, y):
     call('POST', '/users/setwakepermission', tok_x, body={'friendId': y, 'allowWake': True}, ok=200)
     call('POST', '/users/setwakepermission', tok_y, body={'friendId': x, 'allowWake': True}, ok=200)
     lo_, hi_ = sorted([x, y])
-    fid = mongo(f"print(db.friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}})._id.toHexString())")
+    fid = mongo(f"print(db.users_friendships.findOne({{userId1: ObjectId('{lo_}'), userId2: ObjectId('{hi_}')}})._id.toHexString())")
     check(settings_rows(fid) == '2', f'both friends have a settings row: {settings_rows(fid)}')
     return fid
 
 
 def settings_rows(friendship_id):
-    return mongo(f"print(db.friendship_settings.countDocuments({{friendshipId: ObjectId('{friendship_id}')}}))")
+    return mongo(f"print(db.users_friendship_settings.countDocuments({{friendshipId: ObjectId('{friendship_id}')}}))")
 
 
 def row_status(x, y):
@@ -645,7 +668,7 @@ call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
 check(row_status(d, e) == 'PENDING' and d in friendship_row(d, e), f'request: a pending row, dave the requester: {friendship_row(d, e)}')
 call('POST', '/users/addfriend/{id}', td, vars={'id': e}, ok=200)
 check(row_status(d, e) == 'PENDING', 'the same request again: still pending, no second row')
-check(mongo(f"print(db.friendships.countDocuments({{$or: [{{userId1: ObjectId('{d}'), userId2: ObjectId('{e}')}}, "
+check(mongo(f"print(db.users_friendships.countDocuments({{$or: [{{userId1: ObjectId('{d}'), userId2: ObjectId('{e}')}}, "
             f"{{userId1: ObjectId('{e}'), userId2: ObjectId('{d}')}}]}}))") == '1', 'one row per pair')
 rejected_for(call('POST', '/users/removefriend/{id}', td, vars={'id': f}, ok=404)[1], 'Friendship not found', 'remove without a row')
 call('POST', '/users/denyfriend/{id}', td, vars={'id': e}, ok=200)
@@ -946,7 +969,7 @@ check(isinstance(pic_on_sync_row(td, c), int), 'pending receiver: timestamp on t
 
 
 def carol_dave_row():
-    out = mongo(f"""const f = db.friendships.findOne({{$or: [{{userId1: ObjectId('{c}'), userId2: ObjectId('{d}')}}, {{userId1: ObjectId('{d}'), userId2: ObjectId('{c}')}}]}});
+    out = mongo(f"""const f = db.users_friendships.findOne({{$or: [{{userId1: ObjectId('{c}'), userId2: ObjectId('{d}')}}, {{userId1: ObjectId('{d}'), userId2: ObjectId('{c}')}}]}});
 print(JSON.stringify({{date: f.updatedAt instanceof Date, keys: Object.keys(f.updatedAt).sort(), sec: Number(f.updatedAt.epochSeconds), nanos: Number(f.updatedAt.nanosecondsOfSecond)}}))""")
     try:
         return json.loads(out.splitlines()[-1])
@@ -1906,7 +1929,7 @@ def backfill_all(tok, cid, limit=50):
 
 
 def counter():
-    out = mongo("print(Number(db.counters.findOne({_id: 'messages'}).seq))")
+    out = mongo("print(Number(db.server_counters.findOne({_id: 'messages'}).seq))")
     try:
         return int(out.strip().splitlines()[-1])
     except Exception:
@@ -2358,10 +2381,10 @@ code, dsync = call('POST', '/chatextensions/sync', tj, body=[], params={'page': 
 check(dxid in {x.get('id') for x in (dsync.get('updatedExtensions', []) if isinstance(dsync, dict) else [])},
       'unfriended: the DIRECT chat extension stays visible, read-only')
 check(last_ij in {m.get('messageId') for m in backfill_all(ti, IJ)[0]}, 'unfriended: setread and backfill still work in the read-only chat (plan 2)')
-mongo(f"db.friendships.insertOne({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}'), requesterId: ObjectId('{ui}'), status: 'BLOCKED', "
+mongo(f"db.users_friendships.insertOne({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}'), requesterId: ObjectId('{ui}'), status: 'BLOCKED', "
       f"createdAt: {{epochSeconds: NumberLong({NOW // 1000}), nanosecondsOfSecond: 0}}, updatedAt: {{epochSeconds: NumberLong({NOW // 1000}), nanosecondsOfSecond: 0}}}})")
 rejected_for(send_to(tj, IJ, 'Blockiert?', ok=403), 'CHAT_NOT_FRIENDS', 'blocked: jon sends')
-mongo(f"db.friendships.deleteMany({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}')}})")
+mongo(f"db.users_friendships.deleteMany({{userId1: ObjectId('{min(ui, uj)}'), userId2: ObjectId('{max(ui, uj)}')}})")
 befriend(ui, ti, uj, tj)
 check(direct_chat_id(ui, uj) == IJ and isinstance(send_to(tj, IJ, 'Wieder Freunde'), dict), 're-accept: the same DIRECT chat, writable again (plan 1.2)')
 check(mongo(f"print(db.chats.countDocuments({{pairKey: '{':'.join(sorted((ui, uj)))}'}}))") == '1', 're-accept: still one DIRECT chat for the pair')
@@ -2683,7 +2706,7 @@ def save_spot(tok, name, data, entry_id=None, ok=200):
 
 def change_log(entry_id):
     """The change log rows of a spot, oldest first: id, type, editedAt in ms, old and new name."""
-    return json.loads(mongo(f"print(JSON.stringify(db.map_entry_versions.find({{entryId: ObjectId('{entry_id}')}}).sort({{_id: 1}}).toArray().map(v => {{"
+    return json.loads(mongo(f"print(JSON.stringify(db.map_entries_versions.find({{entryId: ObjectId('{entry_id}')}}).sort({{_id: 1}}).toArray().map(v => {{"
                             "const name = v.changes.find(c => c.field === 'name') || {}; const text = (s) => s ? JSON.parse(s) : null;"
                             "return {id: v._id.toString(), type: v.changeType, at: Number(v.editedAt.epochSeconds) * 1000 + Math.floor(Number(v.editedAt.nanosecondsOfSecond) / 1e6),"
                             " old: text(name.oldValue), new: text(name.newValue)}; })))"))
@@ -2691,7 +2714,7 @@ def change_log(entry_id):
 
 def map_traces():
     """Rows every real change of the map adds: (change log, server log)."""
-    return mongo("print(db.map_entry_versions.countDocuments() + '|' + db.logs.countDocuments({logType: /^MAP_ENTRY_/}))").strip()
+    return mongo("print(db.map_entries_versions.countDocuments() + '|' + db.server_user_logs.countDocuments({logType: /^MAP_ENTRY_/}))").strip()
 
 
 def mapchanges(ws):
@@ -3656,7 +3679,7 @@ check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag p
 check(not [m for m in ws_b.messages if m.get('_class') == 'eventchange' and (m.get('event') or {}).get('id') in unjoinable], 'a new event nobody can join: nothing for the creator\'s friend')
 lo, hi = sorted([e, f])
 instant = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
-mongo(f"db.friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
+mongo(f"db.users_friendships.insertOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), requesterId: ObjectId('{e}'), status: 'BLOCKED', createdAt: {instant}, updatedAt: {instant}}})")
 code, ev_blocked = upsert_event(tf, {**ev_h, 'title': 'Geblockt'}, 200)
 for tok, other in ((te, f), (tf, e)):
     code, x = call('POST', '/users/addfriend/{id}', tok, vars={'id': other}, ok=403)
@@ -3668,7 +3691,7 @@ for tok, other in ((te, f), (tf, e)):
 check(row_status(e, f) == 'BLOCKED', 'a deny never removes a blocked row')
 time.sleep(1)
 check(not [m for m in ws_e.messages if m.get('_class') == 'publicevent'], 'tag push: nothing over a blocked row')
-mongo(f"db.friendships.deleteOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), status: 'BLOCKED'}})")
+mongo(f"db.users_friendships.deleteOne({{userId1: ObjectId('{lo}'), userId2: ObjectId('{hi}'), status: 'BLOCKED'}})")
 call('POST', '/users/settings', tc, body={'publicEventPush': 'ALL'}, ok=200)
 
 # Public event push by area: EVENTS areas limit hobby matches, ALL adds every public event inside an
@@ -4636,7 +4659,7 @@ spies[f].send({'_class': 'locationupdate', 'lat': 999, 'long': 9.4, 'userId': a}
 spies[f].send({'_class': 'friendlocationchange', 'friend': {'userId': a, 'coordinates': {'lat': 1.0, 'long': 1.0}}})
 time.sleep(.8)
 check('999' not in location_text(spies[b]) and '"lat": 1.0' not in location_text(spies[b]), 'forged location frames reach nobody')
-code, row = 0, mongo(f"var l=db.userlocations.find({{userId: ObjectId('{a}')}}).sort({{_id: -1}}).limit(1).toArray()[0]; print(l ? JSON.stringify(l.location) : '')")
+code, row = 0, mongo(f"var l=db.users_locations.find({{userId: ObjectId('{a}')}}).sort({{_id: -1}}).limit(1).toArray()[0]; print(l ? JSON.stringify(l.location) : '')")
 check('47.272' in row, f'a forged frame never becomes alice\'s position: {row}')
 for w in list(spies.values()) + [ws_a]:
     w.close()
@@ -5288,7 +5311,7 @@ for route in ('/auth/send_reset_email', '/auth/send_delete_email'):
     unknown = call('POST', route, params={'email': 'niemand@test.local'}, ok=200)
     # A mail went out a moment ago (the test server can't send one, so its log row is written here): still the same answer
     kind = 'PASSWORD_RESET_EMAIL_SENT' if 'reset' in route else 'ACCOUNT_DELETION_EMAIL_SENT'
-    mongo(f"db.logs.insertOne({{userId: ObjectId('{un}'), logType: '{kind}', timestamp: {{epochSeconds: NumberLong({int(time.time())}), nanosecondsOfSecond: 0}}}})")
+    mongo(f"db.server_user_logs.insertOne({{userId: ObjectId('{un}'), logType: '{kind}', timestamp: {{epochSeconds: NumberLong({int(time.time())}), nanosecondsOfSecond: 0}}}})")
     check(call('POST', route, params={'email': 'noa@test.local'}, ok=200) == unknown, f'{route}: the answer does not tell whether the account exists')
 deny('Invalid token', 'POST', '/auth/confirm_reset_password', None, 'reset: blank token', params={'token': ' ', 'newPassword': 'NeuesPass1234!'})
 deny('Password does not meet requirements', 'POST', '/auth/confirm_reset_password', None, 'reset: weak password', params={'token': 'abc', 'newPassword': 'kurz'})
@@ -5322,7 +5345,7 @@ for label, token in BAD_APNS_TOKENS:
     deny('Invalid notification token', 'POST', '/users/setnotificationtoken', tn, f'push token: APNs token {label}', body={'token': token, 'isAndroid': False})
 for length in (120, 160, 400):  # longer than an iPhone's 64: simulators send 120 and 160
     token = 'ef' * (length // 2)
-    with_token = lambda: mongo(f"print(db.refreshTokens.countDocuments({{userId: ObjectId('{un}'), pushToken: '{token}', pushProvider: 'APNS'}}))").strip()
+    with_token = lambda: mongo(f"print(db.users_refresh_tokens.countDocuments({{userId: ObjectId('{un}'), pushToken: '{token}', pushProvider: 'APNS'}}))").strip()
     call('POST', '/users/setnotificationtoken', tn, body={'token': token, 'isAndroid': False}, ok=200)
     check(with_token() == '1', f'push token: an APNs token of {length} characters is stored')
     call('POST', '/auth/logout', tn, body={'notificationToken': token, 'isAndroid': False}, ok=200)
@@ -5330,13 +5353,13 @@ for length in (120, 160, 400):  # longer than an iPhone's 64: simulators send 12
 deny('Token must not be blank', 'POST', '/users/setnotificationtoken', tn, 'push token: blank', body={'token': ' ', 'isAndroid': True})
 no_device = sign({'sub': un, 'type': 'access_token', 'jti': str(uuid.uuid4()), 'iat': int(time.time()), 'exp': int(time.time()) + 600})
 deny('Session not found', 'POST', '/users/setnotificationtoken', no_device, 'push token: access token without a device', ok=404, body={'token': 'fcm-no-device', 'isAndroid': True})
-check(mongo("print(db.refreshTokens.countDocuments({pushToken: 'fcm-no-device'}))").strip() == '0', 'push token: nothing stored for an access token without a device')
+check(mongo("print(db.users_refresh_tokens.countDocuments({pushToken: 'fcm-no-device'}))").strip() == '0', 'push token: nothing stored for an access token without a device')
 for route in ('/users/addfriend/{id}', '/users/denyfriend/{id}', '/users/removefriend/{id}'):
     deny('Invalid user ID', 'POST', route, tn, f'{route}: id not an id', vars={'id': 'nope'})
 deny('Invalid user ID', 'GET', '/users/profilepic/{id}', tn, 'profile picture: id not an id', vars={'id': 'nope'})
 deny('Users cannot send friend requests to themselves', 'POST', '/users/addfriend/{id}', tn, 'friend request to oneself', vars={'id': un})
 deny('User not found', 'POST', '/users/addfriend/{id}', tn, 'friend request to nobody', ok=404, vars={'id': '0' * 24})
-check(mongo(f"print(db.friendships.countDocuments({{$or: [{{userId1: ObjectId('{'0' * 24}')}}, {{userId2: ObjectId('{'0' * 24}')}}]}}))").strip() == '0', 'friend request to nobody: no row was stored')
+check(mongo(f"print(db.users_friendships.countDocuments({{$or: [{{userId1: ObjectId('{'0' * 24}')}}, {{userId2: ObjectId('{'0' * 24}')}}]}}))").strip() == '0', 'friend request to nobody: no row was stored')
 deny('Already friends', 'POST', '/users/denyfriend/{id}', tn, 'deny an accepted friend', ok=409, vars={'id': um})
 call('POST', '/users/addfriend/{id}', tn, vars={'id': uq}, ok=200)  # noa -> ole pending
 for route, body, what in [('/users/sharelocation', {'friendId': uq, 'share': True, 'shareSpeedHeading': False, 'shareSnailTrail': False}, 'location sharing'),
@@ -5697,7 +5720,7 @@ rejected_for(batch('YATZI', [{'userId': un, 'score': 5, 'timeMillis': 0}] * 2), 
 rejected_for(batch('YATZI', [{'userId': un, 'score': 5, 'timeMillis': 0}, {'userId': uq, 'score': 5, 'timeMillis': 0}], ok=403),
              'Scores can only be submitted for yourself and your friends', 'batch: a score for a non-friend')
 rejected_for(batch('YATZI', [{'userId': un, 'score': 1001, 'timeMillis': 0}]), 'YATZI scores cannot exceed 1000', 'batch: a score above the maximum')
-check(mongo(f"print(db.gamescores.countDocuments({{userId: ObjectId('{uq}')}}))").strip() in ('0', ''), 'batch: a refused batch saved nothing for anyone')
+check(mongo(f"print(db.games_scores.countDocuments({{userId: ObjectId('{uq}')}}))").strip() in ('0', ''), 'batch: a refused batch saved nothing for anyone')
 
 ann = {'german': {'title': 'T', 'body': 'B'}, 'austrian': None, 'english': None}
 code, body = call('POST', '/announcements/admin/create', ta, body={'id': 5, **ann, 'expiresAt': NOW + DAY}, ok=400)
@@ -5909,7 +5932,7 @@ call('POST', '/messages/send/text', tm, body=text_body(MN, 'Text geht immer'), o
 check((send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId') == kept_file, 'daily limit: a repeated send of a stored file is answered, not refused')
 send_file(tn, MN, b'x')
 time.sleep(3)  # the request log is written once per second
-levels = mongo("print(JSON.stringify(db.app_logs.distinct('level', {status: 509})))").strip()
+levels = mongo("print(JSON.stringify(db.server_logs.distinct('level', {status: 509})))").strip()
 check(levels == '["WARN"]', f'daily limit: a refused upload is no server error in the request log: {levels}')
 check(uploads_of(um) == f'3 {LIMIT}', f'daily limit: refused uploads are not counted: {uploads_of(um)}')
 mongo(f"db.messages_uploads.updateOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}')}}, {{$set: {{'sentAt.epochSeconds': NumberLong('{int(time.time()) - 24 * 3600 - 5}')}}}})")
@@ -5932,9 +5955,9 @@ def add_now(tok, other):
 
 def friends_once(label, x, y):
     cid = direct_chat_id(x, y)
-    rows = mongo(f"print(db.friendships.countDocuments({{userId1: ObjectId('{min(x, y)}'), userId2: ObjectId('{max(x, y)}')}}))").strip()
+    rows = mongo(f"print(db.users_friendships.countDocuments({{userId1: ObjectId('{min(x, y)}'), userId2: ObjectId('{max(x, y)}')}}))").strip()
     check(row_status(x, y) == 'ACCEPTED' and rows == '1', f'{label}: friends, one row: {row_status(x, y)}, {rows} rows')
-    members = mongo(f"print(db.chatmembers.countDocuments({{chatId: ObjectId('{cid}')}}))").strip() if cid != NO_CHAT else '0'
+    members = mongo(f"print(db.chats_members.countDocuments({{chatId: ObjectId('{cid}')}}))").strip() if cid != NO_CHAT else '0'
     check(cid != NO_CHAT and members == '2', f'{label}: one DIRECT chat with both members: {cid}, {members} members')
     notes = mongo(f"print(db.messages.countDocuments({{chatId: ObjectId('{cid}'), 'systemEvent.eventType': 'FRIENDSHIP_ACCEPTED'}}))").strip() if cid != NO_CHAT else '0'
     check(notes == '1', f'{label}: one "friends now" system message: {notes}')
@@ -5972,7 +5995,7 @@ def fresh_group(prefix, n):
 
 
 def member_rows(cid):
-    out = mongo(f"print(JSON.stringify(db.chatmembers.find({{chatId: ObjectId('{cid}')}}, {{userId: 1, role: 1, _id: 0}}).toArray().map(m => [m.userId.toString(), m.role])))")
+    out = mongo(f"print(JSON.stringify(db.chats_members.find({{chatId: ObjectId('{cid}')}}, {{userId: 1, role: 1, _id: 0}}).toArray().map(m => [m.userId.toString(), m.role])))")
     return json.loads(out.strip().splitlines()[-1] or '[]')
 
 
@@ -6424,7 +6447,7 @@ for f, opcode in breaking:
     time.sleep(.5)
     wb.close()
 time.sleep(1)
-out_of_range = mongo(f"""print(db.userlocations.countDocuments({{userId: ObjectId('{a}'), $or: [
+out_of_range = mongo(f"""print(db.users_locations.countDocuments({{userId: ObjectId('{a}'), $or: [
     {{'location.lat': {{$not: {{$gte: -90, $lte: 90}}}}}}, {{'location.long': {{$not: {{$gte: -180, $lte: 180}}}}}},
     {{batteryLevel: {{$gt: 100}}}}, {{batteryLevel: {{$lt: 0}}}}, {{speed: {{$lt: 0}}}}, {{heading: {{$gt: 360}}}}, {{heading: {{$lt: 0}}}}]}}))""").strip()
 check(out_of_range == '0', f'wrong socket frames: no location outside the valid range was stored: {out_of_range}')
@@ -6433,7 +6456,7 @@ ws_ok = WS(SF['accessToken'])
 time.sleep(.3)
 ws_ok.send({**loc, 'lat': 47.2601, 'long': 9.6001})
 time.sleep(1)
-stored_after = mongo(f"print(JSON.stringify(db.userlocations.find({{userId: ObjectId('{a}')}}).sort({{_id: -1}}).limit(1).toArray()))")
+stored_after = mongo(f"print(JSON.stringify(db.users_locations.find({{userId: ObjectId('{a}')}}).sort({{_id: -1}}).limit(1).toArray()))")
 check('47.2601' in stored_after, f'wrong socket frames: a new socket still delivers a valid location: {stored_after[:160]}')
 print(f'{len(bad_frames) + 1} wrong socket frames sent, first socket closed by the server: {wsf.closed}')
 wsf.close()

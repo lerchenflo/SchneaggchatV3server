@@ -93,7 +93,7 @@ def block(blocker, blocked):
     """There is no route for it yet, so the row goes into the database."""
     low, high = sorted((blocker.id, blocked.id))
     moment = '{epochSeconds: NumberLong(1), nanosecondsOfSecond: NumberInt(0)}'
-    mongo(f"db.friendships.insertOne({{userId1: ObjectId('{low}'), userId2: ObjectId('{high}'), requesterId: ObjectId('{blocker.id}'), "
+    mongo(f"db.users_friendships.insertOne({{userId1: ObjectId('{low}'), userId2: ObjectId('{high}'), requesterId: ObjectId('{blocker.id}'), "
           f"status: 'BLOCKED', createdAt: {moment}, updatedAt: {moment}}})")
 
 
@@ -380,7 +380,7 @@ def odd_one_out(host, second, watcher):
     check(all(r['winnerId'] == min(r['taps'], key=lambda t: t['reactionMillis'])['userId'] for r in rounds), 'the smallest reaction always wins')
     equal([r['round'] for r in watcher.games('roundEnd')], list(range(1, 11)), 'a spectator saw every round')
     host.wait_lobby(lambda l: l['phase'] == 'ENDED')
-    equal(mongo(f"print(db.gamescores.countDocuments({{userId: ObjectId('{host.id}')}}))"), '0', 'no highscore entry')
+    equal(mongo(f"print(db.games_scores.countDocuments({{userId: ObjectId('{host.id}')}}))"), '0', 'no highscore entry')
 
 
 def odd_one_out_crowd(*players):
