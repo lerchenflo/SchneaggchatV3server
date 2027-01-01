@@ -39,7 +39,9 @@ class EmailServiceLoginAlertTest {
     private val loggingService = mockk<LoggingService>(relaxed = true)
     private val refreshTokenRepository = mockk<RefreshTokenRepository>()
 
-    private val emailService = EmailService(
+    private val emailService = emailService(testServer = false)
+
+    private fun emailService(testServer: Boolean) = EmailService(
         jwtService = mockk<JwtService>(),
         userService = mockk<UserService>(),
         userLookupService = mockk<UserLookupService>(),
@@ -47,7 +49,7 @@ class EmailServiceLoginAlertTest {
         loggingService = loggingService,
         notificationService = mockk<NotificationService>(),
         refreshTokenRepository = refreshTokenRepository,
-        apnsDebug = true,
+        apnsDebug = testServer,
     )
 
     private val now: Instant = Clock.System.now()
@@ -129,7 +131,7 @@ class EmailServiceLoginAlertTest {
         assertTrue(text.contains("- Unknown device (unknown type), signed in since"), text)
         // Private address -> no reverse DNS line
         assertFalse(text.contains("Hostname:"), text)
-        assertTrue(text.contains("https://schneaggchattest.lerchenflo.eu/reset_password.html"), text)
+        assertTrue(text.contains("https://schneaggchat.lerchenflo.eu/reset_password.html"), text)
         // Sending is not written to the logs collection
         verify(exactly = 0) { loggingService.log(any(), any(), any()) }
     }
@@ -156,6 +158,17 @@ class EmailServiceLoginAlertTest {
     @DisplayName("Unverified addresses never get a login alert")
     fun unverifiedSkipped() {
         emailService.sendLoginAlertEmail(alert(user = user(verified = false)))
+
+        verify(exactly = 0) { mailSender.send(any<SimpleMailMessage>()) }
+    }
+
+    @Test
+    @DisplayName("The test server sends no mails, and an admin warning counts as done there")
+    fun testServerSendsNothing() {
+        val testServer = emailService(testServer = true)
+
+        testServer.sendLoginAlertEmail(alert())
+        assertTrue(testServer.sendAdminWarning(user(verified = true), "subject", "text"))
 
         verify(exactly = 0) { mailSender.send(any<SimpleMailMessage>()) }
     }

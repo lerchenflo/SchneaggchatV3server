@@ -53,7 +53,43 @@ class EmailService(
 
 
     /**
-     * Send a verification email to a client
+     * True on the test server, which sends no mails at all (user 2027-01-01). [kind] is only for the log.
+     * Keywords: mail, email, off, disabled, test, server, debug
+     */
+    private fun mailsAreOff(kind: String): Boolean {
+        if (!apnsDebug) return false
+        AppLogger.info("No $kind mail: the test server sends none")
+        return true
+    }
+
+    /**
+     * Mails [admin] that something on the server is wrong. Only for
+     * [com.lerchenflo.schneaggchatv3server.monitoring.AdminWarningService], which decides when.
+     * Returns whether it is done with: sent, or mails are off. False when sending failed.
+     * Keywords: send, mail, email, admin, warning, problem, server
+     */
+    fun sendAdminWarning(admin: User, subject: String, text: String): Boolean {
+        if (mailsAreOff("admin warning")) return true
+
+        val mail = SimpleMailMessage()
+        mail.setTo(admin.email)
+        mail.subject = "Schneaggchat: $subject"
+        mail.text = text
+        return try {
+            mailSender.send(mail)
+            ServerMetrics.emailsSent.incrementAndGet()
+            true
+        } catch (e: Exception) {
+            AppLogger.warn("Admin warning mail not sent: ${e.message}", user = admin.id, tag = "send_admin_warning_mail_failed")
+            ServerMetrics.emailsFailed.incrementAndGet()
+            false
+        }
+    }
+
+    /**
+     * Sends [userId] the mail with the link that confirms their address. Nothing happens when it is already
+     * confirmed; 429 within 5 minutes after the last mail to the same address.
+     * Keywords: send, mail, email, verification, confirm, address, link
      */
     fun sendVerificationEmail(userId: ObjectId) {
 
@@ -62,6 +98,7 @@ class EmailService(
         if (user.emailVerifiedAt != null) {
             return //Email already verified
         }
+        if (mailsAreOff("verification")) return
 
         val lastLog = loggingService.getLastLogByLogtype(logType = LogType.EMAIL_VERIFICATION_EMAIL_SENT, userId = userId)
         val emailChanged = lastLog?.message != user.email
@@ -144,8 +181,13 @@ class EmailService(
         }
     }
 
-    /** At most one mail of this kind per account in 15 minutes, a request before that does nothing. */
+    /**
+     * At most one mail of this kind per account in 15 minutes, a request before that does nothing.
+     * Keywords: send, mail, email, link, reset, deletion, throttle
+     */
     private fun sendLinkMail(user: User, logType: LogType, failureTag: String, content: SimpleMailMessage.() -> Unit) {
+        if (mailsAreOff(logType.name)) return
+
         // Two requests at the same moment: the log row that blocks the second one is only written after sending
         val key = logType to user.id
         if (!mailsInProgress.add(key)) return
@@ -249,11 +291,14 @@ class EmailService(
      * password can't flood the owner's inbox by logging in repeatedly - the first alert is what
      * matters, and it always goes out. The throttle reads the gap to the previous `USER_LOGIN`
      * log ([LoginAlert.previousLoginAt]); sending is deliberately not logged itself.
+     *
+     * Keywords: send, mail, email, login, alert, new, device, security
      */
     @Async
     fun sendLoginAlertEmail(alert: LoginAlert) {
         val user = alert.user
         if (user.emailVerifiedAt == null) return
+        if (mailsAreOff("login")) return
 
         val previousLogin = alert.previousLoginAt
         if (previousLogin != null && previousLogin.plus(LOGIN_ALERT_MIN_INTERVAL) > alert.loginTime) {
