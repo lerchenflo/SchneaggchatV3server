@@ -28,7 +28,7 @@ import kotlin.time.Instant
 /**
  * Counts every HTTP request per hour, method, endpoint and status for the dashboard's endpoint
  * table. Requests only bump an in-memory counter; once a minute the counts go into
- * `request_counts` as `$inc` upserts, so a request never waits for Mongo.
+ * [RequestCount] as `$inc` upserts, so a request never waits for Mongo.
  *
  * Only route patterns are counted (`/groups/{id}`, not every id), so this stays at a few thousand
  * rows per day, kept [RETENTION].

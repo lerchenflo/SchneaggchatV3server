@@ -6,7 +6,7 @@ package com.lerchenflo.schneaggchatv3server.util
  * makes the set of versioned collections typo-proof and gives a single place to look up
  * what participates in version-based sync.
  *
- * [key] is what is stored as the `_id` of the corresponding `counters` document - it is kept
+ * [key] is what is stored as the `_id` of the corresponding [VersionCounter] - it is kept
  * stable independently of the Kotlin constant name in case a constant is ever renamed.
  */
 enum class SyncCollection(val key: String) {

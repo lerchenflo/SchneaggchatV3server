@@ -49,8 +49,8 @@ data class PendingAppLog(
  * A call only puts the line into a queue. One background worker takes the lines out in order, looks
  * up the usernames and prints them, so a request never waits for a username lookup.
  *
- * Every line is also queued for the admin monitoring dashboard - `AppLogService` drains [pending]
- * into the `app_logs` collection. The queue lives here (not in the Spring bean) so lines logged
+ * Every line is also queued for the admin monitoring dashboard - `AppLogService` stores [pending]
+ * as [com.lerchenflo.schneaggchatv3server.monitoring.model.AppLog]. The queue lives here (not in the Spring bean) so lines logged
  * during startup, before the bean exists, are kept too.
  *
  * `tag` is a stable call-site id (e.g. `join_event_no_access`) the dashboard groups and searches by.

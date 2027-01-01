@@ -211,9 +211,11 @@ data class PasswordResetRecap(
 data class DurationDayCount(val date: String, val millis: Long)
 data class DurationMonthCount(val month: Int, val millis: Long)
 
-// Time connected over the WebSocket, from the `socketconnections` log. Every session counts on its
-// own: two devices online at the same time add up (intentionally not merged). Sessions are
-// attributed to the day/month/hour they started in.
+/**
+ * Time connected over the WebSocket, from [com.lerchenflo.schneaggchatv3server.notifications.websocket.connectiontimelogger.model.ConnectionLogEntry].
+ * Every session counts on its own: two devices online at the same time add up (intentionally not merged).
+ * Sessions are attributed to the day/month/hour they started in.
+ */
 data class UsageTimeRecap(
     val totalMillisThisYear: Long,
     val totalMillisAllTime: Long,

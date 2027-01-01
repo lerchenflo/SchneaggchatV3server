@@ -26,7 +26,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
- * Writes queued log lines ([AppLogger.pending]) and failed-request rows into `app_logs` in
+ * Writes queued log lines ([AppLogger.pending]) and failed-request rows as [AppLog] in
  * batches, so logging never costs a DB round trip on the request thread.
  *
  * Storage is bounded, because failed requests are written for unauthenticated callers too (a bot

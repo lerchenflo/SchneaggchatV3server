@@ -19,9 +19,11 @@ class AnnouncementLookupService(
 ) {
 
     companion object {
-        // `_id` of this counter's document in the `counters` collection. Deliberately not a
-        // SyncCollection key: announcements are never version-synced, and a shared key would mix
-        // two counters.
+        /**
+         * `_id` of this [com.lerchenflo.schneaggchatv3server.util.VersionCounter]. Deliberately not a
+         * [com.lerchenflo.schneaggchatv3server.util.SyncCollection] key: announcements are never version-synced, and a shared key would
+         * mix two counters.
+         */
         private const val COUNTER_ID = "announcementids"
     }
 

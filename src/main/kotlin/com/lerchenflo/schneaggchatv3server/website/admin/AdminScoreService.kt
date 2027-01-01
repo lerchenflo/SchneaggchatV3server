@@ -43,9 +43,11 @@ class AdminScoreService(
 
     /**
      * Filters in Mongo, then resolves usernames and sorts/pages in memory - sorting by username is
-     * not expressible as a Mongo sort (the name lives on `users`, not `gamescores`), and doing it
+     * not expressible as a Mongo sort (the name lives on the user, not on
+     * [com.lerchenflo.schneaggchatv3server.games.model.GameScore]), and doing it
      * this way keeps one code path for all four sort keys. Same shape as
      * `FeedbackService.sync`, which already pages an in-memory list.
+     * Keywords: admin, scores, list, filter, sort, page, username
      */
     fun getScores(
         game: Game?,

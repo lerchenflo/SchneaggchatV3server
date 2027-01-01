@@ -132,7 +132,7 @@ class EmailServiceLoginAlertTest {
         // Private address -> no reverse DNS line
         assertFalse(text.contains("Hostname:"), text)
         assertTrue(text.contains("https://schneaggchat.lerchenflo.eu/reset_password.html"), text)
-        // Sending is not written to the logs collection
+        // Sending is not stored as a Log
         verify(exactly = 0) { loggingService.log(any(), any(), any()) }
     }
 
