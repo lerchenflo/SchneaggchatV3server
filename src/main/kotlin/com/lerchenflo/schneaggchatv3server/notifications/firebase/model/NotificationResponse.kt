@@ -37,7 +37,8 @@ sealed interface NotificationResponse {
         val chatType: ChatType,
         //The group's name, "" for a DIRECT chat (the client shows the sender there)
         val chatName: String,
-        //Message text for TEXT messages, the emoji for reactions. Sent as plaintext: the old
+        //What the push shows: text or caption, else the poll's title or the file's name, "" for a picture
+        //or voice message without one. The emoji for reactions. Sent as plaintext: the old
         //shared-key obfuscation was removed, real confidentiality comes with end-to-end encryption.
         val content: String,
         //The message's sender, for a reaction the reacting user
@@ -45,9 +46,7 @@ sealed interface NotificationResponse {
         val reaction: Boolean = false,
         //Lets the client order a provisionally-upserted message correctly without waiting for sync.
         val sendDate: Long = 0L,
-        val answerId: String = "",
-        //FILE messages only: the file's name, the caption is in content
-        val fileName: String? = null,
+        val answerId: String = ""
     ) : NotificationResponse
 
     //Response for a friend request notification

@@ -2,12 +2,19 @@ package com.lerchenflo.schneaggchatv3server
 
 import com.lerchenflo.schneaggchatv3server.chat.model.ChatType
 import com.lerchenflo.schneaggchatv3server.events.eventmodel.EventChangeKind
+import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
+import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageFile
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.MessageType
+import com.lerchenflo.schneaggchatv3server.message.messagemodel.PollMessage
+import com.lerchenflo.schneaggchatv3server.message.messagemodel.PollVisibility
+import com.lerchenflo.schneaggchatv3server.message.messagemodel.previewText
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.toPushData
 import com.lerchenflo.schneaggchatv3server.schneaggmap.MapSightingType
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.time.Clock
 
 class NotificationResponseMapperTest {
 
@@ -47,6 +54,25 @@ class NotificationResponseMapperTest {
         assertEquals("42", data["sendDate"])
         assertEquals("IMAGE", data["messageType"])
         assertEquals("false", data["reaction"])
+    }
+
+    @Test
+    fun `the push text is the caption, else the poll title or the file name`() {
+        fun message(type: MessageType, content: String = "", poll: PollMessage? = null, file: MessageFile? = null) = Message(
+            chatId = ObjectId(), senderId = ObjectId(), msgType = type, answerId = null, content = content, poll = poll, file = file,
+            sendDate = Clock.System.now(), lastChanged = Clock.System.now(), deleted = false, readers = emptyList(),
+        )
+        val poll = PollMessage(
+            creatorId = ObjectId(), title = "Pizza?", description = null, maxAnswers = null, customAnswersEnabled = false,
+            maxAllowedCustomAnswers = null, visibility = PollVisibility.PUBLIC, closeDate = null, voteOptions = emptyList(),
+        )
+        val file = MessageFile(name = "a.pdf", size = 1, mimeType = "application/pdf")
+
+        assertEquals("hi", message(MessageType.TEXT, "hi").previewText())
+        assertEquals("Pizza?", message(MessageType.POLL, poll = poll).previewText())
+        assertEquals("a.pdf", message(MessageType.FILE, file = file).previewText())
+        assertEquals("caption", message(MessageType.FILE, "caption", file = file).previewText())
+        assertEquals("", message(MessageType.IMAGE).previewText())
     }
 
     @Test

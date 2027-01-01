@@ -94,7 +94,7 @@ NAME_KEYS = {'memberName', 'actorName', 'userName', 'invitedUserNames', 'creator
 
 # The only texts a refusal may answer with (docs/error-answers-plan.md); every other reason is only in the server log
 USER_MISTAKES = re.compile('|'.join((
-    r'CHAT_[A-Z_]+', r'Invalid credentials', r'Too many failed login attempts for this account\. Please try again later\.', r'This entry was changed at the same time\. Please try again\.',
+    r'CHAT_[A-Z_]+', r'UPLOAD_(DAILY_LIMIT|STORAGE_FULL)', r'Invalid credentials', r'Too many failed login attempts for this account\. Please try again later\.', r'This entry was changed at the same time\. Please try again\.',
     # chats, extensions, events
     r'User is not in this group', r'User is already in this group', r'User is already admin', r'User is not an admin',
     r'Cannot remove the last admin\. Promote someone else first\.', r'Only the creator or a group admin can delete this (extension|item)',
@@ -1669,7 +1669,7 @@ count, key = len(server_files(FILES_DIR).split()), str(uuid.uuid4())
 twice = [(send_file(ta, FILE_AB, cid=key) or {}).get('messageId') for _ in range(2)]
 check(twice[0] and twice[0] == twice[1] and len(server_files(FILES_DIR).split()) == count + 1, f'file: a repeated send is one message and one file: {twice}')
 gone = call('DELETE', '/messages/delete', ta, params={'messageid': twice[0]}, ok=200)[1] or {}
-check(gone.get('deleted') is True and gone.get('file') is None and twice[0] not in server_files(FILES_DIR), f'file: a deleted message has no file any more: {str(gone)[:200]}')
+check(gone.get('deleted') is True and gone.get('file') is None and stored_field(twice[0], 'file') == 'null' and twice[0] not in server_files(FILES_DIR), f'file: a deleted message has no file any more: {str(gone)[:200]}')
 # Retention: 5 days, pictures keep their 60
 six_day_img = send_image(ta, b, PNG, 'six.png', 'image/png', caption='6 Tage')
 young_file = (send_file(ta, FILE_AB, filename='jung.pdf') or {}).get('messageId')
@@ -5885,6 +5885,31 @@ for label, kind in (('text', 'TEXT'), ('image', 'IMAGE'), ('voice', 'AUDIO'), ('
     check(mongo(f"print(db.messages.countDocuments({{senderId: ObjectId('{um}'), clientMessageId: '{key}'}}))").strip() == '1', f'race {label}: one row')
 files_after = media_counts()
 check(files_after == tuple(n + 1 for n in files_before), f'race: one image, one voice recording and one file, nothing of a losing attempt: {files_before} -> {files_after}')
+# 250 MB of uploads per account in 24 hours, pictures, voice and files together. The refusal for a full disk
+# (507 UPLOAD_STORAGE_FULL) is only in UploadLimitServiceTest: the disk of this computer can't be filled up here.
+def uploads_of(uid):
+    """Number of counted uploads and their bytes."""
+    return mongo(f"var u = db.uploads.find({{userId: ObjectId('{uid}')}}).toArray(); print(u.length + ' ' + u.reduce((sum, x) => sum + Number(x.bytes), 0))").strip()
+
+
+mongo(f"db.uploads.deleteMany({{userId: ObjectId('{um}')}})")
+kept_key, LIMIT = cmid(), 250 * MB
+kept_file = (send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId')
+send_file(tm, MN, b'', ok=400)
+check(uploads_of(um) == '1 1000', f'daily limit: a sent file counts, a refused one does not: {uploads_of(um)}')
+call('DELETE', '/messages/delete', tm, params={'messageid': kept_file}, ok=200)
+check(uploads_of(um) == '1 1000', f'daily limit: a deleted file still counts: {uploads_of(um)}')
+mongo(f"db.uploads.insertOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}'), sentAt: {{epochSeconds: NumberLong('{int(time.time()) - 23 * 3600}'), nanosecondsOfSecond: 0}}}})")
+send_file(tm, MN, b'x' * 2000)
+rejected_for(send_file(tm, MN, b'x', ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: one byte over 250 MB')
+rejected_for(image_to(tm, MN, ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: pictures count too')
+rejected_for(audio_to(tm, MN, ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: voice messages count too')
+call('POST', '/messages/send/text', tm, body=text_body(MN, 'Text geht immer'), ok=200)
+check((send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId') == kept_file, 'daily limit: a repeated send of a stored file is answered, not refused')
+send_file(tn, MN, b'x')
+check(uploads_of(um) == f'3 {LIMIT}', f'daily limit: refused uploads are not counted: {uploads_of(um)}')
+mongo(f"db.uploads.updateOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}')}}, {{$set: {{'sentAt.epochSeconds': NumberLong('{int(time.time()) - 24 * 3600 - 5}')}}}})")
+send_file(tm, MN, b'x')
 # A chat that is gone takes its files along
 file_chat = create_chat(tm, 'Mit Datei', [un, uq]).get('id', NO_CHAT)
 chat_file = (send_file(tm, file_chat) or {}).get('messageId', '0' * 24)

@@ -35,6 +35,13 @@ fun Message.toMessageResponse(requestingUserId: ObjectId) : MessageResponse {
 }
 
 /**
+ * What stands for a message where only one line of text fits (push): its text or caption, else the title of
+ * the poll or the name of the file, empty when there is none of them. The app uses the same rule.
+ * Keywords: preview, push, text, caption, poll, title, file, name
+ */
+fun Message.previewText(): String = content.ifEmpty { poll?.title ?: file?.name ?: "" }
+
+/**
  * Name, size and type of a sent file, as the app gets them.
  * Keywords: map, convert, file, response, dto, attachment, document
  */
