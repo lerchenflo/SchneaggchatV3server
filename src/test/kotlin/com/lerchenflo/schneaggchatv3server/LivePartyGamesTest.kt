@@ -146,10 +146,13 @@ class LivePartyGamesTest {
                     assertTrue(ben.all("game").isNotEmpty(), "$name: what is on the screen comes after a reconnect")
                 }
                 val startedAt = world.time
-                while (anna.phase == "RUNNING" && world.time - startedAt < LONGEST_GAME_MS) world.pass(500)
+                while (anna.phase == "RUNNING" && world.time - startedAt < LONGEST_GAME_MS) {
+                    world.pass(500)
+                    // All frames of a long race for eight people don't fit into the memory of the tests
+                    people.forEach { it.forgetGames() }
+                }
                 println("PARTY $name took ${(world.time - startedAt) / 1000} s")
                 assertEquals("ENDED", anna.phase, name)
-                people.forEach { it.received.removeAll(it.all("game")) }
                 if (number == 5) break
                 people.forEach { it.send("""{"type":"rematch"}""") }
                 world.pass(100)

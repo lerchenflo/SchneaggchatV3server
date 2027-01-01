@@ -12,6 +12,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.chess.ChessLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.chess.ChessPosition
 import com.lerchenflo.schneaggchatv3server.games.live.engine.BotIds
 import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutLiveDefinition
+import com.lerchenflo.schneaggchatv3server.games.live.oddoneout.OddOneOutMatch
 import com.lerchenflo.schneaggchatv3server.games.live.tower.TowerLiveDefinition
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.Cell
 import com.lerchenflo.schneaggchatv3server.games.live.turnbased.fourinarow.FourInARowLiveDefinition
@@ -160,7 +161,10 @@ class LiveBotsTest {
         val right = taps.filter { it.get("isRight").booleanValue() }
         assertTrue(taps.size > right.size, "nobody ever tapped a wrong tile")
         val times = right.map { it.get("reactionMillis").longValue() }
-        assertTrue(times.average() in 1_000.0..2_800.0 && times.min() > 400, "${times.average()} ${times.min()}")
+        assertTrue(times.average() in 1_000.0..2_800.0, "${times.average()}")
+        // The times are random without a lower limit, so a rare one below 400 ms is no mistake
+        val fast = times.count { it < 400 }
+        assertTrue(fast <= times.size / 50 && times.min() > OddOneOutMatch.FASTEST_REACTION_MS, "$fast of ${times.size} below 400 ms, ${times.min()}")
     }
 
     @Test

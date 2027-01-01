@@ -98,6 +98,11 @@ internal class LivePlayer(val name: String, private val world: LiveWorld, val id
 
     fun games(t: String): List<JsonNode> = all("game").map { it.get("payload") }.filter { it.get("t").stringValue() == t }
 
+    /** Drops the game frames that arrived so far, for matches too long to keep them all. */
+    fun forgetGames() {
+        received.removeIf { it.type == "game" }
+    }
+
     val lobby: JsonNode get() = last("lobby")
     val phase: String get() = lobby.get("phase").stringValue()
 
