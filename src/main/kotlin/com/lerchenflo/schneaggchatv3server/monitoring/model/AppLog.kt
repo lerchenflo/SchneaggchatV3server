@@ -22,7 +22,7 @@ enum class AppLogKind {
 
 /**
  * Technical log line for the admin monitoring dashboard. Separate from the business event log
- * (`logs` / `LogType`), which feeds stats and the recap. Rows older than
+ * ([com.lerchenflo.schneaggchatv3server.util.Log]), which feeds stats and the recap. Rows older than
  * [com.lerchenflo.schneaggchatv3server.monitoring.AppLogService.RETENTION] are deleted by
  * `DatabaseCleanupTask`.
  *
@@ -30,7 +30,7 @@ enum class AppLogKind {
  * indexes, range filters and the dashboard's bucketing all work on `timestamp.epochSeconds`.
  */
 @TypeAlias("appLog")
-@Document("app_logs")
+@Document("server_logs")
 @CompoundIndexes(
     CompoundIndex(name = "timestamp_idx", def = "{'timestamp.epochSeconds': -1}"),
     CompoundIndex(name = "kind_level_timestamp_idx", def = "{'kind': 1, 'level': 1, 'timestamp.epochSeconds': -1}"),

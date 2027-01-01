@@ -9,7 +9,10 @@ import org.springframework.data.mongodb.core.mapping.Document
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-@Document("donations")
+/**
+ * One donation shown on the public donations page, entered by hand in the admin panel.
+ */
+@Document("website_donations")
 @TypeAlias("donation")
 data class Donation(
     @Id val id: ObjectId = ObjectId(),

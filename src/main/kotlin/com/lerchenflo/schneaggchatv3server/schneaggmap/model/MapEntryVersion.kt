@@ -16,7 +16,7 @@ import kotlin.time.Instant
  * actually changed (see [FieldChange]) so the collection stays small and the synced entry is never
  * inflated by history.
  */
-@Document("map_entry_versions")
+@Document("map_entries_versions")
 @TypeAlias("mapentryversion")
 @CompoundIndexes(
     CompoundIndex(name = "entryid_editedat_idx", def = "{'entryId': 1, 'editedAt': -1}"),

@@ -12,14 +12,14 @@ import kotlin.time.Instant
 
 /**
  * How often one endpoint answered with one status in one hour. Counts every request, not only the
- * failed ones in `app_logs`, so the dashboard shows which endpoints are called at all and how often.
+ * failed ones in [AppLog], so the dashboard shows which endpoints are called at all and how often.
  *
  * Written by `RequestCountService` with `$inc` upserts. [id] is
  * `"<hour epoch seconds>|<method>|<endpoint>|<status>"`, so the upsert matches on the id alone and
  * never on the [hour] sub-document.
  */
 @TypeAlias("requestCount")
-@Document("request_counts")
+@Document("server_request_counts")
 @CompoundIndexes(
     CompoundIndex(name = "hour_idx", def = "{'hour.epochSeconds': -1}"),
 )

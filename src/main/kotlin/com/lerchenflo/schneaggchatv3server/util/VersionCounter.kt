@@ -11,7 +11,7 @@ import org.springframework.data.mongodb.core.mapping.Document
  * [com.lerchenflo.schneaggchatv3server.announcement.AnnouncementLookupService.nextId].
  */
 @TypeAlias("counter")
-@Document("counters")
+@Document("server_counters")
 data class VersionCounter(
     @Id val id: String,
     val seq: Long,

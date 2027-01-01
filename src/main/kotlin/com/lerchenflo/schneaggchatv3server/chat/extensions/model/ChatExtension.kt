@@ -19,7 +19,7 @@ import kotlin.time.Instant
  * [updatedAt] is the sync timestamp (id/timestamp diff, see ChatExtensionService.extensionSync), so
  * every item write must bump it as well.
  */
-@Document("chat_extensions")
+@Document("chats_extensions")
 @TypeAlias("chatextension")
 data class ChatExtension(
     @Id val id: ObjectId = ObjectId(),

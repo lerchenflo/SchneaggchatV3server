@@ -81,8 +81,12 @@ enum class LogType {
     PUSH_FAILED
 }
 
+/**
+ * One thing a user did or that was done for them (login, mail sent, failed push), see [LogType]. Feeds stats and
+ * the recap. Technical log lines are [com.lerchenflo.schneaggchatv3server.monitoring.model.AppLog].
+ */
 @TypeAlias("log")
-@Document("logs")
+@Document("server_user_logs")
 @CompoundIndexes(
     CompoundIndex(name = "logtype_userid_timestamp_idx", def = "{'logType': 1, 'userId': 1, 'timestamp': -1}"),
     // Backs the admin panel's unfiltered "all logs" view.

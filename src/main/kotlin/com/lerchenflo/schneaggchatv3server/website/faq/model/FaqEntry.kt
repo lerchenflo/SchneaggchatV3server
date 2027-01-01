@@ -15,7 +15,7 @@ import kotlin.time.Instant
  * German is mandatory because the website falls back to it whenever a translation is missing -
  * the same fallback the strings-*.xml files rely on.
  */
-@Document("faqentries")
+@Document("website_faq")
 @TypeAlias("faqentry")
 data class FaqEntry(
     @Id val id: ObjectId = ObjectId(),

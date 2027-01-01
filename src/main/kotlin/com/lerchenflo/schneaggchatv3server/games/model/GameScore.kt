@@ -12,8 +12,11 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/**
+ * One finished game of a user with its result. The best ones per [Game] and difficulty make the high score lists.
+ */
 @TypeAlias("gamescore")
-@Document("gamescores")
+@Document("games_scores")
 @CompoundIndexes(
     CompoundIndex(name = "game_difficulty_score_time_idx", def = "{'game': 1, 'difficulty': 1, 'score': -1, 'timeMillis': 1}"),
     CompoundIndex(name = "game_region_score_time_idx", def = "{'game': 1, 'regionId': 1, 'score': -1, 'timeMillis': 1}"),

@@ -86,9 +86,9 @@ Never deployed in between: between steps 3 and 6 the code compiles, but only ste
 1. Typed-out names come from the class - `RecapService.kt`, `GamesService.kt`, `UserLocationService.kt`, `MessageService.kt`, `GamesSchneaggguessScoreTest.kt` - affected unit tests - risk: none, same names
 2. The same for `TagLookupService.kt`, `RequestCountService.kt`, `MonitoringService.kt` and `FeedbackService.kt`
 3. New names for users - `RefreshToken.kt`, `Friendship.kt`, `FriendshipSetting.kt`, `UserLocation.kt`, `ConnectionLogEntry.kt`
-4. New names for server - `AppLog.kt`, `LoggingService.kt`, `RequestCount.kt`, `VersionCounter.kt`
-5. New names for the rest - `ChatMember.kt`, `ChatExtension.kt`, `GameScore.kt`, `MapEntryVersion.kt`, `FaqEntry.kt`
-6. Migration and guard test - `Donation.kt`, `CollectionRenames.kt` (new), `DatabaseNamesTest.kt` (new), `Todo.md` (one-shot list, release table) - risk: a missing pair in the list would leave data behind. So step 7 fills every old collection
+4. New names for server and the rest, one line each (10 files in one batch, user 2027-01-01) - `AppLog.kt`, `LoggingService.kt`, `RequestCount.kt`, `VersionCounter.kt`, `ChatMember.kt`, `ChatExtension.kt`, `GameScore.kt`, `MapEntryVersion.kt`, `FaqEntry.kt`, `Donation.kt`
+5. (part of step 4)
+6. Migration and guard test - `CollectionRenames.kt` (new), `DatabaseNamesTest.kt` (new), `Todo.md` (one-shot list, release table) - risk: a missing pair in the list would leave data behind. So step 7 fills every old collection
 7. Docker tests - `run.sh` (old collections with rows before the start, one with a full class name, one with a deeper one), `api_test.py` (every row arrived, old names gone, indexes there), `e2e.py`, `live_test.py` - `run.sh` complete
 8. Comments that name an old collection link the class instead (`[RefreshToken]`), so the next rename finds them - about 15 files, comments only, in batches of 5
 9. Docs - `README.md`, `docs/domain-model.html`, `docs/UNIFIED_NOTIFICATIONS_PLAN.md`, `docs/schneaggguess-plan.md`, project skill. Finished parts of old plans keep the old names, they describe what was true then

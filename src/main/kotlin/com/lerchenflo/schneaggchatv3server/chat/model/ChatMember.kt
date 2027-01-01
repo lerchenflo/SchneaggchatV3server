@@ -14,13 +14,12 @@ import kotlin.time.Instant
 enum class ChatRole { MEMBER, ADMIN }
 
 /**
- * Membership of one user in one chat. Stored in `chatmembers`, the old `groupmembers` collection
- * renamed in place. A DIRECT chat always has exactly two rows, also after an account deletion
+ * Membership of one user in one [Chat]. A DIRECT chat always has exactly two rows, also after an account deletion
  * (the partner keeps a read-only chat). Leaving or being removed from a GROUP chat deletes the
  * row: access is "has a row in a chat that is not deleted".
  */
 @TypeAlias("chatmember")
-@Document("chatmembers")
+@Document("chats_members")
 // Also serves "all members of a chat" (prefix chatId).
 @CompoundIndex(name = "chatId_userId_idx", def = "{'chatId': 1, 'userId': 1}", unique = true)
 data class ChatMember(
