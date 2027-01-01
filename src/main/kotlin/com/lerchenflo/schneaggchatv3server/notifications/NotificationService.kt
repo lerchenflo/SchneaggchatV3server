@@ -155,6 +155,7 @@ class NotificationService(
         senderId = message.senderId?.toHexString().orEmpty(),
         sendDate = message.sendDate.toEpochMilliseconds(),
         answerId = message.answerId?.toHexString() ?: "",
+        fileName = message.file?.name,
     )
 
     private fun reactionNotification(message: Message, chat: Chat, reactorId: ObjectId, reaction: String) = NotificationResponse.MessageNotificationResponse(

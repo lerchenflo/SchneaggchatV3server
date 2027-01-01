@@ -45,7 +45,9 @@ sealed interface NotificationResponse {
         val reaction: Boolean = false,
         //Lets the client order a provisionally-upserted message correctly without waiting for sync.
         val sendDate: Long = 0L,
-        val answerId: String = ""
+        val answerId: String = "",
+        //FILE messages only: the file's name, the caption is in content
+        val fileName: String? = null,
     ) : NotificationResponse
 
     //Response for a friend request notification
