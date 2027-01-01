@@ -7,6 +7,10 @@ import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import org.bson.types.ObjectId
+import org.springframework.core.io.FileSystemResource
+import org.springframework.core.io.Resource
+import org.springframework.http.ContentDisposition
+import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
@@ -91,6 +95,34 @@ class MessageController(
             chatId = ObjectId(messageRequest.chatId),
             messageType = MessageType.AUDIO,
             content = MessageService.MessageContent.Audio(audio),
+            answerId = if (messageRequest.answerId != null) ObjectId(messageRequest.answerId) else null,
+            clientMessageId = messageRequest.clientMessageId,
+        )
+
+        return message.toMessageResponse(requestingUserId)
+    }
+
+
+    /**
+     * Sends any file with an optional caption. Name and type come from the file part, both only claimed by the sender.
+     * Keywords: send, upload, file, document, attachment, caption, message
+     */
+    @PostMapping("/send/file", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun sendFileMessage(
+        @RequestPart("file") file: MultipartFile,
+        @Valid @RequestPart("request") messageRequest: FileMessageRequest
+    ): MessageResponse {
+        require(ValidationUtils.validateObjectId(messageRequest.chatId)) { "Invalid chat ID" }
+        if (messageRequest.answerId != null) require(ValidationUtils.validateObjectId(messageRequest.answerId)) { "Invalid answer ID" }
+        require(ValidationUtils.validateClientMessageId(messageRequest.clientMessageId)) { "Invalid client message ID" }
+
+        val requestingUserId = requireAuth()
+
+        val message = messageService.sendMessage(
+            sender = requestingUserId,
+            chatId = ObjectId(messageRequest.chatId),
+            messageType = MessageType.FILE,
+            content = MessageService.MessageContent.File(file, messageRequest.content),
             answerId = if (messageRequest.answerId != null) ObjectId(messageRequest.answerId) else null,
             clientMessageId = messageRequest.clientMessageId,
         )
@@ -296,6 +328,31 @@ class MessageController(
         return ResponseEntity.ok()
             .contentType(MediaType.parseMediaType("audio/mp4"))
             .body(bytearray)
+    }
+
+
+    /**
+     * The file of a FILE message, sent in pieces. Always as a download of unknown type: a browser must never
+     * show or run it on our address, whatever the sender claims it is.
+     * Keywords: load, download, file, document, attachment, message
+     */
+    @GetMapping("/files/{id}")
+    fun getFile(@PathVariable("id") messageId: String): ResponseEntity<Resource> {
+        require(ValidationUtils.validateObjectId(messageId)) { "Invalid message ID" }
+        val requestingUserId = requireAuth()
+
+        val download = messageService.getFileMessage(
+            messageId = ObjectId(messageId),
+            requestingUserId = requestingUserId
+        )
+
+        return ResponseEntity.ok()
+            .contentType(MediaType.APPLICATION_OCTET_STREAM)
+            .header(
+                HttpHeaders.CONTENT_DISPOSITION,
+                ContentDisposition.attachment().filename(download.name, Charsets.UTF_8).build().toString(),
+            )
+            .body(FileSystemResource(download.file))
     }
 
 

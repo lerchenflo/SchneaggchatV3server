@@ -19,7 +19,7 @@ object ValidationUtils {
     private val ALLOWED_IMAGE_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp")
     private const val MAX_IMAGE_SIZE = 3 * 1024 * 1024 // 3MB
     // Chat images are stored as uploaded (no downscale, metadata kept), so this cap bounds the disk use per image.
-    // Keep spring.servlet.multipart.max-file-size in application.properties at the same value.
+    // Also the limit per file of every upload route except /messages/send/file, see UploadLimitResolver.
     const val MAX_MESSAGE_IMAGE_SIZE = 6 * 1024 * 1024 // 6MB
 
     private val ALLOWED_AUDIO_TYPES = setOf("audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac")

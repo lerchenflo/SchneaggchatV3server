@@ -49,6 +49,10 @@ RUN mkdir -p /app/audio_messages && \
     chown -R spring:spring /app/audio_messages && \
     chmod -R 755 /app/audio_messages
 
+RUN mkdir -p /app/files_messages && \
+    chown -R spring:spring /app/files_messages && \
+    chmod -R 755 /app/files_messages
+
 
 # Copy the built artifact
 COPY --from=build --chown=spring:spring /app/build/libs/*.jar app.jar

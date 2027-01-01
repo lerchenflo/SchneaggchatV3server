@@ -24,6 +24,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.server.ResponseStatusException
+import java.io.File
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
@@ -38,6 +39,8 @@ class MessageService(
     private val userLookupService: UserLookupService,
     private val imageManager: ImageManager,
     private val audioManager: AudioManager,
+    private val fileManager: FileManager,
+    private val uploadLimitService: UploadLimitService,
     private val notificationService: NotificationService,
     private val loggingService: LoggingService,
     private val versionCounterService: VersionCounterService,
@@ -58,6 +61,9 @@ class MessageService(
         const val INITIAL_MESSAGES_PER_CHAT = 100
         const val BACKFILL_DEFAULT_LIMIT = 50
         const val BACKFILL_MAX_LIMIT = 200
+
+        /** A text, or a caption that belongs to something else. */
+        private val EDITABLE_TYPES = setOf(TEXT, IMAGE, FILE)
 
         /** A bulk change retries the rows another request changed meanwhile at most this often. */
         private const val BULK_CHANGE_ATTEMPTS = 10
@@ -110,6 +116,7 @@ class MessageService(
         data class Text(val message: String) : MessageContent()
         data class Image(val image: MultipartFile, val text: String) : MessageContent()
         data class Audio(val audio: MultipartFile) : MessageContent()
+        data class File(val file: MultipartFile, val text: String) : MessageContent()
 
         data class Poll(val poll: PollMessage) : MessageContent()
     }
@@ -160,6 +167,16 @@ class MessageService(
 
                 require(ValidationUtils.validateAudio(content.audio)) { "Invalid audio" }
             }
+            FILE -> {
+                require(content is MessageContent.File) { "File message type must be File" }
+
+                if (content.text.isNotEmpty()) {
+                    require(ValidationUtils.validateStringMessage(content.text)) { "Invalid text message" }
+                }
+
+                // Every type is allowed; the upper limit is spring.servlet.multipart.max-file-size
+                require(!content.file.isEmpty) { "Empty file" }
+            }
 
             SYSTEM -> {
                 //User can not send system messages
@@ -179,7 +196,55 @@ class MessageService(
 
 
         val savedObjectId = ObjectId()
+        val upload = uploadOf(content)
+        if (upload != null) uploadLimitService.reserve(sender, savedObjectId, upload.size)
 
+        val [message, deduped] = try {
+            store(savedObjectId, sender, chatId, messageType, content, answerId, clientMessageId)
+        } catch (e: Exception) {
+            if (upload != null) uploadLimitService.release(savedObjectId)
+            throw e
+        }
+
+        // A dedup hit is not a new message: no version was allocated for it, so re-notifying
+        // would fire a socket/push frame with no corresponding sync-cursor advance.
+        if (!deduped) {
+            notificationService.notifyMessageUpdate(
+                message = message,
+                newMessage = true,
+                deleted = false,
+                changingUserId = sender
+            )
+        }
+
+        return message
+    }
+
+    /**
+     * The uploaded part of a message, null for text and polls.
+     * Keywords: upload, media, image, audio, file, content
+     */
+    private fun uploadOf(content: MessageContent): MultipartFile? = when (content) {
+        is Image -> content.image
+        is MessageContent.Audio -> content.audio
+        is MessageContent.File -> content.file
+        is Text, is MessageContent.Poll -> null
+    }
+
+    /**
+     * Writes the media of a checked message to the disk and the message to the database. When the same one
+     * was sent twice at once, the slower call gets the message of the faster one and true.
+     * Keywords: store, save, send, message, media, duplicate
+     */
+    private fun store(
+        savedObjectId: ObjectId,
+        sender: ObjectId,
+        chatId: ObjectId,
+        messageType: MessageType,
+        content: MessageContent,
+        answerId: ObjectId?,
+        clientMessageId: String,
+    ): Pair<Message, Boolean> {
         val storedContent = when(content) {
             is Image -> {
                 //Save image to file
@@ -199,6 +264,12 @@ class MessageService(
                 )
                 ""
             }
+            is MessageContent.File -> {
+                fileManager.saveMessageFile(file = content.file, messageId = savedObjectId)
+
+                //Save the caption as content
+                content.text
+            }
             is Text -> {
                 content.message
             }
@@ -214,7 +285,7 @@ class MessageService(
         // Two retries of the same send can both pass the pre-check above concurrently; the
         // unique index is the actual race guard, this just resolves the loser back to the
         // winner's document instead of surfacing a 500.
-        val (message, deduped) = try {
+        return try {
             versionCounterService.withVersion(SyncCollection.MESSAGES) { version ->
                 messageLookupService.saveMessage(Message(
                     id = savedObjectId,
@@ -223,6 +294,7 @@ class MessageService(
                     msgType = messageType,
                     content = storedContent,
                     poll = if (content is MessageContent.Poll) content.poll else null,
+                    file = if (content is MessageContent.File) describeFile(content.file) else null,
                     answerId = answerId,
                     sendDate = sendDate,
                     lastChanged = sendDate,
@@ -242,25 +314,24 @@ class MessageService(
             when (content) {
                 is Image -> imageManager.deleteMessageImage(savedObjectId)
                 is MessageContent.Audio -> audioManager.deleteMessageAudio(savedObjectId)
+                is MessageContent.File -> fileManager.deleteMessageFile(savedObjectId)
                 else -> {}
             }
+            uploadLimitService.release(savedObjectId)
             val existing = messageLookupService.findByClientMessageId(sender, clientMessageId) ?: throw e
             existing to true
         }
-
-        // A dedup hit is not a new message: no version was allocated for it, so re-notifying
-        // would fire a socket/push frame with no corresponding sync-cursor advance.
-        if (!deduped) {
-            notificationService.notifyMessageUpdate(
-                message = message,
-                newMessage = true,
-                deleted = false,
-                changingUserId = sender
-            )
-        }
-
-        return message
     }
+
+    /**
+     * Name, size and type of an uploaded file, as they are stored in its message.
+     * Keywords: describe, file, name, size, type, upload, attachment
+     */
+    private fun describeFile(file: MultipartFile) = MessageFile(
+        name = fileManager.cleanFileName(file.originalFilename),
+        size = file.size,
+        mimeType = fileManager.cleanMimeType(file.contentType),
+    )
 
 
     fun votePoll(requestingUserId: ObjectId, pollVoteRequest: PollVoteRequest) : Message {
@@ -594,7 +665,7 @@ class MessageService(
         return withOptimisticRetry {
             val message = requireWritable(messageId, editingUserId)
 
-            require(message.msgType == MessageType.TEXT || message.msgType == IMAGE) { "You can not edit a ${message.msgType} message" }
+            require(message.msgType in EDITABLE_TYPES) { "You can not edit a ${message.msgType} message" }
             requireAllowed(!message.deleted) { "You can not edit a deleted message" }
             requireOrLog(
                 "edit_message_not_sender",
@@ -718,10 +789,29 @@ class MessageService(
         return audioManager.loadMessageAudioFromFile(audioManager.getAudioMessageFileName(messageId))
     }
 
+    /** A stored file with the name it gets on the receiving device. */
+    class FileDownload(val file: File, val name: String)
 
     /**
-     * Turns the message into a tombstone (user 2026-12-04): `deleted`, content, poll and reactions
-     * cleared, a new version; the media file goes after the row. A repeated delete (lost answer)
+     * The file of a FILE message for somebody who may see it. Answers 410 when it has expired.
+     * Keywords: load, download, file, document, attachment, message, expired
+     */
+    fun getFileMessage(messageId: ObjectId, requestingUserId: ObjectId): FileDownload {
+        val message = requireReadable(messageId, requestingUserId)
+
+        require(message.msgType == MessageType.FILE) { "You can not access not file messages on this endpoint" }
+        if (message.mediaExpired) throw ResponseStatusException(HttpStatus.GONE, "Media expired")
+
+        return FileDownload(
+            file = fileManager.loadMessageFile(messageId),
+            name = message.file?.name ?: fileManager.cleanFileName(null),
+        )
+    }
+
+
+    /**
+     * Turns the message into a tombstone (user 2026-12-04): `deleted`, content, poll, file name and
+     * reactions cleared, a new version; the media file goes after the row. A repeated delete (lost answer)
      * answers the same tombstone.
      */
     fun deleteMessage(messageId: ObjectId, deletingUserId: ObjectId): MessageResponse {
@@ -759,6 +849,7 @@ class MessageService(
         .set("deleted", true)
         .set("content", "")
         .set("poll", null)
+        .set("file", null)
         .set("reactions", emptyList<Reaction>())
 
 

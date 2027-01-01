@@ -2,6 +2,7 @@
 
 package com.lerchenflo.schneaggchatv3server.monitoring
 
+import com.lerchenflo.schneaggchatv3server.message.UploadLimitService
 import com.lerchenflo.schneaggchatv3server.monitoring.model.AppLog
 import com.lerchenflo.schneaggchatv3server.monitoring.model.AppLogEntryResponse
 import com.lerchenflo.schneaggchatv3server.monitoring.model.AppLogKind
@@ -62,7 +63,9 @@ class AppLogService(
 
     /**
      * Records one failed (4xx/5xx) request. Called by [RequestLogFilter] after the chain finished;
-     * the exception handler already put the failure's tag and reason into [context].
+     * the exception handler already put the failure's tag and reason into [context]. A refused upload
+     * ([UploadLimitService.REFUSAL_STATUSES]) is no error of the server.
+     * Keywords: log, request, failed, status, error, warning, monitoring
      */
     fun logFailedRequest(
         context: RequestLogContext,
@@ -80,7 +83,7 @@ class AppLogService(
             AppLog(
                 timestamp = Clock.System.now(),
                 kind = AppLogKind.REQUEST,
-                level = if (status >= 500) AppLogLevel.ERROR else AppLogLevel.WARN,
+                level = if (status >= 500 && status !in UploadLimitService.REFUSAL_STATUSES) AppLogLevel.ERROR else AppLogLevel.WARN,
                 tag = context.failureTag ?: thrown?.let { AppLogger.autoTag(it) } ?: "http_$status",
                 message = buildString {
                     append("$status ${context.method} ${context.path}")

@@ -11,8 +11,8 @@ Fails on:
 At the end it prints, per collection, the fields that no stored document fills. That list is
 information, not a failure: it shows where the test (or the data model) leaves fields empty.
 
-Firebase and APNs are not configured, so pushes are attempted, never delivered. Mail sending
-fails the same way and only logs a WARN.
+Firebase and APNs are not configured, so pushes are attempted, never delivered. Mails are off: the
+server runs like the test server (APNS_DEBUG=true), which sends none.
 """
 import base64, calendar, hashlib, hmac, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 
@@ -94,7 +94,7 @@ NAME_KEYS = {'memberName', 'actorName', 'userName', 'invitedUserNames', 'creator
 
 # The only texts a refusal may answer with (docs/error-answers-plan.md); every other reason is only in the server log
 USER_MISTAKES = re.compile('|'.join((
-    r'CHAT_[A-Z_]+', r'Invalid credentials', r'Too many failed login attempts for this account\. Please try again later\.', r'This entry was changed at the same time\. Please try again\.',
+    r'CHAT_[A-Z_]+', r'UPLOAD_(DAILY_LIMIT|STORAGE_FULL)', r'Invalid credentials', r'Too many failed login attempts for this account\. Please try again later\.', r'This entry was changed at the same time\. Please try again\.',
     # chats, extensions, events
     r'User is not in this group', r'User is already in this group', r'User is already admin', r'User is not an admin',
     r'Cannot remove the last admin\. Promote someone else first\.', r'Only the creator or a group admin can delete this (extension|item)',
@@ -156,7 +156,8 @@ def call(method, route, token=None, ok=None, vars=None, **kw):
     code, text = request(method, path, token, **kw)
     called.add((method, norm(route)))
     expected = ok if isinstance(ok, (list, tuple, set)) else ((ok,) if ok is not None else None)
-    bad = code >= 500 or code == 0 or (expected is not None and code not in expected)
+    # 509 is the daily upload limit: an answer to the user, only right where the call expects it
+    bad = (code >= 500 and not (code == 509 and 509 in (expected or ()))) or code == 0 or (expected is not None and code not in expected)
     label = f'{method} {path}'[:110]
     if bad:
         failures.append(f'{label} -> {code} {text[:200]}')
@@ -1594,6 +1595,101 @@ images_left, audios_left = server_files('/app/images_messages'), server_files('/
 missing = [m for m in kept if m not in images_left and m not in audios_left]
 check(len(kept) >= 7 and {young_img, edge_img} <= kept and not missing, f'retention: all {len(kept)} other image and voice messages still have their file (missing: {missing})')
 
+# ─── Files: every type, 25 MB, always a download, gone after 5 days ──────────
+FILES_DIR = '/app/files_messages'
+
+
+def file_upload(chat, data, filename, ctype, caption='', cid=None, kind='FILE'):
+    """The multipart arguments of /messages/send/file for call()."""
+    return dict(zip(('data', 'ctype'), multipart([('file', data, filename, ctype), json_part('request', {
+        'messageId': None, 'chatId': chat, 'msgType': kind, 'content': caption, 'answerId': None, 'clientMessageId': cid or str(uuid.uuid4())})])))
+
+
+def send_file(tok, chat, data=b'%PDF-1.7 test', filename='a.pdf', ctype='application/pdf', ok=200, **kw):
+    return call('POST', '/messages/send/file', tok, ok=ok, **file_upload(chat, data, filename, ctype, **kw))[1]
+
+
+def file_back(mid, tok):
+    """Status, headers and bytes of a download."""
+    req = urllib.request.Request(f'{BASE}/messages/files/{mid}', headers={'Authorization': 'Bearer ' + tok})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+FILE_AB = direct_chat_id(a, b)
+PDF = b'%PDF-1.7\n' + os.urandom(5000)
+sent_file = send_file(ta, FILE_AB, PDF, 'Rechnung März 2026.pdf', 'application/pdf', caption='Bitte zahlen') or {}
+fid = sent_file.get('messageId', '0' * 24)
+check(sent_file.get('msgType') == 'FILE' and sent_file.get('content') == 'Bitte zahlen' and sent_file.get('mediaExpired') is False
+      and sent_file.get('file') == {'name': 'Rechnung März 2026.pdf', 'size': len(PDF), 'mimeType': 'application/pdf'}, f'file: answer with name, size, type and caption: {str(sent_file)[:300]}')
+check(synced_message(tb, fid).get('file') == sent_file.get('file'), 'file: the other member gets the same in the sync')
+call('GET', '/messages/files/{id}', tb, vars={'id': fid}, ok=200)
+code, head, got = file_back(fid, tb)
+check(code == 200 and got == PDF, f'file: loaded byte for byte ({code}, {len(got)} of {len(PDF)} bytes)')
+check(head.get('Content-Type') == 'application/octet-stream' and head.get('Content-Length') == str(len(PDF)) and head.get('X-Content-Type-Options') == 'nosniff',
+      f'file: unknown type, length for the progress bar, no type guessing: {dict(head)}')
+check((head.get('Content-Disposition') or '').startswith('attachment;') and "filename*=UTF-8''Rechnung%20M%C3%A4rz%202026.pdf" in head.get('Content-Disposition', ''),
+      f"file: a download with its name: {head.get('Content-Disposition')}")
+check(fid in server_files(FILES_DIR).split(), 'file: stored under the message id only')
+page = send_file(ta, group, b'<script>alert(1)</script>', '../../etc/seite.html', 'text/html') or {}
+code, head, got = file_back(page.get('messageId'), tb)
+check((page.get('file') or {}).get('name') == 'seite.html' and page.get('content') == '' and head.get('Content-Type') == 'application/octet-stream'
+      and (head.get('Content-Disposition') or '').startswith('attachment;'), f'file: a web page never opens on our address, its path is cut: {page.get("file")} {dict(head)}')
+long_name = (send_file(ta, FILE_AB, filename='ü' * 250 + '.pdf', ctype=None) or {}).get('file') or {}
+check(long_name.get('name', '').endswith('ü.pdf') and len(long_name.get('name', '').encode()) <= 200 and long_name.get('mimeType') == 'application/octet-stream',
+      f'file: a long name is shortened with its ending, no type becomes octet-stream: {long_name}')
+# Sizes: the file route alone takes 25 MB
+big = os.urandom(25 * MB)
+big_file = send_file(ta, FILE_AB, big, 'film.mp4', 'video/mp4') or {}
+code, head, got = file_back(big_file.get('messageId'), tb)
+check((big_file.get('file') or {}).get('size') == 25 * MB and got == big, f'file: 25 MB there and back ({code}, {len(got)} bytes)')
+rejected_for(send_file(ta, FILE_AB, big + b'x', 'film.mp4', 'video/mp4', ok=413), 'Upload too large', 'file over 25 MB')
+code, body = call('POST', '/users/setprofilepic', ta, ok=413, **dict(zip(('data', 'ctype'), multipart([('profilepic', b'\x89PNG' + b'0' * (7 * MB), 'big.png', 'image/png')]))))
+rejected_for(body, 'Upload too large', 'the other upload routes keep their 6 MB')
+# Refusals
+rejected_for(send_file(ta, FILE_AB, b'', 'leer.txt', 'text/plain', ok=400), 'Empty file', 'an empty file')
+rejected_for(send_file(ta, FILE_AB, caption='x' * 10_001, ok=400), 'Content too long', 'file: caption over 10000 characters')
+rejected_for(send_file(ta, 'nope', ok=400), 'Invalid chat ID', 'file: chat id not an id')
+rejected_for(send_file(ta, FILE_AB, cid='!' * 10, ok=400), 'Invalid client message ID', 'file: bad client message id')
+rejected_for(send_file(td, group, ok=403), 'CHAT_NOT_MEMBER', 'file: into a chat dave is not in')
+parts = multipart([json_part('request', {'messageId': None, 'chatId': FILE_AB, 'msgType': 'FILE', 'content': '', 'answerId': None, 'clientMessageId': str(uuid.uuid4())})])
+rejected_for(call('POST', '/messages/send/file', ta, data=parts[0], ctype=parts[1], ok=400)[1], "Missing request part 'file'", 'file: no file part')
+refused('CHAT_NOT_MEMBER', 'GET', '/messages/files/{id}', td, 'file of a group dave is not in', vars={'id': page.get('messageId')})
+refused('CHAT_NOT_MEMBER', 'GET', '/messages/files/{id}', tc, 'file of a direct chat carol is not in', vars={'id': fid})
+rejected_for(call('GET', '/messages/files/{id}', tb, vars={'id': young_img}, ok=400)[1], 'not file messages', 'file route with an image message')
+rejected_for(call('GET', '/messages/images/{id}', tb, vars={'id': fid}, ok=400)[1], 'not image messages', 'image route with a file message')
+rejected_for(call('GET', '/messages/files/{id}', tb, vars={'id': 'nope'}, ok=400)[1], 'Invalid message ID', 'file route with a bad id')
+rejected_for(call('GET', '/messages/files/{id}', tb, vars={'id': '0' * 24}, ok=404)[1], 'Message not found', 'file route with an unknown id')
+# The caption can be edited, a repeated send is one message and one file, a deleted one takes its file along
+edited = call('POST', '/messages/edit', ta, body={'messageId': fid, 'newContent': 'Schon bezahlt'}, ok=200)[1] or {}
+check(edited.get('content') == 'Schon bezahlt' and edited.get('file') == sent_file.get('file'), 'file: caption edited, the file stays')
+count, key = len(server_files(FILES_DIR).split()), str(uuid.uuid4())
+twice = [(send_file(ta, FILE_AB, cid=key) or {}).get('messageId') for _ in range(2)]
+check(twice[0] and twice[0] == twice[1] and len(server_files(FILES_DIR).split()) == count + 1, f'file: a repeated send is one message and one file: {twice}')
+gone = call('DELETE', '/messages/delete', ta, params={'messageid': twice[0]}, ok=200)[1] or {}
+check(gone.get('deleted') is True and gone.get('file') is None and stored_field(twice[0], 'file') == 'null' and twice[0] not in server_files(FILES_DIR), f'file: a deleted message has no file any more: {str(gone)[:200]}')
+# Retention: 5 days, pictures keep their 60
+six_day_img = send_image(ta, b, PNG, 'six.png', 'image/png', caption='6 Tage')
+young_file = (send_file(ta, FILE_AB, filename='jung.pdf') or {}).get('messageId')
+version_before = synced_message(tb, fid).get('version', 0)
+backdate([young_file], 5, hours=-1)
+backdate([six_day_img], 6)
+backdate([fid], 5, hours=1)
+for _ in range(30):
+    if stored_field(fid, 'mediaExpired') == 'true':
+        break
+    time.sleep(.5)
+time.sleep(2.5)
+expired = synced_message(tb, fid)
+check(expired.get('mediaExpired') is True and expired.get('version', 0) > version_before and expired.get('file') == sent_file.get('file') and expired.get('content') == 'Schon bezahlt',
+      f'file retention: after 5 days marked with a new version, name, size and caption stay: {str(expired)[:300]}')
+rejected_for(call('GET', '/messages/files/{id}', tb, vars={'id': fid}, ok=410)[1], 'Media expired', 'expired file')
+check(fid not in server_files(FILES_DIR) and young_file in server_files(FILES_DIR), 'file retention: the old file is deleted, one of 5 days minus 1 hour is kept')
+check(stored_field(young_file, 'mediaExpired') != 'true' and stored_field(six_day_img, 'mediaExpired') != 'true', 'file retention: younger files and a 6 day old picture are not touched')
+
 
 def poll(title, visibility, sub=True):
     return {'title': title, 'description': 'Bitte abstimmen', 'maxAnswers': 2, 'customAnswersEnabled': True, 'maxAllowedCustomAnswers': 3,
@@ -1661,6 +1757,7 @@ for tok, mid in [(tc, dm_id), (td, dm_id), (td, group_id_msg)]:
         'delete': ('DELETE', '/messages/delete', {'params': {'messageid': mid}}),
         'image': ('GET', '/messages/images/{id}', {'vars': {'id': mid}}),
         'audio': ('GET', '/messages/audios/{id}', {'vars': {'id': mid}}),
+        'file': ('GET', '/messages/files/{id}', {'vars': {'id': mid}}),
         'poll vote': ('POST', '/messages/pollvote', {'body': {'messageId': mid, 'id': None, 'text': 'x', 'maxAllowedAnswers': 1, 'selected': True}}),
         'poll option delete': ('POST', '/messages/polloption/delete', {'body': {'messageId': mid, 'optionId': '0' * 24}}),
     }.items():
@@ -1720,7 +1817,7 @@ print('\n== Chat-based chats (plan)')
 CHAT_KEYS = {'id', 'type', 'name', 'description', 'updatedAt', 'profilePicUpdatedAt', 'createdAt', 'creatorId', 'expiresAt', 'membersCanAdd',
              'membershipVersion', 'historyVisibility', 'ownMuted', 'members', 'forkInfo'}
 MEMBER_KEYS = {'userId', 'joinedAt', 'role', 'color'}
-MESSAGE_KEYS = {'messageId', 'chatId', 'senderId', 'createdVersion', 'msgType', 'content', 'pollResponse', 'systemEventResponse', 'answerId',
+MESSAGE_KEYS = {'messageId', 'chatId', 'senderId', 'createdVersion', 'msgType', 'content', 'pollResponse', 'systemEventResponse', 'file', 'answerId',
                 'sendDate', 'lastChanged', 'deleted', 'edited', 'version', 'readers', 'reactions', 'clientMessageId', 'mediaExpired'}
 GROUP_ONLY = ('name', 'description', 'creatorId', 'expiresAt', 'membersCanAdd', 'profilePicUpdatedAt')
 
@@ -2029,6 +2126,7 @@ check(while_out not in synced_messages(tl)[0] and while_out not in {m.get('messa
 for label, (method, path, kw) in {
     'backfill': ('GET', '/chats/{id}/messages', {'vars': {'id': GS}}),
     'image of a message she saw': ('GET', '/messages/images/{id}', {'vars': {'id': lea_img}}),
+    'file route': ('GET', '/messages/files/{id}', {'vars': {'id': lea_img}}),
     'send': ('POST', '/messages/send/text', {'body': {'messageId': None, 'chatId': GS, 'msgType': 'TEXT', 'content': 'x', 'answerId': None,
                                                       'clientMessageId': str(uuid.uuid4())}}),
     'react to a message she saw': ('POST', '/messages/react', {'body': {'messageId': seen_by_lea or NO_CHAT, 'content': '👀', 'add': True}}),
@@ -5767,20 +5865,62 @@ def race(label, send, n=8):
     return next(iter(ids))
 
 
-files_before = len(server_files('/app/images_messages').split()), len(server_files('/app/audio_messages').split())
-for label, kind in (('text', 'TEXT'), ('image', 'IMAGE'), ('voice', 'AUDIO')):
+def media_counts():
+    """How many pictures, voice recordings and files lie on the server's disk."""
+    return tuple(len(server_files(folder).split()) for folder in ('/app/images_messages', '/app/audio_messages', FILES_DIR))
+
+
+files_before = media_counts()
+for label, kind in (('text', 'TEXT'), ('image', 'IMAGE'), ('voice', 'AUDIO'), ('file', 'FILE')):
     key = cmid()
     req = {'messageId': None, 'chatId': MN, 'msgType': kind, 'content': 'Gleichzeitig', 'answerId': None, 'clientMessageId': key}
     if kind == 'TEXT':
         send = lambda: call('POST', '/messages/send/text', tm, body=req, ok=200)[1]
     elif kind == 'IMAGE':
         send = lambda: call('POST', '/messages/send/image', tm, ok=200, **dict(zip(('data', 'ctype'), multipart([('image', PNG, 'p.png', 'image/png'), json_part('request', req)]))))[1]
+    elif kind == 'FILE':
+        send = lambda: send_file(tm, MN, cid=key)
     else:
         send = lambda: call('POST', '/messages/send/audio', tm, ok=200, **dict(zip(('data', 'ctype'), multipart([('audio', M4A, 'v.m4a', 'audio/mp4'), json_part('request', req)]))))[1]
     mid = race(f'race {label}', send)
     check(mongo(f"print(db.messages.countDocuments({{senderId: ObjectId('{um}'), clientMessageId: '{key}'}}))").strip() == '1', f'race {label}: one row')
-files_after = len(server_files('/app/images_messages').split()), len(server_files('/app/audio_messages').split())
-check(files_after == (files_before[0] + 1, files_before[1] + 1), f'race: one image and one voice file, no file of a losing attempt: {files_before} -> {files_after}')
+files_after = media_counts()
+check(files_after == tuple(n + 1 for n in files_before), f'race: one image, one voice recording and one file, nothing of a losing attempt: {files_before} -> {files_after}')
+# 250 MB of uploads per account in 24 hours, pictures, voice and files together. The refusal for a full disk
+# (507 UPLOAD_STORAGE_FULL) is only in UploadLimitServiceTest: the disk of this computer can't be filled up here.
+def uploads_of(uid):
+    """Number of counted uploads and their bytes."""
+    return mongo(f"var u = db.messages_uploads.find({{userId: ObjectId('{uid}')}}).toArray(); print(u.length + ' ' + u.reduce((sum, x) => sum + Number(x.bytes), 0))").strip()
+
+
+mongo(f"db.messages_uploads.deleteMany({{userId: ObjectId('{um}')}})")
+kept_key, LIMIT = cmid(), 250 * MB
+kept_file = (send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId')
+send_file(tm, MN, b'', ok=400)
+check(uploads_of(um) == '1 1000', f'daily limit: a sent file counts, a refused one does not: {uploads_of(um)}')
+call('DELETE', '/messages/delete', tm, params={'messageid': kept_file}, ok=200)
+check(uploads_of(um) == '1 1000', f'daily limit: a deleted file still counts: {uploads_of(um)}')
+mongo(f"db.messages_uploads.insertOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}'), sentAt: {{epochSeconds: NumberLong('{int(time.time()) - 23 * 3600}'), nanosecondsOfSecond: 0}}}})")
+send_file(tm, MN, b'x' * 2000)
+rejected_for(send_file(tm, MN, b'x', ok=509), 'UPLOAD_DAILY_LIMIT', 'daily limit: one byte over 250 MB')
+rejected_for(image_to(tm, MN, ok=509), 'UPLOAD_DAILY_LIMIT', 'daily limit: pictures count too')
+rejected_for(audio_to(tm, MN, ok=509), 'UPLOAD_DAILY_LIMIT', 'daily limit: voice messages count too')
+call('POST', '/messages/send/text', tm, body=text_body(MN, 'Text geht immer'), ok=200)
+check((send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId') == kept_file, 'daily limit: a repeated send of a stored file is answered, not refused')
+send_file(tn, MN, b'x')
+time.sleep(3)  # the request log is written once per second
+levels = mongo("print(JSON.stringify(db.app_logs.distinct('level', {status: 509})))").strip()
+check(levels == '["WARN"]', f'daily limit: a refused upload is no server error in the request log: {levels}')
+check(uploads_of(um) == f'3 {LIMIT}', f'daily limit: refused uploads are not counted: {uploads_of(um)}')
+mongo(f"db.messages_uploads.updateOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}')}}, {{$set: {{'sentAt.epochSeconds': NumberLong('{int(time.time()) - 24 * 3600 - 5}')}}}})")
+send_file(tm, MN, b'x')
+# A chat that is gone takes its files along
+file_chat = create_chat(tm, 'Mit Datei', [un, uq]).get('id', NO_CHAT)
+chat_file = (send_file(tm, file_chat) or {}).get('messageId', '0' * 24)
+check(chat_file in server_files(FILES_DIR), 'file in a group: stored')
+call('DELETE', '/chats/delete', tm, params={'chatid': file_chat}, ok=200)
+settle()
+check(chat_file not in server_files(FILES_DIR), 'file in a group: deleted with the group')
 
 
 # ─── Friendship at the same moment: both send, or one user accepts from two devices ─────────

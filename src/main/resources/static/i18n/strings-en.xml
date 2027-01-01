@@ -107,7 +107,7 @@
     <string name="nav_stats">Stats</string>
     <string name="privacy_header_intro">We take the protection of your personal data very seriously. Here you can find out what data we process, why, and what rights you have.</string>
     <string name="privacy_header_title">Privacy Policy</string>
-    <string name="privacy_last_updated">Last updated: 15.12.2026</string>
+    <string name="privacy_last_updated">Last updated: 01.01.2027</string>
     <string name="privacy_s10_intro">If you have any questions about this privacy policy, you can contact us as follows:</string>
     <string name="privacy_s10_title">Contact</string>
     <string name="privacy_s1_text_after">(contact: schneaggchat@gmail.com).
@@ -129,7 +129,7 @@
     <string name="privacy_s2_item12_visibility">You decide in the app for each category who sees your tags: all logged-in users, friends and group members, or only friends. If you have not chosen, only friends see the relationship status, friends and group members see gender and “Looking for”, and all logged-in users see all other categories (e.g. hobbies and languages). If you send someone a friend request, that person sees your tags regardless of your choice.</string>
     <string name="privacy_s2_item12_use">Other users can search for people by the tags that are visible to them. We also use your tags to notify you about matching public events (can be turned off). Legal basis: consent (Art. 6(1)(a) GDPR); where your information reveals specially protected data, e.g. sexual orientation or political opinions, explicit consent (Art. 9(2)(a) GDPR). You can withdraw your consent at any time by removing the tags. Retention period: until you remove the tags or delete your account.</string>
     <string name="privacy_s2_item2">Messages and media
-                    Text, image and voice messages, polls, reactions and read receipts. Transmission is encrypted via TLS, but storage on the server is unencrypted. Image and voice files are automatically deleted from the server 60 days after sending, the message itself stays. Legal basis: performance of a contract.</string>
+                    Text, image and voice messages, files, polls, reactions and read receipts. Transmission is encrypted via TLS, but storage on the server is unencrypted. Image and voice files are automatically deleted from the server 60 days after sending, other files after 5 days (at the latest on the following day). The message itself stays, for files with their name and size. Legal basis: performance of a contract.</string>
     <string name="privacy_s2_item3">Location data
                     Only if you enable location sharing for individual friends (opt-in); additionally, optionally speed,
                     direction, altitude and battery level, if your device provides this. Legal basis: consent (Art. 6(1)(a) GDPR),

@@ -48,8 +48,9 @@ docker compose exec -T -e U="$DB_USER" -e P="$DB_PASS" "$DB" sh -c \
 gzip -t "$OUT/db.archive.gz"
 
 echo "Media..."
-docker run --rm --volumes-from "$APP_ID:ro" redis:7-alpine \
-    tar czf - -C /app images images_messages audio_messages > "$OUT/media.tar.gz"
+# A server from before files in chats has no files_messages yet, the first update to them must not fail here
+docker run --rm --volumes-from "$APP_ID:ro" redis:7-alpine sh -c \
+    'cd /app && { [ ! -d files_messages ] || files=files_messages; } && exec tar czf - images images_messages audio_messages $files' > "$OUT/media.tar.gz"
 tar tzf "$OUT/media.tar.gz" > /dev/null
 
 ls -lh "$OUT"

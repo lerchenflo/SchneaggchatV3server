@@ -51,6 +51,21 @@ data class ImageMessageRequest(
     val clientMessageId: String,
 )
 
+/** The `request` part of `/messages/send/file`, next to the file itself. [content] is the caption, "" for none. */
+data class FileMessageRequest(
+    @field:NotBlank(message = "Chat ID must not be blank")
+    @field:Size(max = 24, message = "Chat ID too long")
+    val chatId: String,
+    val msgType: MessageType,
+    @field:Size(max = 10000, message = "Content too long (max 10000)")
+    val content: String,
+    @field:Size(max = 24, message = "Answer ID too long")
+    val answerId: String?,
+    @field:NotBlank(message = "Client message ID must not be blank")
+    @field:Size(max = 36, message = "Client message ID too long")
+    val clientMessageId: String,
+)
+
 data class ReactionRequest(
     @field:NotBlank(message = "Message ID must not be blank")
     @field:Size(max = 24, message = "Message ID too long")

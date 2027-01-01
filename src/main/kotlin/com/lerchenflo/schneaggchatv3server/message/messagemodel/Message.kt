@@ -58,6 +58,8 @@ data class Message(
     val content: String,
     val poll: PollMessage? = null,
     val systemEvent: SystemEvent? = null,
+    /** FILE only, stays when the stored file has expired. */
+    val file: MessageFile? = null,
 
     val sendDate: Instant,
     val lastChanged: Instant,
@@ -67,7 +69,7 @@ data class Message(
     val edited: Boolean = false,
 
     /**
-     * IMAGE / AUDIO only: the file was removed by [com.lerchenflo.schneaggchatv3server.message.MediaRetentionService]
+     * IMAGE / AUDIO / FILE only: the file was removed by [com.lerchenflo.schneaggchatv3server.message.MediaRetentionService]
      * after the retention time. The message itself (caption, reactions, replies) stays. Stored
      * messages without the field read as false.
      */
@@ -94,6 +96,18 @@ data class Message(
     val clientMessageId: String? = null,
 )
 
+/**
+ * What a FILE [Message] says about its file. The bytes are kept by
+ * [com.lerchenflo.schneaggchatv3server.util.FileManager] under the message id, which also cleans both texts.
+ */
+data class MessageFile(
+    val name: String,
+    /** In bytes, measured by the server. */
+    val size: Long,
+    /** What the sender claims, never checked against the content. */
+    val mimeType: String,
+)
+
 data class Reader(
     val userId: ObjectId,
     val readAt: Instant
@@ -110,5 +124,7 @@ enum class MessageType {
     IMAGE,
     POLL,
     AUDIO,
-    SYSTEM
+    SYSTEM,
+    /** Any file, described by [Message.file]. Apps up to 3.1.2 cannot read it, their sync stops. */
+    FILE,
 }

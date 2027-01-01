@@ -16,6 +16,7 @@ import com.lerchenflo.schneaggchatv3server.chat.model.toChatResponse
 import com.lerchenflo.schneaggchatv3server.chat.extensions.model.ChatExtension
 import com.lerchenflo.schneaggchatv3server.chat.extensions.model.toChatExtensionResponse
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.Message
+import com.lerchenflo.schneaggchatv3server.message.messagemodel.previewText
 import com.lerchenflo.schneaggchatv3server.message.messagemodel.toMessageResponse
 import com.lerchenflo.schneaggchatv3server.notifications.firebase.model.NotificationResponse
 import com.lerchenflo.schneaggchatv3server.notifications.push.PushOptions
@@ -151,7 +152,7 @@ class NotificationService(
         chatId = chat.id.toHexString(),
         chatType = chat.type,
         chatName = chatNameOf(chat),
-        content = message.content,
+        content = message.previewText(),
         senderId = message.senderId?.toHexString().orEmpty(),
         sendDate = message.sendDate.toEpochMilliseconds(),
         answerId = message.answerId?.toHexString() ?: "",
