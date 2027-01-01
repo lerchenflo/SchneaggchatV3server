@@ -1,6 +1,7 @@
 package com.lerchenflo.schneaggchatv3server.games.schneaggguess
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.PhotoContent
 import com.lerchenflo.schneaggchatv3server.schneaggmap.model.LatLong
 import com.lerchenflo.schneaggchatv3server.util.AppLogger
 import com.lerchenflo.schneaggchatv3server.util.GeoBounds
@@ -49,6 +50,9 @@ class MapillaryClient(
 
     data class PhotoUrl(val url: String, val expiresAt: Instant)
 
+    /** What Mapillary recognised in a photo. [isSkiSlope]: snow but no road (docs/schneaggguess-plan.md, S32). */
+    data class Recognition(val content: PhotoContent, val isSkiSlope: Boolean)
+
     internal data class ImageList(val data: List<ImageEntity> = emptyList())
 
     internal data class ImageEntity(
@@ -66,8 +70,8 @@ class MapillaryClient(
 
     internal data class DetectionList(val data: List<Detection> = emptyList())
 
-    /** One thing Mapillary's image recognition found in the photo. */
-    internal data class Detection(val value: String? = null)
+    /** One thing Mapillary's image recognition found in the photo, and its outline (see [coveredShare]). */
+    internal data class Detection(val value: String? = null, val geometry: String? = null)
 
     /** GeoJSON point: [long, lat]. */
     internal data class PointGeometry(val coordinates: List<Double> = emptyList())
@@ -122,17 +126,32 @@ class MapillaryClient(
         }?.toMap()
 
     /**
-     * The images that show snow but no road, mostly ski slopes (docs/schneaggguess-plan.md, S32). An image
-     * Mapillary recognised nothing in, or could not be asked about, is not among them.
+     * What the photos show, asked in one slow call. An image Mapillary no longer publishes is missing. Null when Mapillary could not be asked.
+     *
+     * @param imageIds at most [MAX_IDS_PER_RECOGNITION_CALL]
+     * Keywords: recognise, detections, building, nature, ski slope, photo, content
      */
-    fun skiSlopes(imageIds: Collection<String>): Set<String> =
-        imageIds.chunked(MAX_IDS_PER_DETECTION_CALL)
-            .flatMap { batch -> fetchImages("ski slope check", batch, DETECTION_FIELDS, DETECTION_TIMEOUT, retry = true).orEmpty().values }
-            .filter { image ->
-                val seen = image.detections?.data.orEmpty().mapNotNull { it.value }
-                SNOW in seen && ROAD !in seen
-            }
-            .mapTo(HashSet()) { it.id }
+    fun recognise(imageIds: Collection<String>): Map<String, Recognition>? {
+        require(imageIds.size <= MAX_IDS_PER_RECOGNITION_CALL) { "At most $MAX_IDS_PER_RECOGNITION_CALL photos in one call" }
+        return fetchImages("photo recognition", imageIds, RECOGNITION_FIELDS, RECOGNITION_TIMEOUT, retry = true)
+            ?.mapValues { (_, image) -> recognitionOf(image.detections?.data.orEmpty()) }
+    }
+
+    /**
+     * Sorts a photo by what was recognised in it (docs/schneaggguess-plan.md, S32, S33). Many photos only have single things like
+     * traffic signs, that says nothing about what is around them.
+     * Keywords: classify, detections, building, nature, snow, content
+     */
+    private fun recognitionOf(detections: List<Detection>): Recognition {
+        val seen = detections.mapNotNullTo(HashSet()) { it.value }
+        val buildings = detections.filter { it.value == BUILDING }.sumOf { it.geometry?.let(::coveredShare) ?: 0.0 }
+        val content = when {
+            buildings >= LEAST_BUILDING_SHARE -> PhotoContent.BUILDINGS
+            seen.any { it in WHOLE_PICTURE_VALUES } -> PhotoContent.NATURE
+            else -> PhotoContent.UNKNOWN
+        }
+        return Recognition(content, isSkiSlope = SNOW in seen && ROAD !in seen)
+    }
 
     /** Mapillary leaves the images it no longer publishes out of the list. */
     private fun fetchImages(
@@ -236,41 +255,48 @@ class MapillaryClient(
 
     private fun GeoBounds.areaSquareDegrees(): Double = (north - south) * (east - west)
 
-    private companion object {
-        const val SEARCH = "search"
-        const val TRYING_AGAIN = ", trying once more"
-        const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator,is_pano,computed_compass_angle,compass_angle"
-        const val PHOTO_FIELDS = "id,thumb_2048_url"
-        const val DETECTION_FIELDS = "id,detections.value"
-        const val SNOW = "nature--snow"
-        const val ROAD = "construction--flat--road"
-        const val MAX_SEARCH_AREA_SQUARE_DEGREES = 0.01
-        const val MAX_SEARCH_LIMIT = 5000
-        const val FULL_CIRCLE_DEGREES = 360.0
-        // Tried with 100 on 2026-12-21, Mapillary documents no maximum
-        const val MAX_IDS_PER_CALL = 100
+    companion object {
+        private const val SEARCH = "search"
+        private const val TRYING_AGAIN = ", trying once more"
+        private const val SEARCH_FIELDS = "id,computed_geometry,geometry,creator,is_pano,computed_compass_angle,compass_angle"
+        private const val PHOTO_FIELDS = "id,thumb_2048_url"
+        private const val RECOGNITION_FIELDS = "id,detections.value,detections.geometry"
+        private const val SNOW = "nature--snow"
+        private const val ROAD = "construction--flat--road"
+        private const val BUILDING = "construction--structure--building"
 
-        // Detections are slow: 50 images took about 3 s on 2026-12-22
-        const val MAX_IDS_PER_DETECTION_CALL = 50
+        // At least one of them is found whenever Mapillary has divided the whole picture into what it shows
+        private val WHOLE_PICTURE_VALUES = setOf(ROAD, SNOW, "nature--sky", "nature--vegetation", "nature--terrain")
+
+        // Of the picture. A house far away covers less, and looks like pure nature (user 2026-12-31)
+        private const val LEAST_BUILDING_SHARE = 0.01
+        private const val MAX_SEARCH_AREA_SQUARE_DEGREES = 0.01
+        private const val MAX_SEARCH_LIMIT = 5000
+        private const val FULL_CIRCLE_DEGREES = 360.0
+        // Tried with 100 on 2026-12-21, Mapillary documents no maximum
+        private const val MAX_IDS_PER_CALL = 100
+
+        // Slow, and about 1.6 MB: 50 images took 2 to 3 s on 2026-12-31
+        const val MAX_IDS_PER_RECOGNITION_CALL = 50
 
         // Also answered for a box that is too large, which is refused before asking
-        const val ERROR_CODE_SEARCH_GAVE_UP = 100
-        const val ERROR_CODE_INVALID_TOKEN = 190
-        val LASTING_ERROR_CODES = setOf(ERROR_CODE_SEARCH_GAVE_UP, ERROR_CODE_INVALID_TOKEN)
+        private const val ERROR_CODE_SEARCH_GAVE_UP = 100
+        private const val ERROR_CODE_INVALID_TOKEN = 190
+        private val LASTING_ERROR_CODES = setOf(ERROR_CODE_SEARCH_GAVE_UP, ERROR_CODE_INVALID_TOKEN)
 
         // Part of Dornbirn
-        val TOKEN_CHECK_BOX = GeoBounds(south = 47.41, west = 9.74, north = 47.42, east = 9.75)
+        private val TOKEN_CHECK_BOX = GeoBounds(south = 47.41, west = 9.74, north = 47.42, east = 9.75)
 
-        val IMAGE_ID = Regex("^[0-9]{1,20}$")
+        private val IMAGE_ID = Regex("^[0-9]{1,20}$")
 
         // Short, so a URL of unknown life is never handed out for long
-        val EXPIRY_WHEN_UNKNOWN = 1.days
+        private val EXPIRY_WHEN_UNKNOWN = 1.days
 
-        val CONNECT_TIMEOUT = 5.seconds
-        val REQUEST_TIMEOUT = 10.seconds
+        private val CONNECT_TIMEOUT = 5.seconds
+        private val REQUEST_TIMEOUT = 10.seconds
 
-        // Longer: photos of a check that failed stay in the pool unchecked
-        val DETECTION_TIMEOUT = 30.seconds
-        val RETRY_PAUSE = 2.seconds
+        // Longer: photos of a call that failed stay in the pool unchecked
+        private val RECOGNITION_TIMEOUT = 30.seconds
+        private val RETRY_PAUSE = 2.seconds
     }
 }

@@ -692,11 +692,11 @@ class LiveLobbyTest {
         anna.disconnect()
         val lobbyId = world.lobby("BIG", dora)
         dora.send("""{"type":"setVisibility","visibility":"PRIVATE"}""")
-        val expiresAt = world.time + 600_000
+        val expiresAt = world.time + 300_000
         assertNull(dora.send("""{"type":"invite","userId":"${anna.hex}","message":"  come\n\nand\u202e play  "}"""))
         verify(exactly = 1) { world.inviteNotifier.notify(anna.id, dora.id, ObjectId(lobbyId), "BIG", "come and play", expiresAt) }
 
-        world.pass(500_000)
+        world.pass(200_000)
         anna.connect()
         val invite = anna.last("invite")
         assertEquals(listOf("come and play", "BIG", lobbyId), listOf("message", "gameId", "lobbyId").map { invite.get(it).stringValue() })

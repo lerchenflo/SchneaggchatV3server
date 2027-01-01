@@ -1606,7 +1606,7 @@ def invite_as_notification(host, friend):
     left = notice.pop('expiresAt', 0) / 1000 - time.time()
     equal(notice, {'_class': 'gameinvite', 'lobbyId': lobby_id, 'gameId': GUESS, 'inviterId': host.id, 'inviterName': host.name,
                    'message': 'one secret round?'}, 'the chat socket carries the game invite')
-    check(590 < left <= 601, 'valid for 10 minutes', left)
+    check(290 < left <= 301, 'valid for 5 minutes', left)
     friend.connect()
     check(friend.wait_type('invite', 5, lobbyId=lobby_id, message='one secret round?'), 'the live games area shows it on arrival')
     friend.socket.send(type='answerInvite', lobbyId=lobby_id, accept=True)

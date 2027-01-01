@@ -4,6 +4,7 @@ import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.MapillaryClient.PhotoUrl
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoPicker
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.SchneaggguessPhotoUpdates
+import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.PhotoContent
 import com.lerchenflo.schneaggchatv3server.games.schneaggguess.model.SchneaggguessPhoto
 import io.mockk.every
 import io.mockk.mockk
@@ -63,6 +64,16 @@ class SchneaggguessPhotoPickerTest {
         val used = (0 until 20).map { photo("used$it", 47.20 + it * 0.02, 9.80, "AT-8") }
 
         assertEquals(unused.map { it.imageId }.toSet(), pick(used + unused, usedIds = used.map { it.imageId }.toSet())?.toSet())
+    }
+
+    @Test
+    fun `nature comes last, also when the others are normal photos close together`() {
+        fun List<SchneaggguessPhoto>.showing(content: PhotoContent, panorama: Boolean) = map { it.copy(content = content, panorama = panorama) }
+        val buildings = row("house", 3, lat = 47.4130, long = 9.7300, regionId = "AT-8").showing(PhotoContent.BUILDINGS, panorama = false)
+        val unknown = row("unknown", 2, lat = 47.4200, long = 9.7300, regionId = "AT-8").showing(PhotoContent.UNKNOWN, panorama = false)
+        val nature = (0 until 20).map { photo("nature$it", 47.20 + it * 0.02, 9.80, "AT-8") }.showing(PhotoContent.NATURE, panorama = true)
+
+        assertEquals((buildings + unknown).map { it.imageId }.toSet(), pick(nature + unknown + buildings)?.toSet())
     }
 
     @Test

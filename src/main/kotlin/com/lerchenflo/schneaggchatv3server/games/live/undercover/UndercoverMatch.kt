@@ -5,6 +5,7 @@ import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGame
 import com.lerchenflo.schneaggchatv3server.games.live.engine.LiveGameContext
 import com.lerchenflo.schneaggchatv3server.games.live.engine.Presence
 import com.lerchenflo.schneaggchatv3server.games.live.engine.givesAway
+import com.lerchenflo.schneaggchatv3server.games.live.engine.plainText
 import com.lerchenflo.schneaggchatv3server.games.live.engine.refuseSpectator
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.ErrorCode
 import com.lerchenflo.schneaggchatv3server.games.live.protocol.FrameFields
@@ -228,9 +229,12 @@ class UndercoverMatch(
         }
     }
 
-    /** Compared like in the app. */
+    /**
+     * Mr White wins with the word of the civilians. Capitals, accents, spaces and "ss" for "ß" don't matter. [text] is null when no guess came in time.
+     * Keywords: guess, word, mr white, compare, right, win
+     */
     private fun endGuess(player: Player, text: String?) {
-        val isRight = text.equals(words.civilianWord, ignoreCase = true)
+        val isRight = text != null && plainText(text) == plainText(words.civilianWord)
         guesses += UndercoverFrame.Guess(player.hex, text, isRight)
         if (isRight) finish(UndercoverWinner.MR_WHITE, listOf(player)) else continueOrFinish()
     }

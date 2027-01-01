@@ -26,6 +26,8 @@ data class SchneaggguessPhoto(
     val panorama: Boolean,
     /** Degrees clockwise from north the photo's centre looks to; null when Mapillary has no angle. */
     val compassAngle: Double?,
+    /** Also [PhotoContent.UNKNOWN] when Mapillary could not be asked, and for photos stored before 2027. */
+    val content: PhotoContent = PhotoContent.UNKNOWN,
     val addedAt: Instant,
     /** Last time Mapillary still published it. */
     val lastCheckedAt: Instant,

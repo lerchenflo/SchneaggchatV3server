@@ -12,7 +12,7 @@ Changes while building:
 - `welcome.lobbyId`: the lobby the user is still a member of. Open invites are sent again after `welcome`.
 - Every player gone for 60 s: the match ends with `MATCH_ABORTED` and the lobby is back in phase LOBBY (not closed).
 - `NotificationService` is one more dependency (D4), for the invites below.
-- **Invites reach every friend** (user 2026-12-23, replaces "no push" of D8). A friend in the live games area gets the `invite` frame as before, valid 60 s. Everybody else gets a notification, valid 10 minutes: chat socket `gameinvite` for connected devices, push `game_invite` for the others, both with `lobbyId`, `gameId`, `inviterId`, `inviterName`, `message`, `expiresAt`. `welcome` is followed by the open invites, so the friend finds it on arrival. `NOT_ONLINE` is gone.
+- **Invites reach every friend** (user 2026-12-23, replaces "no push" of D8). A friend in the live games area gets the `invite` frame as before, valid 60 s. Everybody else gets a notification, valid 5 minutes: chat socket `gameinvite` for connected devices, push `game_invite` for the others, both with `lobbyId`, `gameId`, `inviterId`, `inviterName`, `message`, `expiresAt`. `welcome` is followed by the open invites, so the friend finds it on arrival. `NOT_ONLINE` is gone.
 - `invite` takes an optional `message` (at most 100 characters; line breaks and control characters become spaces, "" = none); the `invite` frame carries it. It is never logged.
 - Notifications: one per inviter and friend in 2 minutes (`ALREADY_INVITED`), 20 per inviter and hour (`TOO_MANY_INVITES`), across lobbies.
 - Tests: `scripts/docker-test/run.sh live` (`live_test.py`, `live_client.py`) instead of sections in `api_test.py` and `e2e.py`.

@@ -19,6 +19,9 @@ enum class JassCustom(private val allowed: JassLook.() -> List<JassCard>?, priva
     /** Also when somebody after it could still trump: that is rare, and then the own trump would often be beaten too. */
     NO_TRUMP_ON_THE_PARTNERS_TRICK({ if (isPartnerWinning && !isTrumpLed && !canPlainCardTakeIt) plain else null }, mayCost = ALWAYS),
 
+    /** Everybody knows that it wins, so the others throw in few points. Later it takes any trick, also one with many points. Led it can bring a Matsch. */
+    LEADS_NEVER_THE_LAST_TRUMP_OF_ALL({ if (isLead && trumps.size == 1 && view.hasNobodyElseTrumps && !isMatschPossible) plain else null }, mayCost = ALWAYS),
+
     /** Both win the same tricks, but only the Nell has to be played when somebody else leads a trump. */
     NELL_BEFORE_BUUR({ if (canPlayBuur && playable.any(::isNell)) playable.filterNot(call::isBuur) else null }, mayCost = ALWAYS),
     NO_BUUR_WHEN_A_LOWER_TRUMP_WINS({ if (!isLead && canPlayBuur && lowerTrumpsThatTake.any(::winsForSure)) playable.filterNot(call::isBuur) else null }, mayCost = ALWAYS),

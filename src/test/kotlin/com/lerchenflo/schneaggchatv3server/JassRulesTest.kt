@@ -382,6 +382,34 @@ class JassRulesTest {
         assertEquals(card("E-7"), custom("E-7", 2f, "E-A E-7 E-8 L-7 L-8 L-9 S-7 S-8 S-9", call = JassCall.BOCK), "without a trump only the trained player counts")
     }
 
+    private val eightTrumps = "H-7 H-8 H-9 H-10 H-U H-O H-K H-A"
+
+    /** Seat 0 led them all, [winner] won them all. */
+    private fun tricksOf(played: String, winner: Int = 1) = cards(played).chunked(4).map { JassTrick(leader = 0, it, winner) }
+
+    @Test
+    fun `the last trump of all is not led, whatever the trained player thinks, except for a Matsch`() {
+        val played = "$eightTrumps S-6 S-7 S-8 S-9 S-10 S-U S-O S-K S-A L-6 L-7 L-8 L-9 L-U L-O L-K"
+        assertEquals(Suit.EICHEL, custom("H-6", 50f, "H-6 E-7 E-8", tricksOf(played)).suit)
+        assertEquals(card("H-6"), custom("H-6", 50f, "H-6 E-7 E-8", tricksOf(played, winner = 2)), "it can bring a Matsch")
+        assertEquals(card("H-6"), custom("H-6", 50f, "H-6 L-10 L-A", tricksWithoutTrumps()), "the others still have trumps")
+        val allButOne = tricksOf((JASS_DECK - cards("H-6 E-7 E-8 E-9").toSet()).joinToString(" ") { "${it.suit.name.first()}-${ranks[it.rank.ordinal]}" })
+        assertEquals(card("H-6"), custom("H-6", 50f, "H-6", allButOne), "no other card left")
+    }
+
+    @Test
+    fun `a trump that was laid away counts as gone as soon as nobody can follow a trump`() {
+        val played = "S-6 S-7 S-8 S-9 S-10 S-U S-O S-K S-A L-6 L-7 L-8 H-U H-9 H-10 H-O"
+        assertEquals(Suit.EICHEL, custom("H-6", 50f, "H-6 E-7 E-8", tricksOf("$played H-K H-A L-9 L-U H-7 L-O L-K L-10")).suit, "nobody followed, the 8 was laid away")
+        assertEquals(card("H-6"), custom("H-6", 50f, "H-6 E-7 E-8", tricksOf("$played H-K H-A L-9 L-U L-A L-O L-K L-10")), "the one after it may have the 7 or the 8")
+    }
+
+    @Test
+    fun `medium doesn't lead the last trump of all either`() {
+        val trumpsGone = tricksOf("$eightTrumps S-6 S-7 S-8 S-9 S-10 S-U S-O S-K S-A L-6 L-7 L-8 L-9 E-6 E-7 E-8")
+        assertTrue(choice(JassCall.HERZ, "H-6 E-10 L-10", trumpsGone).suit != Suit.HERZ)
+    }
+
     @Test
     fun `computer players lead the partner's suit back, not the one of an opponent`() {
         val sauFell = listOf(JassTrick(leader = 2, cards("E-7 E-8 E-A E-6"), winner = 0))

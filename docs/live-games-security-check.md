@@ -26,7 +26,7 @@ No frame carries the id of the person who acts. An ended login or deleted device
 |---|---|---|---|
 | MEDIUM | Undercover clues | Free text between strangers in PUBLIC lobbies, no report or filter | Undercover only for FRIENDS and PRIVATE (already on the question list) |
 | LOW | `LobbyRules` | Setting a lobby to PRIVATE keeps the strangers who are inside | Fine as it is, the host can kick |
-| LOW | invites | An invite from a notification stays valid for 10 minutes, also when the friendship ends in between; the lobby list uses friends up to a minute old. Joining and inviting read them fresh | Leave |
+| LOW | invites | An invite from a notification stays valid for 5 minutes, also when the friendship ends in between; the lobby list uses friends up to a minute old. Joining and inviting read them fresh | Leave |
 | LOW | `joinLobby` | `LOBBY_NOT_FOUND` and `NOT_ALLOWED` differ, so a person with a lobby id learns that the lobby exists. Ids can't be guessed in practice | Leave |
 | LOW | access token | A socket outlives its token (at most one hour, longer during a match); the login itself is checked every minute | Leave |
 | LOW | lobby state | Goes to all up to 50 members after every lobby frame. The frame limit (30 a second, a lobby frame costs 3) allows 10 of them a second per person | Leave, watch in the load test |

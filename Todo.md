@@ -72,18 +72,10 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 **Street race and online games: open points** (2026-12-26, for whoever goes on)
 
 - [ ] Street race with one lane: only tested by the computer. Play it once with people. 16 to 18 of 20 computer drivers get through 5 km.
-- [ ] `game-119` (app's `todo/games.md`): tune the computer drivers of the street race for the new driving (user, 2026-12-30: only once the driving is accepted). Done when these 4 tests are green again without looser limits, all others of the 182 race tests are green (`./gradlew test --tests '*Racer*'`, 2026-12-31, `b3c3d402`):
-  - `RacerBalanceTest` "computer drivers get up a pass": in the rush hour 55 % go out, the limit is 45 %. Most drive into the car in front (31 of 46), then head-on (11). LIGHT 8 %, NORMAL 25 %, DENSE 44 %.
-  - `LiveRacerTest` "the traffic of a pass is as slow as its hairpins ...": with one lane in the rush hour only 10 of 36 get through 5 km, 12 are needed. Many end after 300 to 350 m, at the first hairpin: there is no oncoming traffic at the start, so they overtake the whole queue and find no gap when the first one comes. Idea: overtake only as far as the next gap when a hairpin is ahead.
-  - `RacerLeanTest` "a computer driver and a silent one give way evenly ...": whoever is leaned on turns 1.4 (wheel at 0.4) and 1.9 (wheel at 1.0) times a second, the limit is 1.2.
-  - `RacerBalanceTest` "better computer drivers go out less": hard ones go out only 9 points less often than easy ones (12 % and 21 %, 72 races each), 10 are needed. With its 12 races it is red or green by a hair.
-- [ ] Street race, balance of the cars (part of `game-119`): in 96 races of computer drivers the sports car won 36 %, estate 23 %, hatch 17 %, offroad 9 %, enduro 6 %, supermoto 5 %, tractor 3 %, pickup and van none (2026-12-31). The values are in the shared file `RacerCars.kt`, so change them only together with the app.
 - [ ] Street race: a boost the server refused after a lost connection is allowed now (2026-12-28, `RacerDriver.missedReports`): it adds what may have been missed, once, for 30 s. After a gap of less than a second `NOT_READY` can still come, the app then ends the boost softly. Try it in the app.
 - [ ] Street race: once a simulated phone got `BAD_DRIVE` half a second after it had come back, cause not found (did not happen again in 1200 races). Because of these two `LiveRacerTest` "an honest phone with delay ..." fails now and then.
-- [ ] `LiveUndercoverTest` "Mr White guesses right and wins alone" fails by chance, 1 of 13 runs (expected MR_WHITE, was CIVILIANS).
-- [ ] `JassRulesTest` "no level looks at hidden cards ..." can fail on a busy computer: hard players try out their last cards only until a time limit (`LastCards.kt`), so the same hand can end in another card. Not a look at hidden cards. Give the test a fixed number of tries.
+- [ ] Live test, Blockfall "rows were sent" and "and rose" fail by chance: once the two simulated players cleared 31 rows each without a single attack (2027-01-01, 1 of 8 runs, Blockfall unchanged). The test should play until somebody has attacked.
 - [ ] Stadt-Land-Fluss (`CATEGORIES_LIVE`) has no part in the live test (`scripts/docker-test/live_test.py`) yet, only unit tests.
-- [ ] `TarockRulesTest` "computer players don't look at hidden cards ..." fails on a busy computer, for the same reason as the Jass one: the last cards are tried out for 100 ms of real time (`LastCards.kt`). It should count steps or use a clock of its own (found 2026-12-27).
 - [ ] Remove the log `live_match_started` in the next release (user).
 - [ ] What to look for in the log when the server does not keep up or something fails: `live_ticks_late`, `live_tick_slow`, `live_too_slow`, `live_timer_stuck`, `live_timer_failed`, `live_match_failed`, `live_frame_failed`, `live_many_refusals`, `racer_corrected`.
 - [ ] Street race, tiny: with 120 instead of 36 races `RacerBalanceTest` finds one empty stretch of 310 m in LIGHT traffic, its limit is 300 (2026-12-27, `RACER_RACES=40`).
@@ -112,8 +104,7 @@ App side: "Release 3.1.3" in the app's `todo/Todo.md`.
 
 Built and tested on the server (`docs/schneaggguess-plan.md`, app plan `SchneaggchatV3/docs/geoguesser-plan.md`). The server ships before app 3.1.3.
 
-- [ ] `game-121` (app's `todo/games.md`; user, 2026-12-31, for 3.1.3): Schneaggguess shows too many photos of pure nature, there should be fewer. Server work, meant for the session on the user's other PC. Measure first, the idea is in the app's item.
-- [ ] The photo pools are filled again on both servers (user, 2026-12-31). Read from the log line "Schneaggguess photo pools finished / incomplete / FAILED" which regions stayed below 50 photos, then send the app session the final region list with the levels and its real size.
+- [ ] Empty and fill the Schneaggguess photo pools (user; test server first, then production, each after the deploy with `game-121`, built 2026-12-31): 1. `db.games_schneaggguess_photos.deleteMany({})` in the server's database (indexes stay, scores and the daily are not touched). 2. Restart the server container, that fills empty pools (my estimate: 1 to 2 hours for all regions; a region is missing in the app until it has 50 photos). 3. Wait for the log line "Schneaggguess photo pools finished / incomplete / FAILED"; it names the regions below 50 photos. Interrupted: restart again, only empty pools are filled. Then send the app session the final region list with the levels and its real size.
 
 ---
 

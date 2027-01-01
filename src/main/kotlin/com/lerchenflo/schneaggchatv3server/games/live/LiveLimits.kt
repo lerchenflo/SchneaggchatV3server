@@ -49,7 +49,7 @@ object LiveLimits {
     const val INVITE_COOLDOWN_MS = 10_000L
 
     /** Invites to friends outside the live games area, who get a notification. */
-    const val NOTIFIED_INVITE_MS = 10 * 60_000L
+    const val NOTIFIED_INVITE_MS = 5 * 60_000L
     const val NOTIFICATION_COOLDOWN_MS = 2 * 60_000L
     const val NOTIFICATIONS_PER_HOUR = 20
     const val MAX_INVITE_MESSAGE = 100

@@ -45,6 +45,14 @@ class JassSeatView(private val round: JassRound) {
 
     fun isMissing(other: Int, suit: Suit): Boolean = suit in missingSuits[other]
 
+    /**
+     * True when no other seat can hold a trump any more: all are played or laid away by this seat, or the others have shown to have none.
+     * What somebody else laid away is not known, so until then it counts as held. False in a round without a trump.
+     * Keywords: trump, last, left, gone, nobody, others, hold
+     */
+    val hasNobodyElseTrumps: Boolean
+        get() = round.call?.trump != null && unseen.none { card -> round.call.isTrump(card) && round.hands.indices.any { it != seat && canHold(it, card) } }
+
     /** The round as it could be: every hidden card somewhere it may be. */
     fun imagine(random: Random): JassRound {
         val dealt = (1..DEAL_TRIES).firstNotNullOfOrNull { deal(random, ::canHold) } ?: checkNotNull(deal(random) { _, _ -> true })

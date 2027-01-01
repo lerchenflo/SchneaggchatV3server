@@ -36,6 +36,10 @@ class JassTactics(private val habits: Set<JassHabit> = JassHabit.entries.toSet()
         private val trick = round.tricks.size
         private val ownTeam = round.teams[view.seat]
 
+        /**
+         * The card to start a trick with: draws the opponents' trumps, then what nobody beats, else the cheapest. Never the last trump of all while there is another card.
+         * Keywords: lead, start, trick, card, trump, medium
+         */
         fun lead(): JassCard {
             val trumps = playable.filter(call::isTrump)
             if (trumps.isNotEmpty() && mayOpponentsHaveTrumps()) {
@@ -52,7 +56,8 @@ class JassTactics(private val habits: Set<JassHabit> = JassHabit.entries.toSet()
             }
             plain.filter { isHighestLeft(it) && !isLikelyTrumped(it.suit) }.maxByOrNull { call.pointsOf(it) }?.let { return it }
             val unwanted = if (JassHabit.AVOIDS_OPPONENTS_SUIT in habits) openedSuits { it in view.opponents } else emptySet()
-            return cheapest(playable.filter { it.suit !in unwanted }.ifEmpty { playable })
+            val mayLead = if (trumps.size == 1 && view.hasNobodyElseTrumps) plain.ifEmpty { playable } else playable
+            return cheapest(mayLead.filter { it.suit !in unwanted }.ifEmpty { mayLead })
         }
 
         /**
