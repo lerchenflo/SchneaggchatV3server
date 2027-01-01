@@ -18,7 +18,11 @@ fun optionalAuth(): ObjectId? =
         ?.takeIf { ObjectId.isValid(it) }
         ?.let { ObjectId(it) }
 
-/** The device this request came from, its `refreshTokens` row. Null for a token without one. */
+/**
+ * The device this request came from, the id of its [com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken].
+ * Null for a token without one.
+ * Keywords: device, session, current, request, token, id
+ */
 fun currentDeviceOrNull(): ObjectId? =
     (SecurityContextHolder.getContext().authentication?.details as? String)
         ?.takeIf { ObjectId.isValid(it) }

@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentSkipListSet
 
 /**
  * Hands out monotonically increasing version numbers per [SyncCollection], backed by an atomic
- * `$inc` on a single `counters` document (mirrors the `findAndModify` pattern already used for
+ * `$inc` on a single [VersionCounter] (mirrors the `findAndModify` pattern already used for
  * refresh-token rotation in `AuthService`). Callers use these versions to stamp documents so
  * clients can sync with `version > since` instead of sending their entire known id/timestamp set.
  *

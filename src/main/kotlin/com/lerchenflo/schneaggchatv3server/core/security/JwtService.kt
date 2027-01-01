@@ -22,7 +22,7 @@ class JwtService(
 
     ) {
     private companion object {
-        /** The device's `refreshTokens` row id. */
+        /** The id of the device's [com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken]. */
         const val SESSION_ID_CLAIM = "sid"
 
         /** Fingerprint of the password hash a reset token was made for. */
@@ -69,8 +69,10 @@ class JwtService(
     }
 
     /**
-     * @param sessionId the device's `refreshTokens` row. Null for the admin panel, which has no row
-     * and never opens a socket.
+     * Makes the short-lived token a device sends with every request.
+     * @param sessionId id of the device's [com.lerchenflo.schneaggchatv3server.authentication.model.RefreshToken]. Null for the
+     * admin panel, which has none and never opens a socket.
+     * Keywords: access token, jwt, create, sign, login, session
      */
     fun generateAccessToken(userId: String, sessionId: String? = null): String {
         return generateToken(

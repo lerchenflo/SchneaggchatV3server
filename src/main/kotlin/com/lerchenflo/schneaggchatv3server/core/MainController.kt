@@ -76,8 +76,9 @@ class MainController(
 
 
     /**
-     * The `refreshTokens` lookup indexes (see [RefreshToken]). Created here rather than via
+     * The lookup indexes of [RefreshToken]. Created here rather than via
      * annotations; `createIndex` is a no-op when the index already exists.
+     * Keywords: index, refresh token, create, startup, database
      */
     fun ensureRefreshTokenIndexes() {
         val indexOps = mongoTemplate.indexOps(RefreshToken::class.java)
