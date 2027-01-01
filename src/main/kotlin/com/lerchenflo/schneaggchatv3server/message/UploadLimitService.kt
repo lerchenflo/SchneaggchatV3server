@@ -21,7 +21,7 @@ import kotlin.time.Instant
 
 /** One picture, voice recording or file somebody sent, kept by [UploadLimitService] as long as it counts. */
 @TypeAlias("upload")
-@Document("uploads")
+@Document("messages_uploads")
 data class Upload(
     /** The id of its message. */
     @Id val id: ObjectId,

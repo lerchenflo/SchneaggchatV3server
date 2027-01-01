@@ -17,7 +17,7 @@ import kotlin.time.Instant
  * restart does not send them again. [id] is the name of the problem.
  */
 @TypeAlias("adminwarning")
-@Document("adminwarnings")
+@Document("server_warnings")
 data class AdminWarning(
     @Id val id: String,
     /** How bad it is, as last mailed. 0 = fine. */

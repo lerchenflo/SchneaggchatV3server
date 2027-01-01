@@ -5889,17 +5889,17 @@ check(files_after == tuple(n + 1 for n in files_before), f'race: one image, one 
 # (507 UPLOAD_STORAGE_FULL) is only in UploadLimitServiceTest: the disk of this computer can't be filled up here.
 def uploads_of(uid):
     """Number of counted uploads and their bytes."""
-    return mongo(f"var u = db.uploads.find({{userId: ObjectId('{uid}')}}).toArray(); print(u.length + ' ' + u.reduce((sum, x) => sum + Number(x.bytes), 0))").strip()
+    return mongo(f"var u = db.messages_uploads.find({{userId: ObjectId('{uid}')}}).toArray(); print(u.length + ' ' + u.reduce((sum, x) => sum + Number(x.bytes), 0))").strip()
 
 
-mongo(f"db.uploads.deleteMany({{userId: ObjectId('{um}')}})")
+mongo(f"db.messages_uploads.deleteMany({{userId: ObjectId('{um}')}})")
 kept_key, LIMIT = cmid(), 250 * MB
 kept_file = (send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId')
 send_file(tm, MN, b'', ok=400)
 check(uploads_of(um) == '1 1000', f'daily limit: a sent file counts, a refused one does not: {uploads_of(um)}')
 call('DELETE', '/messages/delete', tm, params={'messageid': kept_file}, ok=200)
 check(uploads_of(um) == '1 1000', f'daily limit: a deleted file still counts: {uploads_of(um)}')
-mongo(f"db.uploads.insertOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}'), sentAt: {{epochSeconds: NumberLong('{int(time.time()) - 23 * 3600}'), nanosecondsOfSecond: 0}}}})")
+mongo(f"db.messages_uploads.insertOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}'), sentAt: {{epochSeconds: NumberLong('{int(time.time()) - 23 * 3600}'), nanosecondsOfSecond: 0}}}})")
 send_file(tm, MN, b'x' * 2000)
 rejected_for(send_file(tm, MN, b'x', ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: one byte over 250 MB')
 rejected_for(image_to(tm, MN, ok=429), 'UPLOAD_DAILY_LIMIT', 'daily limit: pictures count too')
@@ -5908,7 +5908,7 @@ call('POST', '/messages/send/text', tm, body=text_body(MN, 'Text geht immer'), o
 check((send_file(tm, MN, b'x' * 1000, cid=kept_key) or {}).get('messageId') == kept_file, 'daily limit: a repeated send of a stored file is answered, not refused')
 send_file(tn, MN, b'x')
 check(uploads_of(um) == f'3 {LIMIT}', f'daily limit: refused uploads are not counted: {uploads_of(um)}')
-mongo(f"db.uploads.updateOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}')}}, {{$set: {{'sentAt.epochSeconds': NumberLong('{int(time.time()) - 24 * 3600 - 5}')}}}})")
+mongo(f"db.messages_uploads.updateOne({{userId: ObjectId('{um}'), bytes: NumberLong('{LIMIT - 3000}')}}, {{$set: {{'sentAt.epochSeconds': NumberLong('{int(time.time()) - 24 * 3600 - 5}')}}}})")
 send_file(tm, MN, b'x')
 # A chat that is gone takes its files along
 file_chat = create_chat(tm, 'Mit Datei', [un, uq]).get('id', NO_CHAT)
